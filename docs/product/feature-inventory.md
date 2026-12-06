@@ -3,7 +3,7 @@
 Status: draft for review · Owner: ap-product · Last updated: 2026-12-07
 Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md)
 
-**What this is.** Every capability the origin build has today, each marked **Keep**, **Change** or **Drop** for v0.1, with the reason. Line counts are from the origin repo's `src/agent_plane/` (`wc -l`, 7 Dec 2026) and from the handover (6 Dec) for scripts. Paths are relative to the origin repo, which is the incubator project the plane currently lives in.
+**What this is.** Every capability the origin build has today, each marked **Keep**, **Change** or **Drop** for v0.1, with the reason. Line counts are from the origin repo's `src/agent_plane/` (`wc -l`, 7 Dec 2026) and for scripts from a `wc -l` run on 7 Dec (the handover of 6 Dec had older counts). Paths are relative to the origin repo, which is the incubator project the plane currently lives in.
 
 **How the decisions were made.** Each row was checked against the source file, not only against the origin plan, because the plan is a draft. Rows marked **Drop** are not deleted: they stay in the origin repo and are noted as later work where they matter.
 
@@ -39,8 +39,8 @@ Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-a
 | F24 | Antigravity hooks: session start, pre-invocation injection, subagent model enforcement, stop continuation | `agy_hooks.py` (349) | **Keep** | v0.1 (S3) | Same as F23. The per-model subagent enforcement is a setting, kept as is |
 | F25 | Claude Code hooks: `sync --agent auto` on session start and prompt submit; render on session end | `.claude/settings.json`, `cli.py` hook entry | **Keep** | v0.1 | The hook entry point must carry the project (M6, K14e) |
 | F26 | CLI: whoami, bind, sync, listen, ask, reply, thread, ticket, task, bus, settings, master, improve, watch, self-test | `cli.py` (981) | **Change** | v0.1 | Keep the commands. Change: project resolved explicitly (M6). Rename the `task` subcommands to the agreed verbs |
-| F27 | Dashboard: HITL gate centre, SDLC board, event feed, tickets, talk, listeners, agents, locks, background jobs, knowledge pack, audit | `scripts/hub_dashboard.py` (2388) | **Change** | v0.1 (M10) | Keep HITL, board, talk, tickets, listeners. Change: served by the daemon, static files, project name shown. Drop locks, background jobs, knowledge pack |
-| F28 | MCP server: 26 tools, `_plane_delta` piggyback, chat binding, registration mirror | `scripts/mcp_server.py` (2212) | **Change** | v0.1 (M9) | Keep the tool set for plane tools, renamed `plane_*`. Change: served over HTTP at `/mcp` from the daemon, with a stdio shim. Each session bound to one project (M6) |
+| F27 | Dashboard: HITL gate centre, SDLC board, event feed, tickets, talk, listeners, agents, locks, background jobs, knowledge pack, audit | `scripts/hub_dashboard.py` (2613) | **Change** | v0.1 (M10) | Keep HITL, board, talk, tickets, listeners. Change: served by the daemon, static files, project name shown. Drop locks, background jobs, knowledge pack |
+| F28 | MCP server: 26 tools, `_plane_delta` piggyback, chat binding, registration mirror | `scripts/mcp_server.py` (2346) | **Change** | v0.1 (M9) | Keep the tool set for plane tools, renamed `plane_*`. Change: served over HTTP at `/mcp` from the daemon, with a stdio shim. Each session bound to one project (M6) |
 | F29 | Tool-name clash between two servers that expose the same tool names | origin config (two MCP servers, same tool names) | **Change** | v0.1 (M6) | 7 Dec incident: two agents registered on the wrong board. Tool names carry the product prefix, and the server name shows the project |
 
 ## 2. Agent registry, locks, jobs and tooling (`scripts/`, origin only)
@@ -49,13 +49,13 @@ These belong to the origin project's own tooling, not to a coordination product.
 
 | # | Capability | Origin location | Decision | Target | Reason |
 |---|---|---|---|---|---|
-| F30 | Agent registry: register, list, heartbeat, unregister (mirrored into plane agents table) | `scripts/agent_hub.py` (1424) | **Change** | v0.1 | Keep identities and roles (M1). Drop the hub's own mailbox and file store; the plane's table is the source |
+| F30 | Agent registry: register, list, heartbeat, unregister (mirrored into plane agents table) | `scripts/agent_hub.py` (1530) | **Change** | v0.1 | Keep identities and roles (M1). Drop the hub's own mailbox and file store; the plane's table is the source |
 | F31 | Shared-folder locks (`work/`, `chapters/`, `banks/`, `output/`, `films/`) | `agent_hub.py`, origin locks tool | **Drop** | later | Origin-specific folder names. The plane keeps owned-path conflict checks on plans (F10) |
 | F32 | Background-job registry (origin background-job tool) | `agent_hub.py` | **Drop** | later | Used to track the origin's long GPU and ML runs. Not needed to coordinate agents |
 | F33 | Local-ML guard: one local-ML job at a time, checked with `system_health`; `run-guarded` wrapper | `agent_hub.py`, origin health tool | **Drop** | later | Origin's 24 GB Mac rule. Useful, but needs its own design (a resource lock with a generic name). Listed as a later item; the team blueprint's `local_ml` flag (see the blueprint doc) is the hook for it |
 | F34 | Audit log of file edits (origin audit tool) | `agent_hub.py` | **Change** | v0.2 | Useful for trust. Not needed for the v0.1 loop; move to events when it is built |
 | F35 | Mailbox FYI mail (origin mail tool, FYI only) | `agent_hub.py` | **Drop** | v0.1 | Superseded by asks and the event bus, as the origin's own handover says. Sends already mirror onto the bus |
-| F36 | Pipeline dispatch helpers | `scripts/agent_dispatch.py` (555) | **Drop** | later | Launches workers (N1) |
+| F36 | Pipeline dispatch helpers | `scripts/agent_dispatch.py` (606) | **Drop** | later | Launches workers (N1) |
 | F37 | Knowledge pack and context hub (origin context and knowledge tools, `scripts/context_hub.py`, `knowledge/`) | origin repo | **Drop** | later | The origin's own knowledge base. Only the event hooks (F22) come with us |
 | F38 | Test runner, preflight, invariants (origin test, preflight and invariant tools, `dev_test.py`) | origin repo | **Drop** | later | Origin's dev workflow. Our own CI and tests come from the bootstrap PR |
 | F39 | Domain inspection and pipeline tools (origin inspection and pipeline tools) | origin repo | **Drop** | never in core | Specific to the origin's video and manga pipeline. Not part of the product |
