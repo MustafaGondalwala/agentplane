@@ -90,9 +90,9 @@ Page targets refer to the proposed IA in `information-architecture.md`: Home (cr
 | V2 | Registered agents table with filter pills (Active, Open tasks, Inactive, All) | registry | Inspect | Keep | Agents & activity. The filter pills need real buttons and URL state |
 | V3 | Org tree in a `<pre>` block | registry hierarchy | — | Move | Indented tree component with keyboard navigation |
 | V4 | Agent detail: tabs Files, Open tasks & mail, Knowledge, Context & modules; Copy context brief | `agent/detail` | tab switch, copy | Keep | Agent detail page (route per agent). Tabs as a proper tablist |
-| V5 | Background jobs: filter pills, SVG bar graph (click to inspect), table | bg activity | Inspect, Copy command, Show completed | Keep | Agents & activity. The graph needs an accessible table alternative |
+| V5 | Background jobs: filter pills, SVG bar graph (click to inspect), table | bg activity | Inspect, Copy command, Show completed | Later (F27) | Not v0.1 nav (PR #4 F27). When it returns, the graph needs an accessible table alternative |
 | V6 | Background job detail | bg job | Inspect agent, Copy command, Close | Keep | Side drawer on the jobs table |
-| V7 | Locks table: scope, owner, reason, TTL | locks | Release (confirm) | Keep | Agents & activity, "Resources & locks" section. The `local-ml` pill is hardcoded and becomes a tag on any heavy resource |
+| V7 | Locks table: scope, owner, reason, TTL | locks | Release (confirm) | Later (F27) | Not v0.1 nav (PR #4 F27). When it returns: a "Resources & locks" section; the `local-ml` pill is hardcoded today and should become a tag on any heavy resource |
 
 ### 2.7 Talk and tickets
 
@@ -111,8 +111,8 @@ Page targets refer to the proposed IA in `information-architecture.md`: Home (cr
 |---|---|---|---|---|---|
 | M1 | Mailbox table: time, route, kind, status, subject, Copy prompt, Resolve, read modal | mailbox | read, resolve, copy prompt | Merge | Talk page, "Legacy mail" (read and resolve only). Work items now use tickets and talk (see Q1) |
 | M2 | Mailbox send form: to (hardcoded), kind, subject, body | — | `POST /api/mail/send` | Drop (pending Q1) | Replaced by Talk composer for new messages |
-| M3 | Knowledge table with role filter and free-text filter | knowledge store | filter, copy context pack | Keep | Knowledge page |
-| M4 | "Copy context pack" request | `/api/knowledge/pack` | copy | Keep, fix | The request hardcodes a project series and chapter. It must take the current project from the route |
+| M3 | Knowledge table with role filter and free-text filter | knowledge store | filter, copy context pack | Later (F27) | Not v0.1 nav (product decision, PR #4 F27). Later section, not core |
+| M4 | "Copy context pack" request | `/api/knowledge/pack` | copy | Later (F27) | Not v0.1. When it returns, it must take the project from the route; the request hardcodes a project series and chapter today |
 | M5 | Add knowledge entry form (id, kind, scopes, title, summary) | — | `POST /api/knowledge/add` | Move, change | Knowledge page, as "Propose entry". Writes go through the review flow, not straight into the store (see Q2) |
 | M6 | Audit trail: agent, kind, search, table | audit log | filter | Keep | Project page "Audit", URL-addressable filters |
 
@@ -130,7 +130,8 @@ Page targets refer to the proposed IA in `information-architecture.md`: Home (cr
 
 ## 4. Keep / merge / drop summary
 
-- **Keep as is (or nearly):** HITL gates, controller health table, goals and task board, bus feed, activity and agents, background jobs, locks, tickets, threads, knowledge table, audit trail.
+- **Keep as is (or nearly):** HITL gates, controller health table, goals and task board, bus feed, activity and agents, tickets, threads, audit trail.
+- **Later, not v0.1 nav (product decision, PR #4 F27):** background jobs, locks, knowledge table and knowledge pack.
 - **Move:** header git and RustFS meta, guard banner, tick and watcher controls, improver, test gate, LLM spend, org tree, task artifacts preview.
 - **Merge:** mailbox read and resolve into Talk; the three resource KPI tiles into one resource strip.
 - **Drop from core:** Kaggle quota tile and RustFS status as core elements (kept only as optional project widgets); the mailbox send form, pending Q1.
