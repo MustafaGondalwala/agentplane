@@ -61,7 +61,7 @@ Note: `plan_v1` (gate `gate_133c580b3c`, approved) named `interfaces/mcp` and `i
 
 ## 3. Mapping table
 
-Every module and every top-level symbol of the source is listed. "Dropped" means not carried into agentplane; see section 5.
+Rule for this table: every public (non-underscore) top-level name, and every module-level constant or dispatch table, has its own row or is named in a row. Private helpers (leading `_`) move with the public symbol that owns them unless their row says otherwise. "Dropped" means not carried into agentplane; see section 5.
 
 ### 3.1 `src/agent_plane/`
 
@@ -78,8 +78,8 @@ Every module and every top-level symbol of the source is listed. "Dropped" means
 | `tickets.py` | `_row_to_ticket`, `_row_to_concern` | `storage/repositories/tickets.py` | |
 | `tickets.py` | `TicketDesk` | `services/tickets.py` | QA-gated tickets |
 | `tickets.py` | `inbox_in_conn`, `waiting_in_conn` | `services/tickets.py` | read models |
-| `talk.py` | `THREAD_KINDS`, `THREAD_STATUSES`, `REPLY_STATUSES`, `SETTLING_STATUSES`, `turn_for`, `_last_message_in_conn` | `domain/talk.py` | see ticket `tkt_9c8485d4b6` (settling replies) |
-| `talk.py` | `current_session_id`, `detect_runtime`, `resolve_identity`, `SESSION_ENV_VARS`, `RUNTIME_ENV_VARS` | `runtimes/identity.py` | env-based, runtime-specific |
+| `talk.py` | `THREAD_KINDS`, `THREAD_STATUSES`, `REPLY_STATUSES`, `SETTLING_STATUSES`, `HUMAN`, `turn_for`, `_last_message_in_conn` | `domain/talk.py` | see ticket `tkt_9c8485d4b6` (settling replies) |
+| `talk.py` | `current_session_id`, `detect_runtime`, `resolve_identity`, `SESSION_ENV_VARS`, `RUNTIME_ENV_VARS`, `ENV_AGENT_ID` | `runtimes/identity.py` | env-based, runtime-specific; `ENV_AGENT_ID` stays `AGENT_PLANE_AGENT_ID` (see 5) |
 | `talk.py` | `is_moderator_in_conn`, `_master_address`, `_row_to_thread`, `_thread_in_conn`, `_messages_in_conn`, `_last_author_in_conn`, `_clip`, `_hhmm`, `_parse_iso`, `_iso`, `_now` | `storage/repositories/talk.py`, `domain/talk.py` | split by I/O |
 | `talk.py` | `Talk` | `services/talk.py` | ask / reply / wait / inbox |
 | `talk.py` | `waiting_in_conn`, `inbox_in_conn` | `services/talk.py` | read models |
@@ -93,15 +93,18 @@ Every module and every top-level symbol of the source is listed. "Dropped" means
 | `store.py` | `register_agent`, `heartbeat_agent`, `get_agent_in_conn`, `list_agents`, `row_to_agent`, `addresses_in_conn` | `storage/repositories/agents.py` | |
 | `store.py` | `get_setting`, `set_setting`, `all_settings`, `get_setting_in_conn` | `storage/repositories/settings.py` | |
 | `store.py` | `bind_session`, `resolve_session`, `sessions_for_agent` | `storage/repositories/sessions.py` | |
+| `store.py` | `DEFAULT_SETTINGS` | `storage/repositories/settings.py` (defaults) | demon-specific keys and defaults: section 5 |
 | `store.py` | `utc_now_iso`, `new_id` | `storage/ids.py` | |
+| `knowledge.py` | `CHANNEL`, `SUMMARY_MAX` | `domain/knowledge.py` | constants |
 | `knowledge.py` | `propose_in_tx`, `propose`, `note_changed_in_tx`, `note_changed`, `record_published`, `sweep_stale`, `maybe_sweep`, `due_in_conn`, `inbox_in_conn`, `clear_due_in_tx`, `match_contract`, `rel_path`, `contract_patterns_in_conn`, `knowledge_agent_in_conn`, `_clip`, `_last_change_ts`, `_last_published_ts` | `services/knowledge.py` | publish and sweep |
 | `knowledge.py` | `transcript_paths` | `runtimes/transcripts.py` | per-runtime globs (see 5) |
+| `monitor.py` | `EVENT_MAP` | `runtimes/hook_events.py` | per-runtime hook event names; the state mapping stays in domain |
 | `monitor.py` | `FIELDS`, `RULES`, `INBOX_RULES`, `STATE_FOR`, `RAW_RETENTION_DAYS`, `ROLLUP_RETENTION_DAYS`, `FYI_RETENTION_DAYS` | `domain/monitor.py` | constants |
 | `monitor.py` | `_conditions`, `_evaluate`, `_personal`, `_age_min`, `_minutes` | `domain/monitor.py` | pure rules |
 | `monitor.py` | `record`, `record_hook`, `_read_new`, `_agent_for`, `_apply`, `_tokens`, `_retention`, `sweep`, `status`, `format_status`, `inbox_in_conn` | `services/monitor.py` | |
 | `monitor.py` | `activity_dir`, `_tool_of`, `_listener_health`, `_bg_crashed` | `services/monitor.py` (ports) | `_bg_crashed` reads a demon background-job file: external signal port, see 5 |
 | `controller.py` | `_collect_items`, `_maybe_dispatch_actions`, `_item`, `_is_agent_offline`, `_active_eta_agents_in_conn`, `reconcile`, `quarantine_agent`, `status`, `format_status`, `current_lease`, `acquire_lease` | `services/controller.py` | deterministic policy loop, not an LLM (K4) |
-| `controller.py` | `_load_bg_jobs_state`, `_knowledge_backlog` | external-signal ports, see 5 | demon-specific inputs |
+| `controller.py` | `_load_bg_jobs_state`, `_knowledge_backlog`, `_KB_CACHE` (mtime cache of the knowledge backlog) | external-signal ports, see 5 | demon-specific inputs |
 | `controller.py` | `build_bootstrap_prompt` | `services/bootstrap.py` | text generalised, see 5 |
 | `controller.py` | `_now`, `_iso`, `_parse`, `_pid_alive`, `_setting_float` | `domain/time.py` and `services/` | helpers |
 | `master.py` | `MasterOrchestrator` | `services/master.py` | intake, dispatch, tick, scope check |
@@ -110,11 +113,11 @@ Every module and every top-level symbol of the source is listed. "Dropped" means
 | `daemon.py` | `PlaneWatcher` | `scheduler/watcher.py` | watch loop only (K4) |
 | `adapters.py` | `DispatchResult`, `WorkerAdapter`, `AdapterRegistry` | `runtimes/base.py` | port interface |
 | `adapters.py` | `default_registry` | composition root in `cli/` and `scheduler/` | wiring, not domain |
-| `adapters.py` | `ClaudeAdapter` | `runtimes/claude.py` | env var renamed, see 5 |
+| `adapters.py` | `ClaudeAdapter` | `runtimes/claude.py` | sets `AGENT_PLANE_AGENT_ID` (kept); `DEMON_AGENT_ID` dropped, see 5 |
 | `adapters.py` | `AntigravityAdapter` | `runtimes/antigravity.py` | |
 | `adapters.py` | `ProcessAdapter`, `CallableAdapter`, `ExternalAdapter` | `runtimes/process.py`, `runtimes/callable.py`, `runtimes/external.py` | |
-| `cursor_hooks.py` | all (`handle`, `register_subagent`, `bind_subagent_conversation`, `finish_subagent`, `new_wake_context`, `stop_followup`, `_on_*`, `_model_allowed`) | `runtimes/cursor/hooks.py` | hook entrypoint; `cursor_subagent_models` setting kept |
-| `agy_hooks.py` | all (`handle`, `register_subagent`, `bind_subagent_if_child`, `new_wake_context`, `stop_followup`, `_on_*`, `_model_allowed`, `_source_root_conversation_id`) | `runtimes/antigravity/hooks.py` | hook entrypoint |
+| `cursor_hooks.py` | constants `RUNTIME`, `CURSOR_KEY_SUFFIX`, `SUBAGENT_TAG_RE`, `MAX_ITEMS`, `HANDLERS`; public `handle`, `register_subagent`, `bind_subagent_conversation`, `finish_subagent`, `new_wake_context`, `stop_followup`; private `_session_id`, `_cli_hint`, `_inbox_in_conn`, `_format_items`, `_string`, `_subagent_tags`, `_next_worker_id_in_conn`, `_worker_by_tool_call_in_conn`, `_model_allowed`, `_stop_state_path`, `_starting_worker`, `_on_*` (7 event handlers) | `runtimes/cursor/hooks.py` | hook entrypoint; `HANDLERS` becomes the dispatch table; `cursor_subagent_models` setting kept |
+| `agy_hooks.py` | constants `RUNTIME`, `CURSOR_KEY_SUFFIX`, `SUBAGENT_TAG_RE`, `MAX_ITEMS`, `HANDLERS`; public `handle`, `register_subagent`, `bind_subagent_if_child`, `new_wake_context`, `stop_followup`; private `_session_id`, `_inject_system`, `_cli_hint`, `_inbox_in_conn`, `_format_items`, `_string`, `_subagent_tags`, `_model_allowed`, `_source_root_conversation_id`, `_next_worker_id_in_conn`, `_worker_by_tool_call_in_conn`, `_stop_state_path`, `_on_*` (4 event handlers) | `runtimes/antigravity/hooks.py` | hook entrypoint; `HANDLERS` becomes the dispatch table; `agy_subagent_models` setting kept |
 | `cli.py` | `build_parser`, `main`, `_print_json`, `_parse_json_arg`, `_resolve_agent`, `_read_hook_stdin`, `_read_hook_json` | `cli/main.py`, `cli/commands/*.py`, `cli/io.py` | split by command group |
 | `cli.py` | `self_test` | `tests/` (smoke) and `cli/selftest.py` | |
 | `cli.py` | `_self_cmd` | dropped | demon script path builder |
@@ -128,10 +131,14 @@ Only the plane-related parts are in scope. The demon pipeline tools (`demon_stat
 |---|---|---|
 | `TOOLS` entries `demon_plane_bus`, `demon_plane_task`, `demon_plane_master`, `demon_plane_improve`, `demon_plane_ask`, `demon_plane_ticket`, `demon_plane_knowledge` (schemas) | `mcp/schemas.py` as `plane_bus`, `plane_task`, `plane_master`, `plane_improve`, `plane_ask`, `plane_ticket`, `plane_knowledge` | renamed (see 5) |
 | `_handle_plane_bus`, `_handle_plane_task`, `_handle_plane_master`, `_handle_plane_improve`, `_handle_plane_ask`, `_handle_plane_ticket`, `_handle_plane_knowledge` | `mcp/tools/*.py` | one module per tool |
-| `_actor`, `_bound_identity` | `mcp/identity.py` | |
+| `_actor`, `_bound_identity` | `mcp/identity.py` | `DEMON_AGENT_ID` removed from the extra identity env vars (`mcp_server.py:964`) |
 | `_maybe_attach_plane_delta` | `mcp/delta.py` | |
 | `handle_request`, `call_tool`, `read_resource`, `_SafeStringIO`, `SUPPORTED_PROTOCOLS`, `DEFAULT_PROTOCOL` | `mcp/jsonrpc.py` | transport-agnostic |
 | `serve_stdio` | `mcp/stdio.py` | stdio shim for `agentplane mcp` (K4) |
+| `_record_mcp_activity` | `mcp/activity.py` (calls `services/monitor`, runtime `mcp`) | the broad `except Exception: pass` (`mcp_server.py:2184`) is not ported: a typed `except` that logs, see 5 |
+| `PLANE_TIERS` | `domain/agents.py` | registration tiers |
+| `TOOL_MAP`, `RESOURCES`, `read_resource` | `mcp/resources.py` and `mcp/schemas.py` | tool lookup and resources |
+| `ROOT`, `SCRIPTS_DIR`, `SRC_DIR` | dropped | demon script layout |
 | `_plane_state_dir`, `_hub_plane_dir` | `cli/config.py` | state dir resolution, see 5 |
 | `_mirror_plane_registration`, `_sync_plane_from_hub` | dropped | mirror into the demon agent hub, see 5 |
 | `_onboard_for_master`, `_context_check_for_improver` | dropped | demon context hub, see 5 |
@@ -159,18 +166,23 @@ Before any PR is merged, expected outputs of the demon plane are recorded once f
 | item (demon) | location | agentplane treatment |
 |---|---|---|
 | default state dir `work/_dev/plane` | `cli.py`, `store.resolve_state_dir` | `<repo>/.agentplane` per project (K5) |
-| `AGENT_PLANE_DIR` env var | `store.ENV_STATE_DIR` | kept as the state-dir variable for compatibility; decision pending |
-| `DEMON_AGENT_ID` env var | `adapters.py` (ClaudeAdapter) | renamed `AGENTPLANE_AGENT_ID` |
+| `AGENT_PLANE_DIR` env var | `store.ENV_STATE_DIR` | kept unchanged. Renaming would break every existing hook, so it stays until a deliberate, versioned change |
+| `AGENT_PLANE_AGENT_ID` env var | `adapters.py:151, :312`; `talk.ENV_AGENT_ID` | kept unchanged (the identity variable the runtimes already set) |
+| `DEMON_AGENT_ID` env var | `adapters.py:152`; `mcp_server.py:964` (extra identity env var) | dropped, not renamed. Nothing new reads it |
 | master ids `{"human", "master", "dev-mcp-agent"}` | `workflow.MASTER_IDS` | configuration, no default `dev-mcp-agent` |
 | tool names `demon_plane_*` | `mcp_server.py` schemas and dispatch | renamed `plane_*` |
 | server name `demon-dev`, version `1.2.0` | `mcp_server.py` | `agentplane`, version from package |
 | `monitor_bg_jobs_file` setting and `_load_bg_jobs_state` | `controller.py`, `monitor.py` | external-signal port; no default file |
+| `controller_locks_file`, `controller_knowledge_dir` settings | `store.DEFAULT_SETTINGS` | external-signal ports; default empty (disabled) |
+| `qa_agent` default `qa-agent`, `knowledge_agent` default `knowledge-agent` | `store.DEFAULT_SETTINGS` | built-in agent ids removed: agentplane sets a value per project, no default |
+| `cursor_subagent_models`, `agy_subagent_models` | `store.DEFAULT_SETTINGS` | runtime-specific settings; names kept |
 | bootstrap prompt text mentioning `scripts/agent_hub.py`, `scripts/knowledge_hub.py`, `scripts/agent_plane_cli.py` | `controller.py` (`build_bootstrap_prompt`) | rewritten to `agentplane` CLI commands |
 | `.mcp.json` root path | `mcp_server.py` `_make_master` | config value |
 | transcript globs `.cursor/…`, `.claude/projects/…`, `.gemini/antigravity/…` | `knowledge.transcript_paths` | per-runtime adapter |
 | `grok-bot` default agent id, `nori` brief format | `cli.py`, `grok_brief.py` | not ported |
 | `context_hub` curation check | `improver.register_context_curation_check`, `mcp_server._context_check_for_improver` | not ported |
 | agent hub mirror | `mcp_server._mirror_plane_registration`, `_sync_plane_from_hub` | not ported |
+| broad `except` clauses: 14 in the ported code (11 in `src/agent_plane`, 3 in `scripts/mcp_server.py`), 8 of them `pass`-only | throughout | not ported as-is (K7). Each `except` names its exception type and logs; no silent `pass`. Each site is listed and re-checked in the PR that ports its module |
 | "demon" in docstrings and help text | throughout | removed |
 
 ## 6. Behaviour changes (planned; each is confirmed in its PR)
@@ -178,10 +190,12 @@ Before any PR is merged, expected outputs of the demon plane are recorded once f
 1. Tool names `demon_plane_*` become `plane_*`. Clients must update their tool names.
 2. The default state directory moves from `work/_dev/plane` to `<repo>/.agentplane`.
 3. Storage uses versioned migrations. Migration 1 is the exact current schema. An existing database must open without changes.
-4. `DEMON_AGENT_ID` is replaced by `AGENTPLANE_AGENT_ID`.
+4. `DEMON_AGENT_ID` is no longer read or set. `AGENT_PLANE_AGENT_ID` and `AGENT_PLANE_DIR` are unchanged.
 5. The agent-hub mirror, the context-hub checks and the Grok brief are not present in agentplane.
 6. Ticket `tkt_9c8485d4b6` fixes a bug in the source: an asker's settling reply (answered, done or declined) must close the thread. The source behaviour (reopen) is not reproduced.
 7. Ticket `tkt_11df7bb9a9` fixes a bug in the source: the `deaf` rule measures listener-down time instead of agent quiet time, and never alerts an agent about itself.
+8. `qa_agent` and `knowledge_agent` have no built-in default ids. `controller_locks_file`, `controller_knowledge_dir` and `monitor_bg_jobs_file` default to empty (disabled).
+9. Broad `except` clauses are narrowed and logged, so some errors that the source swallowed will now surface.
 
 ## 7. Risks (from plan_v1)
 
