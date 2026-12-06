@@ -79,6 +79,7 @@ Requirements that make this work:
 | M10 | **Dashboard** (localhost): HITL gate centre, board, talk (asks and orders with ETA and rounds), tickets, listeners, project name in the header | Must | Humans approve gates here; the dashboard is the human's control surface. Minimal in v0.1 (master, 7 Dec): the full UI and its owner are set after ap-core's services PR (task_aec487e973) |
 | M11 | **Local-only, zero runtime dependencies**: Python standard library, SQLite WAL, no network calls from the daemon, no API key | Must | Plan §1 and K2/K4. Makes the security story simple |
 | M12 | **Multi-project registry**: one daemon serves several repos, one database per repo, routes scoped by project id | Must | K5. Needed for M6 to mean anything |
+| M13 | **PR-level review records**: one SDLC task links to many pull requests (for example a core migration split into PR-0, 1a, 1b, …); each PR gets its own review and QA verdict tied to its head SHA; Gate 2 shows all of them | Must | Found while building v0.1 (master, 7 Dec). The origin accepts a review or QA verdict only once per task at `in_review`. Interim until M13 ships: QA comments its verdict on each GitHub PR |
 | S1 | **Activity monitoring** with presence and the stuck rules that caused incidents: `deaf` (inbox waiting, listener down), `stale`, `silent` | Should | Origin: deaf alerts after 2 min and self-alerts. Fix the noise before adding rules |
 | S2 | **Knowledge capture hooks**: the plane emits candidate events on closed threads, verified tickets and gate approvals; the knowledge store itself is out of scope | Should | The knowledge-agent intake is a later item |
 | S3 | **Cursor and Antigravity adapters** at parity with Claude Code for M1, M2, M5 | Should | Each client's hooks differ and are less documented; isolate them so one can slip without blocking the release |
@@ -129,6 +130,7 @@ Measured during the v0.1 dogfood week on the origin repo and on one outside repo
 | Wrong-project actions (M6) | Zero in the dogfood week | Log review; any incident is a release blocker |
 | Gate decisions recorded by an agent without a human decision | Zero | Audit of gate records against dashboard decisions |
 | Tickets closed without QA verify | Zero | Ticket history |
+| Multi-PR tasks reaching Gate 2 with a PR that has no QA verdict on its head SHA | Zero | Gate 2 review of the task's PR list (M13) |
 | Listener wake latency (event to chat woken) | About 1 s for background jobs; under 100 ms once the event stream is used | Timed test in the origin repo |
 | Cold scan reproduces the recommended team for the origin repo | Yes (5 roles) | Scan output compared with the approved blueprint |
 | Cold scan of one outside repo, checked by hand | Proposal accepted or edited by a reviewer with no more than two changes | Manual check |

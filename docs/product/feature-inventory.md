@@ -24,7 +24,7 @@ Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-a
 | F9 | 9-stage SDLC: intake → assigned → planning → plan_review → in_progress → in_review → final_gate → done | `workflow.py` (1328) | **Keep** (trimmed) | v0.1 | M4. The 9 stages stay; any stage that exists only for origin-specific steps is removed during extraction |
 | F10 | Plan validation: summary, steps, inputs, outputs, test plan, files, lock and scope conflicts | `gates.py` (231) | **Keep** | v0.1 | Gate 1 is only meaningful with validation. The file-lock checks are kept as "owned paths" conflicts |
 | F11 | Human gates: Gate 1 (plan) and Gate 2 (final), decided only by the human; agents never record an inferred approval | `workflow.py`, `gates.py` | **Keep** | v0.1 | M4 and N4. Product rule |
-| F12 | Reviews: code review and QA review must pass before Gate 2; self-review refused | `workflow.py` | **Keep** | v0.1 | Matches K7 and K8 (ap-qa reviews) |
+| F12 | Reviews: code review and QA review must pass before Gate 2; self-review refused. Review and QA accepted once per task, at `in_review` | `workflow.py` | **Change** | v0.1 (M13) | Keeps the review gate and self-review rule (K7, K8). Change: one task can span many PRs, so reviews and QA verdicts must attach to each PR head SHA, and Gate 2 must show all of them (gap G6) |
 | F13 | Master dispatch: intake and assign, stage dispatch that pauses at gates, scope check, `tick()` | `master.py` (444) | **Change** | v0.2 for dispatch | Dispatch launches workers, which N1 excludes. Keep the stage-advance logic and scope check in v0.1; move launching out |
 | F14 | Worker adapters: Claude (`-p --resume`), Antigravity conversation, process, callable, external | `adapters.py` (484) | **Drop** | later | N1: we coordinate, we do not launch. These are the launcher's job. Kept in origin for reference |
 | F15 | Sync banner and delta: unread events, actionable tasks, pending gates, inbox, waiting-on-others; piggybacked on every tool result | `workflow.py` `sync_agent`, `bus.py` | **Keep** | v0.1 | Core of the per-turn sync. The `_plane_delta` piggyback keeps working on the new MCP endpoint |
@@ -69,13 +69,14 @@ These belong to the origin project's own tooling, not to a coordination product.
 | G3 | Project scan and team blueprint | Plan §4b; master review: first-class | M7, v0.1 Must |
 | G4 | Monitoring noise fix (deaf and self-alerts) | 7 Dec master review | S1, v0.1 Should |
 | G5 | Goals table: origin has `goal.created` events but an empty goals table (handover open issue 5) | Not yet investigated in the origin | Open. Check before the goal commands are kept |
+| G6 | PR-level review records: one task spans many PRs (for example the core migration: PR-0, 1a, 1b, …), but reviews and QA verdicts are accepted once per task at `in_review` | Found while building v0.1 (master, 7 Dec) | M13, v0.1 Must. Interim: QA comments its verdict on each GitHub PR |
 
 ## 4. Summary count
 
 | Decision | Core plane (section 1) | Origin tooling (section 2) |
 |---|---|---|
-| Keep | F2, F4, F5, F6, F7, F8, F9, F10, F11, F12, F15, F16, F23, F24, F25 (15) | — |
-| Change | F1, F3, F13, F17, F21, F22, F26, F27, F28, F29 (10) | F30, F34 (2) |
+| Keep | F2, F4, F5, F6, F7, F8, F9, F10, F11, F15, F16, F23, F24, F25 (14) | — |
+| Change | F1, F3, F12, F13, F17, F21, F22, F26, F27, F28, F29 (11) | F30, F34 (2) |
 | Drop | F14, F18, F19, F20 (4) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
 
 Of the 29 core rows, 25 are kept or changed. Two of those are partly deferred to v0.2 (F13 for dispatch, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept. The counts exclude the gaps in section 3.
