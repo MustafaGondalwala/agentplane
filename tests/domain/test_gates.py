@@ -19,7 +19,7 @@ def _plan(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "summary": "Port the talk service to the new layout",
         "steps": ["read source", "write domain rules"],
-        "inputs": ["demon talk.py"],
+        "inputs": ["talk module source"],
         "outputs": ["src/agentplane/domain/talk.py"],
         "test_plan": ["pytest tests/domain"],
         "files_to_touch": ["src/agentplane/domain/talk.py"],

@@ -1,6 +1,6 @@
 """Plan validation and Markdown rendering for human-in-the-loop gates.
 
-Ported from ``demon:src/agent_plane/gates.py``. Only the pure parts are here;
+Ported from the origin plane (provenance in docs/migration.md). Only the pure parts are here;
 writing the rendered text to disk is a service concern (``services/artifacts.py``).
 """
 

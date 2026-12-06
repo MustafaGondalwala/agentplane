@@ -1,6 +1,6 @@
 """Workflow vocabulary: task states, goal statuses, gate decisions, review kinds and verdicts.
 
-Ported from ``demon:src/agent_plane/workflow.py``. ``MASTER_IDS`` is configuration and
+Ported from the origin plane (provenance in docs/migration.md). ``MASTER_IDS`` is configuration and
 is not part of the domain.
 """
 
