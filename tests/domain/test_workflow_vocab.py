@@ -1,4 +1,4 @@
-"""Workflow vocabulary matches the demon source exactly (parity, see docs/migration.md)."""
+"""Workflow vocabulary matches the origin plane values (parity, see docs/migration.md)."""
 
 from __future__ import annotations
 
