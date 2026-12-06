@@ -79,7 +79,7 @@ These belong to the origin project's own tooling, not to a coordination product.
 | Change | F1, F3, F12, F13, F17, F21, F22, F26, F27, F28, F29 (11) | F30, F34 (2) |
 | Drop | F14, F18, F19, F20 (4) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
 
-Of the 29 core rows, 25 are kept or changed. Two of those are partly deferred to v0.2 (F13 for dispatch, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept. The counts exclude the gaps in section 3.
+Of the 29 core rows, 25 are kept or changed. Two of those are partly deferred to v0.2 (F13 for dispatch, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept with changes, and F34 is a change in the origin tooling. The counts exclude the gaps in section 3.
 
 ## 5. Open points for ap-architect and ap-qa
 
