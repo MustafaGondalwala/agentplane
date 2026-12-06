@@ -55,7 +55,7 @@ These belong to the origin project's own tooling, not to a coordination product.
 | F33 | Local-ML guard: one local-ML job at a time, checked with `system_health`; `run-guarded` wrapper | `agent_hub.py`, origin health tool | **Drop** | later | Origin's 24 GB Mac rule. Useful, but needs its own design (a resource lock with a generic name). Listed as a later item; the team blueprint's `local_ml` flag (see the blueprint doc) is the hook for it |
 | F34 | Audit log of file edits (origin audit tool) | `agent_hub.py` | **Change** | v0.2 | Useful for trust. Not needed for the v0.1 loop; move to events when it is built |
 | F35 | Mailbox FYI mail (origin mail tool, FYI only) | `agent_hub.py` | **Drop** | v0.1 | Superseded by asks and the event bus, as the origin's own handover says. Sends already mirror onto the bus |
-| F36 | Pipeline dispatch helpers | `scripts/agent_dispatch.py` (555) | **Drop** | later | Launches workers (N1) |
+| F36 | Pipeline dispatch helpers | `scripts/agent_dispatch.py` (606) | **Drop** | later | Launches workers (N1) |
 | F37 | Knowledge pack and context hub (origin context and knowledge tools, `scripts/context_hub.py`, `knowledge/`) | origin repo | **Drop** | later | The origin's own knowledge base. Only the event hooks (F22) come with us |
 | F38 | Test runner, preflight, invariants (origin test, preflight and invariant tools, `dev_test.py`) | origin repo | **Drop** | later | Origin's dev workflow. Our own CI and tests come from the bootstrap PR |
 | F39 | Domain inspection and pipeline tools (origin inspection and pipeline tools) | origin repo | **Drop** | never in core | Specific to the origin's video and manga pipeline. Not part of the product |
