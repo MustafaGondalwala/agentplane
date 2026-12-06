@@ -45,6 +45,7 @@ The rules come from the plan's §4b. Section 6 tests them.
 3. **Leads: one per domain cluster** that is at least about 5k LOC **or** at least 15% of recent churn. Smaller clusters merge into the closest neighbour (import graph plus co-change).
 4. **Specialists only in the full tier:** knowledge and docs (docs are at least 20% of text, or more than 30 docs); ML/GPU ops; infra (CI and IaC); LLM integration.
 5. **Machine and cost limits.** Every chat costs model turns. Only one agent may run local ML at a time (the 24 GB Mac rule). The recommended tier caps leads at 4 unless the human raises it.
+6. **Heavy-resource owner.** Any cluster that runs local ML, GPU or FFmpeg jobs gets a lead, whatever its size. It is marked `local_ml = true`. Only one such role may run at a time (rule 5). Accepted by the master on 7 Dec (see §6.3).
 
 **Tier sizes**
 
@@ -93,11 +94,9 @@ Source-only churn (lines added plus removed, 30 days, excluding data and generat
 3. **Small heavy areas are invisible to the rules.** The animation and ML jobs have small LOC and churn but hold a local-ML lock, and the 24 GB rule means one owner must be assigned to them. The rules have no way to see this.
 4. **The 30-day window is thin.** The repo has about 10 bulk commits in 30 days, so churn is noisy. The import graph is more reliable than co-change here.
 
-### 6.3 Proposed rule change (open question for the master and ap-architect)
+### 6.3 Rule change: accepted 7 Dec (master decision)
 
-Add rule 6 and keep the rest:
-
-> **6. Heavy-resource owner.** Any cluster that runs local ML, GPU or FFmpeg jobs gets a lead, whatever its size. It is marked `local_ml = true`. Only one such role may run at a time (rule 5).
+The master accepted rule 6 (in §4) and made SC-6 mandatory, and the human can still override. The master is correcting the origin plan's §4b claim that the rules reproduce the recommended team.
 
 With rule 6, the origin repo gives:
 
@@ -105,7 +104,7 @@ With rule 6, the origin repo gives:
 - Full (7): recommended, plus LLM/VLM lead (rule 4, LLM integration) and GPU/jobs lead (rule 4, ML ops; rule 6 also applies).
 - Lean (3): master (leads one module), a merged data-and-animation lead (rule 6 merges the two local-ML clusters), QA.
 
-**Decision needed.** The plan says the rules reproduce the recommended team. They do not, without rule 6 and SC-6. The human or the master should accept rule 6 before the scan is built, because it changes the rule the origin plan states.
+**Why it was needed.** The origin plan said the rules reproduce the recommended team. Without rule 6 and SC-6 they do not.
 
 ### 6.4 Check on one outside repo
 
@@ -125,6 +124,6 @@ Before v0.1 ships, one unrelated open-source repo is scanned and the proposal is
 
 ## 8. Open questions
 
-1. Accept rule 6 (heavy-resource owner) and SC-6 (generated output excluded) as part of the origin rules? See §6.3.
+1. Resolved 7 Dec: rule 6 (heavy-resource owner) accepted and SC-6 (generated output excluded) mandatory. See §6.3.
 2. What counts as generated output for an outside repo? Proposal: default patterns (build output, caches, vendored code, lock files, data folders named in config), with a user list that the scan prints.
 3. Should `scan.json` be committed? Proposal: no. It is local state under `.agentplane/`. `team.toml` and the `AGENTS.md` block are committed when the user chooses.

@@ -76,7 +76,7 @@ Requirements that make this work:
 | M7 | **Project scan and team blueprint** (`agentplane scan`, `/agentplane:understand`, `team.toml`, blueprint page) | Must | Master's review (7 Dec): first-class v0.1 item, not a later phase. Detail in [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) |
 | M8 | **Install, init, join prompts**, `doctor` (service, port, token, client config, hook versions, listeners, schema version) | Must | Path P4 in the plan; success criterion is the 5-minute journey |
 | M9 | **Service** `agentplane serve` (one localhost daemon: REST `/v1`, event stream, MCP over HTTP at `/mcp`, dashboard, sweep timers); bearer token; stdio shim `agentplane mcp` and direct-SQLite CLI fallback when the daemon is down | Must | Plan §2: one process to upgrade; sweeps run without a listener |
-| M10 | **Dashboard** (localhost): HITL gate centre, board, talk (asks and orders with ETA and rounds), tickets, listeners, project name in the header | Must | Humans approve gates here; the dashboard is the human's control surface |
+| M10 | **Dashboard** (localhost): HITL gate centre, board, talk (asks and orders with ETA and rounds), tickets, listeners, project name in the header | Must | Humans approve gates here; the dashboard is the human's control surface. Minimal in v0.1 (master, 7 Dec): the full UI and its owner are set after ap-core's services PR (task_aec487e973) |
 | M11 | **Local-only, zero runtime dependencies**: Python standard library, SQLite WAL, no network calls from the daemon, no API key | Must | Plan §1 and K2/K4. Makes the security story simple |
 | M12 | **Multi-project registry**: one daemon serves several repos, one database per repo, routes scoped by project id | Must | K5. Needed for M6 to mean anything |
 | S1 | **Activity monitoring** with presence and the stuck rules that caused incidents: `deaf` (inbox waiting, listener down), `stale`, `silent` | Should | Origin: deaf alerts after 2 min and self-alerts. Fix the noise before adding rules |
@@ -135,7 +135,7 @@ Measured during the v0.1 dogfood week on the origin repo and on one outside repo
 
 ## 7. Open questions (for the master and the human)
 
-1. Do we ship the daemon (M9) in v0.1 or fall back to the direct-SQLite CLI plus the stdio shim? The plan says daemon-first; the fallback keeps the release date safe if P2 slips.
+1. Resolved 7 Dec (master, per KICKOFF K4): the daemon (M9) ships in v0.1. The direct-SQLite CLI and the stdio shim are the fallback when the daemon is down, not a replacement.
 2. Which client list is v0.1? The plan says Claude Code, Cursor and Antigravity. Cursor and Antigravity are S3 (Should), so the release can ship with Claude Code as the only fully tested client.
 3. Name check: PyPI and GitHub availability of `agentplane` has to be confirmed before the first release.
 
