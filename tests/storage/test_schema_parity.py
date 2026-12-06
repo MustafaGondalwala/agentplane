@@ -1,7 +1,7 @@
-"""A fresh migrated database matches the origin plane schema exactly (golden fixture).
+"""A fresh migrated database matches the origin plane schema exactly (schema-diff test).
 
-The fixture holds only schema text and column definitions, recorded once from
-the origin plane's ``init_schema`` on an empty database. It contains no data.
+The golden fixture is the sqlite_master text and the full PRAGMA table_info of a
+database created by the origin plane's ``init_schema``. It contains no data.
 """
 
 from __future__ import annotations
@@ -30,7 +30,8 @@ def _columns(conn: Any) -> dict[str, list[list[Any]]]:
     out: dict[str, list[list[Any]]] = {}
     for (table,) in tables:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        out[table] = [[row[1], row[2], row[3], row[4]] for row in rows]
+        # cid, name, type, notnull, default, primary-key position: the full column definition.
+        out[table] = [[row[0], row[1], row[2], row[3], row[4], row[5]] for row in rows]
     return out
 
 

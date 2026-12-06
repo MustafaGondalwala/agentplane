@@ -39,6 +39,16 @@ def test_read_refuses_a_missing_database(tmp_path: Path) -> None:
         pass
 
 
+def test_state_dir_must_be_an_explicit_path(tmp_path: Path) -> None:
+    # K14: storage never resolves a default location. None and str are both refused.
+    with pytest.raises(TypeError), write_connection(None):  # type: ignore[arg-type]
+        pass
+    with pytest.raises(TypeError), read_connection(str(tmp_path)):  # type: ignore[arg-type]
+        pass
+    with pytest.raises(TypeError):
+        database_file("relative")  # type: ignore[arg-type]
+
+
 def test_write_connection_uses_wal(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]

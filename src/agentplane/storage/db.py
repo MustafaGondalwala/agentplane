@@ -31,9 +31,18 @@ class DatabaseNotFoundError(FileNotFoundError):
     """Raised when a read is requested for a database that does not exist yet."""
 
 
+def _require_state_dir(state_dir: object) -> Path:
+    """Refuse anything but an explicit ``Path``: no None, no str, no implicit default (K14)."""
+    if not isinstance(state_dir, Path):
+        raise TypeError(
+            f"state_dir must be an explicit pathlib.Path, got {type(state_dir).__name__}"
+        )
+    return state_dir
+
+
 def database_file(state_dir: Path) -> Path:
     """Return the database file inside ``state_dir``."""
-    return state_dir / DATABASE_FILENAME
+    return _require_state_dir(state_dir) / DATABASE_FILENAME
 
 
 def _open(path: Path) -> sqlite3.Connection:
@@ -49,6 +58,7 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
 
     The transaction commits when the block exits normally and rolls back when it raises.
     """
+    state_dir = _require_state_dir(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     conn = _open(database_file(state_dir))
     try:
@@ -72,7 +82,7 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
 @contextlib.contextmanager
 def read_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     """Open an existing database for reads. Takes no write lock and never migrates."""
-    path = database_file(state_dir)
+    path = database_file(_require_state_dir(state_dir))
     if not path.is_file():
         raise DatabaseNotFoundError(f"plane database does not exist: {path}")
     conn = _open(path)

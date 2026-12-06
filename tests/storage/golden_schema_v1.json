@@ -1,4 +1,5 @@
 {
+ "source": "origin plane store.init_schema on an empty database",
  "objects": [
   {
    "type": "index",
@@ -262,1358 +263,1794 @@
  "columns": {
   "activity_hourly": [
    [
+    0,
     "agent_id",
     "TEXT",
     1,
-    null
+    null,
+    1
    ],
    [
+    1,
     "hour",
     "TEXT",
     1,
-    null
+    null,
+    2
    ],
    [
+    2,
     "tool_calls",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    3,
     "tool_failures",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    4,
     "prompts",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    5,
     "tokens_out",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ]
   ],
   "agents": [
    [
+    0,
     "agent_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "role",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "tier",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "parent_agent",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    4,
     "runtime",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "session_ref",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "owned_paths_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "metadata_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "registered_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    10,
     "last_seen",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "concerns": [
    [
+    0,
     "concern_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "raised_by",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "title",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "body",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "module",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    5,
     "severity_hint",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "evidence_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "decided_by",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    9,
     "decision_note",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    10,
     "ticket_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    11,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    12,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "controller_lease": [
    [
+    0,
     "id",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "owner",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "acquired_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "expires_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "controller_nudges": [
    [
+    0,
     "nudge_key",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "item_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "target_agent",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "last_nudged_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "count",
     "INTEGER",
     1,
-    "1"
+    "1",
+    0
    ],
    [
+    5,
     "candidate_emitted",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ]
   ],
   "controller_plan": [
    [
+    0,
     "item_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "kind",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "owner",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    3,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "health",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "eta_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "priority",
     "INTEGER",
     1,
-    "2"
+    "2",
+    0
    ],
    [
+    7,
     "blocked_by",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    8,
     "next_step",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "next_actor",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    10,
     "auto_action",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    11,
     "details_json",
     "TEXT",
     1,
-    "'{}'"
+    "'{}'",
+    0
    ],
    [
+    12,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "cursors": [
    [
+    0,
     "agent_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "last_seen_seq",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    2,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "events": [
    [
+    0,
     "seq",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "ts",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "channel",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "from_agent",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "to_agent",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "task_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "kind",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "summary",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "payload_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "gates": [
    [
+    0,
     "gate_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "task_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "gate_type",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "requested_by",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "decided_by",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "decision_note",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    7,
     "payload_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "decided_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ]
   ],
   "goals": [
    [
+    0,
     "goal_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "title",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "description",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "parent_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    4,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "owner",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "priority",
     "INTEGER",
     1,
-    "2"
+    "2",
+    0
    ],
    [
+    7,
     "acceptance_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "monitor_alerts": [
    [
+    0,
     "id",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "agent_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "rule",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "detail",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    4,
     "opened_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "cleared_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ]
   ],
   "monitor_offsets": [
    [
+    0,
     "file",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "offset",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ]
   ],
   "plans": [
    [
+    0,
     "plan_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "task_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "version",
     "INTEGER",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "author",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "summary",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "steps_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "inputs_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "outputs_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "test_plan_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "files_to_touch_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    10,
     "risks_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    11,
     "validation_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    12,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    13,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "presence": [
    [
+    0,
     "agent_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "session_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    2,
     "runtime",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    3,
     "state",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "state_since",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "last_event",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "last_event_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    7,
     "last_tool",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    8,
     "tool_started_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    9,
     "last_mcp_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    10,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "publish_due": [
    [
+    0,
     "id",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "agent_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "path",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "source",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "ref_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    5,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "cleared_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    7,
     "cleared_by",
     "TEXT",
     0,
-    null
+    null,
+    0
    ]
   ],
   "reviews": [
    [
+    0,
     "review_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "task_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "reviewer",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "kind",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "verdict",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "summary",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "findings_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "test_results_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "sessions": [
    [
+    0,
     "session_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "agent_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "runtime",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "bound_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "last_seen",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "settings": [
    [
+    0,
     "key",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "value",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "sqlite_sequence": [
    [
+    0,
     "name",
     "",
     0,
-    null
+    null,
+    0
    ],
    [
+    1,
     "seq",
     "",
     0,
-    null
+    null,
+    0
    ]
   ],
   "tasks": [
    [
+    0,
     "task_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "goal_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    2,
     "title",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "description",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "role",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "module",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    6,
     "assignee",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    7,
     "reviewer",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    8,
     "qa_agent",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    9,
     "state",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    10,
     "prev_state",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    11,
     "priority",
     "INTEGER",
     1,
-    "2"
+    "2",
+    0
    ],
    [
+    12,
     "owned_paths_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    13,
     "lease_owner",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    14,
     "lease_expires_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    15,
     "artifacts_dir",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    16,
     "created_by",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    17,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    18,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "thread_messages": [
    [
+    0,
     "msg_id",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "thread_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "author",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "role",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "status_line",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "body",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "choice",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    7,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    8,
     "eta_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ]
   ],
   "threads": [
    [
+    0,
     "thread_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "kind",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "from_agent",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "to_agent",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "subject",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "options_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "status",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "decision",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    8,
     "rounds",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    9,
     "max_rounds",
     "INTEGER",
     1,
-    "20"
+    "20",
+    0
    ],
    [
+    10,
     "deadline_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    11,
     "ref_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    12,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    13,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    14,
     "eta_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    15,
     "eta_by",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    16,
     "nudged_ack",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    17,
     "nudged_eta",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ]
   ],
   "ticket_events": [
    [
+    0,
     "id",
     "INTEGER",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "ticket_id",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "actor",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "from_state",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    4,
     "to_state",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    5,
     "note",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ]
   ],
   "tickets": [
    [
+    0,
     "ticket_id",
     "TEXT",
     0,
-    null
+    null,
+    1
    ],
    [
+    1,
     "title",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    2,
     "body",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    3,
     "severity",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    4,
     "module",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    5,
     "evidence_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    6,
     "reporter",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    7,
     "owner",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    8,
     "state",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    9,
     "root_cause",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    10,
     "acceptance_json",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    11,
     "origin_concern_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    12,
     "duplicate_of",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    13,
     "task_id",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    14,
     "created_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    15,
     "updated_at",
     "TEXT",
     1,
-    null
+    null,
+    0
    ],
    [
+    16,
     "eta_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    17,
     "assigned_at",
     "TEXT",
     0,
-    null
+    null,
+    0
    ],
    [
+    18,
     "nudged_ack",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ],
    [
+    19,
     "nudged_eta",
     "INTEGER",
     1,
-    "0"
+    "0",
+    0
    ]
   ]
  }
