@@ -1,0 +1,147 @@
+"""Behaviour of the pure plan validator and Markdown renderers (domain/gates.py)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agentplane.domain.gates import (
+    _matches_any_glob,
+    _paths_overlap,
+    render_plan_markdown,
+    render_review_markdown,
+    validate_plan,
+)
+
+
+def _plan(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "summary": "Port the talk service to the new layout",
+        "steps": ["read source", "write domain rules"],
+        "inputs": ["talk module source"],
+        "outputs": ["src/agentplane/domain/talk.py"],
+        "test_plan": ["pytest tests/domain"],
+        "files_to_touch": ["src/agentplane/domain/talk.py"],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_complete_plan_passes_all_seven_checks() -> None:
+    result = validate_plan(_plan())
+    assert result["valid"] is True
+    assert result["errors"] == []
+    assert result["checks_passed"] == 7
+    assert result["checks_total"] == 7
+
+
+def test_short_summary_is_an_error() -> None:
+    result = validate_plan(_plan(summary="too short"))
+    assert result["valid"] is False
+    assert any("summary must be at least 10 characters" in e for e in result["errors"])
+
+
+def test_missing_steps_inputs_outputs_and_tests_are_errors() -> None:
+    result = validate_plan(_plan(steps=[], inputs=[], outputs=[], test_plan=[]))
+    assert result["valid"] is False
+    assert result["checks_passed"] == 3
+    assert len(result["errors"]) == 4
+
+
+def test_no_files_is_an_error_unless_no_code_changes() -> None:
+    assert validate_plan(_plan(files_to_touch=[]))["valid"] is False
+    assert validate_plan(_plan(files_to_touch=[], no_code_changes=True))["valid"] is True
+
+
+def test_lock_overlap_is_reported_with_the_locked_path() -> None:
+    result = validate_plan(_plan(), locked_paths=["src/agentplane/domain"])
+    assert result["valid"] is False
+    assert result["lock_conflicts"] == [
+        {"file": "src/agentplane/domain/talk.py", "locked_path": "src/agentplane/domain"}
+    ]
+    assert any("path lock overlap" in e for e in result["errors"])
+
+
+def test_scope_violation_is_a_warning_when_not_strict() -> None:
+    result = validate_plan(_plan(), allowed_paths=["tests/**"])
+    assert result["valid"] is True
+    assert result["scope_violations"] == ["src/agentplane/domain/talk.py"]
+    assert result["warnings"] and "outside allowed module scope" in result["warnings"][0]
+    assert result["checks_total"] == 8
+
+
+def test_scope_violation_is_an_error_when_strict() -> None:
+    result = validate_plan(_plan(), allowed_paths=["tests/**"], strict_scope=True)
+    assert result["valid"] is False
+    assert any("outside allowed module scope" in e for e in result["errors"])
+
+
+def test_scope_check_passes_inside_allowed_glob() -> None:
+    result = validate_plan(_plan(), allowed_paths=["src/agentplane/**"], strict_scope=True)
+    assert result["valid"] is True
+    assert result["checks_passed"] == 8
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("src/a", "src/a", True),
+        ("src/a", "src/a/b", True),
+        ("src/a/b", "src/a", True),
+        ("src/ab", "src/a", False),
+        ("./src/a/", "src/a", True),
+        ("src/*.py", "src/x.py", True),
+        ("src/x.py", "src/*.py", True),
+        ("", "src", False),
+    ],
+)
+def test_paths_overlap(a: str, b: str, expected: bool) -> None:
+    assert _paths_overlap(a, b) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "glob", "expected"),
+    [
+        ("src/agentplane/domain/x.py", "src/agentplane/**", True),
+        ("src/agentplane", "src/agentplane/**", True),
+        ("src/other/x.py", "src/agentplane/**", False),
+        ("src/x.py", "src/*.py", True),
+        ("src/x.md", "src/*.py", False),
+    ],
+)
+def test_matches_any_glob(path: str, glob: str, expected: bool) -> None:
+    assert _matches_any_glob(path, [glob]) is expected
+
+
+def test_plan_markdown_shows_title_and_pass_validation() -> None:
+    task = {"title": "Port domain", "task_id": "task_1", "role": "coding", "module": "agentplane"}
+    plan = _plan(
+        version=1,
+        author="ap-core",
+        status="pending_approval",
+        created_at="2026-12-06T19:20:25Z",
+        validation={"valid": True, "checks_passed": 7, "checks_total": 7},
+    )
+    text = render_plan_markdown(task, plan)
+    assert text.startswith("# Plan v1 — Port domain (`task_1`)")
+    assert "**Validation:** PASS (7/7 checks)" in text
+    assert "## Execution Steps" in text
+    assert "1. read source" in text
+
+
+def test_review_markdown_shows_kind_and_verdict() -> None:
+    task = {"title": "Port domain", "task_id": "task_1", "assignee": "ap-core"}
+    review = {
+        "kind": "qa_test",
+        "verdict": "pass",
+        "review_id": "rev_1",
+        "reviewer": "ap-qa",
+        "created_at": "2026-12-06T20:00:00Z",
+        "summary": "all green",
+        "findings": [],
+        "test_results": ["pytest: 12 passed"],
+    }
+    text = render_review_markdown(task, review)
+    assert text.startswith("# QA_TEST (PASS) — Port domain (`task_1`)")
+    assert "- pytest: 12 passed" in text
