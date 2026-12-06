@@ -1,0 +1,238 @@
+# Testing strategy
+
+Status: proposed (owner: ap-qa). Decisions K1–K13 are in the project kickoff and are binding. This document
+turns them into a test pyramid, fixtures, gates and a verdict process.
+
+## 1. Goals
+
+- Every behaviour change ships with tests (K7). A PR without tests for changed behaviour is rejected.
+- The layered architecture (K3) is tested as a rule, not only by review: dependencies point inward only.
+- Coordination semantics are the product, so the ack-first, ETA, gate and thread rules get the most tests.
+- Runs are deterministic and offline. No test touches the network, the real home directory, or another
+  agent's state directory.
+- Public repository hygiene: fixtures are synthetic. No personal paths, usernames, or data from other
+  projects appear in tests or fixtures.
+
+## 2. Test pyramid
+
+| Layer | Scope | Where | Real I/O? | Typical share |
+|---|---|---|---|---|
+| Unit (domain) | Pure models and rules (`agentplane.domain`) | `tests/unit/domain/` | No | ~50% of tests |
+| Integration (storage) | SQLite WAL, migrations, repositories | `tests/integration/storage/` | Temp SQLite file | ~15% |
+| Integration (services) | Use cases: talk, tickets, workflow, monitor, knowledge, controller | `tests/integration/services/` | Temp SQLite file, injected clock | ~20% |
+| Contract (API) | REST `/v1` and event stream against the schema snapshot | `tests/contract/api/` | In-process ASGI/WSGI client | ~5% |
+| Contract (MCP) | Tool schemas and JSON-RPC envelopes for `/mcp` and the `agentplane mcp` stdio shim | `tests/contract/mcp/` | In-process | ~5% |
+| CLI | Command parsing, exit codes, JSON output, direct-SQLite fallback (K4) | `tests/cli/` | Subprocess against temp state dir | ~3% |
+| End-to-end smoke | "Two chats talk": two identities exchange ask → working → reply → close | `tests/e2e/` | Two processes, one state dir | 2–3 scenarios |
+| Architecture | Import direction (K3), no `print` in library code (K7), no blind `except` | `tests/architecture/` | Static (AST) | a handful |
+
+Rules of thumb:
+
+- Test a rule at the lowest layer that can express it. Do not re-test domain rules through the API.
+- Each public service method has at least one happy-path test and one test per documented error type (K7: errors
+  are typed exceptions).
+- The e2e layer stays small. Each scenario must be something a human would notice if it broke.
+
+## 3. Tooling
+
+- Runner: `pytest` with `pytest-cov` (branch coverage on).
+- Static checks: `ruff check` and `ruff format --check`; `mypy --strict src/`.
+- Dev environment: `uv` venv in the repository (`uv sync --group dev`). Runtime stays stdlib-only (K2); test
+  dependencies must not leak into `[project.dependencies]`.
+- Hooks: `pre-commit` runs ruff and mypy on staged files. CI is the authority, not the hook.
+- Ruff rules that enforce K7 at lint time: `E`, `F`, `I`, `B`, `UP`, `SIM`, `BLE` (blind except), `S110`
+  (try/except/pass), `T20` (no `print`). Library code under `src/agentplane` has no per-file ignores for these.
+
+## 4. Layout and naming
+
+```
+tests/
+  conftest.py                 # shared fixtures (see §5)
+  unit/domain/                # mirrors src/agentplane/domain/
+  integration/storage/        # migrations, repositories, WAL behaviour
+  integration/services/       # mirrors src/agentplane/services/
+  contract/api/              # REST /v1 + events
+  contract/mcp/              # MCP tool schemas + JSON-RPC
+  cli/
+  e2e/
+  architecture/
+  fixtures/                   # synthetic JSON and SQL snapshots only
+```
+
+Naming:
+
+- Files: `test_<module>.py`, mirroring the source module.
+- Tests: `test_<unit>_<expected_behaviour>_when_<condition>`, for example
+  `test_reply_closes_thread_when_asker_settles_with_done`. Name the behaviour, not the implementation.
+- Parametrised cases use `ids=` with a short label, so failures read as sentences.
+- No test depends on another test's order or on state left by it.
+
+## 5. Fixtures
+
+- `tmp_state_dir` (function scope): an empty directory used as `AGENT_PLANE_DIR`. Every test that touches
+  storage uses it. Tests never write to the user's home or to the repository root.
+- `plane` (function scope): an initialised plane (`init` applied) on `tmp_state_dir`, with a `clock` attached.
+- `clock`: an injectable clock object with `now()` and `advance(minutes)`. No test calls `time.sleep` or reads the
+  wall clock. ACK and ETA rules are tested by advancing the clock.
+- `agents(plane)`: factory that registers identities with a role and tier, for example `ap-qa` (qa, lead) and a
+  worker. Identities are synthetic (`ap-*` style IDs, no personal names).
+- `json_fixture`: loads files from `tests/fixtures/`. Fixtures are hand-written, small, and reviewed like code.
+- Schema snapshots: `tests/fixtures/schema/v<N>.sql`, one per released migration version, used by the migration
+  tests in §6.
+
+Forbidden in fixtures: real repository paths, usernames, session IDs or chat transcripts from any project.
+
+## 6. Storage, concurrency and migration tests
+
+WAL and concurrency:
+
+- Two writer processes against one temp database, each performing N interleaved `ask`/`reply` operations. The test
+  asserts no lost writes, no duplicate sequence numbers, and that every reply is attached to its thread.
+- Busy handling: a writer holding a write lock longer than the busy timeout produces a typed error, not a hang or a
+  silent retry loop. Tests run with a short timeout.
+- Reader during write: a reader using a separate connection sees a consistent snapshot while a write transaction is
+  open.
+- Concurrency tests are marked `@pytest.mark.concurrency`. They run in CI on every PR, but they have a per-test
+  timeout of 30 s.
+
+Migrations:
+
+- Upgrade path: for each released version `N`, load `schema/vN.sql`, apply all later migrations, and compare the
+  result with the schema produced by a fresh `init`. The comparison is structural (tables, columns, indexes,
+  triggers), not a text diff.
+- Idempotency: running migrations twice leaves the schema and `schema_migrations` unchanged.
+- Data survival: seed rows at version N, migrate, and assert every row is still present and readable.
+- A migration PR must add a new `schema/v<N>.sql` snapshot. A migration without a snapshot fails the architecture
+  check.
+- Downgrades are not supported. The test asserts a clear error, not a partial rollback.
+
+Fallback (K4): when the daemon is down, the CLI opens SQLite directly. A contract test runs the same service-level
+scenario through the daemon client and through the direct path and asserts identical results.
+
+## 7. Contract tests
+
+REST `/v1` and events:
+
+- A committed schema snapshot (`tests/fixtures/contract/api_v1.json`) lists routes, methods, request and response
+  shapes, and error codes.
+- Any change to the snapshot must come in the same PR as the code change, and the PR description must say whether
+  the change is breaking. A breaking change without a version bump fails review.
+- Every error response is checked against the typed-error table: status code, `code`, and `message` present.
+
+MCP:
+
+- Tool names, input schemas and output envelopes are snapshotted (`tests/fixtures/contract/mcp_tools.json`).
+- JSON-RPC: malformed requests get a JSON-RPC error object, never a traceback on stdout (stdout is the protocol
+  channel for the stdio shim).
+- Ack-first rule: a `reply` without `status` or without `body` is rejected; `status="working"` without
+  `eta_minutes` is rejected. These are tested at the MCP boundary and at the service boundary.
+
+## 8. CLI tests
+
+- Run through `subprocess` against `tmp_state_dir`, never against the user's real plane.
+- Each command is checked for exit code, stdout as JSON where documented, and stderr for human-readable errors.
+- The CLI never prints library-level debug output. Logging goes to stderr only when `--verbose` is set.
+- The hook entrypoints (`sync --format hook`, Cursor and Antigravity hooks) must finish within their configured
+  timeout on an empty plane (budget: 1 s on CI hardware). A test asserts the time bound with generous slack.
+
+## 9. End-to-end smoke: "two chats talk"
+
+One scenario, two identities, one state directory, two OS processes acting as chats:
+
+1. Identity `ap-a` asks `ap-b` a question with an ETA deadline.
+2. `ap-b` acknowledges with `status=working` and `eta_minutes`. The thread shows the ETA.
+3. `ap-b` replies with `status=answered` and a body.
+4. `ap-a` replies with `status=done` and a body (the asker's settling reply).
+5. The thread ends `closed`, not `open`, and neither identity has an unread inbox item for it.
+
+Assertions cover the ticket concern `tkt_9c8485d4b6`: step 4 must not reopen the thread. This scenario is the
+regression test for that concern once the fix lands.
+
+The e2e suite runs in CI on Linux and macOS. It must complete in under 60 seconds.
+
+## 10. Architecture tests
+
+- Import direction (K3): an AST test builds the import graph of `src/agentplane` and fails if any layer imports a
+  layer it may not depend on. Allowed direction: `domain` ← `storage` ← `services` ← (`api`, `mcp`, `cli`,
+  `scheduler`, `runtimes`, `web`). `web` contains no Python logic beyond serving static files.
+- No `print` calls in `src/agentplane` (K7). Enforced by ruff `T20` and by a test that scans the AST.
+- No blind or silent `except` (K7). Enforced by ruff `BLE` and `S110`, plus a test that catches `except:` with
+  `pass`.
+- Docstrings on public symbols (K7): a test lists public names without a docstring; the list must be empty.
+- No `TODO` without an issue id (K7): a test greps `src/` and `tests/` for `TODO` and requires `TODO(#<number>)`.
+- Dead code: `vulture` is run in CI with an allow-list file reviewed in the PR. Not a test gate on its own, but a
+  failing run blocks merge until the allow-list is updated.
+
+## 11. Coverage gate
+
+- Measured on `src/agentplane`, excluding `src/agentplane/web`.
+- Gate: line and branch coverage **≥ 85%**, enforced with `--cov-fail-under=85` in CI.
+- The gate applies once `src/agentplane` contains executable statements. The bootstrap skeleton PR reports coverage
+  but does not enforce it, because there is nothing to measure yet.
+- Coverage may not drop on a PR. A PR that lowers total coverage below 85%, or that adds uncovered changed lines
+  without a stated reason, gets `changes_requested`.
+- Coverage is never met by excluding files. Exclusions in `pyproject.toml` need a review comment and an issue
+  reference.
+
+## 12. Flaky-test policy
+
+- A flaky test is one that fails and passes on the same commit. It is a defect, not a fact of life.
+- No automatic retries in CI. Retries hide the cause.
+- When a flaky test is found, the PR author either fixes it in the same PR or moves it to quarantine.
+- Quarantine: `@pytest.mark.quarantine(issue="#<number>", until="YYYY-MM-DD")`. Quarantined tests run in a separate,
+  non-blocking CI job. An entry without an issue number or an expiry date fails the architecture check.
+- Quarantine lasts at most 14 days. After that the test is fixed or deleted.
+- Any ap-qa verdict that relies on a quarantined test names the test and its issue.
+
+## 13. CI matrix and required checks for `main`
+
+Matrix:
+
+| Python | Linux (ubuntu-latest) | macOS (macos-latest) |
+|---|---|---|
+| 3.11 | yes | yes |
+| 3.12 | yes | yes |
+| 3.13 | yes | yes |
+
+macOS is in the matrix because the human's machine is a Mac and the daemon, SQLite file locking and paths behave
+differently there. Proposed for ap-architect to confirm in the bootstrap PR.
+
+Required status checks on `main` (K8: CI must be green, agents never merge):
+
+1. `lint`: `ruff check` and `ruff format --check`.
+2. `types`: `mypy --strict src/`.
+3. `test`: pytest over the matrix above, excluding the `quarantine` marker.
+4. `coverage`: the ≥ 85% gate from §11, once enforced.
+5. `architecture`: the tests in §10.
+6. `contract`: API and MCP snapshot checks from §7.
+7. `e2e`: the two-chats smoke from §9.
+
+Non-blocking jobs: quarantined tests, `vulture` report, and a nightly run of the concurrency suite with a higher
+iteration count.
+
+## 14. QA verdict process
+
+For every PR that touches `src/`, `tests/`, `docs/` or CI, ap-qa posts a `submit_qa` verdict on the task with:
+
+1. Lint, types and tests run locally in the uv venv on the PR head. Output summarised, failures quoted.
+2. Coverage delta against `main`.
+3. Contract snapshot and migration snapshot diffs, with breaking-change status.
+4. Findings with `file:line` references. Each finding is either blocking (must fix) or a note.
+5. Verdict: `pass`, `changes_requested`, or `fail`.
+
+Tickets:
+
+- ap-qa is the only agent that files tickets. Other agents raise concerns; ap-qa accepts or declines them with
+  evidence.
+- A verified defect is filed with severity (`blocker`, `major`, `minor`, `trivial`), evidence and acceptance
+  criteria. Acceptance criteria always include a regression test.
+- ap-qa verifies a fix by re-running the failing test and the affected suite on the fix commit, then records a
+  verdict. It does not close a ticket on the owner's word.
+
+## 15. Open questions for the human and ap-architect
+
+1. Confirm the macOS entry in the CI matrix.
+2. Confirm that `vulture` runs as a report, not a gate.
+3. Confirm that the 14-day quarantine limit is acceptable.
+4. The QA task currently lists `ap-architect` as `qa_agent`. KICKOFF says `ap-qa` files and verifies tickets, so the
+   task needs reassigning. Raised with the master.
