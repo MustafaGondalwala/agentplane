@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentplane"
+version = "0.0.1"
+description = "Local coordination layer and control plane for teams of AI coding agents."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+# Runtime: standard library only (KICKOFF K2). Keep this list empty.
+dependencies = []
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentplane"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "B",    # bugbear
+    "BLE",  # no blind except (K7: no silent except)
+    "E",
+    "F",
+    "I",    # import order
+    "N",    # naming
+    "RUF",
+    "SIM",
+    "T20",  # no print in library code (K7)
+    "UP",   # pyupgrade
+    "W",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/agentplane"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+
+[tool.coverage.run]
+source = ["src/agentplane"]
+branch = true
+
+[tool.coverage.report]
+# K7 target is 85 on src/agentplane excluding web. ap-qa confirms the final gate.
+fail_under = 85
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:"]
+omit = ["src/agentplane/web/*"]
