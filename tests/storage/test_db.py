@@ -1,0 +1,45 @@
+"""Connection layer: explicit state dir, WAL, commit and rollback, no-migrate reads."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from agentplane.storage.db import (
+    DATABASE_FILENAME,
+    DatabaseNotFoundError,
+    database_file,
+    read_connection,
+    write_connection,
+)
+from agentplane.storage.repositories.settings import DEFAULT_SETTINGS, get_setting, set_setting
+
+
+def test_write_creates_the_database_and_commits(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    with write_connection(state) as conn:
+        set_setting(conn, "ack_minutes", "5", now="t")
+    assert database_file(state) == state / DATABASE_FILENAME
+    assert database_file(state).is_file()
+    with read_connection(state) as conn:
+        assert get_setting(conn, "ack_minutes") == "5"
+
+
+def test_exception_rolls_the_write_back(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError), write_connection(tmp_path) as conn:
+        set_setting(conn, "ack_minutes", "99", now="t")
+        raise RuntimeError("boom")
+    with read_connection(tmp_path) as conn:
+        assert get_setting(conn, "ack_minutes") == DEFAULT_SETTINGS["ack_minutes"]
+
+
+def test_read_refuses_a_missing_database(tmp_path: Path) -> None:
+    with pytest.raises(DatabaseNotFoundError), read_connection(tmp_path / "absent"):
+        pass
+
+
+def test_write_connection_uses_wal(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert str(mode).lower() == "wal"

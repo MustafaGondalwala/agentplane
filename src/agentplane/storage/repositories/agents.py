@@ -1,0 +1,165 @@
+"""Agent registry rows: register, heartbeat, lookup and list.
+
+Repositories take an open connection. The caller owns the transaction and the
+clock (``now``). Validation of inputs is a service concern.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from typing import Any
+
+from agentplane.storage.repositories.settings import get_setting
+
+__all__ = [
+    "addresses",
+    "get_agent",
+    "list_agents",
+    "touch_agent",
+    "upsert_agent",
+]
+
+
+def _loads(raw: str | None, default: Any) -> Any:
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return default
+
+
+def _row_to_agent(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "agent_id": row["agent_id"],
+        "role": row["role"],
+        "tier": row["tier"],
+        "parent_agent": row["parent_agent"],
+        "runtime": row["runtime"],
+        "session_ref": row["session_ref"],
+        "status": row["status"],
+        "owned_paths": _loads(row["owned_paths_json"], []),
+        "metadata": _loads(row["metadata_json"], {}),
+        "registered_at": row["registered_at"],
+        "last_seen": row["last_seen"],
+    }
+
+
+def get_agent(conn: sqlite3.Connection, agent_id: str) -> dict[str, Any] | None:
+    """Return one agent row as a dict, or None when the agent is not registered."""
+    row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    return _row_to_agent(row) if row else None
+
+
+def upsert_agent(
+    conn: sqlite3.Connection,
+    *,
+    agent_id: str,
+    role: str,
+    tier: str,
+    parent_agent: str | None,
+    runtime: str,
+    session_ref: str | None,
+    status: str,
+    owned_paths: Sequence[str],
+    metadata: dict[str, Any],
+    now: str,
+) -> dict[str, Any]:
+    """Insert or update an agent. ``registered_at`` is kept from the first registration."""
+    existing = conn.execute(
+        "SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    registered_at = existing["registered_at"] if existing else now
+    conn.execute(
+        """
+        INSERT INTO agents (
+            agent_id, role, tier, parent_agent, runtime, session_ref, status,
+            owned_paths_json, metadata_json, registered_at, last_seen
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_id) DO UPDATE SET
+            role = excluded.role,
+            tier = excluded.tier,
+            parent_agent = COALESCE(excluded.parent_agent, agents.parent_agent),
+            runtime = excluded.runtime,
+            session_ref = COALESCE(excluded.session_ref, agents.session_ref),
+            status = excluded.status,
+            owned_paths_json = excluded.owned_paths_json,
+            metadata_json = excluded.metadata_json,
+            last_seen = excluded.last_seen
+        """,
+        (
+            agent_id,
+            role,
+            tier,
+            parent_agent,
+            runtime,
+            session_ref,
+            status,
+            json.dumps(list(owned_paths)),
+            json.dumps(metadata),
+            registered_at,
+            now,
+        ),
+    )
+    row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    return _row_to_agent(row)
+
+
+def touch_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    *,
+    status: str | None,
+    session_ref: str | None,
+    now: str,
+) -> dict[str, Any] | None:
+    """Record a heartbeat. Return the updated row, or None when the agent is unknown."""
+    row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    if not row:
+        return None
+    new_status = status or row["status"]
+    new_ref = session_ref if session_ref is not None else row["session_ref"]
+    conn.execute(
+        "UPDATE agents SET status = ?, session_ref = ?, last_seen = ? WHERE agent_id = ?",
+        (new_status, new_ref, now, agent_id),
+    )
+    updated = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    return _row_to_agent(updated)
+
+
+def list_agents(
+    conn: sqlite3.Connection,
+    *,
+    role: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return agents, optionally filtered by role and status, oldest registration first."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if role:
+        clauses.append("role = ?")
+        params.append(role)
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        f"SELECT * FROM agents {where} ORDER BY registered_at ASC", params
+    ).fetchall()
+    return [_row_to_agent(row) for row in rows]
+
+
+def addresses(conn: sqlite3.Connection, agent_id: str) -> list[str]:
+    """Bus addresses an agent receives on: its own id, plus the master alias for masters."""
+    result = [agent_id]
+    try:
+        row = conn.execute("SELECT tier FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if row and row["tier"] == "master":
+        alias = get_setting(conn, "master_address")
+        if alias and alias not in result:
+            result.append(alias)
+    return result

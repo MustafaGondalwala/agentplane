@@ -53,6 +53,11 @@ select = [
     "W",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# The schema SQL is copied byte-for-byte from the origin plane so the stored
+# sqlite_master text matches the golden fixture. Reflowing it would break parity.
+"src/agentplane/storage/schema.py" = ["E501"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true
