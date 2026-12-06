@@ -1,0 +1,22 @@
+# Local control-plane instance used to coordinate the agents building this repo (machine-specific)
+.agentplane/
+.mcp.json
+.claude/settings.local.json
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+# Node (UI)
+node_modules/
+ui/dist/
+# OS / editors
+.DS_Store
+.idea/
