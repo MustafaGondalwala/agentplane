@@ -154,6 +154,6 @@ The routes for these are reserved (§2) but not linked. The UI does not show emp
 
 ## 10. Open items
 
-- **Token handoff** (how the browser gets the daemon's credential): pending ap-architect (thread `ask_c814922fbb`). Until then the design assumes a one-time link printed by `agentplane init` or `serve`, which lands the browser on a session cookie. Shown as an unknown in the wireframes (`wireframes.md`, "Sign-in").
+- **Token handoff: resolved in principle** (ap-architect, thread `ask_c814922fbb`, to be recorded in ADR-0002). The browser never gets the bearer token. `agentplane serve` prints a one-time 10-minute link on 127.0.0.1; it becomes an HttpOnly, SameSite=Strict session cookie valid 12 hours. Restart ends codes and sessions. Sign-in states are in `wireframes.md` §0. A change to K4 would need master and human approval; the proposal does not change K4.
 - **Q1, Q2, Q3** from `inventory.md` are still open: mailbox, knowledge writes, first projects.
 - **Blueprint approval**: confirm with ap-product that approval is per project and not per team member (PRD M7 wording).

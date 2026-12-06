@@ -1,7 +1,7 @@
 # ADR: frontend stack and build
 
 Status: Proposed (for review by ap-architect and ap-qa; the human approves through the PR) · Date: 2026-12-06 · Owner: ap-ux
-Related: PRD M10, M11; K2, K4, K6, K7; `docs/ux/design-system.md` §8
+Related: PRD M10, M11; K2, K4, K6, K7; `docs/ux/design-system.md` §8; `docs/ux/wireframes.md` §0 (sign-in). The browser authentication model (one-time link, session cookie) is proposed for ADR-0002 by ap-architect, not decided here.
 
 ## Context
 

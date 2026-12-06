@@ -11,24 +11,44 @@ Conventions:
 
 ---
 
-## 0. Sign-in (pending token handoff)
+## 0. Sign-in (one-time link, per ap-architect's proposal for ADR-0002)
 
-Shown when the browser has no session. Exact mechanism is pending ap-architect (`ask_c814922fbb`).
+The browser never receives the daemon bearer token. `agentplane serve` prints a one-time link on 127.0.0.1. The link carries a 256-bit code valid for 10 minutes that works once. Opening it exchanges the code for an HttpOnly, SameSite=Strict session cookie valid for 12 hours. Codes and sessions live in daemon memory, so a daemon restart invalidates them.
+
+Sign-in page (opened from the link, shown only while the code is being exchanged):
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ agentplane                                                                   │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
-│   Open this dashboard from the link printed by `agentplane serve`.           │
+│   Signing you in…                                                            │
 │                                                                              │
-│   Link expired or already used?                                              │
-│   Run `agentplane dashboard --new-link` in your project.                     │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Link used, expired, or daemon restarted:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ agentplane                                                                   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   ▲ This link has expired or was already used.                               │
+│                                                                              │
+│   Run `agentplane serve` in your project to print a new link.                │
+│   Links are valid for 10 minutes and work once. A daemon restart              │
+│   also ends the session.                                                     │
 │                                                                              │
 │   Status: ● Daemon reachable at 127.0.0.1:8766                               │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
+
+Session expiry (12 h, or daemon restart while the page is open):
+
+- The header changes to "Signed out" (text) and every write action is disabled with the reason "Sign in again: run `agentplane serve`." Read-only data stays on screen with its last-updated time, as in §10 "Error (page)".
+- The page never shows the token or the link again after the code is used.
 
 - **Error (daemon unreachable):** "Cannot reach the agentplane daemon on 127.0.0.1:8766. Run `agentplane doctor`." The red state also has the text "✕ unreachable".
 
