@@ -1,6 +1,6 @@
 """Activity-monitor vocabulary and the pure filter for inbox items.
 
-Ported from ``demon:src/agent_plane/monitor.py``. The stuck rules that read the
+Ported from the origin plane (provenance in docs/migration.md). The stuck rules that read the
 database (``_conditions``, ``_evaluate``) move to ``services/monitor.py`` in PR-3,
 together with the ``deaf`` fix (ticket ``tkt_11df7bb9a9``).
 """
