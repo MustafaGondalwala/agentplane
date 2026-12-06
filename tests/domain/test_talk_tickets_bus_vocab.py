@@ -1,4 +1,4 @@
-"""Talk, ticket, bus and agent vocabularies match the demon source (parity)."""
+"""Talk, ticket, bus and agent vocabularies match the origin plane values (parity)."""
 
 from __future__ import annotations
 

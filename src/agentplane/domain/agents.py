@@ -1,6 +1,6 @@
 """Agent registration vocabulary.
 
-``PLANE_TIERS`` comes from ``demon:scripts/mcp_server.py``.
+``PLANE_TIERS`` is the origin plane tier list (provenance in docs/migration.md).
 """
 
 from __future__ import annotations

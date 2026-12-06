@@ -1,6 +1,6 @@
 """Knowledge-capture vocabulary and the pure contract-path helpers.
 
-Ported from ``demon:src/agent_plane/knowledge.py``. Database reads and the sweep
+Ported from the origin plane (provenance in docs/migration.md). Database reads and the sweep
 stay in ``services/knowledge.py``.
 """
 

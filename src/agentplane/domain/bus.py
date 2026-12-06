@@ -1,6 +1,6 @@
 """Event-bus channel vocabulary.
 
-Ported from ``demon:src/agent_plane/bus.py``.
+Ported from the origin plane (provenance in docs/migration.md).
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Thread vocabulary and turn rules for ask and order threads.
 
-Ported from ``demon:src/agent_plane/talk.py``. The asker-settles-thread fix
+Ported from the origin plane (provenance in docs/migration.md). The asker-settles-thread fix
 (ticket ``tkt_9c8485d4b6``) is a service change and is not made here.
 """
 

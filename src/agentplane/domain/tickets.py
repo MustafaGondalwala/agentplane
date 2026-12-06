@@ -1,6 +1,6 @@
 """Ticket vocabulary: states, terminal states, severities and concern statuses.
 
-Ported from ``demon:src/agent_plane/tickets.py``.
+Ported from the origin plane (provenance in docs/migration.md).
 """
 
 from __future__ import annotations
