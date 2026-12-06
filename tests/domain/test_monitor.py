@@ -1,0 +1,44 @@
+"""Monitor vocabulary and the inbox filter (domain/monitor.py)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agentplane.domain.monitor import (
+    FIELDS,
+    FYI_RETENTION_DAYS,
+    INBOX_RULES,
+    RAW_RETENTION_DAYS,
+    ROLLUP_RETENTION_DAYS,
+    RULES,
+    STATE_FOR,
+    personal_items,
+)
+
+
+def test_monitor_vocabulary_and_retention() -> None:
+    assert FIELDS == ("ts", "sid", "ag", "ev", "tool", "tuid", "ms", "nt", "rt")
+    assert RULES == ("silent", "long_tool", "waiting", "deaf", "bg_crashed", "stale", "host")
+    assert INBOX_RULES == ("silent", "long_tool", "waiting", "deaf", "bg_crashed")
+    assert set(INBOX_RULES) <= set(RULES)
+    assert (RAW_RETENTION_DAYS, ROLLUP_RETENTION_DAYS, FYI_RETENTION_DAYS) == (7, 30, 90)
+
+
+def test_state_for_maps_events_to_states() -> None:
+    assert STATE_FOR["session_end"] == "offline"
+    assert STATE_FOR["pre_tool"] == "in_tool"
+    assert set(STATE_FOR.values()) <= {"idle", "busy", "in_tool", "offline"}
+
+
+def test_personal_items_drops_shared_master_work() -> None:
+    items: list[dict[str, Any]] = [
+        {"kind": "ask", "action": "reply"},
+        {"kind": "ask", "action": "moderate"},
+        {"kind": "ticket", "action": "triage"},
+        {"kind": "ticket", "action": "close"},
+        {"kind": "ticket", "action": "start"},
+    ]
+    assert personal_items(items) == [
+        {"kind": "ask", "action": "reply"},
+        {"kind": "ticket", "action": "start"},
+    ]
