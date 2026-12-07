@@ -391,3 +391,53 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
             conn.close()
     finally:
         srv.stop()
+
+
+def test_controller_status_and_quarantine(daemon: Any) -> None:
+    srv, _, _ = daemon
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+    for aid, tier in (("master", "master"), ("ap-core", "lead")):
+        st, _, _ = _request(
+            srv.port,
+            "POST",
+            "/v1/projects/demo/agents",
+            body={"agent_id": aid, "role": "coding", "tier": tier},
+            headers=auth_hdr,
+        )
+        assert st == 200
+
+    st_get, _, body = _request(srv.port, "GET", "/v1/projects/demo/controller", headers=auth_hdr)
+    assert st_get == 200
+    assert body["controller"]["items"] == []
+    assert "agents" in body["controller"]
+
+    st_missing, _, missing = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/controller/actions/quarantine",
+        body={"actor": "master"},
+        headers=auth_hdr,
+    )
+    assert st_missing == 409
+    assert missing["error"]["code"] == "invalid_transition"
+
+    st_forbid, _, forbidden = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/controller/actions/quarantine",
+        body={"agent_id": "ap-core", "reason": "listener down", "actor": "ap-core"},
+        headers=auth_hdr,
+    )
+    assert st_forbid == 403
+    assert forbidden["error"]["code"] == "forbidden"
+
+    st_ok, _, ok = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/controller/actions/quarantine",
+        body={"agent_id": "ap-core", "reason": "listener down", "actor": "master"},
+        headers=auth_hdr,
+    )
+    assert st_ok == 200
+    assert ok["quarantine"]["status"] == "quarantined"
+    assert ok["quarantine"]["agent_id"] == "ap-core"

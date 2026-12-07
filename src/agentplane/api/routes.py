@@ -24,7 +24,7 @@ from agentplane.cli.project import (
     list_projects,
     resolve_project,
 )
-from agentplane.services import bus, monitor
+from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
 from agentplane.services.talk import Talk
@@ -331,6 +331,28 @@ class ApiRouter:
             return self._handle_gates(wf_svc, method, tail, qs, body)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body)
+        if tail == ["controller"] and method == "GET":
+            return {
+                "controller": controller.status(
+                    sdir,
+                    clock=self._clock,
+                    listener_health=self._listener_health,
+                    background_jobs=self._background_jobs,
+                )
+            }
+        if tail == ["controller", "actions", "quarantine"] and method == "POST":
+            agent_id = str(body.get("agent_id") or "").strip()
+            reason = str(body.get("reason") or "").strip()
+            if not agent_id:
+                raise InvalidTransitionError("agent_id is required")
+            if not reason:
+                raise InvalidTransitionError("reason is required")
+            actor = str(body.get("actor") or "").strip() or None
+            return {
+                "quarantine": controller.quarantine_agent(
+                    sdir, agent_id, reason=reason, actor=actor, clock=self._clock
+                )
+            }
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
 

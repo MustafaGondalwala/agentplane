@@ -10,6 +10,7 @@ from typing import Any
 __all__ = [
     "acquire_lease",
     "active_eta_agents",
+    "changed_files_by_agent",
     "current_lease",
     "get_nudge",
     "list_plan",
@@ -18,6 +19,7 @@ __all__ = [
     "open_tasks_for_reconcile",
     "open_threads_for_reconcile",
     "open_tickets_for_reconcile",
+    "passed_qa_task_ids",
     "quarantine_agent_rows",
     "record_nudge",
     "replace_plan",
@@ -197,6 +199,32 @@ def open_gates_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "SELECT * FROM gates WHERE status = 'pending' ORDER BY created_at ASC"
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def passed_qa_task_ids(conn: sqlite3.Connection) -> set[str]:
+    """Return task ids that have a passing ``qa_test`` review (K15)."""
+    rows = conn.execute(
+        "SELECT task_id FROM reviews WHERE kind = 'qa_test' AND verdict = 'pass'"
+    ).fetchall()
+    return {str(row["task_id"]) for row in rows}
+
+
+def changed_files_by_agent(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Return the latest ``task.ready_for_review`` changed-files list per author."""
+    rows = conn.execute(
+        "SELECT from_agent, payload_json FROM events "
+        "WHERE kind = 'task.ready_for_review' ORDER BY seq ASC"
+    ).fetchall()
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except ValueError:
+            payload = {}
+        files = payload.get("changed_files") if isinstance(payload, dict) else None
+        if isinstance(files, list):
+            out[str(row["from_agent"])] = [str(path) for path in files]
+    return out
 
 
 def quarantine_agent_rows(

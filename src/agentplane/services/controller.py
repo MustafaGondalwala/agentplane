@@ -7,7 +7,9 @@ overdue ETAs, deduplicated nudges/escalations, and never alerting an agent about
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -105,11 +107,180 @@ def acquire_lease(
         return repo.acquire_lease(conn, owner=owner, now_iso=now_iso, expires_at=exp_iso)
 
 
+def _json_list(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(item) for item in raw]
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(parsed, list):
+        return [str(item) for item in parsed]
+    return []
+
+
+def _file_owned(path: str, owned: Sequence[str]) -> bool:
+    norm = path.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    for raw in owned:
+        prefix = str(raw).replace("\\", "/").strip()
+        while prefix.startswith("./"):
+            prefix = prefix[2:]
+        prefix = prefix.strip("/")
+        if prefix and (norm == prefix or norm.startswith(prefix + "/")):
+            return True
+    return False
+
+
+def _within_own_worktree(repo: Path, agent_id: str, reported: str) -> bool:
+    expected = (repo / ".worktrees" / agent_id).resolve()
+    raw = Path(reported)
+    candidate = raw if raw.is_absolute() else (repo / raw)
+    resolved = candidate.resolve()
+    if resolved == expected:
+        return True
+    try:
+        resolved.relative_to(expected)
+    except ValueError:
+        return False
+    return True
+
+
+def _collect_policy_items(
+    conn: sqlite3.Connection,
+    *,
+    project_id: str | None,
+    repo_root: Path,
+    master: str,
+) -> list[dict[str, Any]]:
+    """K11 worktree, K14 project binding, K15 draft-until-QA, and owned_paths."""
+    items: list[dict[str, Any]] = []
+    board = (project_id or settings_repo.get_setting(conn, "project_id") or "").strip()
+    qa_passed = repo.passed_qa_task_ids(conn)
+    changed_events = repo.changed_files_by_agent(conn)
+    tasks_by_agent: dict[str, list[dict[str, Any]]] = {}
+    for task in repo.open_tasks_for_reconcile(conn):
+        assignee = task.get("assignee")
+        if assignee:
+            tasks_by_agent.setdefault(str(assignee), []).append(task)
+
+    for agent in agents_repo.list_agents(conn):
+        aid = str(agent["agent_id"])
+        if aid == master:
+            continue
+        raw_meta = agent.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        declared = str(agent.get("status") or "idle")
+        assigned = tasks_by_agent.get(aid, [])
+
+        reported_wt = meta.get("worktree")
+        if (
+            isinstance(reported_wt, str)
+            and reported_wt.strip()
+            and not _within_own_worktree(repo_root, aid, reported_wt.strip())
+        ):
+            items.append(
+                _item(
+                    f"agent:{aid}:k11",
+                    "agent",
+                    aid,
+                    declared,
+                    "wrong_worktree",
+                    priority=1,
+                    next_step=f"{aid} must work in .worktrees/{aid} (K11)",
+                    next_actor=aid,
+                    auto_action="nudge",
+                    details={"worktree": reported_wt.strip(), "rule": "K11"},
+                )
+            )
+
+        bound = meta.get("bound_project")
+        if isinstance(bound, str) and bound.strip() and board and bound.strip() != board:
+            items.append(
+                _item(
+                    f"agent:{aid}:k14",
+                    "agent",
+                    aid,
+                    declared,
+                    "wrong_project",
+                    priority=1,
+                    next_step=f"{aid} is bound to {bound.strip()}, not {board} (K14)",
+                    next_actor=aid,
+                    auto_action="nudge",
+                    details={"bound_project": bound.strip(), "project_id": board, "rule": "K14"},
+                )
+            )
+
+        if meta.get("pr_draft") is False:
+            waiting = [
+                str(task["task_id"])
+                for task in assigned
+                if str(task.get("state") or "") not in ("done", "cancelled")
+                and str(task["task_id"]) not in qa_passed
+            ]
+            if waiting:
+                items.append(
+                    _item(
+                        f"agent:{aid}:k15",
+                        "agent",
+                        aid,
+                        declared,
+                        "pr_not_draft",
+                        priority=1,
+                        next_step=f"{aid} marked a PR ready before QA passed (K15)",
+                        next_actor=aid,
+                        auto_action="nudge",
+                        details={"tasks": waiting, "rule": "K15"},
+                    )
+                )
+
+        changed: list[str] = []
+        meta_files = meta.get("changed_files")
+        if isinstance(meta_files, list):
+            changed.extend(str(path) for path in meta_files)
+        for path in changed_events.get(aid, []):
+            if path not in changed:
+                changed.append(path)
+        task_owned: list[str] = []
+        for task in assigned:
+            task_owned.extend(_json_list(task.get("owned_paths_json")))
+        agent_owned = _json_list(agent.get("owned_paths"))
+        constraints = [group for group in (task_owned, agent_owned) if group]
+        if changed and constraints:
+            outside = [
+                path
+                for path in changed
+                if any(not _file_owned(path, group) for group in constraints)
+            ]
+            if outside:
+                items.append(
+                    _item(
+                        f"agent:{aid}:owned_paths",
+                        "agent",
+                        aid,
+                        declared,
+                        "unowned_paths",
+                        priority=1,
+                        next_step=f"{aid} edited paths outside its owned_paths",
+                        next_actor=aid,
+                        auto_action="nudge",
+                        details={"paths": outside, "rule": "owned_paths"},
+                    )
+                )
+    return items
+
+
 def _collect_items(
     conn: sqlite3.Connection,
     *,
     now: datetime,
     mon_status: dict[str, Any],
+    project_id: str | None = None,
+    repo_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     master = master_address(conn)
@@ -246,6 +417,10 @@ def _collect_items(
             )
         )
 
+    if repo_root is not None:
+        items.extend(
+            _collect_policy_items(conn, project_id=project_id, repo_root=repo_root, master=master)
+        )
     return items
 
 
@@ -321,6 +496,8 @@ def reconcile(
     background_jobs: BackgroundJobs | None = None,
     apply: bool = False,
     actor: str | None = None,
+    project_id: str | None = None,
+    repo_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Build the controller health plan and optionally dispatch deduplicated nudges."""
     sdir = Path(state_dir)
@@ -329,6 +506,7 @@ def reconcile(
     if not database_file(sdir).exists():
         return {"items": [], "dispatched": [], "generated_at": now_iso}
 
+    repo_root = Path(repo_path) if repo_path is not None else sdir.parent
     mon_status = monitor.status(
         state_dir=sdir,
         clock=lambda: now,
@@ -336,7 +514,9 @@ def reconcile(
         background_jobs=background_jobs,
     )
     with write_connection(sdir) as conn:
-        items = _collect_items(conn, now=now, mon_status=mon_status)
+        items = _collect_items(
+            conn, now=now, mon_status=mon_status, project_id=project_id, repo_root=repo_root
+        )
         repo.replace_plan(conn, items, now_iso=now_iso)
         dispatched = (
             _dispatch_nudges(conn, items, now=now, actor=actor or master_address(conn))

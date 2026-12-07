@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.cli.project import list_projects
-from agentplane.services import monitor
+from agentplane.services import controller, monitor
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
 from agentplane.services.talk import Talk
@@ -94,13 +94,29 @@ class DaemonScheduler:
                     listener_health=self._listener_health,
                     background_jobs=self._background_jobs,
                 )
+                ctrl: dict[str, Any]
                 if self._controller_tick is not None:
                     self._controller_tick(rec.state_dir)
+                    ctrl = {"items": [], "dispatched": []}
+                else:
+                    ctrl = controller.reconcile(
+                        rec.state_dir,
+                        clock=self._clock,
+                        listener_health=self._listener_health,
+                        background_jobs=self._background_jobs,
+                        apply=True,
+                        project_id=rec.id,
+                        repo_path=rec.repo_path,
+                    )
                 summary["projects"][rec.id] = {
                     "overdue": overdue,
                     "talk_nudges": talk_nudges,
                     "ticket_nudges": tk_nudges,
                     "monitor": mon,
+                    "controller": {
+                        "items": len(ctrl["items"]),
+                        "dispatched": len(ctrl["dispatched"]),
+                    },
                 }
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
                 log.warning("scheduler tick failed for project %s: %s", rec.id, exc)
