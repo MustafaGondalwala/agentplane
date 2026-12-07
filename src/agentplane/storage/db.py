@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
@@ -25,6 +26,9 @@ __all__ = [
 DATABASE_FILENAME: Final = "plane.db"
 _CONNECT_TIMEOUT_S: Final = 10.0
 _BUSY_TIMEOUT_MS: Final = 5000
+# Switching a new database to WAL needs an exclusive lock, which the busy timeout does not cover.
+_WAL_ATTEMPTS: Final = 200
+_WAL_RETRY_S: Final = 0.02
 
 
 class DatabaseNotFoundError(FileNotFoundError):
@@ -52,6 +56,20 @@ def _open(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """Switch to WAL, retrying while another writer holds the lock. Re-raises after the last try."""
+    for attempt in range(1, _WAL_ATTEMPTS + 1):
+        mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+        if mode == "wal":
+            return
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or attempt == _WAL_ATTEMPTS:
+                raise
+            time.sleep(_WAL_RETRY_S)
+
+
 @contextlib.contextmanager
 def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     """Create or open the database, migrate it, and run one write transaction.
@@ -62,10 +80,10 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     state_dir.mkdir(parents=True, exist_ok=True)
     conn = _open(database_file(state_dir))
     try:
-        conn.execute("PRAGMA journal_mode=WAL;")
+        _enable_wal(conn)
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        migrate(conn)
+        migrate(conn)  # its own write transaction, under the same lock discipline
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn

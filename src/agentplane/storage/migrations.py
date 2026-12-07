@@ -2,6 +2,10 @@
 
 Migration 1 is the origin plane's schema. It is idempotent, so an existing
 database opens without any change to its data.
+
+Concurrency: a migration runs inside one ``BEGIN IMMEDIATE`` transaction, so
+only one writer migrates at a time. The version is read again after the lock is
+taken, so a writer that waited simply finds nothing left to do.
 """
 
 from __future__ import annotations
@@ -18,10 +22,15 @@ __all__ = ["LATEST_VERSION", "MIGRATIONS", "migrate", "schema_version"]
 
 @dataclass(frozen=True)
 class Migration:
-    """One schema step. ``apply`` must be safe to run again on a database it already changed."""
+    """One schema step. ``apply`` runs inside the migration transaction."""
 
     version: int
     apply: Callable[[sqlite3.Connection], None]
+
+
+def _statements(script: str) -> list[str]:
+    """Split a script into single statements. Safe here: no ';' occurs inside a string literal."""
+    return [part.strip() for part in script.split(";") if part.strip()]
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, cols: Mapping[str, str]) -> None:
@@ -32,7 +41,9 @@ def _ensure_columns(conn: sqlite3.Connection, table: str, cols: Mapping[str, str
 
 
 def _apply_v1(conn: sqlite3.Connection) -> None:
-    conn.executescript(SCHEMA_V1_SQL)
+    # Single statements, not executescript: executescript would COMMIT the open transaction.
+    for statement in _statements(SCHEMA_V1_SQL):
+        conn.execute(statement)
     for table, cols in ENSURE_COLUMNS_V1:
         _ensure_columns(conn, table, cols)
 
@@ -48,11 +59,19 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(conn: sqlite3.Connection) -> int:
-    """Apply every migration newer than the recorded version. Return the resulting version."""
-    current = schema_version(conn)
-    for step in MIGRATIONS:
-        if step.version > current:
-            step.apply(conn)
-            conn.execute(f"PRAGMA user_version = {int(step.version)};")
-            current = step.version
+    """Bring the database up to the latest version under one write lock. Return that version."""
+    if schema_version(conn) == LATEST_VERSION:
+        return LATEST_VERSION
+    conn.execute("BEGIN IMMEDIATE;")
+    try:
+        current = schema_version(conn)  # re-read: another writer may have migrated while we waited
+        for step in MIGRATIONS:
+            if step.version > current:
+                step.apply(conn)
+                conn.execute(f"PRAGMA user_version = {int(step.version)};")
+                current = step.version
+    except BaseException:
+        conn.execute("ROLLBACK;")
+        raise
+    conn.execute("COMMIT;")
     return current
