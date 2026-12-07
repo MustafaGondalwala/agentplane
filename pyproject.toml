@@ -80,8 +80,10 @@ source = ["src/agentplane"]
 branch = true
 
 [tool.coverage.report]
-# K7 target is 85 on src/agentplane excluding web. ap-qa confirms the final gate.
+# Gate: 85 on src/agentplane (K7, docs/testing.md section 11). ap-qa owns the final number.
 fail_under = 85
 show_missing = true
 exclude_also = ["if TYPE_CHECKING:"]
+# The only exclusion of src/agentplane: prebuilt UI output, not Python logic.
+# Reviewed by ap-qa and ap-architect; tracked in issue #17 (UI coverage gate for ui/src).
 omit = ["src/agentplane/web/*"]
