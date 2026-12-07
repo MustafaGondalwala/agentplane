@@ -261,6 +261,7 @@ class DaemonServer:
             web_dir=web_dir,
         )
         self._thread: threading.Thread | None = None
+        self._serving = False
 
     @property
     def port(self) -> int:
@@ -270,16 +271,22 @@ class DaemonServer:
         """Start serving in a daemon thread (used in tests and embedded runners)."""
         if self._thread is not None and self._thread.is_alive():
             return
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._serving = True
+        self._thread = threading.Thread(target=self.serve_forever, daemon=True)
         self._thread.start()
 
     def serve_forever(self) -> None:
         """Block serving requests until ``stop()`` is called."""
-        self._httpd.serve_forever()
+        self._serving = True
+        try:
+            self._httpd.serve_forever()
+        finally:
+            self._serving = False
 
     def stop(self) -> None:
         """Shut down the HTTP server and close its socket."""
-        self._httpd.shutdown()
+        if self._serving:
+            self._httpd.shutdown()
         self._httpd.server_close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)

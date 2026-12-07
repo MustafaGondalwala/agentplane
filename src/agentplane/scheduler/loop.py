@@ -1,0 +1,128 @@
+"""Deterministic scheduler loop: talk sweeps, ticket nudges, monitor sweeps, and controller hook."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from agentplane.cli.project import list_projects
+from agentplane.services import monitor
+from agentplane.services.clock import Clock, utc_now
+from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
+from agentplane.services.talk import Talk
+from agentplane.services.tickets import TicketDesk
+from agentplane.storage.db import database_file
+
+__all__ = ["DaemonScheduler"]
+
+log = logging.getLogger(__name__)
+
+
+class _NullKnowledge:
+    def note_changed(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        files: Any,
+        source: str,
+        ref_id: str,
+        now: str,
+    ) -> None:
+        return None
+
+    def propose(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: Any,
+        now: str,
+    ) -> None:
+        return None
+
+
+class DaemonScheduler:
+    """Runs periodic deterministic sweeps across every registered project."""
+
+    def __init__(
+        self,
+        *,
+        config_path: Path | None = None,
+        interval_s: float = 15.0,
+        clock: Clock | None = None,
+        knowledge: KnowledgeSink | None = None,
+        listener_health: ListenerHealth | None = None,
+        background_jobs: BackgroundJobs | None = None,
+        controller_tick: Callable[[Path], None] | None = None,
+    ) -> None:
+        self._config_path = config_path
+        self._interval_s = max(0.1, float(interval_s))
+        self._clock = clock or utc_now
+        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._listener_health = listener_health
+        self._background_jobs = background_jobs
+        self._controller_tick = controller_tick
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def tick_once(self) -> dict[str, Any]:
+        """Run one deterministic sweep pass across all registered projects."""
+        summary: dict[str, Any] = {"projects": {}}
+        for rec in list_projects(self._config_path):
+            if not database_file(rec.state_dir).exists():
+                continue
+            try:
+                t_svc = Talk(rec.state_dir, knowledge=self._knowledge, clock=self._clock)
+                overdue = t_svc.sweep_overdue()
+                talk_nudges = t_svc.sweep_nudges()
+                tk_nudges = TicketDesk(
+                    rec.state_dir, knowledge=self._knowledge, clock=self._clock
+                ).sweep_nudges()
+                mon = monitor.sweep(
+                    state_dir=rec.state_dir,
+                    clock=self._clock,
+                    listener_health=self._listener_health,
+                    background_jobs=self._background_jobs,
+                )
+                if self._controller_tick is not None:
+                    self._controller_tick(rec.state_dir)
+                summary["projects"][rec.id] = {
+                    "overdue": overdue,
+                    "talk_nudges": talk_nudges,
+                    "ticket_nudges": tk_nudges,
+                    "monitor": mon,
+                }
+            except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                log.warning("scheduler tick failed for project %s: %s", rec.id, exc)
+                summary["projects"][rec.id] = {"error": str(exc)}
+        return summary
+
+    def start(self) -> None:
+        """Start the background scheduler thread."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Signal the scheduler loop to stop and wait for it to exit."""
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+            self._thread = None
+
+    def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            self.tick_once()
+            self._stop_event.wait(self._interval_s)
