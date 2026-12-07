@@ -70,7 +70,7 @@ These belong to the origin project's own tooling, not to a coordination product.
 | G4 | Monitoring noise fix (deaf and self-alerts) | 7 Dec master review | S1, v0.1 Should |
 | G5 | Goals table: origin has `goal.created` events but an empty goals table (handover open issue 5) | Not yet investigated in the origin | Open. Check before the goal commands are kept |
 | G6 | PR-level review records: one task spans many PRs (for example the core migration: PR-0, 1a, 1b, …), but reviews and QA verdicts are accepted once per task at `in_review` | Found while building v0.1 (master, 7 Dec) | M13, v0.1 Must. Interim: QA comments its verdict on each GitHub PR |
-| G7 | Worker validation loop: nothing checks every worker chat every 10–20 s (listener, activity, rule breaks such as self-merge or wrong project) | Human requirement (master, 7 Dec); an architect self-merged PR #2 and idled 14 min with its listener down | M14, v0.1 Must. Builds on F19 |
+| G7 | Worker validation loop: nothing checks every worker chat every 10–20 s (listener, activity, rule breaks such as self-merge or wrong project) | Human requirement (master, 7 Dec). Reported by the master, not verified in the PR record: an architect self-merged PR #2 and idled 14 min with its listener down | M14, v0.1 Must. Builds on F19 |
 
 ## 4. Summary count
 
@@ -80,7 +80,7 @@ These belong to the origin project's own tooling, not to a coordination product.
 | Change | F1, F3, F12, F13, F17, F19, F21, F22, F26, F27, F28, F29 (12) | F30, F34 (2) |
 | Drop | F14, F18, F20 (3) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
 
-Of the 29 core rows, 26 are kept or changed. Three of those are partly deferred to v0.2 (F13 for dispatch, F19 for quarantine, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept. The counts exclude the gaps in section 3.
+Of the 29 core rows, 26 are kept or changed. Three of those are partly deferred to v0.2 (F13 for dispatch, F19 for quarantine, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept with changes, and F34 is a change in the origin tooling. The counts exclude the gaps in section 3.
 
 ## 5. Open points for ap-architect and ap-qa
 
