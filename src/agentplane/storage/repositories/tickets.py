@@ -247,12 +247,12 @@ def concerns_by_status(
 ) -> list[dict[str, Any]]:
     if status is None:
         rows = conn.execute(
-            "SELECT * FROM concerns ORDER BY created_at DESC LIMIT ?", (limit,)
+            "SELECT * FROM concerns ORDER BY created_at DESC LIMIT ?", (max(1, int(limit)),)
         ).fetchall()
     else:
         rows = conn.execute(
             "SELECT * FROM concerns WHERE status = ? ORDER BY created_at DESC LIMIT ?",
-            (status, limit),
+            (status, max(1, int(limit))),
         ).fetchall()
     return [row_to_concern(row) for row in rows]
 

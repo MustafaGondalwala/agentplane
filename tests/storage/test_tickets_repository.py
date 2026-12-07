@@ -169,3 +169,23 @@ def test_counts_and_views(tmp_path: Path) -> None:
     assert inbox == ["tkt_1"]
     assert reported == ["tkt_2"]
     assert waiting == ["tkt_1"]
+
+
+def test_concern_limit_is_clamped_to_at_least_one(tmp_path: Path) -> None:
+    # Matches the origin: limit 0 and negative limits clamp to 1, never to zero or all rows.
+    with write_connection(tmp_path) as conn:
+        for index in range(3):
+            tickets.insert_concern(
+                conn,
+                concern_id=f"cnc_{index}",
+                raised_by="ap-qa",
+                title="t",
+                body="b",
+                module=None,
+                severity_hint=None,
+                evidence_json="[]",
+                now=NOW,
+            )
+        for limit in (0, -1):
+            assert len(tickets.concerns_by_status(conn, status=None, limit=limit)) == 1
+            assert len(tickets.concerns_by_status(conn, status="open", limit=limit)) == 1
