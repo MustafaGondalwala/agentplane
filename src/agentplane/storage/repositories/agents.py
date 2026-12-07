@@ -129,6 +129,14 @@ def touch_agent(
     return _row_to_agent(updated)
 
 
+_LIST_ALL = "SELECT * FROM agents ORDER BY registered_at ASC"
+_LIST_BY_ROLE = "SELECT * FROM agents WHERE role = ? ORDER BY registered_at ASC"
+_LIST_BY_STATUS = "SELECT * FROM agents WHERE status = ? ORDER BY registered_at ASC"
+_LIST_BY_ROLE_AND_STATUS = (
+    "SELECT * FROM agents WHERE role = ? AND status = ? ORDER BY registered_at ASC"
+)
+
+
 def list_agents(
     conn: sqlite3.Connection,
     *,
@@ -136,18 +144,15 @@ def list_agents(
     status: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return agents, optionally filtered by role and status, oldest registration first."""
-    clauses: list[str] = []
-    params: list[Any] = []
-    if role:
-        clauses.append("role = ?")
-        params.append(role)
-    if status:
-        clauses.append("status = ?")
-        params.append(status)
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    rows = conn.execute(
-        f"SELECT * FROM agents {where} ORDER BY registered_at ASC", params
-    ).fetchall()
+    # Fixed statements with bound parameters only: no SQL is built from strings at runtime.
+    if role and status:
+        rows = conn.execute(_LIST_BY_ROLE_AND_STATUS, (role, status)).fetchall()
+    elif role:
+        rows = conn.execute(_LIST_BY_ROLE, (role,)).fetchall()
+    elif status:
+        rows = conn.execute(_LIST_BY_STATUS, (status,)).fetchall()
+    else:
+        rows = conn.execute(_LIST_ALL).fetchall()
     return [_row_to_agent(row) for row in rows]
 
 

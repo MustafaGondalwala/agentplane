@@ -47,16 +47,24 @@ select = [
     "I",    # import order
     "N",    # naming
     "RUF",
+    "S",    # bandit: S110 try/except/pass enforces K7 (no silent except)
     "SIM",
     "T20",  # no print in library code (K7)
     "UP",   # pyupgrade
     "W",
 ]
 
+[tool.ruff.lint.flake8-bandit]
+# S110 skips typed handlers unless this is set. Without it, except ValueError: pass would pass lint (K7).
+check-typed-exception = true
+
 [tool.ruff.lint.per-file-ignores]
 # The schema SQL is copied byte-for-byte from the origin plane so the stored
 # sqlite_master text matches the golden fixture. Reflowing it would break parity.
 "src/agentplane/storage/schema.py" = ["E501"]
+# assert is the pytest idiom. Subprocess calls (S603, S607) are only used by the lint probe test.
+"tests/**" = ["S101"]
+"tests/test_lint_rules.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.11"
