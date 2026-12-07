@@ -1,0 +1,393 @@
+"""End-to-end HTTP tests for DaemonServer and REST /v1 endpoints."""
+
+from __future__ import annotations
+
+import http.client
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.api.auth import AuthManager
+from agentplane.api.routes import ApiRouter
+from agentplane.api.server import DaemonServer
+from agentplane.cli.project import add_project
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import settings as settings_repo
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+def _request(
+    port: int,
+    method: str,
+    path: str,
+    *,
+    body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict[str, Any]]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req_headers = dict(headers or {})
+    if data is not None:
+        req_headers.setdefault("Content-Type", "application/json")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body=data, headers=req_headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8")
+        return resp.status, dict(resp.getheaders()), json.loads(raw)
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def daemon(tmp_path: Path) -> Any:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        settings_repo.set_setting(conn, "qa_agent", "ap-qa", now=START.isoformat())
+        settings_repo.set_setting(conn, "api_key", "super-secret", now=START.isoformat())
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+
+    auth = AuthManager("test-bearer", clock=lambda: START)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    srv = DaemonServer(port=0, auth=auth, router=router)
+    srv.start_background()
+    try:
+        yield srv, auth, cfg
+    finally:
+        srv.stop()
+
+
+def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
+    srv, auth, _ = daemon
+    code = auth.create_pair_code()
+
+    # GET /pair serves HTML with Referrer-Policy: no-referrer
+    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+    try:
+        conn.request("GET", "/pair")
+        resp = conn.getresponse()
+        assert resp.status == 200
+        assert resp.getheader("Referrer-Policy") == "no-referrer"
+        assert "history.replaceState" in resp.read().decode("utf-8")
+    finally:
+        conn.close()
+
+    status, hdrs, body = _request(srv.port, "POST", "/v1/auth/pair", body={"code": code})
+    assert status == 200
+    cookie = hdrs["Set-Cookie"].split(";")[0]
+    assert "HttpOnly" in hdrs["Set-Cookie"]
+    assert "SameSite=Strict" in hdrs["Set-Cookie"]
+    csrf = body["csrf_token"]
+
+    # Cookie works on GET
+    st_get, _, h_body = _request(srv.port, "GET", "/v1/health", headers={"Cookie": cookie})
+    assert st_get == 200
+    assert h_body["status"] == "ok"
+
+    # Mutating request without CSRF -> 403
+    st_no_csrf, _, err_body = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/agents",
+        body={"agent_id": "ap-core", "role": "coding", "tier": "lead"},
+        headers={"Cookie": cookie},
+    )
+    assert st_no_csrf == 403
+    assert err_body["error"]["code"] == "forbidden"
+
+    # Mutating request with CSRF -> 200
+    st_ok, _, ag_body = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/agents",
+        body={"agent_id": "ap-core", "role": "coding", "tier": "lead"},
+        headers={"Cookie": cookie, "X-AgentPlane-CSRF": csrf},
+    )
+    assert st_ok == 200
+    assert ag_body["agent"]["agent_id"] == "ap-core"
+
+
+def test_rest_v1_end_to_end_flows(daemon: Any) -> None:
+    srv, _, _ = daemon
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+
+    # Unauthenticated -> 401
+    st_401, _, b_401 = _request(srv.port, "GET", "/v1/health")
+    assert st_401 == 401
+    assert b_401["error"]["code"] == "unauthorized"
+
+    # Register agents
+    for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
+        st, _, _ = _request(
+            srv.port,
+            "POST",
+            "/v1/projects/demo/agents",
+            body={"agent_id": aid, "role": "coding", "tier": tier},
+            headers=auth_hdr,
+        )
+        assert st == 200
+
+    # Heartbeat validation (ADR-0004)
+    st_bad_hb, _, b_bad_hb = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/agents/ap-core/actions/heartbeat",
+        body={"status": "done"},
+        headers=auth_hdr,
+    )
+    assert st_bad_hb == 422
+    assert b_bad_hb["error"]["code"] == "invalid_status"
+
+    st_hb, _, _ = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/agents/ap-core/actions/heartbeat",
+        body={"status": "busy", "note": "working"},
+        headers=auth_hdr,
+    )
+    assert st_hb == 200
+
+    # Threads: ask, working without ETA -> 422 ack_required, answered -> 200
+    st_ask, _, th_body = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/threads",
+        body={"from_agent": "master", "to_agent": "ap-core", "question": "status?"},
+        headers=auth_hdr,
+    )
+    assert st_ask == 200
+    tid = th_body["thread"]["thread_id"]
+
+    st_ack_err, _, b_ack = _request(
+        srv.port,
+        "POST",
+        f"/v1/projects/demo/threads/{tid}/replies",
+        body={"author": "ap-core", "status": "working", "body": "on it"},
+        headers=auth_hdr,
+    )
+    assert st_ack_err == 422
+    assert b_ack["error"]["code"] == "ack_required"
+
+    st_ans, _, b_ans = _request(
+        srv.port,
+        "POST",
+        f"/v1/projects/demo/threads/{tid}/replies",
+        body={"author": "ap-core", "status": "answered", "body": "all good"},
+        headers=auth_hdr,
+    )
+    assert st_ans == 200
+    assert b_ans["thread"]["status"] == "answered"
+
+    # Settings redacts secrets
+    st_set, _, b_set = _request(srv.port, "GET", "/v1/projects/demo/settings", headers=auth_hdr)
+    assert st_set == 200
+    assert b_set["settings"]["api_key"] == "***"
+    assert b_set["settings"]["qa_agent"] == "ap-qa"
+
+    # Unknown project -> 404
+    st_404, _, b_404 = _request(srv.port, "GET", "/v1/projects/nope/agents", headers=auth_hdr)
+    assert st_404 == 404
+    assert b_404["error"]["code"] == "not_found"
+
+
+def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "proj"
+    web_dir = tmp_path / "web"
+    (repo / ".agentplane").mkdir(parents=True)
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<html><body>Dashboard</body></html>", encoding="utf-8")
+
+    with write_connection(repo / ".agentplane") as conn:
+        settings_repo.set_setting(conn, "qa_agent", "ap-qa", now=START.isoformat())
+        settings_repo.set_setting(conn, "master_address", "master", now=START.isoformat())
+
+    auth = AuthManager("test-bearer", clock=lambda: START)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    srv = DaemonServer(port=0, auth=auth, router=router, web_dir=web_dir)
+    srv.start_background()
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+    try:
+        # Register project via REST
+        st_reg, _, _ = _request(
+            srv.port,
+            "POST",
+            "/v1/projects",
+            body={"repo_path": str(repo), "project_id": "proj", "name": "Proj"},
+            headers=auth_hdr,
+        )
+        assert st_reg == 201
+        assert _request(srv.port, "GET", "/v1/projects", headers=auth_hdr)[0] == 200
+        assert _request(srv.port, "GET", "/v1/projects/proj", headers=auth_hdr)[0] == 200
+
+        # Register agents
+        for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
+            _request(
+                srv.port,
+                "POST",
+                "/v1/projects/proj/agents",
+                body={"agent_id": aid, "role": "coding", "tier": tier},
+                headers=auth_hdr,
+            )
+
+        assert _request(srv.port, "GET", "/v1/projects/proj/agents", headers=auth_hdr)[0] == 200
+
+        # Ticket lifecycle via REST
+        st_rep, _, b_rep = _request(
+            srv.port,
+            "POST",
+            "/v1/projects/proj/tickets",
+            body={"actor": "ap-qa", "title": "bug", "severity": "minor", "evidence": ["e"]},
+            headers=auth_hdr,
+        )
+        assert st_rep == 200
+        tk_id = b_rep["ticket"]["ticket_id"]
+        assert _request(srv.port, "GET", "/v1/projects/proj/tickets", headers=auth_hdr)[0] == 200
+        assert (
+            _request(srv.port, "GET", f"/v1/projects/proj/tickets/{tk_id}", headers=auth_hdr)[0]
+            == 200
+        )
+
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/triage",
+                body={"actor": "master", "root_cause": "r", "acceptance": ["a"]},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/assign",
+                body={"actor": "master", "owner": "ap-core"},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/start",
+                body={"actor": "ap-core", "eta_minutes": 10},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/fixed",
+                body={"actor": "ap-core", "note": "patched", "changed_files": ["a.py"]},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/verify",
+                body={"actor": "ap-qa", "passed": True, "note": "verified"},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tickets/{tk_id}/actions/close",
+                body={"actor": "master", "note": "done"},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+
+        # Task & Gate lifecycle via REST
+        st_t, _, b_t = _request(
+            srv.port,
+            "POST",
+            "/v1/projects/proj/tasks",
+            body={"title": "Build API", "description": "REST"},
+            headers=auth_hdr,
+        )
+        assert st_t == 200
+        task_id = b_t["task"]["task_id"]
+        assert _request(srv.port, "GET", "/v1/projects/proj/tasks", headers=auth_hdr)[0] == 200
+        assert (
+            _request(srv.port, "GET", f"/v1/projects/proj/tasks/{task_id}", headers=auth_hdr)[0]
+            == 200
+        )
+
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tasks/{task_id}/actions/assign",
+                body={"assignee": "ap-core", "reviewer": "ap-architect", "qa_agent": "ap-qa"},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        st_p, _, b_p = _request(
+            srv.port,
+            "POST",
+            f"/v1/projects/proj/tasks/{task_id}/actions/submit-plan",
+            body={
+                "author": "ap-core",
+                "summary": "Implement REST API endpoints for tasks and gates",
+                "steps": ["Step 1", "Step 2"],
+                "inputs": ["in"],
+                "outputs": ["out"],
+                "test_plan": ["pytest"],
+                "files_to_touch": ["src/a.py"],
+                "risks": ["low"],
+            },
+            headers=auth_hdr,
+        )
+        assert st_p == 200
+        gate_id = b_p["gate"]["gate_id"]
+        assert _request(srv.port, "GET", "/v1/projects/proj/gates", headers=auth_hdr)[0] == 200
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/gates/{gate_id}/actions/decide",
+                body={"decision": "approved", "decided_by": "human"},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+        assert (
+            _request(
+                srv.port,
+                "POST",
+                f"/v1/projects/proj/tasks/{task_id}/actions/submit-work",
+                body={"author": "ap-core", "summary": "done", "changed_files": ["src/a.py"]},
+                headers=auth_hdr,
+            )[0]
+            == 200
+        )
+
+        # Static web serving
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        try:
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            assert resp.status == 200
+            assert "Dashboard" in resp.read().decode("utf-8")
+        finally:
+            conn.close()
+    finally:
+        srv.stop()

@@ -1,0 +1,243 @@
+"""Stdlib ThreadingHTTPServer for the agentplane daemon (127.0.0.1 only, ADR-0002)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from agentplane.api.auth import AuthManager
+from agentplane.api.errors import ApiError, InternalError, NotFoundError, error_envelope
+from agentplane.api.routes import ApiRouter
+
+__all__ = ["DaemonServer"]
+
+log = logging.getLogger(__name__)
+
+_PAIR_HTML = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AgentPlane Pair</title></head>
+<body>
+<div id="status">Pairing…</div>
+<script>
+(async function () {
+  const hash = window.location.hash || "";
+  const code = hash.startsWith("#") ? hash.slice(1) : hash;
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  const el = document.getElementById("status");
+  if (!code) { el.textContent = "Expired or missing pairing code."; return; }
+  const res = await fetch("/v1/auth/pair", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({code})
+  });
+  if (res.ok) {
+    const data = await res.json();
+    sessionStorage.setItem("ap_csrf", data.csrf_token || "");
+    window.location.replace("/");
+  } else {
+    el.textContent = "Expired or invalid pairing link. Run agentplane serve again.";
+  }
+})();
+</script>
+</body>
+</html>
+"""
+
+
+class _DaemonHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        *,
+        auth: AuthManager,
+        router: ApiRouter,
+        web_dir: Path | None,
+    ) -> None:
+        self.auth = auth
+        self.router = router
+        self.web_dir = web_dir
+        super().__init__(server_address, _RequestHandler)
+
+
+class _RequestHandler(BaseHTTPRequestHandler):
+    server: _DaemonHTTPServer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        log.debug(format, *args)
+
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_html(self, status: int, html: str) -> None:
+        raw = html.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length_raw = self.headers.get("Content-Length") or "0"
+        try:
+            length = max(0, int(length_raw))
+        except ValueError:
+            length = 0
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _port(self) -> int:
+        return int(self.server.server_address[1])
+
+    def _handle_request(self, method: str) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
+        headers = {k: v for k, v in self.headers.items()}
+        project_meta: dict[str, Any] | None = None
+
+        try:
+            port = self._port()
+            if path == "/pair" and method == "GET":
+                self.server.auth.check_host(headers.get("Host"), port=port)
+                self._send_html(200, _PAIR_HTML)
+                return
+
+            if path == "/v1/auth/pair" and method == "POST":
+                self.server.auth.check_host(headers.get("Host"), port=port)
+                self.server.auth.check_origin(headers.get("Origin"), port=port)
+                body = self._read_json_body()
+                session = self.server.auth.exchange_pair_code(str(body.get("code") or ""))
+                self._send_json(
+                    200,
+                    {"csrf_token": session.csrf_token, "expires_in": 43200},
+                    extra_headers={"Set-Cookie": self.server.auth.session_cookie_header(session)},
+                )
+                return
+
+            if path.startswith("/v1/"):
+                self.server.auth.authenticate(headers, method=method, port=port)
+                parts = [p for p in path.split("/") if p]
+                if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "projects":
+                    project_meta = self.server.router.resolve_project_for_route(parts[2]).to_meta()
+                body = self._read_json_body() if method in ("POST", "PUT", "PATCH") else {}
+                resp = self.server.router.handle(method, path, query=query, body=body)
+                self._send_json(resp.status, resp.body, extra_headers=resp.headers)
+                return
+
+            if method == "GET" and self._try_static(path):
+                return
+
+            raise NotFoundError(f"not found: {path}")
+        except ApiError as err:
+            self._send_json(err.http_status, error_envelope(err, project=project_meta))
+        except Exception:
+            log.exception("unexpected error handling %s %s", method, path)
+            internal = InternalError("internal server error")
+            self._send_json(500, error_envelope(internal, project=project_meta))
+
+    def _try_static(self, path: str) -> bool:
+        web_dir = self.server.web_dir
+        if web_dir is None or not web_dir.is_dir():
+            return False
+        rel = path.lstrip("/") or "index.html"
+        target = (web_dir / rel).resolve()
+        if not target.is_relative_to(web_dir.resolve()) or not target.is_file():
+            target = (web_dir / "index.html").resolve()
+            if not target.is_file():
+                return False
+        ctype, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(data)
+        return True
+
+    def do_GET(self) -> None:
+        self._handle_request("GET")
+
+    def do_POST(self) -> None:
+        self._handle_request("POST")
+
+    def do_PUT(self) -> None:
+        self._handle_request("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle_request("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._handle_request("DELETE")
+
+
+class DaemonServer:
+    """Lifecycle wrapper around the loopback ``ThreadingHTTPServer``."""
+
+    def __init__(
+        self,
+        *,
+        port: int = 8766,
+        auth: AuthManager,
+        router: ApiRouter,
+        web_dir: Path | None = None,
+    ) -> None:
+        self._httpd = _DaemonHTTPServer(
+            ("127.0.0.1", int(port)), auth=auth, router=router, web_dir=web_dir
+        )
+        self._thread: threading.Thread | None = None
+
+    @property
+    def port(self) -> int:
+        return int(self._httpd.server_address[1])
+
+    def start_background(self) -> None:
+        """Start serving in a daemon thread (used in tests and embedded runners)."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def serve_forever(self) -> None:
+        """Block serving requests until ``stop()`` is called."""
+        self._httpd.serve_forever()
+
+    def stop(self) -> None:
+        """Shut down the HTTP server and close its socket."""
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
