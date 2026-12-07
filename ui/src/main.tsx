@@ -1,3 +1,4 @@
+import "./styles/tokens.css";
 import "./styles/base.css";
 import { render } from "preact";
 import { App } from "./App";
