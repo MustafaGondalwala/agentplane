@@ -1,0 +1,1241 @@
+"""Workflow service: transactional 9-stage SDLC, goals, tasks, reviews, and HITL gates.
+
+Ported from the origin ``WorkflowEngine`` (provenance in ``docs/migration.md``). All SQL lives
+in ``storage/repositories/workflow.py``; ``KnowledgeSink`` is optional so the workflow service
+does not import the knowledge service.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from agentplane.domain.gates import render_plan_markdown, render_review_markdown, validate_plan
+from agentplane.domain.workflow import (
+    GATE_DECISIONS,
+    GOAL_STATUSES,
+    REVIEW_KINDS,
+    REVIEW_VERDICTS,
+    TASK_STATES,
+)
+from agentplane.services import bus, talk, tickets
+from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
+from agentplane.services.ports import KnowledgeSink
+from agentplane.services.roles import is_moderator, master_address
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import workflow as repo
+
+__all__ = ["WorkflowEngine"]
+
+log = logging.getLogger(__name__)
+
+
+class _NullKnowledge:
+    """No-op knowledge sink used when no knowledge service is wired."""
+
+    def note_changed(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        files: Any,
+        source: str,
+        ref_id: str,
+        now: str,
+    ) -> None:
+        return None
+
+    def propose(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: Any,
+        now: str,
+    ) -> None:
+        return None
+
+
+def _write_artifact(directory: Path, filename: str, content: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / filename
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _loads_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        loaded = json.loads(str(raw))
+    except ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+class WorkflowEngine:
+    """Transactional 9-stage SDLC + HITL gate engine."""
+
+    def __init__(
+        self,
+        state_dir: Path | str,
+        *,
+        clock: Clock | None = None,
+        knowledge: KnowledgeSink | None = None,
+    ) -> None:
+        self.state_dir = Path(state_dir)
+        self._clock = clock or utc_now
+        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+
+    def _now(self) -> str:
+        return iso(self._clock())
+
+    def _artifacts_dir_for(self, task_id: str) -> Path:
+        return self.state_dir / "artifacts" / task_id
+
+    # ------------------------------------------------------------------
+    # Goals
+    # ------------------------------------------------------------------
+
+    def create_goal(
+        self,
+        title: str,
+        *,
+        description: str = "",
+        parent_id: str | None = None,
+        owner: str = "human",
+        priority: int = 2,
+        acceptance: list[str] | None = None,
+        created_by: str = "human",
+    ) -> dict[str, Any]:
+        if not title or not title.strip():
+            raise ValueError("goal title is required")
+        gid = new_id("goal")
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            repo.insert_goal(
+                conn,
+                goal_id=gid,
+                title=title.strip(),
+                description=description.strip(),
+                parent_id=parent_id,
+                owner=owner,
+                priority=int(priority),
+                acceptance_json=_dumps(acceptance or []),
+                now=now,
+            )
+            bus.publish(
+                conn,
+                channel="goal",
+                from_agent=created_by,
+                to_agent="all",
+                kind="goal.created",
+                summary=f"Goal created: {title.strip()}",
+                now=now,
+                payload={"goal_id": gid, "priority": int(priority)},
+            )
+            goal = repo.get_goal(conn, gid)
+            if goal is None:
+                raise KeyError(f"unknown goal: {gid}")
+            return self._goal_with_progress(conn, goal)
+
+    def _goal_with_progress(self, conn: sqlite3.Connection, goal: dict[str, Any]) -> dict[str, Any]:
+        total, done_count, cancelled = repo.goal_progress(conn, goal["goal_id"])
+        active_total = max(0, total - cancelled)
+        pct = (
+            round((done_count / active_total) * 100.0, 1)
+            if active_total > 0
+            else (100.0 if goal["status"] == "done" else 0.0)
+        )
+        goal["tasks_total"] = total
+        goal["tasks_done"] = done_count
+        goal["progress_pct"] = pct
+        return goal
+
+    def list_goals(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        if not database_file(self.state_dir).exists():
+            return []
+        with read_connection(self.state_dir) as conn:
+            return [self._goal_with_progress(conn, g) for g in repo.list_goals(conn, status=status)]
+
+    def update_goal(
+        self,
+        goal_id: str,
+        *,
+        status: str | None = None,
+        owner: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        actor: str = "human",
+    ) -> dict[str, Any]:
+        if status and status not in GOAL_STATUSES:
+            raise ValueError(f"invalid goal status: {status!r}")
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            existing = repo.get_goal(conn, goal_id)
+            if existing is None:
+                raise KeyError(f"unknown goal: {goal_id}")
+            new_status = status or existing["status"]
+            repo.set_goal_fields(
+                conn,
+                goal_id,
+                status=new_status,
+                owner=owner if owner is not None else existing["owner"],
+                title=title if title is not None else existing["title"],
+                description=description if description is not None else existing["description"],
+                now=now,
+            )
+            bus.publish(
+                conn,
+                channel="goal",
+                from_agent=actor,
+                to_agent="all",
+                kind="goal.updated",
+                summary=f"Goal {goal_id} updated (status={new_status})",
+                now=now,
+                payload={"goal_id": goal_id, "status": new_status},
+            )
+            updated = repo.get_goal(conn, goal_id)
+            if updated is None:
+                raise KeyError(f"unknown goal: {goal_id}")
+            return self._goal_with_progress(conn, updated)
+
+    def _recompute_goal_in_tx(
+        self, conn: sqlite3.Connection, goal_id: str | None, actor: str, *, now: str
+    ) -> None:
+        if not goal_id:
+            return
+        goal = repo.get_goal(conn, goal_id)
+        if goal is None:
+            return
+        total, done_count, cancelled = repo.goal_progress(conn, goal_id)
+        active_total = total - cancelled
+        new_status = goal["status"]
+        if active_total > 0 and done_count == active_total:
+            new_status = "done"
+        elif (done_count > 0 or active_total > 0) and goal["status"] == "todo":
+            new_status = "doing"
+        if new_status != goal["status"]:
+            repo.set_goal_status(conn, goal_id, new_status, now=now)
+            bus.publish(
+                conn,
+                channel="goal",
+                from_agent=actor,
+                to_agent="all",
+                kind="goal.progress",
+                summary=(
+                    f"Goal {goal_id} status -> {new_status} "
+                    f"({done_count}/{active_total} tasks done)"
+                ),
+                now=now,
+                payload={
+                    "goal_id": goal_id,
+                    "status": new_status,
+                    "done": done_count,
+                    "total": active_total,
+                },
+            )
+
+    # ------------------------------------------------------------------
+    # Tasks & 9-Stage SDLC
+    # ------------------------------------------------------------------
+
+    def create_task(
+        self,
+        title: str,
+        description: str,
+        role: str = "coding",
+        *,
+        goal_id: str | None = None,
+        module: str | None = None,
+        owned_paths: list[str] | None = None,
+        priority: int = 2,
+        created_by: str = "human",
+    ) -> dict[str, Any]:
+        if not title or not title.strip():
+            raise ValueError("task title is required")
+        tid = new_id("task")
+        now = self._now()
+        art_dir = str(self._artifacts_dir_for(tid))
+        with write_connection(self.state_dir) as conn:
+            if goal_id and repo.get_goal(conn, goal_id) is None:
+                raise KeyError(f"unknown goal: {goal_id}")
+            repo.insert_task(
+                conn,
+                task_id=tid,
+                goal_id=goal_id,
+                title=title.strip(),
+                description=(description or "").strip(),
+                role=role,
+                module=module,
+                priority=int(priority),
+                owned_paths_json=_dumps(owned_paths or []),
+                artifacts_dir=art_dir,
+                created_by=created_by,
+                now=now,
+            )
+            self._recompute_goal_in_tx(conn, goal_id, created_by, now=now)
+            bus.publish(
+                conn,
+                channel="task",
+                from_agent=created_by,
+                to_agent=master_address(conn),
+                kind="task.created",
+                summary=f"New task [{role}]: {title.strip()}",
+                now=now,
+                task_id=tid,
+                payload={"goal_id": goal_id, "role": role, "module": module},
+            )
+            task = repo.get_task(conn, tid)
+            if task is None:
+                raise KeyError(f"unknown task: {tid}")
+            return task
+
+    def assign_task(
+        self,
+        task_id: str,
+        assignee: str,
+        *,
+        reviewer: str | None = None,
+        qa_agent: str | None = None,
+        assigned_by: str | None = None,
+        start_planning: bool = True,
+    ) -> dict[str, Any]:
+        if not assignee:
+            raise ValueError("assignee is required")
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] not in ("intake", "assigned", "planning"):
+                raise ValueError(f"cannot assign task in state {task['state']!r}")
+            new_state = "planning" if start_planning else "assigned"
+            repo.assign_task(
+                conn,
+                task_id,
+                assignee=assignee,
+                reviewer=reviewer,
+                qa_agent=qa_agent,
+                state=new_state,
+                now=now,
+            )
+            sender = assigned_by or master_address(conn)
+            bus.publish(
+                conn,
+                channel="task",
+                from_agent=sender,
+                to_agent=assignee,
+                kind="task.assigned",
+                summary=f"Assigned {task_id} -> {assignee} (state={new_state}): {task['title']}",
+                now=now,
+                task_id=task_id,
+                payload={
+                    "assignee": assignee,
+                    "reviewer": reviewer or task["reviewer"],
+                    "qa_agent": qa_agent or task["qa_agent"],
+                    "state": new_state,
+                },
+            )
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def reassign_task(
+        self,
+        task_id: str,
+        by: str,
+        *,
+        assignee: str | None = None,
+        reviewer: str | None = None,
+        qa_agent: str | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Master/human: change assignee, reviewer, or QA of an open task."""
+        if not (assignee or reviewer or qa_agent):
+            raise ValueError("give at least one of assignee, reviewer, qa_agent")
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, by):
+                raise PermissionError("only a master or the human can reassign a task")
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] in ("done", "cancelled"):
+                raise ValueError(f"{task_id} is {task['state']!r}")
+            new_assignee = assignee or task["assignee"]
+            if (reviewer or task["reviewer"]) == new_assignee:
+                raise ValueError("reviewer must differ from the assignee")
+            repo.reassign_task(
+                conn,
+                task_id,
+                assignee=new_assignee,
+                reviewer=reviewer,
+                qa_agent=qa_agent,
+                lease_owner=assignee,
+                now=now,
+            )
+            changes = {
+                k: v
+                for k, v in (("assignee", assignee), ("reviewer", reviewer), ("qa_agent", qa_agent))
+                if v
+            }
+            for who in sorted(set(changes.values())):
+                bus.publish(
+                    conn,
+                    channel="task",
+                    from_agent=by,
+                    to_agent=who,
+                    kind="task.reassigned",
+                    summary=f"{task_id} reassigned by {by}: "
+                    + ", ".join(f"{k}={v}" for k, v in changes.items())
+                    + f" (state={task['state']}){': ' + note if note else ''}",
+                    now=now,
+                    task_id=task_id,
+                    payload={**changes, "note": note, "state": task["state"]},
+                )
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def acquire_lease(self, task_id: str, owner: str, *, ttl_sec: int = 1800) -> dict[str, Any]:
+        now_dt = self._clock()
+        now = now_dt.isoformat()
+        exp = (now_dt + timedelta(seconds=max(1, int(ttl_sec)))).isoformat()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            cur_owner = task["lease_owner"]
+            cur_exp = parse_iso(task["lease_expires_at"])
+            if cur_owner and cur_owner != owner and cur_exp and cur_exp > now_dt:
+                raise PermissionError(
+                    f"task {task_id} lease held by {cur_owner} until {task['lease_expires_at']}"
+                )
+            repo.set_lease(conn, task_id, lease_owner=owner, lease_expires_at=exp, now=now)
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def release_lease(self, task_id: str, owner: str, *, force: bool = False) -> dict[str, Any]:
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            cur_owner = task["lease_owner"]
+            if cur_owner and cur_owner != owner and not force:
+                raise PermissionError(f"cannot release lease held by {cur_owner}")
+            repo.clear_lease(conn, task_id, now=now)
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def submit_plan(
+        self,
+        task_id: str,
+        author: str,
+        *,
+        summary: str,
+        steps: list[Any],
+        inputs: list[Any],
+        outputs: list[Any],
+        test_plan: list[Any],
+        files_to_touch: list[str],
+        risks: list[Any] | None = None,
+        locked_paths: list[str] | None = None,
+        allowed_paths: list[str] | None = None,
+        strict_scope: bool = False,
+        no_code_changes: bool = False,
+    ) -> dict[str, Any]:
+        plan_input = {
+            "summary": summary,
+            "steps": steps,
+            "inputs": inputs,
+            "outputs": outputs,
+            "test_plan": test_plan,
+            "files_to_touch": files_to_touch,
+            "risks": risks or [],
+            "no_code_changes": no_code_changes,
+        }
+        validation = validate_plan(
+            plan_input,
+            locked_paths=locked_paths,
+            allowed_paths=allowed_paths,
+            strict_scope=strict_scope,
+        )
+        now = self._now()
+        pid = new_id("plan")
+
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] not in ("assigned", "planning"):
+                raise ValueError(f"cannot submit plan in state {task['state']!r}")
+            version = repo.max_plan_version(conn, task_id) + 1
+            plan_status = "pending_approval" if validation["valid"] else "validation_failed"
+            repo.insert_plan(
+                conn,
+                plan_id=pid,
+                task_id=task_id,
+                version=version,
+                author=author,
+                summary=summary,
+                steps_json=_dumps(steps),
+                inputs_json=_dumps(inputs),
+                outputs_json=_dumps(outputs),
+                test_plan_json=_dumps(test_plan),
+                files_to_touch_json=_dumps(files_to_touch),
+                risks_json=_dumps(risks or []),
+                validation_json=_dumps(validation),
+                status=plan_status,
+                now=now,
+            )
+            plan_dict = repo.get_plan(conn, pid)
+            if plan_dict is None:
+                raise KeyError(f"unknown plan: {pid}")
+            art_path = _write_artifact(
+                self._artifacts_dir_for(task_id),
+                f"plan_v{version}.md",
+                render_plan_markdown(task, plan_dict),
+            )
+
+            gate_dict: dict[str, Any] | None = None
+            if validation["valid"]:
+                repo.set_plan_review(
+                    conn, task_id, owned_paths_json=_dumps(files_to_touch), now=now
+                )
+                gid = new_id("gate")
+                gate_payload = {
+                    "plan_id": pid,
+                    "plan_version": version,
+                    "artifact_path": str(art_path),
+                    "validation": validation,
+                }
+                repo.insert_gate(
+                    conn,
+                    gate_id=gid,
+                    task_id=task_id,
+                    gate_type="plan_approval",
+                    requested_by=author,
+                    payload_json=_dumps(gate_payload),
+                    now=now,
+                )
+                gate_dict = repo.get_gate(conn, gid)
+                bus.publish(
+                    conn,
+                    channel="gate",
+                    from_agent=author,
+                    to_agent="human",
+                    kind="gate.requested",
+                    summary=(
+                        f"Gate 1 (Plan v{version}) awaiting approval for {task_id}: {task['title']}"
+                    ),
+                    now=now,
+                    task_id=task_id,
+                    payload={"gate_id": gid, "gate_type": "plan_approval", "plan_id": pid},
+                )
+                bus.publish(
+                    conn,
+                    channel="plan",
+                    from_agent=author,
+                    to_agent=master_address(conn),
+                    kind="plan.submitted",
+                    summary=(
+                        f"Plan v{version} validated "
+                        f"({validation['checks_passed']}/{validation['checks_total']}) "
+                        f"for {task_id}"
+                    ),
+                    now=now,
+                    task_id=task_id,
+                    payload={"plan_id": pid, "gate_id": gid, "artifact": str(art_path)},
+                )
+            else:
+                repo.set_task_state(conn, task_id, "planning", now=now)
+                bus.publish(
+                    conn,
+                    channel="plan",
+                    from_agent=master_address(conn),
+                    to_agent=author,
+                    kind="plan.validation_failed",
+                    summary=(
+                        f"Plan v{version} failed validation for {task_id}: "
+                        f"{'; '.join(validation['errors'])}"
+                    ),
+                    now=now,
+                    task_id=task_id,
+                    payload={"plan_id": pid, "errors": validation["errors"]},
+                )
+
+            updated_task = repo.get_task(conn, task_id)
+            return {
+                "task": updated_task,
+                "plan": plan_dict,
+                "validation": validation,
+                "gate": gate_dict,
+                "artifact_path": str(art_path),
+            }
+
+    def decide_gate(
+        self,
+        gate_id: str,
+        *,
+        decision: str,
+        decided_by: str = "human",
+        note: str = "",
+        lease_ttl_sec: int = 1800,
+    ) -> dict[str, Any]:
+        if decision not in GATE_DECISIONS:
+            raise ValueError(f"invalid gate decision: {decision!r}; expected {GATE_DECISIONS}")
+        now_dt = self._clock()
+        now = now_dt.isoformat()
+        exp = (now_dt + timedelta(seconds=max(1, int(lease_ttl_sec)))).isoformat()
+
+        with write_connection(self.state_dir) as conn:
+            gate = repo.get_gate(conn, gate_id)
+            if gate is None:
+                raise KeyError(f"unknown gate: {gate_id}")
+            if gate["status"] != "pending":
+                raise ValueError(f"gate {gate_id} already decided: {gate['status']}")
+
+            task_id = gate["task_id"]
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"missing task for gate {gate_id}: {task_id}")
+            gate_type = gate["gate_type"]
+            payload = gate["payload"] if isinstance(gate["payload"], dict) else {}
+            assignee = task["assignee"] or gate["requested_by"]
+
+            repo.decide_gate_row(
+                conn,
+                gate_id,
+                status=decision,
+                decided_by=decided_by,
+                decision_note=note,
+                decided_at=now,
+            )
+
+            if gate_type == "plan_approval":
+                self._apply_plan_gate_decision(
+                    conn,
+                    gate_id=gate_id,
+                    task=task,
+                    plan_id=payload.get("plan_id"),
+                    decision=decision,
+                    decided_by=decided_by,
+                    assignee=assignee,
+                    note=note,
+                    exp=exp,
+                    now=now,
+                )
+            elif gate_type == "final_go_ahead":
+                self._apply_final_gate_decision(
+                    conn,
+                    gate_id=gate_id,
+                    task=task,
+                    decision=decision,
+                    decided_by=decided_by,
+                    assignee=assignee,
+                    note=note,
+                    now=now,
+                )
+            else:
+                raise ValueError(f"unsupported gate_type: {gate_type!r}")
+
+            return {
+                "gate": repo.get_gate(conn, gate_id),
+                "task": repo.get_task(conn, task_id),
+            }
+
+    def _apply_plan_gate_decision(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        gate_id: str,
+        task: dict[str, Any],
+        plan_id: str | None,
+        decision: str,
+        decided_by: str,
+        assignee: str,
+        note: str,
+        exp: str,
+        now: str,
+    ) -> None:
+        task_id = task["task_id"]
+        if decision == "approved":
+            if plan_id:
+                repo.set_plan_status(conn, plan_id, "approved")
+            repo.set_task_state_and_lease(
+                conn,
+                task_id,
+                state="in_progress",
+                lease_owner=assignee,
+                lease_expires_at=exp,
+                now=now,
+            )
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent=assignee,
+                kind="gate.approved",
+                summary=f"Gate 1 APPROVED for {task_id} — cleared for implementation",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "plan_approval", "note": note},
+            )
+        elif decision == "changes_requested":
+            if plan_id:
+                repo.set_plan_status(conn, plan_id, "changes_requested")
+            repo.set_task_state(conn, task_id, "planning", now=now)
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent=assignee,
+                kind="gate.changes_requested",
+                summary=f"Gate 1 changes requested for {task_id}: {note or 'revise plan'}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "plan_approval", "note": note},
+            )
+        else:
+            if plan_id:
+                repo.set_plan_status(conn, plan_id, "rejected")
+            repo.set_task_state(conn, task_id, "cancelled", now=now)
+            self._recompute_goal_in_tx(conn, task["goal_id"], decided_by, now=now)
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent=assignee,
+                kind="gate.rejected",
+                summary=f"Gate 1 REJECTED for {task_id}: {note or 'cancelled'}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "plan_approval", "note": note},
+            )
+
+    def _apply_final_gate_decision(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        gate_id: str,
+        task: dict[str, Any],
+        decision: str,
+        decided_by: str,
+        assignee: str,
+        note: str,
+        now: str,
+    ) -> None:
+        task_id = task["task_id"]
+        if decision == "approved":
+            repo.set_task_state_and_lease(
+                conn, task_id, state="done", lease_owner=None, lease_expires_at=None, now=now
+            )
+            self._recompute_goal_in_tx(conn, task["goal_id"], decided_by, now=now)
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent="all",
+                kind="task.done",
+                summary=f"Gate 2 APPROVED — task {task_id} DONE: {task['title']}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "final_go_ahead", "note": note},
+            )
+            work = repo.latest_ready_for_review(conn, task_id)
+            work_files = _loads_dict(work["payload_json"]).get("changed_files", []) if work else []
+            summary_prefix = str(work["summary"]) if work else str(task["title"])
+            self._knowledge.propose(
+                conn,
+                source="task",
+                ref_id=task_id,
+                author=assignee or decided_by,
+                title=task["title"],
+                summary=summary_prefix + (f" | Gate 2 note: {note}" if note else ""),
+                kind_hint="decision",
+                evidence=[task_id, *work_files],
+                now=now,
+            )
+        elif decision == "changes_requested":
+            repo.set_task_state(conn, task_id, "in_progress", now=now)
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent=assignee,
+                kind="gate.changes_requested",
+                summary=f"Gate 2 changes requested for {task_id}: {note or 'rework required'}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "final_go_ahead", "note": note},
+            )
+        else:
+            repo.set_task_state_and_lease(
+                conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
+            )
+            self._recompute_goal_in_tx(conn, task["goal_id"], decided_by, now=now)
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent="all",
+                kind="gate.rejected",
+                summary=f"Gate 2 REJECTED — task {task_id} cancelled: {note}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "final_go_ahead", "note": note},
+            )
+
+    def submit_work(
+        self,
+        task_id: str,
+        author: str,
+        *,
+        summary: str,
+        changed_files: list[str] | None = None,
+        test_summary: str = "",
+    ) -> dict[str, Any]:
+        if not summary or not summary.strip():
+            raise ValueError("work summary is required")
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] != "in_progress":
+                raise ValueError(
+                    f"cannot submit work in state {task['state']!r}; "
+                    "task must be 'in_progress' (Gate 1 approved)"
+                )
+            repo.set_task_state(conn, task_id, "in_review", now=now)
+            reviewer_target = task["reviewer"] or "all"
+            qa_target = task["qa_agent"] or "all"
+            ev_rev = bus.publish(
+                conn,
+                channel="review",
+                from_agent=author,
+                to_agent=reviewer_target,
+                kind="task.ready_for_review",
+                summary=f"Work ready for review on {task_id}: {summary.strip()}",
+                now=now,
+                task_id=task_id,
+                payload={"changed_files": changed_files or [], "test_summary": test_summary},
+            )
+            if qa_target != reviewer_target:
+                bus.publish(
+                    conn,
+                    channel="qa",
+                    from_agent=author,
+                    to_agent=qa_target,
+                    kind="task.ready_for_qa",
+                    summary=f"Work ready for QA on {task_id}: {summary.strip()}",
+                    now=now,
+                    task_id=task_id,
+                    payload={"changed_files": changed_files or [], "test_summary": test_summary},
+                )
+            self._knowledge.note_changed(
+                conn,
+                actor=author,
+                files=changed_files or [],
+                source="task",
+                ref_id=task_id,
+                now=now,
+            )
+            return {"task": repo.get_task(conn, task_id), "event": ev_rev}
+
+    def submit_review(
+        self,
+        task_id: str,
+        reviewer: str,
+        *,
+        kind: str,
+        verdict: str,
+        summary: str,
+        findings: list[Any] | None = None,
+        test_results: list[Any] | None = None,
+        allow_self_review: bool = False,
+    ) -> dict[str, Any]:
+        if kind not in REVIEW_KINDS:
+            raise ValueError(f"invalid review kind: {kind!r}; expected {REVIEW_KINDS}")
+        if verdict not in REVIEW_VERDICTS:
+            raise ValueError(f"invalid review verdict: {verdict!r}; expected {REVIEW_VERDICTS}")
+        if not reviewer:
+            raise ValueError("reviewer is required")
+        now = self._now()
+        rid = new_id("rev")
+
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] != "in_review":
+                raise ValueError(
+                    f"cannot submit review in state {task['state']!r}; task must be 'in_review'"
+                )
+            if not allow_self_review and task["assignee"] and reviewer == task["assignee"]:
+                raise ValueError(
+                    f"independent reviewer required: reviewer {reviewer!r} "
+                    f"cannot equal task assignee {task['assignee']!r}"
+                )
+
+            repo.insert_review(
+                conn,
+                review_id=rid,
+                task_id=task_id,
+                reviewer=reviewer,
+                kind=kind,
+                verdict=verdict,
+                summary=summary.strip(),
+                findings_json=_dumps(findings or []),
+                test_results_json=_dumps(test_results or []),
+                now=now,
+            )
+            rev_dict = repo.get_review(conn, rid)
+            if rev_dict is None:
+                raise KeyError(f"unknown review: {rid}")
+            art_path = _write_artifact(
+                self._artifacts_dir_for(task_id),
+                f"{kind}_{rid}.md",
+                render_review_markdown(task, rev_dict),
+            )
+
+            master = master_address(conn)
+            channel = "qa" if kind == "qa_test" else "review"
+            bus.publish(
+                conn,
+                channel=channel,
+                from_agent=reviewer,
+                to_agent=master,
+                kind="review.recorded",
+                summary=f"{kind} {verdict} on {task_id} by {reviewer}: {summary.strip()}",
+                now=now,
+                task_id=task_id,
+                payload={"review_id": rid, "kind": kind, "verdict": verdict},
+            )
+
+            gate_dict: dict[str, Any] | None = None
+            assignee = task["assignee"] or master
+            if verdict != "pass":
+                repo.set_task_state(conn, task_id, "in_progress", now=now)
+                bus.publish(
+                    conn,
+                    channel=channel,
+                    from_agent=reviewer,
+                    to_agent=assignee,
+                    kind="review.failed",
+                    summary=(
+                        f"{kind} {verdict} on {task_id} — returned to in_progress: "
+                        f"{summary.strip()}"
+                    ),
+                    now=now,
+                    task_id=task_id,
+                    payload={
+                        "review_id": rid,
+                        "kind": kind,
+                        "verdict": verdict,
+                        "findings": findings or [],
+                    },
+                )
+            else:
+                cycle_seq = repo.ready_for_review_seq(conn, task_id)
+                latest_by_kind: dict[str, str] = {}
+                for raw_payload in repo.review_payloads_after(conn, task_id, cycle_seq):
+                    pl = _loads_dict(raw_payload)
+                    if pl.get("kind") and pl.get("verdict"):
+                        latest_by_kind[str(pl["kind"])] = str(pl["verdict"])
+
+                if (
+                    latest_by_kind.get("code_review") == "pass"
+                    and latest_by_kind.get("qa_test") == "pass"
+                ):
+                    repo.set_task_state(conn, task_id, "final_gate", now=now)
+                    gid = new_id("gate")
+                    repo.insert_gate(
+                        conn,
+                        gate_id=gid,
+                        task_id=task_id,
+                        gate_type="final_go_ahead",
+                        requested_by=reviewer,
+                        payload_json=_dumps(
+                            {
+                                "code_review": "pass",
+                                "qa_test": "pass",
+                                "last_review_id": rid,
+                            }
+                        ),
+                        now=now,
+                    )
+                    gate_dict = repo.get_gate(conn, gid)
+                    bus.publish(
+                        conn,
+                        channel="gate",
+                        from_agent=master,
+                        to_agent="human",
+                        kind="gate.requested",
+                        summary=(
+                            f"Gate 2 (Final Go-Ahead) ready for {task_id} "
+                            f"(Review+QA PASS): {task['title']}"
+                        ),
+                        now=now,
+                        task_id=task_id,
+                        payload={"gate_id": gid, "gate_type": "final_go_ahead"},
+                    )
+
+            return {
+                "task": repo.get_task(conn, task_id),
+                "review": rev_dict,
+                "gate": gate_dict,
+                "artifact_path": str(art_path),
+            }
+
+    def block_task(self, task_id: str, reason: str, *, actor: str | None = None) -> dict[str, Any]:
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] in ("done", "cancelled"):
+                raise ValueError(f"cannot block terminal task in state {task['state']!r}")
+            repo.set_task_state(conn, task_id, "blocked", now=now)
+            bus.publish(
+                conn,
+                channel="alert",
+                from_agent=actor or master_address(conn),
+                to_agent="all",
+                kind="task.blocked",
+                summary=f"Task {task_id} BLOCKED: {reason}",
+                now=now,
+                task_id=task_id,
+                payload={"reason": reason, "prev_state": task["state"]},
+            )
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def unblock_task(
+        self, task_id: str, *, actor: str | None = None, target_state: str | None = None
+    ) -> dict[str, Any]:
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] != "blocked":
+                raise ValueError(f"task {task_id} is not blocked (state={task['state']!r})")
+            resume_state = target_state or task["prev_state"] or "planning"
+            if resume_state not in TASK_STATES or resume_state == "blocked":
+                raise ValueError(f"invalid resume state: {resume_state!r}")
+            repo.unblock_task(conn, task_id, resume_state, now=now)
+            master = master_address(conn)
+            bus.publish(
+                conn,
+                channel="task",
+                from_agent=actor or master,
+                to_agent=task["assignee"] or master,
+                kind="task.unblocked",
+                summary=f"Task {task_id} unblocked -> {resume_state}",
+                now=now,
+                task_id=task_id,
+                payload={"state": resume_state},
+            )
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    def cancel_task(self, task_id: str, reason: str, *, actor: str = "human") -> dict[str, Any]:
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            repo.set_task_state_and_lease(
+                conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
+            )
+            self._recompute_goal_in_tx(conn, task["goal_id"], actor, now=now)
+            bus.publish(
+                conn,
+                channel="task",
+                from_agent=actor,
+                to_agent=task["assignee"] or "all",
+                kind="task.cancelled",
+                summary=f"Task {task_id} cancelled: {reason}",
+                now=now,
+                task_id=task_id,
+                payload={"reason": reason},
+            )
+            updated = repo.get_task(conn, task_id)
+            if updated is None:
+                raise KeyError(f"unknown task: {task_id}")
+            return updated
+
+    # ------------------------------------------------------------------
+    # Queries & Fast Sync
+    # ------------------------------------------------------------------
+
+    def get_task(self, task_id: str) -> dict[str, Any]:
+        if not database_file(self.state_dir).exists():
+            raise KeyError(f"unknown task: {task_id}")
+        with read_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            task["plans"] = repo.plans_for_task(conn, task_id)
+            task["reviews"] = repo.reviews_for_task(conn, task_id)
+            task["gates"] = repo.gates_for_task(conn, task_id)
+            return task
+
+    def list_tasks(
+        self,
+        *,
+        state: str | None = None,
+        assignee: str | None = None,
+        goal_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not database_file(self.state_dir).exists():
+            return []
+        with read_connection(self.state_dir) as conn:
+            return repo.list_tasks(
+                conn, state=state, assignee=assignee, goal_id=goal_id, limit=limit
+            )
+
+    def pending_gates(self, *, gate_type: str | None = None) -> list[dict[str, Any]]:
+        if not database_file(self.state_dir).exists():
+            return []
+        with read_connection(self.state_dir) as conn:
+            return repo.pending_gates(conn, gate_type=gate_type)
+
+    def board_snapshot(self) -> dict[str, Any]:
+        if not database_file(self.state_dir).exists():
+            return {
+                "db_exists": False,
+                "goals": [],
+                "tasks": [],
+                "by_state": {s: [] for s in TASK_STATES},
+                "pending_gates": [],
+                "agents": [],
+                "latest_seq": 0,
+            }
+        with read_connection(self.state_dir) as conn:
+            goals = [self._goal_with_progress(conn, g) for g in repo.list_goals(conn, status=None)]
+            tasks = repo.list_tasks(conn, state=None, assignee=None, goal_id=None, limit=200)
+            by_state: dict[str, list[dict[str, Any]]] = {s: [] for s in TASK_STATES}
+            for t in tasks:
+                by_state.setdefault(t["state"], []).append(t)
+            return {
+                "db_exists": True,
+                "goals": goals,
+                "tasks": tasks,
+                "by_state": by_state,
+                "pending_gates": repo.pending_gates(conn, gate_type=None),
+                "agents": agents_repo.list_agents(conn),
+                "latest_seq": events_repo.latest_seq(conn),
+            }
+
+    def sync_agent(
+        self,
+        agent_id: str,
+        *,
+        advance_cursor: bool = False,
+        limit: int = 20,
+        extra_inbox: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Return compact delta feed (unread events, actionable tasks, pending gates)."""
+        if not database_file(self.state_dir).exists():
+            return {
+                "agent_id": agent_id,
+                "from_seq": 0,
+                "cursor_seq": 0,
+                "latest_seq": 0,
+                "unread_count": 0,
+                "events": [],
+                "actionable_tasks": [],
+                "pending_gates": [],
+                "inbox": [],
+                "waiting": [],
+            }
+
+        now = self._now()
+        if advance_cursor:
+            try:
+                t = talk.Talk(self.state_dir, knowledge=self._knowledge, clock=self._clock)
+                t.sweep_overdue()
+                t.sweep_nudges()
+            except (sqlite3.Error, ValueError, RuntimeError) as exc:
+                log.warning("talk sweep during sync failed: %s", exc)
+            with write_connection(self.state_dir) as conn:
+                return self._collect_sync(
+                    conn,
+                    agent_id,
+                    now=now,
+                    limit=limit,
+                    advance_cursor=True,
+                    extra_inbox=extra_inbox,
+                )
+
+        with read_connection(self.state_dir) as conn:
+            return self._collect_sync(
+                conn, agent_id, now=now, limit=limit, advance_cursor=False, extra_inbox=extra_inbox
+            )
+
+    def _collect_sync(
+        self,
+        conn: sqlite3.Connection,
+        agent_id: str,
+        *,
+        now: str,
+        limit: int,
+        advance_cursor: bool,
+        extra_inbox: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
+        aliases = agents_repo.addresses(conn, agent_id)[1:]
+        delta = bus.poll(
+            conn,
+            agent_id,
+            now=now,
+            limit=limit,
+            advance_cursor=advance_cursor,
+            aliases=aliases,
+        )
+        actionable = repo.tasks_for_agent_sync(conn, agent_id)
+        p_gates = (
+            repo.pending_gates(conn, gate_type=None)
+            if is_moderator(conn, agent_id)
+            else repo.gates_for_agent_sync(conn, agent_id)
+        )
+        inbox = talk.inbox_items(conn, agent_id) + tickets.inbox_items(conn, agent_id)
+        if extra_inbox:
+            inbox.extend(extra_inbox)
+        waiting = talk.waiting_items(conn, agent_id) + tickets.waiting_items(conn, agent_id)
+        delta["actionable_tasks"] = actionable
+        delta["pending_gates"] = p_gates
+        delta["inbox"] = inbox
+        delta["waiting"] = waiting
+        return delta

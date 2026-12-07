@@ -1,0 +1,271 @@
+"""Monitor service: recording, sweep, stuck rules, tkt_11df7bb9a9 deaf fix, and ADR-0004 status."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from agentplane.services import monitor, talk
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents, sessions, settings
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    """Deterministic clock for monitor tests."""
+
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now = self.now + timedelta(minutes=minutes)
+
+
+class StubListenerHealth:
+    """Configurable listener health stub returning ``health`` and ``down_since``."""
+
+    def __init__(self, states: dict[str, dict[str, Any]] | None = None) -> None:
+        self.states = states or {}
+
+    def state(self, agent_id: str) -> Mapping[str, Any]:
+        return self.states.get(agent_id, {"health": "up", "down_since": None})
+
+
+class StubBackgroundJobs:
+    """Configurable background-jobs stub for ``bg_crashed`` and ``heavy_job``."""
+
+    def __init__(
+        self,
+        *,
+        crashed: dict[str, list[str]] | None = None,
+        local_ml: set[str] | None = None,
+    ) -> None:
+        self._crashed = crashed or {}
+        self._local_ml = local_ml or set()
+
+    def crashed_jobs(self) -> Mapping[str, Sequence[str]]:
+        return self._crashed
+
+    def local_ml_agents(self) -> set[str]:
+        return set(self._local_ml)
+
+
+EVENT_MAP = {
+    "claude": {
+        "SessionStart": "session_start",
+        "UserPromptSubmit": "prompt",
+        "PreToolUse": "pre_tool",
+        "PostToolUse": "post_tool",
+        "PostToolUseFailure": "tool_fail",
+        "Stop": "stop",
+        "Notification": "notification",
+        "SessionEnd": "session_end",
+    }
+}
+
+
+class _NullKnowledge:
+    def note_changed(self, conn: object, **kwargs: Any) -> None:
+        return None
+
+    def propose(self, conn: object, **kwargs: Any) -> None:
+        return None
+
+
+def _setup(state: Path) -> None:
+    with write_connection(state) as conn:
+        settings.set_setting(conn, "master_address", "master", now=START.isoformat())
+        settings.set_setting(conn, "stuck_deaf_minutes", "10", now=START.isoformat())
+        settings.set_setting(conn, "stuck_silent_minutes", "10", now=START.isoformat())
+        settings.set_setting(conn, "stuck_tool_minutes", "5", now=START.isoformat())
+        settings.set_setting(conn, "stuck_waiting_minutes", "5", now=START.isoformat())
+        settings.set_setting(conn, "stuck_stale_minutes", "30", now=START.isoformat())
+        agents.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coordination",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+        agents.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent="master",
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=["src/"],
+            metadata={},
+            now=START.isoformat(),
+        )
+        sessions.bind_session(conn, "sess-1", "ap-core", runtime="claude", now=START.isoformat())
+
+
+def test_record_hook_writes_allow_listed_fields_only(tmp_path: Path) -> None:
+    clock = Clock()
+    ok = monitor.record_hook(
+        "claude",
+        "PreToolUse",
+        {
+            "session_id": "sess-1",
+            "tool_name": "Bash",
+            "tool_use_id": "tu_1",
+            "tool_input": {"command": "secret"},
+            "prompt": "secret prompt",
+        },
+        state_dir=tmp_path,
+        event_map=EVENT_MAP,
+        clock=clock,
+    )
+    assert ok is True
+    assert (
+        monitor.record_hook(
+            "claude", "UnknownEvent", {}, state_dir=tmp_path, event_map=EVENT_MAP, clock=clock
+        )
+        is False
+    )
+    raw = (monitor.activity_dir(tmp_path) / f"{START:%Y%m%d}.jsonl").read_text(encoding="utf-8")
+    assert "secret" not in raw
+    assert '"tool": "Bash"' in raw
+
+
+def test_sweep_collects_activity_and_detects_silent_and_long_tool(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    monitor.record(
+        "pre_tool", state_dir=tmp_path, sid="sess-1", tool="pytest", runtime="claude", clock=clock
+    )
+    res1 = monitor.sweep(
+        state_dir=tmp_path,
+        clock=clock,
+        listener_health=StubListenerHealth(),
+        token_counter=lambda conn: 42,
+    )
+    assert res1["applied"] == 1
+    assert res1["tokens"] == 42
+    assert res1["opened"] == []
+
+    clock.advance(6)
+    res2 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=StubListenerHealth())
+    assert "ap-core:long_tool" in res2["opened"]
+
+    clock.advance(1)
+    monitor.record(
+        "post_tool", state_dir=tmp_path, sid="sess-1", tool="pytest", runtime="claude", clock=clock
+    )
+    res3 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=StubListenerHealth())
+    assert "ap-core:long_tool" in res3["cleared"]
+
+    clock.advance(11)
+    res4 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=StubListenerHealth())
+    assert "ap-core:silent" in res4["opened"]
+
+
+def test_deaf_short_restart_gap_does_not_alert(tmp_path: Path) -> None:
+    """tkt_11df7bb9a9: short listener restart gap must not fire deaf even with old inbox."""
+    _setup(tmp_path)
+    clock = Clock()
+    t = talk.Talk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    t.ask("master", "ap-core", "please check PR #27")
+
+    # 20 minutes later the inbox item is old, but listener only went down 1 minute ago.
+    clock.advance(20)
+    down_since = (clock() - timedelta(minutes=1)).isoformat()
+    lh = StubListenerHealth({"ap-core": {"health": "down", "down_since": down_since}})
+    res = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=lh)
+    assert "ap-core:deaf" not in res["opened"]
+
+
+def test_deaf_real_outage_alerts_once_and_rearms_only_when_listener_up(tmp_path: Path) -> None:
+    """tkt_11df7bb9a9: deaf fires once per episode and re-arms only after listener comes back up."""
+    _setup(tmp_path)
+    clock = Clock()
+    t = talk.Talk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    th = t.ask("master", "ap-core", "please check PR #27")
+
+    down_since = clock().isoformat()
+    clock.advance(12)
+    lh = StubListenerHealth({"ap-core": {"health": "down", "down_since": down_since}})
+
+    res1 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=lh)
+    assert res1["opened"] == ["ap-core:deaf"]
+
+    # Subsequent sweep during same outage does not re-open.
+    clock.advance(5)
+    res2 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=lh)
+    assert res2["opened"] == []
+
+    # Even if the inbox item is answered while listener is still down, episode stays open.
+    t.reply(th["thread_id"], "ap-core", status="answered", body="done")
+    res3 = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=lh)
+    assert "ap-core:deaf" not in res3["cleared"]
+
+    # Once listener comes back up, the alert clears and re-arms.
+    res4 = monitor.sweep(
+        state_dir=tmp_path,
+        clock=clock,
+        listener_health=StubListenerHealth({"ap-core": {"health": "up", "down_since": None}}),
+    )
+    assert "ap-core:deaf" in res4["cleared"]
+
+
+def test_deaf_never_alerts_agent_about_itself(tmp_path: Path) -> None:
+    """tkt_11df7bb9a9: never fire deaf for the master agent itself."""
+    _setup(tmp_path)
+    clock = Clock()
+    t = talk.Talk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    t.ask("ap-core", "master", "question for master")
+
+    down_since = clock().isoformat()
+    clock.advance(15)
+    lh = StubListenerHealth({"master": {"health": "down", "down_since": down_since}})
+    res = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=lh)
+    assert "master:deaf" not in res["opened"]
+
+
+def test_bg_crashed_host_and_adr0004_status_view(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    monitor.record("prompt", state_dir=tmp_path, sid="sess-1", runtime="claude", clock=clock)
+    bg = StubBackgroundJobs(crashed={"ap-core": ["job_1: crashed"]}, local_ml={"ap-core"})
+    res = monitor.sweep(
+        state_dir=tmp_path,
+        clock=clock,
+        listener_health=StubListenerHealth(),
+        background_jobs=bg,
+        health_fn=lambda: {"safe_for_local_ml": False},
+    )
+    assert "ap-core:bg_crashed" in res["opened"]
+    assert "host:host" in res["opened"]
+
+    st = monitor.status(
+        state_dir=tmp_path,
+        clock=clock,
+        listener_health=StubListenerHealth(),
+        background_jobs=bg,
+    )
+    core_row = next(a for a in st["agents"] if a["agent_id"] == "ap-core")
+    assert core_row["declared_status"] == "idle"
+    assert core_row["observed_activity"] == "active"
+    assert core_row["heavy_job"] is True
+    assert "bg_crashed" in core_row["alerts"]
+    rendered = monitor.format_status(st)
+    assert "[heavy]" in rendered
+
+    with write_connection(tmp_path) as conn:
+        assert len(monitor.inbox_items(conn, "master")) == 1
+        assert monitor.inbox_items(conn, "ap-core") == []
