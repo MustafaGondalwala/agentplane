@@ -98,7 +98,7 @@ Each PR becomes a card with the same fields in order: number and title, state, h
 Why: the master needs one view that shows, for every agent, whether it is alive and doing what it says. It replaces guesswork from the legacy "Master Controller" card (inventory A2) and makes rule violations visible. Actions are alert, nudge and escalate. Quarantine is destructive and needs a dialog.
 
 Terms used in the table (from the master's description):
-- **Declared status:** set by the agent and stored on its record: `idle`, `busy` or `blocked` (ADR-0004, proposed).
+- **Declared status:** set by the agent and stored on its record: `idle`, `busy` or `blocked` (proposed).
 - **Observed state:** derived by the monitor from heartbeats and hook events, never typed by the agent: `active`, `quiet` or `offline`.
 - **Heavy job:** a flag from the local-ml resource lease, shown as a `[heavy]` badge. It is not a status.
 - **Inbox age:** how long the oldest unread ask, order or ticket has waited.
@@ -204,7 +204,7 @@ Rows become cards: agent and listener on the first line, activity and tool on th
 
 ## 3. Open points for review
 
-1. M14 wording: confirm the rule names (`deaf`, `declared busy but observed quiet or offline`, `ETA passed`, `start without ETA`); the status vocabulary is ADR-0004 (proposed) and thresholds with ap-product; they are the controller's rules, so ap-architect should confirm they are deterministic (no LLM, K4).
+1. M14 wording: confirm the rule names (`deaf`, `declared busy but observed quiet or offline`, `ETA passed`, `start without ETA`); the status vocabulary is proposed (with ap-architect) and thresholds with ap-product; they are the controller's rules, so ap-architect should confirm they are deterministic (no LLM, K4).
 2. Nudge rate limit (one per agent per 10 min): proposal, needs ap-qa to agree.
 3. Whether Escalate to the human also needs a note: proposal says yes, matching the destructive rule.
 4. For M13: should a task with zero PRs be allowed at Gate 1 (plan) but refused at Gate 2 only? Proposal: yes, that is what §1.3 shows.
