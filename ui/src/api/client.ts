@@ -1,0 +1,366 @@
+import { requestId } from "../format";
+import {
+  isRecord,
+  normalizeAgents,
+  normalizeConcerns,
+  normalizeController,
+  normalizeGates,
+  normalizeHealth,
+  normalizeHome,
+  normalizeProject,
+  normalizeProjectList,
+  normalizePulls,
+  normalizeTaskCards,
+  normalizeTaskDetail,
+  normalizeThreadDetail,
+  normalizeThreads,
+  normalizeTicketDetail,
+  normalizeTickets,
+  projectIdOf,
+} from "./normalize";
+import type {
+  AgentListItem,
+  Concern,
+  ControllerModel,
+  ControllerRow,
+  DaemonStatus,
+  GateDecisionName,
+  GateItem,
+  HomeModel,
+  ProjectSummary,
+  PullRequestRecords,
+  ReplyStatus,
+  TaskCard,
+  TaskDetail,
+  ThreadDetail,
+  ThreadStatus,
+  ThreadSummary,
+  TicketDetail,
+  TicketSummary,
+} from "./types";
+
+export class ApiClientError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(message: string, code: string, status: number, retryable: boolean) {
+    super(message);
+    this.name = "ApiClientError";
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+export function projectPath(project: string, ...parts: string[]): string {
+  const encoded = [encodeURIComponent(project), ...parts.map(encodeURIComponent)];
+  return `/v1/projects/${encoded.join("/")}`;
+}
+
+function csrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const meta = document.querySelector('meta[name="agentplane-csrf"]');
+  const content = meta?.getAttribute("content");
+  return content && content.length > 0 ? content : null;
+}
+
+async function parseBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return { message: text };
+  }
+}
+
+function errorFrom(body: unknown, response: Response): ApiClientError {
+  const record = isRecord(body) ? body : {};
+  const nested = isRecord(record.error) ? record.error : record;
+  const code = typeof nested.code === "string" ? nested.code : "daemon_unavailable";
+  const message =
+    typeof nested.message === "string" && nested.message.length > 0
+      ? nested.message
+      : response.statusText || "Request failed";
+  const retryable = typeof nested.retryable === "boolean" ? nested.retryable : response.status >= 500;
+  return new ApiClientError(message, code, response.status, retryable);
+}
+
+export async function requestJson(
+  path: string,
+  init: { method?: string; body?: Record<string, unknown>; projectId?: string } = {},
+): Promise<unknown> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (init.body) headers["Content-Type"] = "application/json";
+  const csrf = csrfToken();
+  if (csrf && init.method && init.method !== "GET") headers["X-AgentPlane-CSRF"] = csrf;
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: init.method ?? "GET",
+      credentials: "same-origin",
+      headers,
+      body: init.body ? JSON.stringify(init.body) : null,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Daemon not reachable";
+    throw new ApiClientError(message, "daemon_unavailable", 0, true);
+  }
+  const body = await parseBody(response);
+  if (!response.ok) throw errorFrom(body, response);
+  if (init.projectId && isRecord(body)) {
+    const got = projectIdOf(body);
+    if (got && got !== init.projectId) {
+      throw new ApiClientError(
+        `Refused data for project ${got} while this page is ${init.projectId}.`,
+        "project_mismatch",
+        409,
+        false,
+      );
+    }
+  }
+  return body;
+}
+
+function withRequest(body: Record<string, unknown>, id?: string): Record<string, unknown> {
+  return { request_id: id ?? requestId(), ...body };
+}
+
+export async function loadHome(): Promise<HomeModel> {
+  const projectsBody = await requestJson("/v1/projects");
+  let health: unknown = null;
+  try {
+    health = await requestJson("/v1/health");
+  } catch (err) {
+    if (!(err instanceof ApiClientError)) throw err;
+  }
+  return normalizeHome(projectsBody, health);
+}
+
+export async function loadProjects(): Promise<ProjectSummary[]> {
+  return normalizeProjectList(await requestJson("/v1/projects"));
+}
+
+export async function loadProject(projectId: string): Promise<ProjectSummary> {
+  const body = await requestJson(projectPath(projectId), { projectId });
+  return normalizeProject(body, projectId);
+}
+
+export async function loadHealth(): Promise<DaemonStatus> {
+  return normalizeHealth(await requestJson("/v1/health"));
+}
+
+export async function loadGates(projectId: string): Promise<GateItem[]> {
+  return normalizeGates(await requestJson(projectPath(projectId, "gates"), { projectId }));
+}
+
+export async function loadTasks(projectId: string): Promise<TaskCard[]> {
+  return normalizeTaskCards(await requestJson(projectPath(projectId, "tasks"), { projectId }));
+}
+
+export async function loadTask(projectId: string, taskId: string): Promise<TaskDetail> {
+  return normalizeTaskDetail(
+    await requestJson(projectPath(projectId, "tasks", taskId), { projectId }),
+  );
+}
+
+export async function loadPulls(projectId: string, taskId: string): Promise<PullRequestRecords> {
+  try {
+    const body = await requestJson(projectPath(projectId, "tasks", taskId, "pulls"), { projectId });
+    return normalizePulls(body);
+  } catch (err) {
+    if (err instanceof ApiClientError && (err.status === 404 || err.code === "not_found")) {
+      const detailBody = await requestJson(projectPath(projectId, "tasks", taskId), { projectId });
+      return normalizePulls(detailBody);
+    }
+    throw err;
+  }
+}
+
+export async function loadThreads(projectId: string, status: ThreadStatus | "all"): Promise<ThreadSummary[]> {
+  const query = status === "all" ? "" : `?status=${encodeURIComponent(status)}`;
+  return normalizeThreads(
+    await requestJson(`${projectPath(projectId, "threads")}${query}`, { projectId }),
+  );
+}
+
+export async function loadThread(projectId: string, threadId: string): Promise<ThreadDetail> {
+  return normalizeThreadDetail(
+    await requestJson(projectPath(projectId, "threads", threadId), { projectId }),
+  );
+}
+
+export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
+  return normalizeTickets(
+    await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
+  );
+}
+
+export async function loadTicket(projectId: string, ticketId: string): Promise<TicketDetail> {
+  return normalizeTicketDetail(
+    await requestJson(projectPath(projectId, "tickets", ticketId), { projectId }),
+  );
+}
+
+export async function loadConcerns(projectId: string): Promise<Concern[]> {
+  try {
+    return normalizeConcerns(
+      await requestJson(projectPath(projectId, "tickets", "concerns"), { projectId }),
+    );
+  } catch (err) {
+    if (err instanceof ApiClientError && (err.status === 404 || err.code === "not_found")) return [];
+    throw err;
+  }
+}
+
+export async function loadController(projectId: string): Promise<ControllerModel> {
+  return normalizeController(await requestJson(projectPath(projectId, "controller"), { projectId }));
+}
+
+export async function loadAgents(projectId: string): Promise<AgentListItem[]> {
+  return normalizeAgents(await requestJson(projectPath(projectId, "agents"), { projectId }));
+}
+
+export async function sendAsk(
+  projectId: string,
+  input: { to: string; text: string; order: boolean; options: string[]; request_id: string },
+): Promise<ThreadDetail> {
+  const body = await requestJson(projectPath(projectId, "threads"), {
+    method: "POST",
+    projectId,
+    body: withRequest(
+      {
+        from_agent: "human",
+        to_agent: input.to,
+        to: input.to,
+        question: input.text,
+        text: input.text,
+        order: input.order,
+        options: input.options,
+      },
+      input.request_id,
+    ),
+  });
+  return normalizeThreadDetail(body);
+}
+
+export async function replyToThread(
+  projectId: string,
+  threadId: string,
+  input: { status: ReplyStatus; body: string; eta_minutes: number | null; request_id: string },
+): Promise<ThreadDetail> {
+  const payload: Record<string, unknown> = {
+    author: "human",
+    status: input.status,
+    body: input.body,
+  };
+  if (input.eta_minutes !== null) payload.eta_minutes = input.eta_minutes;
+  const body = await requestJson(projectPath(projectId, "threads", threadId, "replies"), {
+    method: "POST",
+    projectId,
+    body: withRequest(payload, input.request_id),
+  });
+  return normalizeThreadDetail(body);
+}
+
+export async function closeThread(
+  projectId: string,
+  threadId: string,
+  note: string,
+  id: string,
+): Promise<ThreadDetail> {
+  const body = await requestJson(projectPath(projectId, "threads", threadId, "actions", "close"), {
+    method: "POST",
+    projectId,
+    body: withRequest({ actor: "human", note }, id),
+  });
+  return normalizeThreadDetail(body);
+}
+
+export async function extendThread(projectId: string, threadId: string, note: string, id: string): Promise<ThreadDetail> {
+  const body = await requestJson(projectPath(projectId, "threads", threadId, "actions", "extend"), {
+    method: "POST",
+    projectId,
+    body: withRequest({ actor: "human", note, extra_minutes: 30 }, id),
+  });
+  return normalizeThreadDetail(body);
+}
+
+export async function decideGate(
+  projectId: string,
+  gateId: string,
+  input: { decision: GateDecisionName; note: string; expected_head_sha: string | null; request_id: string },
+): Promise<unknown> {
+  const payload: Record<string, unknown> = {
+    decision: input.decision,
+    decided_by: "human",
+    note: input.note,
+  };
+  if (input.expected_head_sha) payload.expected_head_sha = input.expected_head_sha;
+  return requestJson(projectPath(projectId, "gates", gateId, "actions", "decide"), {
+    method: "POST",
+    projectId,
+    body: withRequest(payload, input.request_id),
+  });
+}
+
+export async function linkPullRequest(
+  projectId: string,
+  taskId: string,
+  number: number,
+  id: string,
+): Promise<PullRequestRecords> {
+  const body = await requestJson(projectPath(projectId, "tasks", taskId, "pulls"), {
+    method: "POST",
+    projectId,
+    body: withRequest({ number, task_id: taskId }, id),
+  });
+  return normalizePulls(body);
+}
+
+export async function ticketAction(
+  projectId: string,
+  ticketId: string,
+  action: "close" | "reject" | "verify",
+  input: { note: string; passed?: boolean; request_id: string },
+): Promise<TicketDetail> {
+  const payload: Record<string, unknown> = {
+    actor: "human",
+    note: input.note,
+    reason: input.note,
+  };
+  if (action === "verify") payload.passed = input.passed === true;
+  const body = await requestJson(projectPath(projectId, "tickets", ticketId, "actions", action), {
+    method: "POST",
+    projectId,
+    body: withRequest(payload, input.request_id),
+  });
+  return normalizeTicketDetail(body);
+}
+
+export async function controllerAction(
+  projectId: string,
+  action: "nudge" | "alert" | "escalate" | "quarantine" | "release",
+  input: { agent_id: string; note: string; to?: "master" | "human"; item?: string; request_id: string },
+): Promise<ControllerRow | null> {
+  const body = await requestJson(projectPath(projectId, "controller", "actions", action), {
+    method: "POST",
+    projectId,
+    body: withRequest(
+      {
+        agent_id: input.agent_id,
+        note: input.note,
+        reason: input.note,
+        to: input.to ?? null,
+        item: input.item ?? input.agent_id,
+      },
+      input.request_id,
+    ),
+  });
+  const record = isRecord(body) ? body : {};
+  const row = isRecord(record.row) ? record.row : null;
+  if (!row) return null;
+  const model = normalizeController({ rows: [row], project: record.project, as_of: record.as_of, seq: record.seq });
+  return model.rows[0] ?? null;
+}
