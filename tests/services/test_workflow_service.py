@@ -1,0 +1,266 @@
+"""Workflow service: goals, 9-stage SDLC tasks, reviews, gates, and sync (services/workflow.py)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    """Deterministic clock for workflow tests."""
+
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now = self.now + timedelta(minutes=minutes)
+
+
+class RecordingKnowledge:
+    """Records knowledge hooks invoked by the workflow engine."""
+
+    def __init__(self) -> None:
+        self.changed: list[dict[str, Any]] = []
+        self.proposed: list[dict[str, Any]] = []
+
+    def note_changed(self, conn: object, **kwargs: Any) -> None:
+        self.changed.append(kwargs)
+
+    def propose(self, conn: object, **kwargs: Any) -> None:
+        self.proposed.append(kwargs)
+
+
+def _setup(state: Path) -> None:
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coordination",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+        agents.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent="master",
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=["src/"],
+            metadata={},
+            now=START.isoformat(),
+        )
+        agents.upsert_agent(
+            conn,
+            agent_id="ap-qa",
+            role="qa",
+            tier="qa",
+            parent_agent="master",
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=["tests/"],
+            metadata={},
+            now=START.isoformat(),
+        )
+
+
+def _valid_plan_kwargs() -> dict[str, Any]:
+    return {
+        "summary": "Implement feature X",
+        "steps": ["Step 1", "Step 2"],
+        "inputs": ["docs/spec.md"],
+        "outputs": ["src/x.py"],
+        "test_plan": ["uv run pytest tests/test_x.py"],
+        "files_to_touch": ["src/x.py", "tests/test_x.py"],
+        "risks": ["low"],
+    }
+
+
+def test_missing_database_reads_are_empty_or_raise(tmp_path: Path) -> None:
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    assert wf.list_goals() == []
+    assert wf.list_tasks() == []
+    assert wf.pending_gates() == []
+    assert wf.board_snapshot()["db_exists"] is False
+    assert wf.sync_agent("ap-core")["unread_count"] == 0
+    with pytest.raises(KeyError, match="unknown task"):
+        wf.get_task("task_missing")
+
+
+def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    knowledge = RecordingKnowledge()
+    wf = WorkflowEngine(tmp_path, clock=clock, knowledge=knowledge)
+
+    goal = wf.create_goal("Ship v0.1", description="Core plane", owner="human")
+    assert goal["status"] == "todo"
+    assert wf.list_goals(status="todo")[0]["goal_id"] == goal["goal_id"]
+
+    task = wf.create_task(
+        "Port workflow", "Port WorkflowEngine", role="coding", goal_id=goal["goal_id"]
+    )
+    assert task["state"] == "intake"
+    assert wf.list_goals()[0]["status"] == "doing"
+
+    assigned = wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    assert assigned["state"] == "planning"
+
+    bad_plan = wf.submit_plan(
+        task["task_id"],
+        "ap-core",
+        summary="",
+        steps=[],
+        inputs=[],
+        outputs=[],
+        test_plan=[],
+        files_to_touch=[],
+    )
+    assert bad_plan["validation"]["valid"] is False
+    assert bad_plan["gate"] is None
+    assert bad_plan["task"]["state"] == "planning"
+
+    good_plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    assert good_plan["validation"]["valid"] is True
+    assert good_plan["task"]["state"] == "plan_review"
+    gate1_id = good_plan["gate"]["gate_id"]
+    assert Path(good_plan["artifact_path"]).is_file()
+
+    g1 = wf.decide_gate(gate1_id, decision="approved", decided_by="human", note="lgtm")
+    assert g1["task"]["state"] == "in_progress"
+    assert g1["task"]["lease_owner"] == "ap-core"
+
+    submitted = wf.submit_work(
+        task["task_id"],
+        "ap-core",
+        summary="Implemented workflow",
+        changed_files=["src/x.py"],
+        test_summary="10 passed",
+    )
+    assert submitted["task"]["state"] == "in_review"
+    assert knowledge.changed[0]["files"] == ["src/x.py"]
+
+    rev1 = wf.submit_review(
+        task["task_id"],
+        "ap-architect",
+        kind="code_review",
+        verdict="pass",
+        summary="Clean layering",
+    )
+    assert rev1["gate"] is None
+    assert rev1["task"]["state"] == "in_review"
+
+    rev2 = wf.submit_review(
+        task["task_id"],
+        "ap-qa",
+        kind="qa_test",
+        verdict="pass",
+        summary="All tests green",
+    )
+    assert rev2["task"]["state"] == "final_gate"
+    gate2_id = rev2["gate"]["gate_id"]
+
+    g2 = wf.decide_gate(gate2_id, decision="approved", decided_by="human", note="ship it")
+    assert g2["task"]["state"] == "done"
+    assert knowledge.proposed[0]["kind_hint"] == "decision"
+    assert wf.list_goals(status="done")[0]["progress_pct"] == 100.0
+
+    full = wf.get_task(task["task_id"])
+    assert len(full["plans"]) == 2
+    assert len(full["reviews"]) == 2
+    assert len(full["gates"]) == 2
+
+
+def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    task = wf.create_task("Task", "Desc")
+    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="changes_requested", note="add tests")
+    assert wf.get_task(task["task_id"])["state"] == "planning"
+
+    plan2 = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan2["gate"]["gate_id"], decision="approved")
+    wf.submit_work(task["task_id"], "ap-core", summary="done")
+
+    with pytest.raises(ValueError, match="independent reviewer required"):
+        wf.submit_review(
+            task["task_id"], "ap-core", kind="code_review", verdict="pass", summary="self"
+        )
+
+    failed = wf.submit_review(
+        task["task_id"],
+        "ap-architect",
+        kind="code_review",
+        verdict="changes_requested",
+        summary="fix lint",
+        findings=["line 10"],
+    )
+    assert failed["task"]["state"] == "in_progress"
+
+
+def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    wf = WorkflowEngine(tmp_path, clock=clock)
+    task = wf.create_task("Task", "Desc")
+    tid = task["task_id"]
+    wf.assign_task(tid, "ap-core")
+
+    wf.acquire_lease(tid, "ap-core", ttl_sec=60)
+    with pytest.raises(PermissionError, match="lease held by ap-core"):
+        wf.acquire_lease(tid, "ap-qa", ttl_sec=60)
+    with pytest.raises(PermissionError, match="cannot release lease"):
+        wf.release_lease(tid, "ap-qa")
+    wf.release_lease(tid, "ap-core")
+
+    blocked = wf.block_task(tid, "waiting on ADR", actor="master")
+    assert blocked["state"] == "blocked"
+    unblocked = wf.unblock_task(tid, actor="master")
+    assert unblocked["state"] == "planning"
+
+    reassigned = wf.reassign_task(tid, "master", assignee="ap-qa", note="handoff")
+    assert reassigned["assignee"] == "ap-qa"
+
+    cancelled = wf.cancel_task(tid, "obsolete", actor="human")
+    assert cancelled["state"] == "cancelled"
+
+
+def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    goal = wf.create_goal("Goal 1")
+    task = wf.create_task("Task 1", "Desc", goal_id=goal["goal_id"])
+    wf.assign_task(task["task_id"], "ap-core")
+
+    snap = wf.board_snapshot()
+    assert snap["db_exists"] is True
+    assert len(snap["tasks"]) == 1
+    assert len(snap["agents"]) == 3
+
+    sync = wf.sync_agent("ap-core", advance_cursor=True)
+    assert len(sync["actionable_tasks"]) == 1
+    assert sync["unread_count"] >= 1
+    assert wf.sync_agent("ap-core", advance_cursor=False)["unread_count"] == 0

@@ -7,10 +7,27 @@ this port, so the ticket service does not import the knowledge service.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
-from typing import Protocol
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
 
-__all__ = ["KnowledgeSink"]
+__all__ = ["BackgroundJobs", "KnowledgeSink", "ListenerHealth"]
+
+
+class ListenerHealth(Protocol):
+    """Reports listener liveness and when it went down (from pidfile exit/mtime)."""
+
+    def state(self, agent_id: str) -> Mapping[str, Any]:
+        """Return ``{"health": "up"|"down"|"hung", "down_since": "<iso>"|None}``."""
+
+
+class BackgroundJobs(Protocol):
+    """Reports crashed background jobs and active ``local-ml`` resource leases."""
+
+    def crashed_jobs(self) -> Mapping[str, Sequence[str]]:
+        """Return ``{agent_id: [job_summary, ...]}`` for dead running jobs."""
+
+    def local_ml_agents(self) -> set[str]:
+        """Return agent ids currently holding a ``local-ml`` resource lease."""
 
 
 class KnowledgeSink(Protocol):
