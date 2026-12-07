@@ -39,14 +39,14 @@ Rules of thumb:
 - Static checks: `ruff check` and `ruff format --check`; `mypy --strict src/`.
 - Dev environment: `uv` venv in the repository (`uv sync --group dev`). Runtime stays stdlib-only (K2); test
   dependencies must not leak into `[project.dependencies]`.
-- Hooks: `pre-commit` runs ruff and mypy on staged files. CI is the authority, not the hook.
+- Hooks: `pre-commit` runs ruff on staged files and mypy strict on all of `src/` (`pass_filenames: false`). CI is the authority, not the hook.
 - Ruff rules that enforce K7 at lint time: `E`, `F`, `I`, `B`, `UP`, `SIM`, `BLE` (blind except), `S110`
   (try/except/pass), `T20` (no `print`). Library code under `src/agentplane` has no per-file ignores for these.
 
 ## 4. Layout and naming
 
 ```
-tests/
+tests/                         # planned layout; PR #2 has only tests/test_smoke.py, the rest arrives with the first real test PR
   conftest.py                 # shared fixtures (see §5)
   unit/domain/                # mirrors src/agentplane/domain/
   integration/storage/        # migrations, repositories, WAL behaviour
@@ -166,13 +166,14 @@ The e2e suite runs in CI on Linux and macOS. It must complete in under 60 second
 ## 11. Coverage gate
 
 - Measured on `src/agentplane`, excluding `src/agentplane/web`.
-- Gate: line and branch coverage **≥ 85%**, enforced with `--cov-fail-under=85` in CI.
-- The gate applies once `src/agentplane` contains executable statements. The bootstrap skeleton PR reports coverage
-  but does not enforce it, because there is nothing to measure yet.
+- Gate: line and branch coverage **≥ 85%**, enforced in CI through `fail_under = 85` in `pyproject.toml` (set by the
+  bootstrap PR #2, and binding from that PR on).
+- While `src/agentplane` has few statements the gate is trivially met. It starts to bind once feature code lands, so
+  no feature PR may reach `main` below 85% on the lines it adds.
 - Coverage may not drop on a PR. A PR that lowers total coverage below 85%, or that adds uncovered changed lines
   without a stated reason, gets `changes_requested`.
-- Coverage is never met by excluding files. Exclusions in `pyproject.toml` need a review comment and an issue
-  reference.
+- Coverage is never met by excluding files. The only exclusion is `src/agentplane/web/*` (prebuilt UI output). It needs
+  a review comment and an issue reference: issue #17 tracks it, together with the UI coverage gate for `ui/src`.
 
 ## 12. Flaky-test policy
 
@@ -231,8 +232,8 @@ Tickets:
 
 ## 15. Open questions for the human and ap-architect
 
-1. Confirm the macOS entry in the CI matrix.
-2. Confirm that `vulture` runs as a report, not a gate.
-3. Confirm that the 14-day quarantine limit is acceptable.
-4. The QA task currently lists `ap-architect` as `qa_agent`. KICKOFF says `ap-qa` files and verifies tickets, so the
-   task needs reassigning. Raised with the master.
+1. Resolved: macOS is in the CI matrix (confirmed by ap-architect; in PR #2).
+2. Open: confirm that `vulture` runs as a report, not a gate.
+3. Open: confirm that the 14-day quarantine limit is acceptable.
+4. Open: task `task_31bd4552c7` still lists `ap-architect` as `qa_agent`. KICKOFF says `ap-qa` files and verifies
+   tickets, so the master must reassign it. Raised with the master.
