@@ -1,0 +1,610 @@
+"""REST /v1 router mapping HTTP endpoints to agentplane services (docs/design/api.md)."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from agentplane.api.errors import (
+    AckRequiredError,
+    ApiError,
+    ForbiddenError,
+    InvalidStatusError,
+    InvalidTransitionError,
+    NotFoundError,
+)
+from agentplane.cli.project import (
+    ResolvedProject,
+    add_project,
+    get_project,
+    list_projects,
+    resolve_project,
+)
+from agentplane.services import bus, monitor
+from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
+from agentplane.services.talk import Talk
+from agentplane.services.tickets import TicketDesk
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import settings as settings_repo
+
+__all__ = ["ApiRouter", "RouteResponse"]
+
+log = logging.getLogger(__name__)
+_SECRET_KEY_PARTS = ("token", "secret", "password", "api_key")
+_DECLARED_AGENT_STATUSES = ("idle", "busy", "blocked")
+
+
+class _NullKnowledge:
+    def note_changed(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        files: Any,
+        source: str,
+        ref_id: str,
+        now: str,
+    ) -> None:
+        return None
+
+    def propose(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: Any,
+        now: str,
+    ) -> None:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class RouteResponse:
+    """Structured JSON response returned by ``ApiRouter.handle``."""
+
+    status: int
+    body: dict[str, Any]
+    headers: dict[str, str] | None = None
+
+
+def _translate_service_error(exc: Exception) -> ApiError:
+    if isinstance(exc, ApiError):
+        return exc
+    if isinstance(exc, KeyError):
+        return NotFoundError(str(exc.args[0] if exc.args else exc))
+    if isinstance(exc, PermissionError):
+        return ForbiddenError(str(exc))
+    if isinstance(exc, ValueError):
+        msg = str(exc)
+        lowered = msg.lower()
+        if "eta_minutes" in lowered or ("status" in lowered and "body" in lowered):
+            return AckRequiredError(msg)
+        if "status" in lowered:
+            return InvalidStatusError(msg, details={"allowed": list(_DECLARED_AGENT_STATUSES)})
+        return InvalidTransitionError(msg)
+    return ApiError("internal server error")
+
+
+def _clamp_limit(query: Mapping[str, list[str]], default: int = 50) -> int:
+    raw = (query.get("limit") or [str(default)])[0]
+    try:
+        return max(1, min(200, int(raw)))
+    except ValueError:
+        return default
+
+
+def _first_qs(query: Mapping[str, list[str]], key: str) -> str | None:
+    vals = query.get(key)
+    return vals[0] if vals else None
+
+
+class ApiRouter:
+    """Dispatches authenticated ``/v1/...`` requests to the layered services."""
+
+    def __init__(
+        self,
+        *,
+        config_path: Path | None = None,
+        clock: Clock | None = None,
+        knowledge: KnowledgeSink | None = None,
+        listener_health: ListenerHealth | None = None,
+        background_jobs: BackgroundJobs | None = None,
+        version: str = "0.1.0",
+    ) -> None:
+        self._config_path = config_path
+        self._clock = clock or utc_now
+        self._started_at = self._clock()
+        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._listener_health = listener_health
+        self._background_jobs = background_jobs
+        self._version = version
+
+    def resolve_project_for_route(self, project_id: str) -> ResolvedProject:
+        """Resolve a project id from the registry for a ``/v1/projects/{id}/...`` route."""
+        rec = get_project(project_id, self._config_path)
+        return resolve_project(project_arg=rec.id, env={}, config_path=self._config_path)
+
+    def handle(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, list[str]] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> RouteResponse:
+        """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``."""
+        qs = query or {}
+        payload = dict(body or {})
+        parts = [p for p in path.split("/") if p]
+        upper = method.upper()
+
+        if parts == ["v1", "health"] and upper == "GET":
+            return self._health()
+        if parts == ["v1", "projects"]:
+            if upper == "GET":
+                projects = [p.to_summary() for p in list_projects(self._config_path)]
+                return RouteResponse(200, {"projects": projects, "project": None})
+            if upper == "POST":
+                return self._register_project(payload)
+
+        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "projects":
+            pid = parts[2]
+            resolved = self.resolve_project_for_route(pid)
+            tail = parts[3:]
+            if not tail and upper == "GET":
+                rec = get_project(pid, self._config_path)
+                return RouteResponse(
+                    200, {"project": resolved.to_meta(), "record": rec.to_summary()}
+                )
+            try:
+                result = self._dispatch_project(resolved, upper, tail, qs, payload)
+                return RouteResponse(200, {"project": resolved.to_meta(), **result})
+            except Exception as exc:
+                err = _translate_service_error(exc)
+                if err.http_status == 500:
+                    log.exception("unhandled error in %s %s", upper, path)
+                raise err from exc
+
+        raise NotFoundError(f"unknown route: {upper} {path}")
+
+    def _health(self) -> RouteResponse:
+        uptime_s = max(0.0, (self._clock() - self._started_at).total_seconds())
+        projects = []
+        for rec in list_projects(self._config_path):
+            projects.append(
+                {
+                    "id": rec.id,
+                    "name": rec.name,
+                    "db_exists": database_file(rec.state_dir).exists(),
+                }
+            )
+        return RouteResponse(
+            200,
+            {
+                "status": "ok",
+                "version": self._version,
+                "uptime_seconds": round(uptime_s, 1),
+                "projects": projects,
+                "project": None,
+            },
+        )
+
+    def _register_project(self, payload: Mapping[str, Any]) -> RouteResponse:
+        repo_path = str(payload.get("repo_path") or "").strip()
+        if not repo_path:
+            raise InvalidTransitionError("repo_path is required")
+        rec = add_project(
+            repo_path,
+            project_id=str(payload["project_id"]) if payload.get("project_id") else None,
+            name=str(payload["name"]) if payload.get("name") else None,
+            config_path=self._config_path,
+        )
+        if database_file(rec.state_dir).exists():
+            now = iso(self._clock())
+            with write_connection(rec.state_dir) as conn:
+                bus.publish(
+                    conn,
+                    channel="system",
+                    from_agent=str(payload.get("actor") or "daemon"),
+                    to_agent="all",
+                    kind="project.registered",
+                    summary=f"Project registered: {rec.name} ({rec.id})",
+                    now=now,
+                    payload=rec.to_summary(),
+                )
+        return RouteResponse(
+            201,
+            {
+                "record": rec.to_summary(),
+                "project": {"id": rec.id, "name": rec.name, "source": "registry"},
+            },
+        )
+
+    def _dispatch_project(
+        self,
+        resolved: ResolvedProject,
+        method: str,
+        tail: list[str],
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        sdir = resolved.state_dir
+        talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
+        ticket_svc = TicketDesk(sdir, knowledge=self._knowledge, clock=self._clock)
+        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
+
+        routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
+        del routes
+
+        if tail == ["agents"]:
+            return self._handle_agents(resolved, method, body)
+        if (
+            len(tail) == 4
+            and tail[0] == "agents"
+            and tail[2:] == ["actions", "heartbeat"]
+            and method == "POST"
+        ):
+            status_val = str(body.get("status") or "")
+            if status_val not in _DECLARED_AGENT_STATUSES:
+                raise InvalidStatusError(
+                    f"declared status must be one of {_DECLARED_AGENT_STATUSES}",
+                    details={"allowed": list(_DECLARED_AGENT_STATUSES)},
+                )
+            return {
+                "agent": talk_svc.post_status(tail[1], status_val, note=str(body.get("note") or ""))
+            }
+
+        if tail == ["threads"]:
+            if method == "GET":
+                limit = _clamp_limit(qs)
+                items = talk_svc.list(
+                    agent_id=_first_qs(qs, "agent"), status=_first_qs(qs, "status"), limit=limit
+                )
+                return {"threads": items, "next": None}
+            if method == "POST":
+                th = talk_svc.ask(
+                    str(body.get("from_agent") or ""),
+                    str(body.get("to_agent") or ""),
+                    str(body.get("question") or ""),
+                    options=list(body["options"]) if body.get("options") else None,
+                    kind="order" if body.get("order") else str(body.get("kind") or "ask"),
+                    deadline_minutes=float(body.get("deadline_minutes") or 30),
+                    ref_id=body.get("ref_id"),
+                )
+                return {"thread": th}
+
+        if len(tail) >= 2 and tail[0] == "threads":
+            tid = tail[1]
+            if len(tail) == 2 and method == "GET":
+                return {"thread": talk_svc.show(tid)}
+            if len(tail) == 3 and tail[2] == "replies" and method == "POST":
+                if not body.get("status") or not str(body.get("body") or "").strip():
+                    raise AckRequiredError("reply requires both status and body")
+                if body.get("status") == "working" and body.get("eta_minutes") is None:
+                    raise AckRequiredError("working reply requires eta_minutes")
+                return {
+                    "thread": talk_svc.reply(
+                        tid,
+                        str(body.get("author") or ""),
+                        status=str(body.get("status")),
+                        body=str(body.get("body")),
+                        eta_minutes=float(body["eta_minutes"])
+                        if body.get("eta_minutes") is not None
+                        else None,
+                        choice=body.get("choice"),
+                    )
+                }
+            if len(tail) == 4 and tail[2] == "actions" and method == "POST":
+                if tail[3] == "close":
+                    return {
+                        "thread": talk_svc.close(
+                            tid, str(body.get("actor") or ""), note=str(body.get("note") or "")
+                        )
+                    }
+                if tail[3] == "extend":
+                    return {
+                        "thread": talk_svc.extend(
+                            tid,
+                            str(body.get("actor") or ""),
+                            extra_minutes=float(body.get("extra_minutes") or 30),
+                            note=str(body.get("note") or ""),
+                        )
+                    }
+
+        if tail[0] == "tickets":
+            return self._handle_tickets(ticket_svc, method, tail, qs, body)
+        if tail[0] == "tasks":
+            return self._handle_tasks(wf_svc, method, tail, qs, body)
+        if tail[0] == "gates":
+            return self._handle_gates(wf_svc, method, tail, qs, body)
+        if tail == ["settings"]:
+            return self._handle_settings(sdir, method, body)
+
+        raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
+
+    def _handle_agents(
+        self, resolved: ResolvedProject, method: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        sdir = resolved.state_dir
+        if method == "GET":
+            st = monitor.status(
+                state_dir=sdir,
+                clock=self._clock,
+                listener_health=self._listener_health,
+                background_jobs=self._background_jobs,
+            )
+            return {"agents": st["agents"], "alerts": st["alerts"]}
+        if method == "POST":
+            aid = str(body.get("agent_id") or "").strip()
+            if not aid:
+                raise InvalidTransitionError("agent_id is required")
+            now = iso(self._clock())
+            with write_connection(sdir) as conn:
+                agents_repo.upsert_agent(
+                    conn,
+                    agent_id=aid,
+                    role=str(body.get("role") or "coding"),
+                    tier=str(body.get("tier") or "worker"),
+                    parent_agent=body.get("parent_agent"),
+                    runtime=str(body.get("runtime") or "cli"),
+                    session_ref=body.get("session_ref"),
+                    status=str(body.get("status") or "idle"),
+                    owned_paths=list(body.get("owned_paths") or []),
+                    metadata=dict(body.get("metadata") or {}),
+                    now=now,
+                )
+                row = agents_repo.get_agent(conn, aid)
+            return {"agent": row}
+        raise NotFoundError(f"unsupported method {method} for agents")
+
+    def _handle_tickets(
+        self,
+        svc: TicketDesk,
+        method: str,
+        tail: list[str],
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        if tail == ["tickets"]:
+            if method == "GET":
+                return {
+                    "tickets": svc.list(
+                        state=_first_qs(qs, "state"),
+                        owner=_first_qs(qs, "owner"),
+                        module=_first_qs(qs, "module"),
+                        include_closed=_first_qs(qs, "include_closed") == "true",
+                        limit=_clamp_limit(qs),
+                    ),
+                    "next": None,
+                }
+            if method == "POST":
+                return {
+                    "ticket": svc.report(
+                        str(body.get("actor") or ""),
+                        str(body.get("title") or ""),
+                        body=str(body.get("body") or ""),
+                        severity=str(body.get("severity") or "minor"),
+                        module=body.get("module"),
+                        evidence=list(body.get("evidence") or []),
+                    )
+                }
+        if tail == ["tickets", "concerns"] and method == "POST":
+            return {
+                "concern": svc.raise_concern(
+                    str(body.get("actor") or ""),
+                    str(body.get("title") or ""),
+                    body=str(body.get("body") or ""),
+                    module=body.get("module"),
+                    evidence=list(body.get("evidence") or []),
+                )
+            }
+        if len(tail) == 2 and method == "GET":
+            return {"ticket": svc.show(tail[1])}
+        if len(tail) == 4 and tail[2] == "actions" and method == "POST":
+            tid, action = tail[1], tail[3]
+            actor = str(body.get("actor") or "")
+            if action == "triage":
+                return {
+                    "ticket": svc.triage(
+                        tid,
+                        actor,
+                        root_cause=str(body.get("root_cause") or ""),
+                        acceptance=list(body.get("acceptance") or []),
+                        owner=body.get("owner"),
+                        severity=body.get("severity"),
+                    )
+                }
+            if action == "assign":
+                return {"ticket": svc.assign(tid, actor, owner=str(body.get("owner") or ""))}
+            if action == "start":
+                return {
+                    "ticket": svc.start(
+                        tid,
+                        actor,
+                        eta_minutes=float(body.get("eta_minutes") or 0),
+                        note=str(body.get("note") or ""),
+                    )
+                }
+            if action == "eta":
+                return {
+                    "ticket": svc.update_eta(
+                        tid,
+                        actor,
+                        eta_minutes=float(body.get("eta_minutes") or 0),
+                        note=str(body.get("note") or ""),
+                    )
+                }
+            if action == "fixed":
+                return {
+                    "ticket": svc.mark_fixed(
+                        tid,
+                        actor,
+                        note=str(body.get("note") or ""),
+                        changed_files=list(body.get("changed_files") or []),
+                    )
+                }
+            if action == "verify":
+                return {
+                    "ticket": svc.verify(
+                        tid,
+                        actor,
+                        passed=bool(body.get("passed")),
+                        note=str(body.get("note") or ""),
+                    )
+                }
+            if action == "close":
+                return {"ticket": svc.close(tid, actor, note=str(body.get("note") or ""))}
+            if action == "reject":
+                return {"ticket": svc.reject(tid, actor, reason=str(body.get("reason") or ""))}
+        raise NotFoundError(f"unknown tickets route: {method} /{'/'.join(tail)}")
+
+    def _handle_tasks(
+        self,
+        svc: WorkflowEngine,
+        method: str,
+        tail: list[str],
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        if tail == ["tasks"]:
+            if method == "GET":
+                return {
+                    "tasks": svc.list_tasks(
+                        state=_first_qs(qs, "state"),
+                        assignee=_first_qs(qs, "assignee"),
+                        goal_id=_first_qs(qs, "goal_id"),
+                        limit=_clamp_limit(qs),
+                    ),
+                    "next": None,
+                }
+            if method == "POST":
+                return {
+                    "task": svc.create_task(
+                        str(body.get("title") or ""),
+                        str(body.get("description") or ""),
+                        role=str(body.get("role") or "coding"),
+                        goal_id=body.get("goal_id"),
+                        module=body.get("module"),
+                        owned_paths=list(body.get("owned_paths") or []),
+                        priority=int(body.get("priority") or 2),
+                        created_by=str(body.get("created_by") or "human"),
+                    )
+                }
+        if len(tail) == 2 and method == "GET":
+            return {"task": svc.get_task(tail[1])}
+        if len(tail) == 4 and tail[2] == "actions" and method == "POST":
+            tid, action = tail[1], tail[3]
+            if action == "assign":
+                return {
+                    "task": svc.assign_task(
+                        tid,
+                        str(body.get("assignee") or ""),
+                        reviewer=body.get("reviewer"),
+                        qa_agent=body.get("qa_agent"),
+                        assigned_by=body.get("assigned_by"),
+                    )
+                }
+            if action == "submit-plan":
+                return svc.submit_plan(
+                    tid,
+                    str(body.get("author") or ""),
+                    summary=str(body.get("summary") or ""),
+                    steps=list(body.get("steps") or []),
+                    inputs=list(body.get("inputs") or []),
+                    outputs=list(body.get("outputs") or []),
+                    test_plan=list(body.get("test_plan") or []),
+                    files_to_touch=list(body.get("files_to_touch") or []),
+                    risks=list(body.get("risks") or []),
+                )
+            if action == "submit-work":
+                return svc.submit_work(
+                    tid,
+                    str(body.get("author") or ""),
+                    summary=str(body.get("summary") or ""),
+                    changed_files=list(body.get("changed_files") or []),
+                    test_summary=str(body.get("test_summary") or ""),
+                )
+            if action == "submit-review":
+                return svc.submit_review(
+                    tid,
+                    str(body.get("reviewer") or ""),
+                    kind=str(body.get("kind") or "code_review"),
+                    verdict=str(body.get("verdict") or ""),
+                    summary=str(body.get("summary") or ""),
+                    findings=list(body.get("findings") or []),
+                    test_results=list(body.get("test_results") or []),
+                )
+            if action == "block":
+                return {
+                    "task": svc.block_task(
+                        tid, str(body.get("reason") or ""), actor=body.get("actor")
+                    )
+                }
+            if action == "unblock":
+                return {
+                    "task": svc.unblock_task(
+                        tid, actor=body.get("actor"), target_state=body.get("target_state")
+                    )
+                }
+            if action == "cancel":
+                return {
+                    "task": svc.cancel_task(
+                        tid, str(body.get("reason") or ""), actor=str(body.get("actor") or "human")
+                    )
+                }
+        raise NotFoundError(f"unknown tasks route: {method} /{'/'.join(tail)}")
+
+    def _handle_gates(
+        self,
+        svc: WorkflowEngine,
+        method: str,
+        tail: list[str],
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        if tail == ["gates"] and method == "GET":
+            return {"gates": svc.pending_gates(gate_type=_first_qs(qs, "gate_type"))}
+        if len(tail) == 4 and tail[2:] == ["actions", "decide"] and method == "POST":
+            return svc.decide_gate(
+                tail[1],
+                decision=str(body.get("decision") or ""),
+                decided_by=str(body.get("decided_by") or "human"),
+                note=str(body.get("note") or ""),
+            )
+        raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
+
+    def _handle_settings(
+        self, state_dir: Path, method: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        if method == "GET":
+            if not database_file(state_dir).exists():
+                return {"settings": {}}
+            with read_connection(state_dir) as conn:
+                raw = settings_repo.all_settings(conn)
+            safe = {
+                k: ("***" if any(p in k.lower() for p in _SECRET_KEY_PARTS) else v)
+                for k, v in raw.items()
+            }
+            return {"settings": safe}
+        if method == "POST":
+            key = str(body.get("key") or "").strip()
+            value = str(body.get("value") or "")
+            if not key:
+                raise InvalidTransitionError("setting key is required")
+            now = iso(self._clock())
+            with write_connection(state_dir) as conn:
+                settings_repo.set_setting(conn, key, value, now=now)
+            return {"key": key, "value": value}
+        raise NotFoundError(f"unknown settings method: {method}")
