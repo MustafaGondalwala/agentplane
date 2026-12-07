@@ -49,3 +49,29 @@ jobs:
         run: |
           uv build
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/py.typed'
+
+  ui:
+    name: ui build, test, and wheel content
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Install UI dependencies
+        working-directory: ui
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck, test, and build UI
+        working-directory: ui
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm build
+      - uses: astral-sh/setup-uv@v5
+      - name: Build wheel and verify web/index.html
+        run: |
+          uv build --wheel
+          python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/index.html'
