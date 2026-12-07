@@ -1,0 +1,816 @@
+"""Ticket desk: concerns, tickets, the fix lifecycle, nudges and the inbox views.
+
+Ported from the origin ``tickets.TicketDesk``. Three deliberate changes:
+
+- ``qa_agent`` has no built-in default (see ``roles.qa_agent``).
+- Services take the state directory explicitly and the knowledge port by injection.
+- Every SQL statement is in ``storage/repositories/tickets.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from agentplane.domain.talk import HUMAN
+from agentplane.domain.tickets import SEVERITIES, TERMINAL_STATES, TICKET_STATES
+from agentplane.services import bus
+from agentplane.services.clock import Clock, clip, hhmm, iso, new_id, parse_iso, utc_now
+from agentplane.services.ports import KnowledgeSink
+from agentplane.services.roles import is_moderator, master_address, qa_agent
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repositories import tickets as repo
+from agentplane.storage.repositories.settings import get_setting
+
+__all__ = ["TicketDesk", "inbox_items", "waiting_items"]
+
+_OPEN_STATES: tuple[str, ...] = tuple(s for s in TICKET_STATES if s not in TERMINAL_STATES)
+
+
+def _norm_list(items: Sequence[Any] | None) -> list[str]:
+    return [str(x).strip() for x in (items or []) if str(x).strip()]
+
+
+def _require_path(state_dir: Path) -> Path:
+    if not isinstance(state_dir, Path):
+        raise TypeError(
+            f"state_dir must be an explicit pathlib.Path, got {type(state_dir).__name__}"
+        )
+    return state_dir
+
+
+class TicketDesk:
+    """Ticket and concern lifecycle over one plane database."""
+
+    def __init__(
+        self, state_dir: Path, *, knowledge: KnowledgeSink, clock: Clock = utc_now
+    ) -> None:
+        self.state_dir = _require_path(state_dir)
+        self._knowledge = knowledge
+        self._clock = clock
+
+    # -- helpers --------------------------------------------------------------------------------
+
+    def _now(self) -> str:
+        return iso(self._clock())
+
+    def _require_qa(self, conn: sqlite3.Connection, actor: str, what: str) -> None:
+        qa = qa_agent(conn)
+        allowed = {HUMAN} | ({qa} if qa else set())
+        if actor not in allowed:
+            raise PermissionError(f"only the QA agent ({qa or 'not set'}) or a human can {what}")
+
+    @staticmethod
+    def _require_moderator(conn: sqlite3.Connection, actor: str, what: str) -> None:
+        if not is_moderator(conn, actor):
+            raise PermissionError(f"only a master or a human can {what}")
+
+    @staticmethod
+    def _ticket(conn: sqlite3.Connection, ticket_id: str) -> dict[str, Any]:
+        row = repo.get_ticket(conn, ticket_id)
+        if row is None:
+            raise KeyError(f"unknown ticket: {ticket_id}")
+        return row
+
+    @staticmethod
+    def _concern(conn: sqlite3.Connection, concern_id: str) -> dict[str, Any]:
+        row = repo.get_concern(conn, concern_id)
+        if row is None:
+            raise KeyError(f"unknown concern: {concern_id}")
+        return row
+
+    def _eta_iso(self, eta_minutes: float | None) -> str:
+        if eta_minutes is None or str(eta_minutes).strip() == "" or float(eta_minutes) <= 0:
+            raise ValueError("eta_minutes (> 0) is required: say when the fix will be ready")
+        return iso(self._clock() + timedelta(minutes=float(eta_minutes)))
+
+    def _move(
+        self,
+        conn: sqlite3.Connection,
+        tk: dict[str, Any],
+        actor: str,
+        to_state: str,
+        note: str,
+        *,
+        allowed_from: tuple[str, ...],
+        sets: dict[str, Any] | None = None,
+    ) -> None:
+        if tk["state"] not in allowed_from:
+            raise ValueError(
+                f"{tk['ticket_id']} is {tk['state']!r}; {to_state!r} needs one of {allowed_from}"
+            )
+        now = self._now()
+        fields: dict[str, Any] = {"state": to_state, "updated_at": now, **(sets or {})}
+        repo.update_ticket_fields(conn, tk["ticket_id"], fields)
+        repo.insert_ticket_event(
+            conn,
+            ticket_id=tk["ticket_id"],
+            actor=actor,
+            from_state=tk["state"],
+            to_state=to_state,
+            note=note or "",
+            created_at=now,
+        )
+        tk.update(fields)
+
+    def _notify(
+        self,
+        conn: sqlite3.Connection,
+        actor: str,
+        to_agent: str | None,
+        tk: dict[str, Any],
+        kind: str,
+        text: str,
+        *,
+        wake: bool,
+    ) -> None:
+        if not to_agent or to_agent == actor:
+            return
+        bus.publish(
+            conn,
+            channel="ticket" if wake else "chat",
+            from_agent=actor,
+            to_agent=to_agent,
+            kind=kind,
+            summary=f"[{tk['ticket_id']}|{tk['severity']}] {clip(text)}",
+            payload={
+                "ticket_id": tk["ticket_id"],
+                "state": tk["state"],
+                "module": tk.get("module"),
+            },
+            now=self._now(),
+        )
+
+    def _insert_ticket(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        reporter: str,
+        title: str,
+        body: str,
+        severity: str,
+        evidence: list[str],
+        module: str | None,
+        origin_concern_id: str | None = None,
+    ) -> dict[str, Any]:
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {SEVERITIES}")
+        if not title.strip():
+            raise ValueError("title is required")
+        if not evidence:
+            raise ValueError("a ticket needs evidence (file paths, ids, log lines, measurements)")
+        ticket_id = new_id("tkt")
+        now = self._now()
+        repo.insert_ticket(
+            conn,
+            ticket_id=ticket_id,
+            title=title.strip(),
+            body=body.strip(),
+            severity=severity,
+            module=module,
+            evidence_json=json.dumps(evidence),
+            reporter=reporter,
+            origin_concern_id=origin_concern_id,
+            now=now,
+        )
+        repo.insert_ticket_event(
+            conn,
+            ticket_id=ticket_id,
+            actor=reporter,
+            from_state=None,
+            to_state="reported",
+            note="filed" + (f" from concern {origin_concern_id}" if origin_concern_id else ""),
+            created_at=now,
+        )
+        tk = self._ticket(conn, ticket_id)
+        self._notify(
+            conn,
+            reporter,
+            master_address(conn),
+            tk,
+            "ticket.reported",
+            f"needs triage: {title}",
+            wake=True,
+        )
+        return tk
+
+    def _assign_in_conn(
+        self, conn: sqlite3.Connection, tk: dict[str, Any], actor: str, owner: str, note: str
+    ) -> None:
+        owner = owner.strip()
+        if not owner:
+            raise ValueError("owner is required")
+        self._move(
+            conn,
+            tk,
+            actor,
+            "assigned",
+            note or f"assigned to {owner}",
+            allowed_from=("triaged", "assigned", "fixing"),
+            sets={
+                "owner": owner,
+                "assigned_at": self._now(),
+                "eta_at": None,
+                "nudged_ack": 0,
+                "nudged_eta": 0,
+            },
+        )
+        acceptance = "; ".join(tk.get("acceptance") or [])
+        self._notify(
+            conn,
+            actor,
+            owner,
+            tk,
+            "ticket.assigned",
+            f"fix: {tk['title']} | root cause: {tk.get('root_cause') or '-'} | "
+            f"done when: {acceptance} | acknowledge: start with eta_minutes",
+            wake=True,
+        )
+
+    # -- concerns -------------------------------------------------------------------------------
+
+    def raise_concern(
+        self,
+        raised_by: str,
+        title: str,
+        body: str = "",
+        *,
+        evidence: list[str] | None = None,
+        module: str | None = None,
+        severity_hint: str | None = None,
+    ) -> dict[str, Any]:
+        raised_by = (raised_by or "").strip()
+        if not raised_by or not (title or "").strip():
+            raise ValueError("raised_by and title are required")
+        if severity_hint and severity_hint not in SEVERITIES:
+            raise ValueError(f"severity_hint must be one of {SEVERITIES}")
+        concern_id = new_id("cnc")
+        with write_connection(self.state_dir) as conn:
+            repo.insert_concern(
+                conn,
+                concern_id=concern_id,
+                raised_by=raised_by,
+                title=title.strip(),
+                body=(body or "").strip(),
+                module=module,
+                severity_hint=severity_hint,
+                evidence_json=json.dumps(_norm_list(evidence)),
+                now=self._now(),
+            )
+            qa = qa_agent(conn)
+            if qa and qa != raised_by:
+                bus.publish(
+                    conn,
+                    channel="ticket",
+                    from_agent=raised_by,
+                    to_agent=qa,
+                    kind="concern.raised",
+                    summary=f"[{concern_id}] {clip(title)} — accept (file ticket) or decline",
+                    payload={
+                        "concern_id": concern_id,
+                        "module": module,
+                        "severity_hint": severity_hint,
+                    },
+                    now=self._now(),
+                )
+            return self._concern(conn, concern_id)
+
+    def accept_concern(
+        self,
+        concern_id: str,
+        actor: str,
+        *,
+        severity: str,
+        evidence: list[str] | None = None,
+        title: str | None = None,
+        body: str | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            self._require_qa(conn, actor, "accept a concern")
+            concern = self._concern(conn, concern_id)
+            if concern["status"] != "open":
+                raise ValueError(f"{concern_id} is already {concern['status']}")
+            merged = _norm_list(concern["evidence"]) + [
+                e for e in _norm_list(evidence) if e not in concern["evidence"]
+            ]
+            ticket = self._insert_ticket(
+                conn,
+                reporter=actor,
+                title=title or concern["title"],
+                body=body
+                if body is not None
+                else (concern["body"] + (f"\n\nQA note: {note}" if note else "")),
+                severity=severity,
+                evidence=merged,
+                module=concern["module"],
+                origin_concern_id=concern_id,
+            )
+            repo.set_concern_accepted(
+                conn,
+                concern_id,
+                decided_by=actor,
+                decision_note=note,
+                ticket_id=ticket["ticket_id"],
+                now=self._now(),
+            )
+            self._notify(
+                conn,
+                actor,
+                concern["raised_by"],
+                ticket,
+                "concern.accepted",
+                f"your concern {concern_id} is now ticket {ticket['ticket_id']}",
+                wake=False,
+            )
+            return {"concern": self._concern(conn, concern_id), "ticket": ticket}
+
+    def decline_concern(self, concern_id: str, actor: str, *, reason: str) -> dict[str, Any]:
+        if not (reason or "").strip():
+            raise ValueError("reason is required to decline a concern")
+        with write_connection(self.state_dir) as conn:
+            self._require_qa(conn, actor, "decline a concern")
+            concern = self._concern(conn, concern_id)
+            if concern["status"] != "open":
+                raise ValueError(f"{concern_id} is already {concern['status']}")
+            repo.set_concern_declined(
+                conn,
+                concern_id,
+                decided_by=actor,
+                decision_note=reason.strip(),
+                now=self._now(),
+            )
+            if concern["raised_by"] != actor:
+                bus.publish(
+                    conn,
+                    channel="chat",
+                    from_agent=actor,
+                    to_agent=concern["raised_by"],
+                    kind="concern.declined",
+                    summary=f"[{concern_id}] declined: {clip(reason)}",
+                    payload={"concern_id": concern_id},
+                    now=self._now(),
+                )
+            return self._concern(conn, concern_id)
+
+    def list_concerns(
+        self, *, status: str | None = "open", limit: int = 50
+    ) -> list[dict[str, Any]]:
+        if not database_file(self.state_dir).is_file():
+            return []
+        with read_connection(self.state_dir) as conn:
+            return repo.concerns_by_status(conn, status=status or None, limit=limit)
+
+    # -- ticket lifecycle -----------------------------------------------------------------------
+
+    def report(
+        self,
+        actor: str,
+        title: str,
+        body: str = "",
+        *,
+        severity: str,
+        evidence: list[str] | None = None,
+        module: str | None = None,
+    ) -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            self._require_qa(conn, actor, "file a ticket (others: raise a concern to QA)")
+            return self._insert_ticket(
+                conn,
+                reporter=actor,
+                title=title,
+                body=body or "",
+                severity=severity,
+                evidence=_norm_list(evidence),
+                module=module,
+            )
+
+    def triage(
+        self,
+        ticket_id: str,
+        actor: str,
+        *,
+        root_cause: str,
+        acceptance: list[str] | None = None,
+        severity: str | None = None,
+        module: str | None = None,
+        owner: str | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        if not (root_cause or "").strip():
+            raise ValueError("root_cause analysis is required to triage")
+        acc = _norm_list(acceptance)
+        if not acc:
+            raise ValueError("acceptance criteria are required to triage")
+        if severity and severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {SEVERITIES}")
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "triage a ticket")
+            tk = self._ticket(conn, ticket_id)
+            sets: dict[str, Any] = {
+                "root_cause": root_cause.strip(),
+                "acceptance_json": json.dumps(acc),
+            }
+            if severity:
+                sets["severity"] = severity
+            if module:
+                sets["module"] = module
+            self._move(
+                conn,
+                tk,
+                actor,
+                "triaged",
+                note or "triaged",
+                allowed_from=("reported", "triaged"),
+                sets=sets,
+            )
+            if owner:
+                self._assign_in_conn(conn, tk, actor, owner, note)
+            return self._ticket(conn, ticket_id)
+
+    def assign(self, ticket_id: str, actor: str, owner: str, *, note: str = "") -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "assign a ticket")
+            tk = self._ticket(conn, ticket_id)
+            self._assign_in_conn(conn, tk, actor, owner, note)
+            return self._ticket(conn, ticket_id)
+
+    def start(
+        self, ticket_id: str, actor: str, *, eta_minutes: float | None = None, note: str = ""
+    ) -> dict[str, Any]:
+        eta_at = self._eta_iso(eta_minutes)
+        with write_connection(self.state_dir) as conn:
+            tk = self._ticket(conn, ticket_id)
+            if actor != tk["owner"]:
+                raise PermissionError(f"only the owner ({tk['owner']}) can start {ticket_id}")
+            self._move(
+                conn,
+                tk,
+                actor,
+                "fixing",
+                (note or "started") + f" (ETA {hhmm(eta_at)})",
+                allowed_from=("assigned",),
+                sets={"eta_at": eta_at, "nudged_eta": 0},
+            )
+            message = f"{actor} started, ETA {hhmm(eta_at)}: {tk['title']}"
+            self._notify(
+                conn, actor, master_address(conn), tk, "ticket.fixing", message, wake=False
+            )
+            self._notify(conn, actor, tk["reporter"], tk, "ticket.fixing", message, wake=False)
+            return self._ticket(conn, ticket_id)
+
+    def update_eta(
+        self, ticket_id: str, actor: str, *, eta_minutes: float | None, note: str = ""
+    ) -> dict[str, Any]:
+        """The owner posts an ETA: a queued acknowledgement, or a new ETA while fixing."""
+        eta_at = self._eta_iso(eta_minutes)
+        with write_connection(self.state_dir) as conn:
+            tk = self._ticket(conn, ticket_id)
+            if actor != tk["owner"]:
+                raise PermissionError(
+                    f"only the owner ({tk['owner']}) can update the ETA of {ticket_id}"
+                )
+            if tk["state"] not in ("assigned", "fixing"):
+                raise ValueError(
+                    f"{ticket_id} is {tk['state']!r}; ETAs apply while assigned (queued) or fixing"
+                )
+            now = self._now()
+            # On an assigned ticket this IS the acknowledgement: no ack nudge, the ETA applies.
+            repo.update_eta(conn, ticket_id, eta_at=eta_at, now=now)
+            label = "queued, ETA" if tk["state"] == "assigned" else "new ETA"
+            repo.insert_ticket_event(
+                conn,
+                ticket_id=ticket_id,
+                actor=actor,
+                from_state=tk["state"],
+                to_state=tk["state"],
+                note=f"{label} {hhmm(eta_at)}" + (f": {note}" if note else ""),
+                created_at=now,
+            )
+            tk["eta_at"] = eta_at
+            message = f"{actor} new ETA {hhmm(eta_at)}{': ' + note if note else ''}"
+            self._notify(conn, actor, master_address(conn), tk, "ticket.eta", message, wake=False)
+            self._notify(conn, actor, tk["reporter"], tk, "ticket.eta", message, wake=False)
+            return self._ticket(conn, ticket_id)
+
+    def mark_fixed(
+        self, ticket_id: str, actor: str, *, note: str, changed_files: list[str] | None = None
+    ) -> dict[str, Any]:
+        if not (note or "").strip():
+            raise ValueError("note is required: say what changed and how it was checked")
+        with write_connection(self.state_dir) as conn:
+            tk = self._ticket(conn, ticket_id)
+            if actor != tk["owner"]:
+                raise PermissionError(f"only the owner ({tk['owner']}) can mark {ticket_id} fixed")
+            files = _norm_list(changed_files)
+            full_note = note.strip() + (f" | files: {', '.join(files)}" if files else "")
+            self._move(
+                conn,
+                tk,
+                actor,
+                "fixed",
+                full_note,
+                allowed_from=("assigned", "fixing"),
+                sets={"eta_at": None},
+            )
+            self._notify(
+                conn,
+                actor,
+                qa_agent(conn),
+                tk,
+                "ticket.fixed",
+                f"verify fix: {tk['title']} — {note}",
+                wake=True,
+            )
+            self._knowledge.note_changed(
+                conn, actor=actor, files=files, source="ticket", ref_id=ticket_id, now=self._now()
+            )
+            return self._ticket(conn, ticket_id)
+
+    def verify(self, ticket_id: str, actor: str, *, passed: bool, note: str) -> dict[str, Any]:
+        if not (note or "").strip():
+            raise ValueError("note is required: what was re-checked and the result")
+        with write_connection(self.state_dir) as conn:
+            self._require_qa(conn, actor, "verify a fix")
+            tk = self._ticket(conn, ticket_id)
+            if passed:
+                self._move(conn, tk, actor, "verified", note, allowed_from=("fixed",))
+                self._notify(
+                    conn,
+                    actor,
+                    master_address(conn),
+                    tk,
+                    "ticket.verified",
+                    f"verified, close it: {tk['title']}",
+                    wake=True,
+                )
+                fixed_note = repo.latest_fixed_note(conn, ticket_id)
+                self._knowledge.propose(
+                    conn,
+                    source="ticket",
+                    ref_id=ticket_id,
+                    author=tk.get("owner") or actor,
+                    title=tk["title"],
+                    summary=(
+                        f"Root cause: {tk.get('root_cause') or '-'} | "
+                        f"Fix: {fixed_note or '-'} | QA: {note}"
+                    ),
+                    kind_hint="gotcha",
+                    evidence=[ticket_id, *(tk.get("evidence") or [])],
+                    now=self._now(),
+                )
+            else:
+                self._move(
+                    conn,
+                    tk,
+                    actor,
+                    "assigned",
+                    f"verification failed: {note}",
+                    allowed_from=("fixed",),
+                )
+                self._notify(
+                    conn,
+                    actor,
+                    tk["owner"],
+                    tk,
+                    "ticket.reopened",
+                    f"fix failed QA: {note}",
+                    wake=True,
+                )
+            return self._ticket(conn, ticket_id)
+
+    def close(self, ticket_id: str, actor: str, *, note: str = "") -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "close a ticket")
+            tk = self._ticket(conn, ticket_id)
+            self._move(conn, tk, actor, "closed", note or "closed", allowed_from=("verified",))
+            for who in {tk["reporter"], tk["owner"]}:
+                self._notify(
+                    conn, actor, who, tk, "ticket.closed", f"closed: {tk['title']}", wake=False
+                )
+            return self._ticket(conn, ticket_id)
+
+    def reject(self, ticket_id: str, actor: str, *, reason: str) -> dict[str, Any]:
+        if not (reason or "").strip():
+            raise ValueError("reason is required")
+        with write_connection(self.state_dir) as conn:
+            qa = qa_agent(conn)
+            if not (is_moderator(conn, actor) or (qa is not None and actor == qa)):
+                raise PermissionError("only a master, the QA agent, or a human can reject a ticket")
+            tk = self._ticket(conn, ticket_id)
+            self._move(conn, tk, actor, "rejected", reason, allowed_from=_OPEN_STATES)
+            for who in {tk["reporter"], tk["owner"]}:
+                self._notify(
+                    conn, actor, who, tk, "ticket.rejected", f"rejected: {reason}", wake=False
+                )
+            return self._ticket(conn, ticket_id)
+
+    def mark_duplicate(self, ticket_id: str, actor: str, *, of_ticket: str) -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            qa = qa_agent(conn)
+            if not (is_moderator(conn, actor) or (qa is not None and actor == qa)):
+                raise PermissionError("only a master, the QA agent, or a human can mark duplicates")
+            self._ticket(conn, of_ticket)
+            tk = self._ticket(conn, ticket_id)
+            if of_ticket == ticket_id:
+                raise ValueError("a ticket cannot duplicate itself")
+            self._move(
+                conn,
+                tk,
+                actor,
+                "duplicate",
+                f"duplicate of {of_ticket}",
+                allowed_from=_OPEN_STATES,
+                sets={"duplicate_of": of_ticket},
+            )
+            return self._ticket(conn, ticket_id)
+
+    def link_task(self, ticket_id: str, actor: str, task_id: str) -> dict[str, Any]:
+        """Record that a ticket was promoted to a full SDLC task (with its own human gates)."""
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "promote a ticket to a task")
+            tk = self._ticket(conn, ticket_id)
+            now = self._now()
+            repo.update_ticket_fields(conn, ticket_id, {"task_id": task_id, "updated_at": now})
+            repo.insert_ticket_event(
+                conn,
+                ticket_id=ticket_id,
+                actor=actor,
+                from_state=tk["state"],
+                to_state=tk["state"],
+                note=f"promoted to task {task_id}",
+                created_at=now,
+            )
+            return self._ticket(conn, ticket_id)
+
+    def sweep_nudges(self) -> dict[str, list[str]]:
+        """An owner who did not start within ack_minutes, or whose ETA passed, is woken once."""
+        out: dict[str, list[str]] = {"ack_missed": [], "eta_missed": []}
+        if not database_file(self.state_dir).is_file():
+            return out
+        now = self._clock()
+        with write_connection(self.state_dir) as conn:
+            ack_minutes = float(get_setting(conn, "ack_minutes") or 10)
+            master = master_address(conn)
+            for tk in repo.assigned_without_ack(conn):
+                assigned_at = parse_iso(tk["assigned_at"])
+                if assigned_at is None or now - assigned_at < timedelta(minutes=ack_minutes):
+                    continue
+                repo.set_nudged_ack(conn, tk["ticket_id"])
+                self._notify(
+                    conn,
+                    "agent_plane",
+                    tk["owner"],
+                    tk,
+                    "ticket.ack_missed",
+                    f"not started after {int(ack_minutes)} min — start it with eta_minutes "
+                    f"(or ask the master to reassign): {tk['title']}",
+                    wake=True,
+                )
+                self._notify(
+                    conn,
+                    "agent_plane",
+                    master,
+                    tk,
+                    "ticket.ack_missed",
+                    f"{tk['owner']} has not started {tk['ticket_id']} (nudged)",
+                    wake=False,
+                )
+                out["ack_missed"].append(tk["ticket_id"])
+            for tk in repo.tickets_eta_pending(conn):
+                eta = parse_iso(tk["eta_at"])
+                if eta is None or now < eta:
+                    continue
+                repo.set_nudged_eta(conn, tk["ticket_id"])
+                self._notify(
+                    conn,
+                    "agent_plane",
+                    tk["owner"],
+                    tk,
+                    "ticket.eta_missed",
+                    f"ETA {hhmm(tk['eta_at'])} passed — start/mark fixed, or post a new ETA",
+                    wake=True,
+                )
+                for who in {master, tk["reporter"]}:
+                    self._notify(
+                        conn,
+                        "agent_plane",
+                        who,
+                        tk,
+                        "ticket.eta_missed",
+                        f"{tk['owner']} missed ETA {hhmm(tk['eta_at'])} on {tk['ticket_id']}",
+                        wake=False,
+                    )
+                out["eta_missed"].append(tk["ticket_id"])
+        return out
+
+    # -- read -----------------------------------------------------------------------------------
+
+    def show(self, ticket_id: str) -> dict[str, Any]:
+        with read_connection(self.state_dir) as conn:
+            tk = self._ticket(conn, ticket_id)
+            tk["history"] = repo.ticket_events(conn, ticket_id)
+            return tk
+
+    def list(
+        self,
+        *,
+        state: str | None = None,
+        owner: str | None = None,
+        module: str | None = None,
+        include_closed: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not database_file(self.state_dir).is_file():
+            return []
+        with read_connection(self.state_dir) as conn:
+            return repo.list_tickets(
+                conn,
+                state=state,
+                owner=owner,
+                module=module,
+                include_closed=include_closed,
+                limit=limit,
+            )
+
+    def counts(self) -> dict[str, int]:
+        if not database_file(self.state_dir).is_file():
+            return {}
+        with read_connection(self.state_dir) as conn:
+            by_state, open_concerns = repo.ticket_counts(conn)
+        out = dict(by_state)
+        out["open_concerns"] = open_concerns
+        return out
+
+
+def inbox_items(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
+    """Ticket and concern items that need ``agent_id`` now, for sync banners and wake reports."""
+    items: list[dict[str, Any]] = []
+    qa = qa_agent(conn)
+    for row in repo.inbox_tickets(conn, agent_id):
+        if row["state"] == "assigned" and row.get("eta_at"):
+            todo = f"queued, your ETA {hhmm(row.get('eta_at'))}"
+        elif row["state"] == "assigned":
+            todo = "assigned: acknowledge with start + eta_minutes, or eta if queued"
+        else:
+            todo = f"fixing, your ETA {hhmm(row.get('eta_at'))}"
+        items.append(
+            {
+                "kind": "ticket",
+                "id": row["ticket_id"],
+                "action": "fix",
+                "summary": f"[{row['severity']}] {row['title']} ({todo})",
+            }
+        )
+    if qa is not None and agent_id == qa:
+        for row in repo.fixed_tickets(conn):
+            items.append(
+                {
+                    "kind": "ticket",
+                    "id": row["ticket_id"],
+                    "action": "verify",
+                    "summary": f"[{row['severity']}] {row['title']} (fixed: verify it)",
+                }
+            )
+        for concern in repo.open_concerns(conn):
+            items.append(
+                {
+                    "kind": "concern",
+                    "id": concern["concern_id"],
+                    "action": "decide",
+                    "summary": f"from {concern['raised_by']}: {concern['title']} "
+                    "(accept or decline)",
+                }
+            )
+    if is_moderator(conn, agent_id):
+        for row in repo.unassigned_reports(conn):
+            action = "triage" if row["state"] == "reported" else "close"
+            items.append(
+                {
+                    "kind": "ticket",
+                    "id": row["ticket_id"],
+                    "action": action,
+                    "summary": f"[{row['severity']}] {row['title']} ({row['state']}: {action} it)",
+                }
+            )
+    return items
+
+
+def waiting_items(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
+    """Tickets this agent reported (or, for a master, can triage) that someone else is fixing."""
+    out: list[dict[str, Any]] = []
+    for row in repo.waiting_tickets(conn, agent_id):
+        if row["state"] == "fixing":
+            state = f"{row['owner']} fixing, ETA {hhmm(row.get('eta_at'))}"
+        elif row.get("eta_at"):
+            state = f"queued with {row['owner']}, ETA {hhmm(row.get('eta_at'))}"
+        else:
+            state = f"assigned to {row['owner']}, not acknowledged yet"
+        out.append(
+            {"kind": "ticket", "id": row["ticket_id"], "summary": f"{row['title'][:80]} — {state}"}
+        )
+    return out

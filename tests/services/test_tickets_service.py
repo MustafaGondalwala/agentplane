@@ -1,0 +1,227 @@
+"""Ticket desk service: concerns, the fix lifecycle, nudges and the inbox (services/tickets.py)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items
+from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import agents, settings
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now = self.now + timedelta(minutes=minutes)
+
+
+class RecordingKnowledge:
+    """Stands in for the knowledge service and records what the ticket desk sent it."""
+
+    def __init__(self) -> None:
+        self.changed: list[dict[str, Any]] = []
+        self.proposed: list[dict[str, Any]] = []
+
+    def note_changed(self, conn: object, **kwargs: Any) -> None:
+        self.changed.append(kwargs)
+
+    def propose(self, conn: object, **kwargs: Any) -> None:
+        self.proposed.append(kwargs)
+
+
+def _setup(state: Path, *, qa: str | None = "ap-qa") -> None:
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="dev-mcp-agent-1",
+            role="coding",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="active",
+            owned_paths=[],
+            metadata={},
+            now="t",
+        )
+        agents.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="active",
+            owned_paths=[],
+            metadata={},
+            now="t",
+        )
+        if qa is not None:
+            settings.set_setting(conn, "qa_agent", qa, now="t")
+
+
+def _desk(state: Path, clock: Clock, knowledge: RecordingKnowledge) -> TicketDesk:
+    return TicketDesk(state, knowledge=knowledge, clock=clock)  # type: ignore[arg-type]
+
+
+def _file_and_triage(desk: TicketDesk, owner: str = "ap-core") -> str:
+    ticket = desk.report("ap-qa", "login broken", "steps", severity="major", evidence=["log:12"])
+    desk.triage(
+        ticket["ticket_id"],
+        "dev-mcp-agent-1",
+        root_cause="race in login",
+        acceptance=["login works"],
+        owner=owner,
+    )
+    return str(ticket["ticket_id"])
+
+
+def test_only_qa_or_a_human_files_tickets(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    assert desk.report("ap-qa", "t", severity="minor", evidence=["e"])["state"] == "reported"
+    assert desk.report("human", "t2", severity="minor", evidence=["e"])["state"] == "reported"
+    with pytest.raises(PermissionError, match="file a ticket"):
+        desk.report("ap-core", "nope", severity="minor", evidence=["e"])
+
+
+def test_with_no_qa_agent_set_only_a_human_can_file_or_verify(tmp_path: Path) -> None:
+    _setup(tmp_path, qa=None)
+    knowledge = RecordingKnowledge()
+    desk = _desk(tmp_path, Clock(), knowledge)
+    with pytest.raises(PermissionError, match="not set"):
+        desk.report("ap-qa", "t", severity="minor", evidence=["e"])
+    ticket = desk.report("human", "t", severity="minor", evidence=["e"])
+    assert ticket["state"] == "reported"
+
+
+def test_triage_needs_root_cause_and_acceptance_and_a_moderator(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket = desk.report("ap-qa", "t", severity="minor", evidence=["e"])
+    with pytest.raises(ValueError, match="root_cause"):
+        desk.triage(ticket["ticket_id"], "dev-mcp-agent-1", root_cause="", acceptance=["x"])
+    with pytest.raises(ValueError, match="acceptance"):
+        desk.triage(ticket["ticket_id"], "dev-mcp-agent-1", root_cause="r", acceptance=[])
+    with pytest.raises(PermissionError, match="triage"):
+        desk.triage(ticket["ticket_id"], "ap-core", root_cause="r", acceptance=["x"])
+    triaged = desk.triage(ticket["ticket_id"], "dev-mcp-agent-1", root_cause="r", acceptance=["x"])
+    assert triaged["state"] == "triaged"
+
+
+def test_fix_lifecycle_and_knowledge_hooks(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock, knowledge = Clock(), RecordingKnowledge()
+    desk = _desk(tmp_path, clock, knowledge)
+    ticket_id = _file_and_triage(desk)
+    started = desk.start(ticket_id, "ap-core", eta_minutes=30)
+    assert started["state"] == "fixing"
+    fixed = desk.mark_fixed(ticket_id, "ap-core", note="patched", changed_files=["src/login.py"])
+    assert fixed["state"] == "fixed"
+    assert knowledge.changed[0]["files"] == ["src/login.py"]
+    verified = desk.verify(ticket_id, "ap-qa", passed=True, note="rechecked")
+    assert verified["state"] == "verified"
+    assert knowledge.proposed[0]["kind_hint"] == "gotcha"
+    closed = desk.close(ticket_id, "dev-mcp-agent-1", note="done")
+    assert closed["state"] == "closed"
+
+
+def test_failed_verification_reopens_to_the_owner(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    desk.mark_fixed(ticket_id, "ap-core", note="patched")
+    reopened = desk.verify(ticket_id, "ap-qa", passed=False, note="still broken")
+    assert reopened["state"] == "assigned"
+
+
+def test_only_the_owner_starts_and_an_eta_is_required(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    with pytest.raises(PermissionError, match="only the owner"):
+        desk.start(ticket_id, "dev-mcp-agent-1", eta_minutes=10)
+    with pytest.raises(ValueError, match="eta_minutes"):
+        desk.start(ticket_id, "ap-core", eta_minutes=0)
+
+
+def test_invalid_transition_is_refused(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket = desk.report("ap-qa", "t", severity="minor", evidence=["e"])
+    with pytest.raises(ValueError, match="needs one of"):
+        desk.close(ticket["ticket_id"], "dev-mcp-agent-1")
+
+
+def test_concern_is_accepted_into_a_ticket_once(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    concern = desk.raise_concern("ap-core", "flaky test", "fails sometimes", module="talk")
+    accepted = desk.accept_concern(
+        concern["concern_id"], "ap-qa", severity="minor", evidence=["ci:88"]
+    )
+    assert accepted["concern"]["status"] == "accepted"
+    assert accepted["ticket"]["origin_concern_id"] == concern["concern_id"]
+    with pytest.raises(ValueError, match="already accepted"):
+        desk.accept_concern(concern["concern_id"], "ap-qa", severity="minor", evidence=["x"])
+
+
+def test_concern_decline_needs_a_reason(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    concern = desk.raise_concern("ap-core", "noise", "")
+    with pytest.raises(ValueError, match="reason is required"):
+        desk.decline_concern(concern["concern_id"], "ap-qa", reason="  ")
+    declined = desk.decline_concern(concern["concern_id"], "ap-qa", reason="not a defect")
+    assert declined["status"] == "declined"
+
+
+def test_ack_nudge_fires_once_after_the_window(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    assert desk.sweep_nudges()["ack_missed"] == []
+    clock.advance(11)  # ack_minutes defaults to 10
+    assert desk.sweep_nudges()["ack_missed"] == [ticket_id]
+    assert desk.sweep_nudges()["ack_missed"] == []
+
+
+def test_eta_nudge_fires_once_after_the_eta(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=5)
+    clock.advance(6)
+    assert desk.sweep_nudges()["eta_missed"] == [ticket_id]
+    assert desk.sweep_nudges()["eta_missed"] == []
+
+
+def test_inbox_views_follow_the_role(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    with read_connection(tmp_path) as conn:
+        owner_items = [i["action"] for i in inbox_items(conn, "ap-core")]
+        qa_items = [i["action"] for i in inbox_items(conn, "ap-qa")]
+        waiting = [w["id"] for w in waiting_items(conn, "ap-qa")]
+    assert owner_items == ["fix"]
+    assert qa_items == []
+    assert waiting == [ticket_id]
+    assert desk.counts()["assigned"] == 1
