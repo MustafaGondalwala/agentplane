@@ -35,6 +35,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentplane"]
+artifacts = ["src/agentplane/web/**"]
 
 [tool.ruff]
 line-length = 100

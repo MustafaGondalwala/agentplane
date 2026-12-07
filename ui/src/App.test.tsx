@@ -1,0 +1,58 @@
+import axe from "axe-core";
+import { render } from "preact";
+import { afterEach, describe, expect, it } from "vitest";
+import { App } from "./App";
+import { ConnectionIndicator } from "./components/ConnectionIndicator";
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("HomePage", () => {
+  it("renders the Home heading, connection indicator, and no inline styles", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    const h1 = container.querySelector("h1");
+    expect(h1?.textContent).toBe("agentplane");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("Live");
+    expect(container.querySelectorAll("[style]").length).toBe(0);
+  });
+
+  it("passes axe-core accessibility checks with 0 violations", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    const results = await axe.run(container, {
+      rules: {
+        // jsdom does not implement canvas getContext for color-contrast pixel sampling.
+        "color-contrast": { enabled: false },
+      },
+    });
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe("ConnectionIndicator", () => {
+  it("renders all five design-system connection states", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+
+    render(<ConnectionIndicator state="connected" />, container);
+    expect(container.textContent).toContain("Live");
+
+    render(<ConnectionIndicator state="reconnecting" />, container);
+    expect(container.textContent).toBe("Reconnecting…");
+
+    render(<ConnectionIndicator state="offline" lastSeen="10:15" />, container);
+    expect(container.textContent).toBe("Offline, data from 10:15");
+
+    render(<ConnectionIndicator state="paused" bufferedCount={12} />, container);
+    expect(container.textContent).toBe("Paused, 12 new");
+
+    render(<ConnectionIndicator state="stale" />, container);
+    expect(container.textContent).toBe("No updates for 60 s");
+  });
+});

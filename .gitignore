@@ -17,6 +17,7 @@ build/
 # Node (UI)
 node_modules/
 ui/dist/
+src/agentplane/web/
 # OS / editors
 .DS_Store
 .idea/
