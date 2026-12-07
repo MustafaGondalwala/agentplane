@@ -1,0 +1,205 @@
+import { useState } from "preact/hooks";
+import { decideGate, loadGates, loadPulls } from "../api/client";
+import type { GateDecisionName, GateItem, LoadPhase, PullRequestRecords } from "../api/types";
+import { useRead } from "../api/useRead";
+import { GateDecision } from "../components/GateDecision";
+import { PrTable } from "../components/PrTable";
+import { EmptyState, ErrorState, LoadingState } from "../components/states";
+import { formatTime, projectHref, requestId } from "../format";
+import { useProject } from "../project-context";
+
+function GateRows({
+  projectId,
+  projectName,
+  gate,
+  items,
+  expandedId,
+  onToggle,
+  pullsPhase,
+  pulls,
+  pullsError,
+  pullsAsOf,
+  onRetryPulls,
+  onDecide,
+}: {
+  projectId: string;
+  projectName: string;
+  gate: 1 | 2;
+  items: GateItem[];
+  expandedId: string | null;
+  onToggle: (id: string) => void;
+  pullsPhase: LoadPhase;
+  pulls: PullRequestRecords | null;
+  pullsError: string | null;
+  pullsAsOf: string | null;
+  onRetryPulls: () => void;
+  onDecide: (gateId: string, decision: GateDecisionName, note: string, head: string | null) => Promise<void>;
+}) {
+  const rows = items.filter((item) => item.gate === gate);
+  return (
+    <section class="stack" aria-labelledby={`gate-${gate}-heading`}>
+      <h2 id={`gate-${gate}-heading`}>Gate {gate}</h2>
+      {rows.length === 0 ? <p>No Gate {gate} items are waiting.</p> : null}
+      {rows.map((item) => {
+        const open = expandedId === item.gate_id;
+        return (
+          <article key={item.gate_id} class="card">
+            <h3>
+              <a href={projectHref(projectId, "tasks", item.task_id)}>{item.title}</a>
+            </h3>
+            <p class="muted">
+              {item.gate_id} · task {item.task_id} · requested {formatTime(item.requested_at)} · age {item.age}
+            </p>
+            {item.blockers.length > 0 ? <p class="banner banner--warn">▲ {item.blockers.join("; ")}</p> : null}
+            <button type="button" class="btn btn--ghost" aria-expanded={open} onClick={() => onToggle(item.gate_id)}>
+              {open ? "Hide" : gate === 2 ? "Show pull requests" : "Show decision"}
+            </button>
+            {open && gate === 2 ? (
+              <PrTable
+                phase={pullsPhase}
+                records={pulls}
+                error={pullsError}
+                asOf={pullsAsOf}
+                onRetry={onRetryPulls}
+              />
+            ) : null}
+            {open ? (
+              <GateDecision
+                projectName={projectName}
+                taskTitle={item.title}
+                gate={gate}
+                records={gate === 2 ? pulls : null}
+                recordsPhase={gate === 2 ? pullsPhase : "unused"}
+                onDecide={(decision, note, head) => onDecide(item.gate_id, decision, note, head)}
+              />
+            ) : null}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+export function GatesView({
+  projectId,
+  projectName,
+  phase,
+  items,
+  error,
+  asOf,
+  onRetry,
+  expandedId,
+  onToggle,
+  pullsPhase,
+  pulls,
+  pullsError,
+  pullsAsOf,
+  onRetryPulls,
+  onDecide,
+}: {
+  projectId: string;
+  projectName: string;
+  phase: LoadPhase;
+  items: GateItem[] | null;
+  error: string | null;
+  asOf: string | null;
+  onRetry: () => void;
+  expandedId: string | null;
+  onToggle: (id: string) => void;
+  pullsPhase: LoadPhase;
+  pulls: PullRequestRecords | null;
+  pullsError: string | null;
+  pullsAsOf: string | null;
+  onRetryPulls: () => void;
+  onDecide: (gateId: string, decision: GateDecisionName, note: string, head: string | null) => Promise<void>;
+}) {
+  return (
+    <>
+      <h1 class="page-title">{projectName} · Gate centre</h1>
+      <p class="lede">Human Gate 1 (plan) and Gate 2 (final). Gate 2 shows the pull request records for the task.</p>
+      {phase === "loading" && !items ? <LoadingState label="Loading gates…" /> : null}
+      {phase === "error" && !items ? (
+        <ErrorState title="Could not load gates." message={error} asOf={asOf} onRetry={onRetry} />
+      ) : null}
+      {phase === "error" && items ? (
+        <ErrorState title="Could not load gates." message={error} asOf={asOf} onRetry={onRetry} />
+      ) : null}
+      {items && items.length === 0 ? (
+        <EmptyState title="No gates waiting. Gates appear here when a plan or a final review needs a human decision." />
+      ) : null}
+      {items && items.length > 0 ? (
+        <div class="stack">
+          <GateRows
+            projectId={projectId}
+            projectName={projectName}
+            gate={1}
+            items={items}
+            expandedId={expandedId}
+            onToggle={onToggle}
+            pullsPhase={pullsPhase}
+            pulls={pulls}
+            pullsError={pullsError}
+            pullsAsOf={pullsAsOf}
+            onRetryPulls={onRetryPulls}
+            onDecide={onDecide}
+          />
+          <GateRows
+            projectId={projectId}
+            projectName={projectName}
+            gate={2}
+            items={items}
+            expandedId={expandedId}
+            onToggle={onToggle}
+            pullsPhase={pullsPhase}
+            pulls={pulls}
+            pullsError={pullsError}
+            pullsAsOf={pullsAsOf}
+            onRetryPulls={onRetryPulls}
+            onDecide={onDecide}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function GatesPage() {
+  const { id, name } = useProject();
+  const read = useRead(`gates:${id}`, () => loadGates(id));
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const expanded = (read.data ?? []).find((item) => item.gate_id === expandedId) ?? null;
+  const pulls = useRead(
+    expanded && expanded.gate === 2 ? `pulls:${id}:${expanded.task_id}` : `pulls:idle:${id}`,
+    () =>
+      expanded && expanded.gate === 2
+        ? loadPulls(id, expanded.task_id)
+        : Promise.resolve({ prs: [], gate2_ready: false, gate2_blockers: [] }),
+  );
+  return (
+    <GatesView
+      projectId={id}
+      projectName={name}
+      phase={read.phase}
+      items={read.data}
+      error={read.error}
+      asOf={read.asOf ? formatTime(read.asOf) : null}
+      onRetry={read.retry}
+      expandedId={expandedId}
+      onToggle={(gateId) => setExpandedId((current) => (current === gateId ? null : gateId))}
+      pullsPhase={pulls.phase}
+      pulls={expanded?.gate === 2 ? pulls.data : null}
+      pullsError={pulls.error}
+      pullsAsOf={pulls.asOf ? formatTime(pulls.asOf) : null}
+      onRetryPulls={pulls.retry}
+      onDecide={async (gateId, decision, note, head) => {
+        await decideGate(id, gateId, {
+          decision,
+          note,
+          expected_head_sha: head,
+          request_id: requestId(),
+        });
+        read.retry();
+      }}
+    />
+  );
+}

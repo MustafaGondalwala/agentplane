@@ -1,22 +1,33 @@
 import axe from "axe-core";
 import { render } from "preact";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
 
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
+  window.history.pushState({}, "", "/");
 });
 
 describe("HomePage", () => {
-  it("renders the Home heading, connection indicator, and no inline styles", () => {
+  it("renders the Home heading, project label, connection indicator, and no inline styles", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     render(<App />, container);
 
     const h1 = container.querySelector("h1");
-    expect(h1?.textContent).toBe("agentplane");
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Live");
+    expect(h1?.textContent).toBe("Home");
+    expect(container.querySelector(".shell-brand")?.textContent).toBe("agentplane");
+    expect(container.querySelector(".shell-project-name")?.textContent).toBe("All projects");
+    expect(container.querySelector(".conn-pill")?.textContent).toContain("Live");
     expect(container.querySelectorAll("[style]").length).toBe(0);
   });
 

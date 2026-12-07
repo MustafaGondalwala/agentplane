@@ -1,0 +1,681 @@
+import { ageBetween } from "../format";
+import type {
+  AgentListItem,
+  AttentionItem,
+  AttentionKind,
+  CiStatus,
+  Concern,
+  ControllerModel,
+  ControllerRow,
+  CoordinationSummary,
+  DaemonStatus,
+  DeclaredStatus,
+  GateDecisionRecord,
+  GateItem,
+  HomeModel,
+  ListenerState,
+  ObservedState,
+  PlanValidation,
+  PrState,
+  ProjectSummary,
+  PullRequestRecord,
+  PullRequestRecords,
+  QaVerdict,
+  RuleViolation,
+  Severity,
+  TaskCard,
+  TaskDetail,
+  TaskPlan,
+  TaskState,
+  ThreadDetail,
+  ThreadKind,
+  ThreadMessage,
+  ThreadStatus,
+  ThreadSummary,
+  ThresholdSource,
+  TicketDetail,
+  TicketState,
+  TicketSummary,
+  TimelineEntry,
+} from "./types";
+
+const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "answered", "escalated", "closed"];
+const TICKET_STATES: readonly TicketState[] = [
+  "reported",
+  "triaged",
+  "assigned",
+  "fixing",
+  "fixed",
+  "verified",
+  "closed",
+  "rejected",
+  "duplicate",
+];
+const TASK_STATES: readonly TaskState[] = [
+  "intake",
+  "assigned",
+  "planning",
+  "plan_review",
+  "in_progress",
+  "in_review",
+  "final_gate",
+  "done",
+  "blocked",
+  "cancelled",
+];
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return fallback;
+}
+
+function strOrNull(value: unknown): string | null {
+  const text = str(value);
+  return text.length > 0 ? text : null;
+}
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function arr(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asRows(value: unknown): Record<string, unknown>[] {
+  return arr(value).filter(isRecord);
+}
+
+export function projectIdOf(body: Record<string, unknown>): string | null {
+  const project = body.project;
+  if (typeof project === "string" && project.length > 0 && project !== "null") return project;
+  if (isRecord(project)) return strOrNull(project.id);
+  return null;
+}
+
+export function projectNameOf(body: Record<string, unknown>): string | null {
+  const project = body.project;
+  if (isRecord(project)) return strOrNull(project.name);
+  return null;
+}
+
+function meta(body: Record<string, unknown>): {
+  as_of: string;
+  seq: number;
+  project_id: string | null;
+  project_name: string | null;
+} {
+  return {
+    as_of: str(body.as_of, str(body.generated_at)),
+    seq: numOrNull(body.seq) ?? 0,
+    project_id: projectIdOf(body),
+    project_name: projectNameOf(body),
+  };
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
+}
+
+export function gateNumber(value: unknown): 1 | 2 | null {
+  if (value === 1 || value === "1" || value === "gate1" || value === "plan_approval" || value === "plan_review") {
+    return 1;
+  }
+  if (
+    value === 2 ||
+    value === "2" ||
+    value === "gate2" ||
+    value === "final_go_ahead" ||
+    value === "final_gate"
+  ) {
+    return 2;
+  }
+  return null;
+}
+
+function listenerState(value: unknown): ListenerState {
+  if (value === "up" || value === "down" || value === "none") return value;
+  if (value === "healthy" || value === "running") return "up";
+  if (value === "offline" || value === "stopped") return "down";
+  return "none";
+}
+
+function declaredStatus(value: unknown): string {
+  const text = str(value);
+  const known: readonly DeclaredStatus[] = ["idle", "busy", "blocked"];
+  if ((known as readonly string[]).includes(text)) return text;
+  return text || "idle";
+}
+
+function observedState(value: unknown): string {
+  const text = str(value);
+  const known: readonly ObservedState[] = ["active", "quiet", "offline"];
+  if ((known as readonly string[]).includes(text)) return text;
+  if (text === "busy" || text === "in_tool") return "active";
+  if (text === "idle" || text === "stale") return "quiet";
+  if (text === "unknown") return "offline";
+  return text || "offline";
+}
+
+export function mapProject(row: Record<string, unknown>): ProjectSummary {
+  return {
+    id: str(row.id),
+    name: str(row.name, str(row.id)),
+    repo_label: str(row.repo_label, str(row.repo_path)),
+    open_tasks: numOrNull(row.open_tasks),
+    pending_gates: numOrNull(row.pending_gates),
+    agents_active: numOrNull(row.agents_active),
+    agents_total: numOrNull(row.agents_total),
+    listeners_up: numOrNull(row.listeners_up),
+    listeners_total: numOrNull(row.listeners_total),
+    last_activity_at: strOrNull(row.last_activity_at),
+  };
+}
+
+export function normalizeProjectList(body: unknown): ProjectSummary[] {
+  const row = isRecord(body) ? body : {};
+  return asRows(row.projects)
+    .map(mapProject)
+    .filter((project) => project.id.length > 0);
+}
+
+export function normalizeProject(body: unknown, fallbackId: string): ProjectSummary {
+  const row = isRecord(body) ? body : {};
+  const record = isRecord(row.record) ? row.record : row;
+  const metaName = projectNameOf(row);
+  const metaId = projectIdOf(row);
+  return mapProject({
+    ...record,
+    id: str(record.id, metaId ?? fallbackId),
+    name: str(record.name, metaName ?? str(record.id, fallbackId)),
+  });
+}
+
+function mapAttention(row: Record<string, unknown>): AttentionItem | null {
+  const id = str(row.id);
+  if (!id) return null;
+  const kind = oneOf<AttentionKind>(row.kind, ["gate", "alert", "ticket", "thread", "mismatch"], "alert");
+  const severity = oneOf<Severity>(row.severity, ["blocker", "warn", "info"], "info");
+  return {
+    id,
+    project: str(row.project),
+    kind,
+    severity,
+    title: str(row.title, id),
+    since: str(row.since),
+    link: str(row.link),
+  };
+}
+
+export function normalizeHealth(body: unknown): DaemonStatus {
+  const row = isRecord(body) ? body : {};
+  const doctorRows = asRows(row.doctor);
+  const doctor =
+    doctorRows.length > 0
+      ? doctorRows.map((check) => ({
+          check: str(check.check, "check"),
+          ok: check.ok === true,
+          detail: str(check.detail),
+        }))
+      : asRows(row.projects).map((project) => ({
+          check: str(project.id, "project"),
+          ok: project.db_exists !== false,
+          detail: str(project.name, str(project.id)),
+        }));
+  return {
+    state: str(row.state, str(row.status, "unknown")),
+    version: str(row.version, "unknown"),
+    port: numOrNull(row.port),
+    schema_version: numOrNull(row.schema_version),
+    doctor,
+  };
+}
+
+export function normalizeHome(projectsBody: unknown, healthBody: unknown | null): HomeModel {
+  const projectsRow = isRecord(projectsBody) ? projectsBody : {};
+  const attention = Array.isArray(projectsRow.attention)
+    ? asRows(projectsRow.attention).map(mapAttention).filter((item): item is AttentionItem => item !== null)
+    : isRecord(projectsRow.attention)
+      ? asRows(projectsRow.attention.items).map(mapAttention).filter((item): item is AttentionItem => item !== null)
+      : null;
+  const coordination = isRecord(projectsRow.coordination)
+    ? ({
+        agents_active: numOrNull(projectsRow.coordination.agents_active),
+        tickets_open: numOrNull(projectsRow.coordination.tickets_open),
+        threads_open: numOrNull(projectsRow.coordination.threads_open),
+      } satisfies CoordinationSummary)
+    : null;
+  return {
+    attention,
+    projects: normalizeProjectList(projectsBody),
+    coordination,
+    daemon: healthBody === null ? null : normalizeHealth(healthBody),
+    as_of: str(projectsRow.as_of),
+  };
+}
+
+function mapViolation(value: unknown): RuleViolation | null {
+  if (typeof value === "string" && value.length > 0) {
+    return { rule: value, text: value, threshold: "", threshold_source: "origin_default" };
+  }
+  if (!isRecord(value)) return null;
+  const rule = str(value.rule, str(value.text));
+  if (!rule) return null;
+  const source: ThresholdSource = value.threshold_source === "settings" ? "settings" : "origin_default";
+  return {
+    rule,
+    text: str(value.text, rule),
+    threshold: str(value.threshold),
+    threshold_source: source,
+  };
+}
+
+function mapControllerRow(row: Record<string, unknown>): ControllerRow | null {
+  const agentId = str(row.agent_id);
+  if (!agentId) return null;
+  const listenerRaw = isRecord(row.listener) ? row.listener.state : row.listener;
+  const listenerSince = isRecord(row.listener) ? strOrNull(row.listener.since) : strOrNull(row.state_since);
+  const tool = isRecord(row.current_tool)
+    ? { name: str(row.current_tool.name), started_at: str(row.current_tool.started_at) }
+    : strOrNull(row.last_tool)
+      ? { name: str(row.last_tool), started_at: str(row.tool_started_at) }
+      : null;
+  const inbox = isRecord(row.inbox)
+    ? { count: numOrNull(row.inbox.count) ?? 0, oldest_at: strOrNull(row.inbox.oldest_at) }
+    : { count: numOrNull(row.inbox) ?? 0, oldest_at: null };
+  const eta = isRecord(row.eta)
+    ? {
+        owed_item_id: str(row.eta.owed_item_id),
+        eta_at: str(row.eta.eta_at),
+        late_by_s: numOrNull(row.eta.late_by_s) ?? 0,
+      }
+    : null;
+  const nudge = isRecord(row.nudge)
+    ? { last_sent_at: strOrNull(row.nudge.last_sent_at), next_allowed_at: strOrNull(row.nudge.next_allowed_at) }
+    : null;
+  return {
+    agent_id: agentId,
+    role: str(row.role),
+    tier: str(row.tier),
+    listener: { state: listenerState(listenerRaw), since: listenerSince },
+    last_activity_at: strOrNull(row.last_activity_at) ?? strOrNull(row.last_event_at),
+    current_tool: tool && tool.name ? tool : null,
+    declared_status: declaredStatus(row.declared_status ?? row.status),
+    observed_state: observedState(row.observed_state ?? row.observed_activity),
+    mismatch_text: strOrNull(row.mismatch_text),
+    heavy_job: row.heavy_job === true,
+    inbox,
+    eta,
+    nudge,
+    quarantined: row.quarantined === true,
+    violations: mergeViolations(row),
+  };
+}
+
+function mergeViolations(row: Record<string, unknown>): RuleViolation[] {
+  const direct = arr(row.violations).map(mapViolation).filter((item): item is RuleViolation => item !== null);
+  const seen = new Set(direct.map((item) => item.rule));
+  for (const extra of arr(row.alerts).map(mapViolation)) {
+    if (extra && !seen.has(extra.rule)) {
+      seen.add(extra.rule);
+      direct.push(extra);
+    }
+  }
+  return direct;
+}
+
+export function normalizeController(body: unknown, now = Date.now()): ControllerModel {
+  const row = isRecord(body) ? body : {};
+  const nested = isRecord(row.controller) ? row.controller : row;
+  const source = Array.isArray(nested.rows)
+    ? nested.rows
+    : Array.isArray(nested.agents)
+      ? nested.agents
+      : row.agents;
+  let rows = asRows(source).map(mapControllerRow).filter((item): item is ControllerRow => item !== null);
+  const sharedAlerts = asRows(nested.alerts ?? row.alerts);
+  if (sharedAlerts.length > 0) {
+    rows = rows.map((agent) => {
+      const extra = sharedAlerts
+        .filter((alert) => str(alert.agent_id) === agent.agent_id)
+        .map(mapViolation)
+        .filter((item): item is RuleViolation => item !== null)
+        .filter((item) => !agent.violations.some((have) => have.rule === item.rule));
+      return extra.length > 0 ? { ...agent, violations: [...agent.violations, ...extra] } : agent;
+    });
+  }
+  const summaryRow = isRecord(nested.summary) ? nested.summary : isRecord(row.summary) ? row.summary : null;
+  const last = summaryRow ? strOrNull(summaryRow.last_reconcile_at) : strOrNull(nested.generated_at);
+  const staleFromClock = last ? now - Date.parse(last) > 30_000 : false;
+  return {
+    ...meta(row),
+    as_of: str(row.as_of, str(nested.generated_at, str(row.generated_at))),
+    rows,
+    summary: {
+      violations: summaryRow ? (numOrNull(summaryRow.violations) ?? 0) : rows.reduce((sum, item) => sum + item.violations.length, 0),
+      quarantined: summaryRow
+        ? (numOrNull(summaryRow.quarantined) ?? 0)
+        : rows.filter((item) => item.quarantined).length,
+      last_reconcile_at: last,
+      stale: summaryRow ? summaryRow.stale === true || staleFromClock : staleFromClock,
+    },
+  };
+}
+
+export function normalizeAgents(body: unknown): AgentListItem[] {
+  const row = isRecord(body) ? body : {};
+  const source = Array.isArray(row.items) ? row.items : row.agents;
+  return asRows(source)
+    .map((agent) => {
+      const agentId = str(agent.agent_id);
+      if (!agentId) return null;
+      const listenerRaw = isRecord(agent.listener) ? agent.listener.state : (agent.listener_state ?? agent.listener);
+      const item: AgentListItem = {
+        agent_id: agentId,
+        role: str(agent.role, str(agent.tier)),
+        declared_status: declaredStatus(agent.declared_status ?? agent.status),
+        observed_state: observedState(agent.observed_state ?? agent.observed_activity),
+        listener_state: listenerState(listenerRaw),
+      };
+      return item;
+    })
+    .filter((item): item is AgentListItem => item !== null);
+}
+
+function mapThread(row: Record<string, unknown>): ThreadSummary | null {
+  const threadId = str(row.thread_id);
+  if (!threadId) return null;
+  const kind: ThreadKind = row.kind === "order" ? "order" : "ask";
+  const etaAt = strOrNull(row.eta_at);
+  const etaLate =
+    typeof row.eta_late === "boolean"
+      ? row.eta_late
+      : etaAt !== null && !Number.isNaN(Date.parse(etaAt)) && Date.parse(etaAt) < Date.now();
+  return {
+    thread_id: threadId,
+    kind,
+    from_agent: str(row.from_agent),
+    to_agent: str(row.to_agent),
+    subject: str(row.subject),
+    status: oneOf<ThreadStatus>(row.status, THREAD_STATUSES, "open"),
+    eta_at: etaAt,
+    eta_late: etaLate,
+    round: numOrNull(row.round) ?? numOrNull(row.rounds) ?? 0,
+    max_rounds: numOrNull(row.max_rounds) ?? 0,
+    updated_at: str(row.updated_at),
+  };
+}
+
+export function normalizeThreads(body: unknown): ThreadSummary[] {
+  const row = isRecord(body) ? body : {};
+  const source = Array.isArray(row.items) ? row.items : row.threads;
+  return asRows(source).map(mapThread).filter((item): item is ThreadSummary => item !== null);
+}
+
+function mapMessage(row: Record<string, unknown>): ThreadMessage | null {
+  const msgId = numOrNull(row.msg_id);
+  if (msgId === null) return null;
+  return {
+    msg_id: msgId,
+    author: str(row.author),
+    role: row.role === "reply" ? "reply" : "question",
+    status_line: str(row.status_line),
+    body: str(row.body),
+    created_at: str(row.created_at),
+    eta_at: strOrNull(row.eta_at),
+  };
+}
+
+export function normalizeThreadDetail(body: unknown): ThreadDetail {
+  const row = isRecord(body) ? body : {};
+  const threadRow = isRecord(row.thread) ? row.thread : row;
+  const thread = mapThread(threadRow);
+  if (!thread) {
+    throw new Error("Thread response has no thread_id.");
+  }
+  const messages = asRows(threadRow.messages ?? row.messages)
+    .map(mapMessage)
+    .filter((item): item is ThreadMessage => item !== null);
+  return { ...meta(row), thread, messages };
+}
+
+function mapTicket(row: Record<string, unknown>): TicketSummary | null {
+  const ticketId = str(row.ticket_id);
+  if (!ticketId) return null;
+  return {
+    ticket_id: ticketId,
+    severity: str(row.severity, "minor"),
+    title: str(row.title, ticketId),
+    owner: str(row.owner),
+    state: oneOf<TicketState>(row.state, TICKET_STATES, "reported"),
+    qa_agent: str(row.qa_agent),
+    updated_at: str(row.updated_at),
+  };
+}
+
+export function normalizeTickets(body: unknown): TicketSummary[] {
+  const row = isRecord(body) ? body : {};
+  const source = Array.isArray(row.items) ? row.items : row.tickets;
+  return asRows(source).map(mapTicket).filter((item): item is TicketSummary => item !== null);
+}
+
+function mapTimeline(value: unknown): TimelineEntry[] {
+  return asRows(value).map((entry) => ({
+    at: str(entry.at, str(entry.created_at)),
+    summary: str(entry.summary, str(entry.note, str(entry.to_state))),
+  }));
+}
+
+export function normalizeTicketDetail(body: unknown): TicketDetail {
+  const row = isRecord(body) ? body : {};
+  const ticketRow = isRecord(row.ticket) ? row.ticket : row;
+  const ticket = mapTicket(ticketRow);
+  if (!ticket) throw new Error("Ticket response has no ticket_id.");
+  return {
+    ...meta(row),
+    ticket,
+    root_cause: strOrNull(ticketRow.root_cause ?? row.root_cause),
+    acceptance: arr(ticketRow.acceptance ?? row.acceptance).map((item) => str(item)).filter(Boolean),
+    evidence: arr(ticketRow.evidence ?? row.evidence).map((item) => str(item)).filter(Boolean),
+    changed_files: arr(ticketRow.changed_files ?? row.changed_files).map((item) => str(item)).filter(Boolean),
+    timeline: mapTimeline(ticketRow.timeline ?? ticketRow.history ?? row.timeline ?? row.history),
+  };
+}
+
+export function normalizeConcerns(body: unknown): Concern[] {
+  const row = isRecord(body) ? body : {};
+  const source = Array.isArray(row.items) ? row.items : row.concerns;
+  return asRows(source)
+    .map((item) => {
+      const id = str(item.concern_id);
+      if (!id) return null;
+      const status = item.status === "accepted" || item.status === "declined" ? item.status : "open";
+      const concern: Concern = {
+        concern_id: id,
+        raised_by: str(item.raised_by, str(item.reporter)),
+        status,
+        created_at: str(item.created_at),
+      };
+      return concern;
+    })
+    .filter((item): item is Concern => item !== null);
+}
+
+function taskState(value: unknown): TaskState {
+  return oneOf<TaskState>(value, TASK_STATES, "intake");
+}
+
+export function mapTaskCard(row: Record<string, unknown>): TaskCard | null {
+  const taskId = str(row.task_id);
+  if (!taskId) return null;
+  const prev = strOrNull(row.prev_state);
+  return {
+    task_id: taskId,
+    title: str(row.title, taskId),
+    module: str(row.module),
+    assignee: str(row.assignee),
+    reviewer: str(row.reviewer),
+    qa_agent: str(row.qa_agent),
+    state: taskState(row.state),
+    next_action: str(row.next_action),
+    updated_at: str(row.updated_at),
+    prev_state: prev ? taskState(prev) : null,
+    blocked_reason: strOrNull(row.blocked_reason),
+  };
+}
+
+export function normalizeTaskCards(body: unknown): TaskCard[] {
+  const row = isRecord(body) ? body : {};
+  if (Array.isArray(row.columns)) {
+    return asRows(row.columns).flatMap((column) => asRows(column.cards).map(mapTaskCard).filter((card): card is TaskCard => card !== null));
+  }
+  const source = Array.isArray(row.tasks) ? row.tasks : row.items;
+  return asRows(source).map(mapTaskCard).filter((card): card is TaskCard => card !== null);
+}
+
+function mapValidation(value: unknown): PlanValidation {
+  const row = isRecord(value) ? value : {};
+  return {
+    passed: numOrNull(row.passed) ?? 0,
+    total: numOrNull(row.total) ?? 0,
+    scope_violations: arr(row.scope_violations).map((item) => str(item)).filter(Boolean),
+    lock_conflicts: arr(row.lock_conflicts).map((item) => str(item)).filter(Boolean),
+  };
+}
+
+function mapPlan(row: Record<string, unknown>): TaskPlan | null {
+  const id = str(row.id, str(row.plan_id));
+  if (!id) return null;
+  const testPlan = Array.isArray(row.test_plan)
+    ? row.test_plan.map((item) => str(item)).filter(Boolean).join("; ")
+    : str(row.test_plan);
+  return {
+    id,
+    version: str(row.version),
+    summary: str(row.summary),
+    steps: arr(row.steps).map((step) => (typeof step === "string" ? step : isRecord(step) ? str(step.text, str(step.summary)) : "")).filter(Boolean),
+    test_plan: testPlan,
+    validation: mapValidation(row.validation),
+  };
+}
+
+export function normalizeTaskDetail(body: unknown): TaskDetail {
+  const row = isRecord(body) ? body : {};
+  const taskRow = isRecord(row.task) ? row.task : row;
+  const task = mapTaskCard(taskRow);
+  if (!task) throw new Error("Task response has no task_id.");
+  const plans = asRows(taskRow.plans ?? row.plans).map(mapPlan).filter((item): item is TaskPlan => item !== null);
+  const decisionRows = asRows(row.decisions ?? taskRow.decisions ?? taskRow.gates);
+  const decisions: GateDecisionRecord[] = [];
+  const pendingGates: TaskDetail["pending_gates"] = [];
+  for (const gate of decisionRows) {
+    const gateNum = gateNumber(gate.gate ?? gate.gate_type);
+    if (!gateNum) continue;
+    const gateId = str(gate.gate_id);
+    const decided = strOrNull(gate.decided_at) ?? strOrNull(gate.at);
+    const decision = str(gate.decision, str(gate.status));
+    const pending = decision === "pending" || decision === "" || !decided;
+    if (pending && gateId) {
+      pendingGates.push({ gate: gateNum, gate_id: gateId });
+      continue;
+    }
+    if (!decided || decision === "pending") continue;
+    decisions.push({
+      gate: gateNum,
+      decided_by: str(gate.decided_by, "human"),
+      decision,
+      note: str(gate.note, str(gate.decision_note)),
+      at: decided,
+    });
+  }
+  return {
+    ...meta(row),
+    task,
+    plans,
+    decisions,
+    pending_gates: pendingGates,
+    artifacts: arr(row.artifacts ?? taskRow.artifacts).map((item) => (typeof item === "string" ? item : isRecord(item) ? str(item.name) : "")).filter(Boolean),
+    history: mapTimeline(row.history ?? taskRow.history ?? taskRow.reviews),
+  };
+}
+
+function prState(value: unknown): PrState {
+  return oneOf<PrState>(value, ["draft", "ready", "merged", "closed"], "ready");
+}
+
+function ciStatus(value: unknown): CiStatus {
+  if (value === "pass" || value === "success" || value === "passed") return "pass";
+  if (value === "fail" || value === "failure" || value === "failed") return "fail";
+  return "pending";
+}
+
+function mapPull(row: Record<string, unknown>): PullRequestRecord | null {
+  const number = numOrNull(row.number) ?? numOrNull(row.pr_number);
+  if (number === null) return null;
+  const ci = isRecord(row.ci) ? row.ci : {};
+  const qa = isRecord(row.qa) ? row.qa : null;
+  const verdict = qa ? oneOf<QaVerdict>(qa.verdict, ["PASS", "FAIL", "none"], "none") : null;
+  return {
+    number,
+    title: str(row.title, `PR #${number}`),
+    state: prState(row.state),
+    head_sha: str(row.head_sha),
+    ci: {
+      status: ciStatus(ci.status ?? row.ci_status),
+      checks: arr(ci.checks).map((item) => str(item)).filter(Boolean),
+    },
+    reviews: asRows(row.reviews).map((review) => ({
+      reviewer: str(review.reviewer),
+      verdict: review.verdict === "changes_requested" ? ("changes_requested" as const) : ("approved" as const),
+      head_sha: str(review.head_sha),
+      at: str(review.at, str(review.created_at)),
+    })),
+    qa:
+      qa && verdict
+        ? { verdict, head_sha: str(qa.head_sha), at: str(qa.at, str(qa.created_at)) }
+        : null,
+    stale: row.stale === true,
+  };
+}
+
+export function normalizePulls(body: unknown): PullRequestRecords {
+  const row = isRecord(body) ? body : {};
+  const nested = isRecord(row.task) ? row.task : row;
+  const source = nested.prs ?? nested.pull_requests ?? row.prs ?? row.pull_requests;
+  return {
+    prs: asRows(source).map(mapPull).filter((item): item is PullRequestRecord => item !== null),
+    gate2_ready: (nested.gate2_ready ?? row.gate2_ready) === true,
+    gate2_blockers: arr(nested.gate2_blockers ?? row.gate2_blockers).map((item) => str(item)).filter(Boolean),
+  };
+}
+
+export function normalizeGates(body: unknown, now = Date.now()): GateItem[] {
+  const row = isRecord(body) ? body : {};
+  const source = Array.isArray(row.items) ? row.items : row.gates;
+  const items: GateItem[] = [];
+  for (const gate of asRows(source)) {
+    const gateNum = gateNumber(gate.gate ?? gate.gate_type);
+    const gateId = str(gate.gate_id);
+    const taskId = str(gate.task_id);
+    if (!gateNum || !gateId || !taskId) continue;
+    const payload = isRecord(gate.payload) ? gate.payload : {};
+    const requested = str(gate.requested_at, str(gate.created_at));
+    items.push({
+      gate_id: gateId,
+      gate: gateNum,
+      task_id: taskId,
+      title: str(gate.title, str(payload.title, taskId)),
+      requested_at: requested,
+      age: str(gate.age, ageBetween(requested, now)),
+      blockers: arr(gate.blockers ?? payload.blockers).map((item) => str(item)).filter(Boolean),
+    });
+  }
+  return items;
+}

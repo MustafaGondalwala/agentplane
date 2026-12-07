@@ -1,0 +1,602 @@
+import { render, type VNode } from "preact";
+import { LocationProvider } from "preact-iso";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiClientError, requestJson } from "./api/client";
+import { normalizeController, normalizeThreads } from "./api/normalize";
+import { AppShell } from "./components/AppShell";
+import { PrTable } from "./components/PrTable";
+import { BoardView } from "./pages/BoardPage";
+import { GatesView } from "./pages/GatesPage";
+import { HomeView } from "./pages/HomePage";
+import { ListenersView } from "./pages/ListenersPage";
+import { TaskView } from "./pages/TaskPage";
+import { TalkView } from "./pages/TalkPage";
+import { TicketsView } from "./pages/TicketsPage";
+import type { ControllerRow, HomeModel, PullRequestRecords, TaskCard } from "./api/types";
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+function mount(node: VNode): HTMLDivElement {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  render(node, container);
+  return container;
+}
+
+const noop = () => {};
+const asyncNoop = async () => {};
+
+function card(partial: Partial<TaskCard> & Pick<TaskCard, "task_id" | "state">): TaskCard {
+  return {
+    title: partial.task_id,
+    module: "core",
+    assignee: "ap-core",
+    reviewer: "ap-architect",
+    qa_agent: "ap-qa",
+    next_action: "Continue",
+    updated_at: "2026-12-07T09:00:00Z",
+    prev_state: null,
+    blocked_reason: null,
+    ...partial,
+  };
+}
+
+function row(partial: Partial<ControllerRow> & Pick<ControllerRow, "agent_id">): ControllerRow {
+  return {
+    role: "lead",
+    tier: "worker",
+    listener: { state: "up", since: null },
+    last_activity_at: "2026-12-07T09:00:00Z",
+    current_tool: null,
+    declared_status: "idle",
+    observed_state: "quiet",
+    mismatch_text: null,
+    heavy_job: false,
+    inbox: { count: 0, oldest_at: null },
+    violations: [],
+    eta: null,
+    nudge: null,
+    quarantined: false,
+    ...partial,
+  };
+}
+
+describe("read-model normalisation", () => {
+  it("maps daemon listener rows onto declared status, observed activity, and listener up or down", () => {
+    const model = normalizeController({
+      project: { id: "core", name: "Core" },
+      generated_at: "2026-12-07T09:00:00Z",
+      controller: {
+        agents: [
+          {
+            agent_id: "ap-qa",
+            declared_status: "busy",
+            observed_activity: "offline",
+            listener: "down",
+            state_since: "2026-12-07T08:54:00Z",
+            alerts: ["deaf"],
+          },
+          {
+            agent_id: "ap-ux",
+            declared_status: "busy",
+            observed_activity: "active",
+            listener: "up",
+          },
+        ],
+      },
+    });
+    expect(model.project_id).toBe("core");
+    expect(model.project_name).toBe("Core");
+    expect(model.rows.map((item) => [item.agent_id, item.declared_status, item.observed_state, item.listener.state])).toEqual([
+      ["ap-qa", "busy", "offline", "down"],
+      ["ap-ux", "busy", "active", "up"],
+    ]);
+    expect(model.rows[0]?.violations[0]?.rule).toBe("deaf");
+  });
+
+  it("maps thread rounds and a late ETA", () => {
+    const threads = normalizeThreads({
+      threads: [
+        {
+          thread_id: "order_1",
+          kind: "order",
+          from_agent: "agy-master",
+          to_agent: "ap-ux",
+          subject: "Build the dashboard",
+          status: "open",
+          rounds: 2,
+          max_rounds: 20,
+          eta_at: "2000-01-01T00:00:00Z",
+          updated_at: "2026-12-07T09:00:00Z",
+        },
+      ],
+    });
+    expect(threads[0]?.round).toBe(2);
+    expect(threads[0]?.max_rounds).toBe(20);
+    expect(threads[0]?.eta_late).toBe(true);
+  });
+
+  it("refuses a project mismatch", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: async () => JSON.stringify({ project: "other", items: [] }),
+      })),
+    );
+    await expect(requestJson("/v1/projects/core/gates", { projectId: "core" })).rejects.toMatchObject({
+      code: "project_mismatch",
+    });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("dashboard pages", () => {
+  it("puts the project name in the header", () => {
+    const container = mount(
+      <LocationProvider>
+        <AppShell
+          page="Gate centre"
+          section="gates"
+          projectId="core"
+          projectName="Core"
+          namePending={false}
+          projects={[{ id: "core", name: "Core" }]}
+        >
+          <p>Body</p>
+        </AppShell>
+      </LocationProvider>,
+    );
+    expect(container.querySelector(".shell-project-name")?.textContent).toBe("Core");
+    expect(container.querySelector(".shell-project-id")?.textContent).toBe("core");
+    expect(container.querySelectorAll("[style]").length).toBe(0);
+    expect(document.title).toBe("Gate centre · Core · agentplane");
+  });
+
+  it("covers loading, empty, and error for each page", () => {
+    const home = mount(
+      <HomeView phase="loading" model={null} error={null} onRetry={noop} />,
+    );
+    expect(home.textContent).toContain("Loading projects…");
+    home.innerHTML = "";
+    render(<HomeView phase="error" model={null} error="500" onRetry={noop} />, home);
+    expect(home.textContent).toContain("Could not load projects.");
+    const emptyHome: HomeModel = {
+      attention: [],
+      projects: [],
+      coordination: { agents_active: 0, tickets_open: 0, threads_open: 0 },
+      daemon: { state: "ok", version: "0.1.0", port: null, schema_version: null, doctor: [] },
+      as_of: "",
+    };
+    render(<HomeView phase="ready" model={emptyHome} error={null} onRetry={noop} />, home);
+    expect(home.textContent).toContain("No projects yet");
+
+    const gates = mount(
+      <GatesView
+        projectId="core"
+        projectName="Core"
+        phase="loading"
+        items={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        expandedId={null}
+        onToggle={noop}
+        pullsPhase="loading"
+        pulls={null}
+        pullsError={null}
+        pullsAsOf={null}
+        onRetryPulls={noop}
+        onDecide={asyncNoop}
+      />,
+    );
+    expect(gates.textContent).toContain("Core · Gate centre");
+    expect(gates.textContent).toContain("Loading gates…");
+    render(
+      <GatesView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        items={[]}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        expandedId={null}
+        onToggle={noop}
+        pullsPhase="ready"
+        pulls={null}
+        pullsError={null}
+        pullsAsOf={null}
+        onRetryPulls={noop}
+        onDecide={asyncNoop}
+      />,
+      gates,
+    );
+    expect(gates.textContent).toContain("No gates waiting");
+    render(
+      <GatesView
+        projectId="core"
+        projectName="Core"
+        phase="error"
+        items={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+        expandedId={null}
+        onToggle={noop}
+        pullsPhase="error"
+        pulls={null}
+        pullsError={null}
+        pullsAsOf={null}
+        onRetryPulls={noop}
+        onDecide={asyncNoop}
+      />,
+      gates,
+    );
+    expect(gates.textContent).toContain("Could not load gates.");
+
+    const board = mount(
+      <BoardView projectId="core" projectName="Core" phase="loading" cards={null} error={null} asOf={null} onRetry={noop} />,
+    );
+    expect(board.textContent).toContain("Loading tasks…");
+    render(
+      <BoardView projectId="core" projectName="Core" phase="ready" cards={[]} error={null} asOf={null} onRetry={noop} />,
+      board,
+    );
+    expect(board.textContent).toContain("No tasks yet");
+    render(
+      <BoardView projectId="core" projectName="Core" phase="error" cards={null} error="503" asOf={null} onRetry={noop} />,
+      board,
+    );
+    expect(board.textContent).toContain("Could not load tasks.");
+
+    const talk = mount(
+      <TalkView
+        projectId="core"
+        projectName="Core"
+        phase="loading"
+        threads={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        filter="open"
+        onFilter={noop}
+        agents={[]}
+        agentsError={null}
+        onSend={asyncNoop}
+      />,
+    );
+    expect(talk.textContent).toContain("Loading threads…");
+    render(
+      <TalkView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        threads={[]}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        filter="open"
+        onFilter={noop}
+        agents={[]}
+        agentsError={null}
+        onSend={asyncNoop}
+      />,
+      talk,
+    );
+    expect(talk.textContent).toContain("No threads yet");
+    render(
+      <TalkView
+        projectId="core"
+        projectName="Core"
+        phase="error"
+        threads={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+        filter="open"
+        onFilter={noop}
+        agents={[]}
+        agentsError={null}
+        onSend={asyncNoop}
+      />,
+      talk,
+    );
+    expect(talk.textContent).toContain("Could not load threads.");
+
+    const tickets = mount(
+      <TicketsView
+        projectId="core"
+        projectName="Core"
+        phase="loading"
+        tickets={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        concernsPhase="loading"
+        concerns={null}
+        concernsError={null}
+        onRetryConcerns={noop}
+      />,
+    );
+    expect(tickets.textContent).toContain("Loading tickets…");
+    render(
+      <TicketsView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        tickets={[]}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        concernsPhase="ready"
+        concerns={[]}
+        concernsError={null}
+        onRetryConcerns={noop}
+      />,
+      tickets,
+    );
+    expect(tickets.textContent).toContain("No tickets");
+    render(
+      <TicketsView
+        projectId="core"
+        projectName="Core"
+        phase="error"
+        tickets={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+        concernsPhase="error"
+        concerns={null}
+        concernsError="503"
+        onRetryConcerns={noop}
+      />,
+      tickets,
+    );
+    expect(tickets.textContent).toContain("Could not load tickets.");
+
+    const listeners = mount(
+      <ListenersView
+        projectName="Core"
+        phase="loading"
+        model={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        actionsDisabledReason={null}
+        onNudge={asyncNoop}
+        onAlert={asyncNoop}
+        onEscalate={asyncNoop}
+        onQuarantine={asyncNoop}
+        onRelease={asyncNoop}
+      />,
+    );
+    expect(listeners.textContent).toContain("Loading controller state…");
+    render(
+      <ListenersView
+        projectName="Core"
+        phase="ready"
+        model={{
+          as_of: "",
+          seq: 1,
+          project_id: "core",
+          project_name: "Core",
+          rows: [],
+          summary: { violations: 0, quarantined: 0, last_reconcile_at: null, stale: false },
+        }}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        actionsDisabledReason={null}
+        onNudge={asyncNoop}
+        onAlert={asyncNoop}
+        onEscalate={asyncNoop}
+        onQuarantine={asyncNoop}
+        onRelease={asyncNoop}
+      />,
+      listeners,
+    );
+    expect(listeners.textContent).toContain("No agents are registered");
+    render(
+      <ListenersView
+        projectName="Core"
+        phase="error"
+        model={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+        actionsDisabledReason="Daemon not reachable"
+        onNudge={asyncNoop}
+        onAlert={asyncNoop}
+        onEscalate={asyncNoop}
+        onQuarantine={asyncNoop}
+        onRelease={asyncNoop}
+      />,
+      listeners,
+    );
+    expect(listeners.textContent).toContain("Controller state unavailable");
+    expect(listeners.querySelectorAll("[style]").length).toBe(0);
+  });
+
+  it("shows ETA, rounds, the M13 table, and listener health", () => {
+    const talk = mount(
+      <TalkView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        threads={[
+          {
+            thread_id: "ask_1",
+            kind: "ask",
+            from_agent: "ap-architect",
+            to_agent: "ap-ux",
+            subject: "Token handoff",
+            status: "open",
+            eta_at: "2026-12-07T12:40:00Z",
+            eta_late: true,
+            round: 2,
+            max_rounds: 20,
+            updated_at: "2026-12-07T09:00:00Z",
+          },
+        ]}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        filter="open"
+        onFilter={noop}
+        agents={[{ agent_id: "ap-architect", role: "lead", declared_status: "busy", observed_state: "active", listener_state: "up" }]}
+        agentsError={null}
+        onSend={asyncNoop}
+      />,
+    );
+    expect(talk.textContent).toContain("ETA passed");
+    expect(talk.textContent).toContain("Round 2 of 20");
+    expect(talk.textContent).toContain("ask");
+
+    const records: PullRequestRecords = {
+      gate2_ready: false,
+      gate2_blockers: ["#23 is a draft"],
+      prs: [
+        {
+          number: 22,
+          title: "PR-1b move storage",
+          state: "ready",
+          head_sha: "c02e9f3aaa",
+          ci: { status: "pass", checks: ["lint"] },
+          reviews: [{ reviewer: "ap-architect", verdict: "changes_requested", head_sha: "c02e9f3aaa", at: "2026-12-07T14:02:00Z" }],
+          qa: { verdict: "PASS", head_sha: "4bd7a10", at: "2026-12-07T12:00:00Z" },
+          stale: true,
+        },
+        {
+          number: 23,
+          title: "PR-2 talk service",
+          state: "draft",
+          head_sha: "77aa1d0",
+          ci: { status: "pending", checks: [] },
+          reviews: [],
+          qa: null,
+          stale: false,
+        },
+      ],
+    };
+    const prs = mount(
+      <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} />,
+    );
+    expect(prs.textContent).toContain("stale (PASS on 4bd7a10, head now c02e9f3)");
+    expect(prs.textContent).toContain("draft");
+    expect(prs.textContent).toContain("#23 is a draft");
+    expect(prs.textContent).toContain("c02e9f3");
+
+    const listeners = mount(
+      <ListenersView
+        projectName="Core"
+        phase="ready"
+        model={{
+          as_of: "2026-12-07T09:00:00Z",
+          seq: 3,
+          project_id: "core",
+          project_name: "Core",
+          summary: { violations: 1, quarantined: 0, last_reconcile_at: "2026-12-07T09:00:00Z", stale: false },
+          rows: [
+            row({ agent_id: "ap-qa", declared_status: "busy", observed_state: "offline", listener: { state: "down", since: "2026-12-07T08:54:00Z" }, violations: [{ rule: "deaf", text: "1 item waiting", threshold: "2 min", threshold_source: "settings" }] }),
+            row({ agent_id: "ap-ux", declared_status: "busy", observed_state: "active", listener: { state: "up", since: null }, heavy_job: true }),
+          ],
+        }}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        actionsDisabledReason={null}
+        onNudge={asyncNoop}
+        onAlert={asyncNoop}
+        onEscalate={asyncNoop}
+        onQuarantine={asyncNoop}
+        onRelease={asyncNoop}
+      />,
+    );
+    expect(listeners.textContent).toContain("busy");
+    expect(listeners.textContent).toContain("offline");
+    expect(listeners.textContent).toContain("active");
+    expect(listeners.textContent).toContain("down");
+    expect(listeners.textContent).toContain("up");
+    expect(listeners.textContent).toContain("deaf");
+    expect(listeners.textContent).toContain("heavy");
+  });
+
+  it("keeps a blocked task in its previous column and hides cancelled tasks", () => {
+    const container = mount(
+      <BoardView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        cards={[
+          card({ task_id: "task_blocked", state: "blocked", prev_state: "in_progress", blocked_reason: "waiting on CI" }),
+          card({ task_id: "task_cancelled", state: "cancelled" }),
+        ]}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+      />,
+    );
+    expect(container.textContent).toContain("Blocked: waiting on CI");
+    expect(container.textContent).toContain("task_blocked");
+    expect(container.textContent).not.toContain("task_cancelled");
+    const dev = container.querySelector("#col-dev")?.parentElement;
+    expect(dev?.textContent).toContain("task_blocked");
+  });
+
+  it("shows task loading and error states", () => {
+    const container = mount(
+      <TaskView
+        projectId="core"
+        projectName="Core"
+        phase="loading"
+        detail={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        pullsPhase="loading"
+        pulls={null}
+        pullsError={null}
+        pullsAsOf={null}
+        onRetryPulls={noop}
+        onDecide={asyncNoop}
+        onLink={asyncNoop}
+      />,
+    );
+    expect(container.textContent).toContain("Loading task…");
+    render(
+      <TaskView
+        projectId="core"
+        projectName="Core"
+        phase="error"
+        detail={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+        pullsPhase="error"
+        pulls={null}
+        pullsError="503"
+        pullsAsOf={null}
+        onRetryPulls={noop}
+        onDecide={asyncNoop}
+        onLink={asyncNoop}
+      />,
+      container,
+    );
+    expect(container.textContent).toContain("Could not load this task.");
+    expect(container.textContent).toContain("Could not load review records");
+    expect(container.querySelectorAll("[style]").length).toBe(0);
+  });
+});
+
+describe("ApiClientError", () => {
+  it("is an error", () => {
+    const error = new ApiClientError("no", "not_found", 404, false);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).toBe("not_found");
+  });
+});

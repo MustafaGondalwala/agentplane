@@ -1,34 +1,153 @@
-import { ConnectionIndicator, type ConnectionState } from "../components/ConnectionIndicator";
+import { loadHome } from "../api/client";
+import type { HomeModel, LoadPhase, ProjectSummary } from "../api/types";
+import { useRead } from "../api/useRead";
+import { AppShell } from "../components/AppShell";
+import { EmptyState, ErrorState, LoadingState } from "../components/states";
+import { formatTime, projectHref } from "../format";
 
-export interface HomePageProps {
-  connectionState?: ConnectionState;
+function count(value: number | null): string {
+  return value === null ? "—" : String(value);
 }
 
-export function HomePage({ connectionState = "connected" }: HomePageProps) {
+function listenerCell(project: ProjectSummary): string {
+  if (project.listeners_up === null || project.listeners_total === null) return "—";
+  if (project.listeners_total === 0) return "— none";
+  return `${project.listeners_up} up / ${project.listeners_total}`;
+}
+
+export function HomeView({
+  phase,
+  model,
+  error,
+  onRetry,
+}: {
+  phase: LoadPhase;
+  model: HomeModel | null;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  const projects = model?.projects ?? [];
   return (
     <>
-      <header class="shell-header">
-        <div class="shell-header-inner">
-          <a class="shell-brand" href="/">
-            agentplane
-          </a>
-          <ConnectionIndicator state={connectionState} />
+      <h1 class="page-title">Home</h1>
+      {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
+      {phase === "error" ? (
+        <ErrorState
+          title="Could not load projects."
+          message={error}
+          asOf={model?.as_of ? formatTime(model.as_of) : null}
+          onRetry={onRetry}
+        />
+      ) : null}
+      {model ? (
+        <div class="stack">
+          <section aria-labelledby="attention-heading">
+            <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
+            {model.attention === null ? (
+              <p>No attention list was returned.</p>
+            ) : model.attention.length === 0 ? (
+              <p>Nothing needs you right now.</p>
+            ) : (
+              <ul class="stack">
+                {model.attention.map((item) => (
+                  <li key={item.id}>
+                    <span>
+                      {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
+                    </span>{" "}
+                    {item.link ? <a href={item.link}>Open</a> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section aria-labelledby="projects-heading">
+            <h2 id="projects-heading">Projects ({projects.length})</h2>
+            {projects.length === 0 ? (
+              <EmptyState title="No projects yet. Add a repository to start.">
+                <p>Run agentplane init in a repository, then open that project from the header.</p>
+              </EmptyState>
+            ) : (
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption>Registered projects</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">Id</th>
+                      <th scope="col">Open tasks</th>
+                      <th scope="col">Gates</th>
+                      <th scope="col">Agents</th>
+                      <th scope="col">Listeners</th>
+                      <th scope="col">Last activity</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {projects.map((project) => (
+                      <tr key={project.id}>
+                        <th scope="row">
+                          <a href={projectHref(project.id, "gates")}>{project.name}</a>
+                        </th>
+                        <td class="mono">{project.id}</td>
+                        <td>{count(project.open_tasks)}</td>
+                        <td>{count(project.pending_gates)}</td>
+                        <td>
+                          {project.agents_active === null || project.agents_total === null
+                            ? "—"
+                            : `${project.agents_active}/${project.agents_total}`}
+                        </td>
+                        <td>{listenerCell(project)}</td>
+                        <td>{formatTime(project.last_activity_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          <section aria-labelledby="coordination-heading">
+            <h2 id="coordination-heading">Coordination</h2>
+            {model.coordination ? (
+              <p>
+                Agents active {count(model.coordination.agents_active)} · Tickets open{" "}
+                {count(model.coordination.tickets_open)} · Threads open {count(model.coordination.threads_open)}
+              </p>
+            ) : (
+              <p>Coordination counts were not included in the project list.</p>
+            )}
+          </section>
+          <section aria-labelledby="daemon-heading">
+            <h2 id="daemon-heading">Daemon</h2>
+            {model.daemon ? (
+              <p>
+                {model.daemon.state} · {model.daemon.version}
+                {model.daemon.port === null ? "" : ` · port ${model.daemon.port}`}
+                {model.daemon.schema_version === null ? "" : ` · schema ${model.daemon.schema_version}`}
+                {model.daemon.doctor.length === 0
+                  ? ""
+                  : ` · doctor: ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
+              </p>
+            ) : (
+              <p>Daemon status was not returned.</p>
+            )}
+          </section>
         </div>
-      </header>
-      <main class="shell-main">
-        <h1 class="home-title">agentplane</h1>
-        <p class="home-subtitle">
-          Local coordination layer and control plane for AI coding agents.
-        </p>
-        <section class="card" aria-labelledby="home-status-heading">
-          <h2 id="home-status-heading" class="card-title">
-            Projects
-          </h2>
-          <p class="card-body">
-            Dashboard scaffold ready. Connect to the daemon API to list registered projects.
-          </p>
-        </section>
-      </main>
+      ) : null}
     </>
+  );
+}
+
+export function HomePage() {
+  const read = useRead("home", () => loadHome(), (model) => model.as_of || null);
+  return (
+    <AppShell
+      page="Home"
+      section={null}
+      projectId={null}
+      projectName="All projects"
+      namePending={false}
+      projects={(read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))}
+    >
+      <HomeView phase={read.phase} model={read.data} error={read.error} onRetry={read.retry} />
+    </AppShell>
   );
 }
