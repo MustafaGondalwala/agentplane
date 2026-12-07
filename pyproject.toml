@@ -59,6 +59,9 @@ select = [
 check-typed-exception = true
 
 [tool.ruff.lint.per-file-ignores]
+# The schema SQL is copied byte-for-byte from the origin plane so the stored
+# sqlite_master text matches the golden fixture. Reflowing it would break parity.
+"src/agentplane/storage/schema.py" = ["E501"]
 # assert is the pytest idiom. Subprocess calls (S603, S607) are only used by the lint probe test.
 "tests/**" = ["S101"]
 "tests/test_lint_rules.py" = ["S603", "S607"]

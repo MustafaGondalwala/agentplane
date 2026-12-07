@@ -1,0 +1,77 @@
+"""Versioned schema migrations, tracked in ``PRAGMA user_version``.
+
+Migration 1 is the origin plane's schema. It is idempotent, so an existing
+database opens without any change to its data.
+
+Concurrency: a migration runs inside one ``BEGIN IMMEDIATE`` transaction, so
+only one writer migrates at a time. The version is read again after the lock is
+taken, so a writer that waited simply finds nothing left to do.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Final
+
+from agentplane.storage.schema import ENSURE_COLUMNS_V1, SCHEMA_V1_SQL
+
+__all__ = ["LATEST_VERSION", "MIGRATIONS", "migrate", "schema_version"]
+
+
+@dataclass(frozen=True)
+class Migration:
+    """One schema step. ``apply`` runs inside the migration transaction."""
+
+    version: int
+    apply: Callable[[sqlite3.Connection], None]
+
+
+def _statements(script: str) -> list[str]:
+    """Split a script into single statements. Safe here: no ';' occurs inside a string literal."""
+    return [part.strip() for part in script.split(";") if part.strip()]
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, cols: Mapping[str, str]) -> None:
+    present = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for name, decl in cols.items():
+        if name not in present:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
+def _apply_v1(conn: sqlite3.Connection) -> None:
+    # Single statements, not executescript: executescript would COMMIT the open transaction.
+    for statement in _statements(SCHEMA_V1_SQL):
+        conn.execute(statement)
+    for table, cols in ENSURE_COLUMNS_V1:
+        _ensure_columns(conn, table, cols)
+
+
+MIGRATIONS: Final[tuple[Migration, ...]] = (Migration(version=1, apply=_apply_v1),)
+LATEST_VERSION: Final = MIGRATIONS[-1].version
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    """Return the schema version recorded in the database (0 for a new file)."""
+    row = conn.execute("PRAGMA user_version").fetchone()
+    return int(row[0])
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Bring the database up to the latest version under one write lock. Return that version."""
+    if schema_version(conn) == LATEST_VERSION:
+        return LATEST_VERSION
+    conn.execute("BEGIN IMMEDIATE;")
+    try:
+        current = schema_version(conn)  # re-read: another writer may have migrated while we waited
+        for step in MIGRATIONS:
+            if step.version > current:
+                step.apply(conn)
+                conn.execute(f"PRAGMA user_version = {int(step.version)};")
+                current = step.version
+    except BaseException:
+        conn.execute("ROLLBACK;")
+        raise
+    conn.execute("COMMIT;")
+    return current

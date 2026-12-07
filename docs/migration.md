@@ -196,6 +196,7 @@ Before any PR is merged, expected outputs of the demon plane are recorded once f
 7. Ticket `tkt_11df7bb9a9` fixes a bug in the source: the `deaf` rule measures listener-down time instead of agent quiet time, and never alerts an agent about itself.
 8. `qa_agent` and `knowledge_agent` have no built-in default ids. `controller_locks_file`, `controller_knowledge_dir` and `monitor_bg_jobs_file` default to empty (disabled).
 9. Broad `except` clauses are narrowed and logged, so some errors that the source swallowed will now surface.
+10. Storage repositories do not validate input. Validation of agent ids and tiers, setting values, and session ids moves to the services layer (PR-3), so the storage layer stays a plain data layer. Storage also never reads the environment: the state directory is passed in explicitly (K14).
 
 ## 7. Risks (from plan_v1)
 
