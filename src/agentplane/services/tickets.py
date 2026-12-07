@@ -520,7 +520,7 @@ class TicketDesk:
             self._notify(
                 conn,
                 actor,
-                qa_agent(conn),
+                qa_agent(conn) or master_address(conn),
                 tk,
                 "ticket.fixed",
                 f"verify fix: {tk['title']} — {note}",

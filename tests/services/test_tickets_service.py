@@ -10,7 +10,7 @@ import pytest
 
 from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items
 from agentplane.storage.db import read_connection, write_connection
-from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import agents, events, settings
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -225,3 +225,26 @@ def test_inbox_views_follow_the_role(tmp_path: Path) -> None:
     assert qa_items == []
     assert waiting == [ticket_id]
     assert desk.counts()["assigned"] == 1
+
+
+def test_mark_fixed_notifies_master_when_no_qa_agent_is_set(tmp_path: Path) -> None:
+    _setup(tmp_path, qa=None)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    ticket = desk.report("human", "t", severity="minor", evidence=["e"])
+    desk.triage(ticket["ticket_id"], "dev-mcp-agent-1", root_cause="r", acceptance=["x"])
+    desk.assign(ticket["ticket_id"], "dev-mcp-agent-1", owner="ap-core")
+    desk.start(ticket["ticket_id"], "ap-core", eta_minutes=15)
+    desk.mark_fixed(ticket["ticket_id"], "ap-core", note="fixed without qa")
+    with read_connection(tmp_path) as conn:
+        _, rows = events.poll_events(
+            conn,
+            from_seq=0,
+            addresses=("master",),
+            exclude_sender=None,
+            channels=(),
+            task_id=None,
+            limit=50,
+        )
+    fixed_events = [r for r in rows if r["kind"] == "ticket.fixed"]
+    assert len(fixed_events) == 1
+    assert fixed_events[0]["to_agent"] == "master"
