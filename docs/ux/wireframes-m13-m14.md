@@ -98,34 +98,31 @@ Each PR becomes a card with the same fields in order: number and title, state, h
 Why: the master needs one view that shows, for every agent, whether it is alive and doing what it says. It replaces guesswork from the legacy "Master Controller" card (inventory A2) and makes rule violations visible. Actions are alert, nudge and escalate. Quarantine is destructive and needs a dialog.
 
 Terms used in the table (from the master's description):
-- **Declared status:** what the agent last said (`busy`, `idle`, `blocked`).
-- **Observed activity:** the last tool call or message the daemon saw from the agent.
+- **Declared status:** set by the agent and stored on its record: `idle`, `busy` or `blocked` (proposed).
+- **Observed state:** derived by the monitor from heartbeats and hook events, never typed by the agent: `active`, `quiet` or `offline`.
+- **Heavy job:** a flag from the local-ml resource lease, shown as a `[heavy]` badge. It is not a status.
 - **Inbox age:** how long the oldest unread ask, order or ticket has waited.
-- **Rule violations:** named rules that the controller checks (for example `deaf`, `ETA passed`, `start without ETA`). `declared busy but silent` is shown as a **note** below its threshold and becomes a violation only when the threshold is crossed.
+- **Rule violations:** named rules that the controller checks (for example `deaf`, `ETA passed`, `start without ETA`). `declared busy but observed quiet or offline` is shown as a **note** below its threshold (`silent`, 10 min) and becomes a violation only when the threshold is crossed.
 
 ### 2.1 Table, loaded
 
 ```
-│ core · Controller                                    updated 12:10:14 · 15 s   │
-│ [All] [Violations (3)] [Quarantined (0)]                 Filter agents…       │
-│                                                                              │
-│ Agent        Listener   Last activity  Current tool   Declared  Observed     │
-│              (state)   (age)           (name, age)    status    vs declared  │
-│ ───────────────────────────────────────────────────────────────────────────── │
-│ ap-architect ● up       12 s            Edit docs/…    busy      ● consistent │
-│ ap-product   ● up       1 min           —              idle      ● consistent │
-│ ap-qa        ✕ down     6 min           —              busy      ▲ deaf       │
-│ ap-ux        ● up       now             Edit wire…     busy      ● consistent │
-│ ap-core      ● up       3 min           bash test…     busy      ● consistent │
-│                                                                              │
-│ Inbox age   Rules violated                       ETA            Actions      │
-│ 0           —                                    —              [Open]       │
-│ 0           —                                    —              [Open]       │
-│ 1 · 6 min   ▲ deaf (inbox waiting, listener down) —             [Nudge] [Alert] [Escalate] │
-│ 0           —                                    —              [Open]       │
-│ 0           —                                    —              [Open]       │
-│                                                                              │
-│ ▲ 3 violations · 1 agent quarantined · last reconcile 12:10:14              │
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ Agent        Listener  Last seen    Current tool  Declared  Observed  Heavy   │
+│ ap-architect ● up      12 s         Edit docs/…   busy      active    —       │
+│ ap-product   ● up      1 min        —             idle      quiet     —       │
+│ ap-qa        ✕ down    6 min        —             busy      offline   —       │
+│ ap-ux        ● up      now          Edit wire…    busy      active    —       │
+│ ap-core      ● up      3 min        bash test…    busy      active    [heavy] │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ Agent        Inbox      Rules violated   ETA  Actions                         │
+│ ap-architect 0          —                —    [Open]                          │
+│ ap-product   0          —                —    [Open]                          │
+│ ap-qa        1 · 6 min  ▲ deaf           —    [Nudge][Alert][Escalate]        │
+│ ap-ux        0          —                —    [Open]                          │
+│ ap-core      0          —                —    [Open]                          │
+└───────────────────────────────────────────────────────────────────────────────┘
+│ Declared: agent-set. Observed: monitor-derived. [heavy]: local-ml badge.      │
 ```
 
 Columns, in order:
@@ -133,9 +130,10 @@ Columns, in order:
 2. **Listener** (`● up`, `✕ down`, `— none`), with the time it went down
 3. **Last activity** (age of the last observed event from that agent)
 4. **Current tool** (name and age; `—` when none)
-5. **Declared status** (last value the agent set)
-6. **Observed vs declared** (`● consistent`, or the mismatch in words)
-7. **Inbox age** (count and age of the oldest item)
+5. **Declared status** (`idle`, `busy`, `blocked`; set by the agent)
+6. **Observed state** (`active`, `quiet`, `offline`; derived by the monitor)
+7. **Heavy** (`[heavy]` badge when a local-ml job holds the lease)
+8. **Inbox age**, **Rules violated**, **ETA** and **Actions** are in the second table
 8. **Rules violated** (rule names in words; `—` when none)
 9. **ETA** (for asks and tickets the agent owes; `ETA passed 4 min` when late)
 10. **Actions**
@@ -157,15 +155,15 @@ Columns, in order:
 ### 2.3 Violation detail (expanded row)
 
 ```
-│ ▾ ap-qa · listener ✕ down since 12:04 · declared busy · last activity 12:04  │
-│   VIOLATIONS                                                                 │
-│     ▲ deaf   1 item waiting 6 min (threshold 2 min, from settings)           │
-│     · note: declared busy, silent 6 min (below the 10 min threshold;         │
-│       not a violation yet, shown for information)                            │
-│       — shown as a warning only; nothing auto-escalates on this rule        │
-│   INBOX                                                                      │
-│     ask_… ap-architect → ap-qa "Review PR #22 test plan"  waiting 6 min     │
-│   ACTIONS  [Nudge] [Alert] [Escalate]   Restart hint: run `agentplane listen --agent ap-qa` │
+│ ▾ ap-qa · listener ✕ down since 12:04 · declared busy · observed offline      │
+│   VIOLATIONS                                                                  │
+│     ▲ deaf   1 item waiting 6 min (threshold 2 min, from settings)            │
+│     · note: declared busy, observed offline 6 min (below the 10 min           │
+│       silent threshold; not a violation yet, shown for information)           │
+│   INBOX                                                                       │
+│     ask_… ap-architect → ap-qa "Review PR #22 test plan"  waiting 6 min       │
+│   ACTIONS  [Nudge] [Alert] [Escalate]                                         │
+│   Restart hint (text only): run `agentplane listen --agent ap-qa`             │
 ```
 
 - The rule text always includes the threshold and where it came from (settings or origin default), so a human can judge the noise (ap-product's answer on thresholds).
@@ -174,16 +172,16 @@ Columns, in order:
 ### 2.4 Healthy (no violations)
 
 ```
-│ Violations (0) · All agents consistent with their declared status.          │
-│ Next controller check in 15 s.                                               │
+│ Violations (0) · No agent breaks its rules; notes may still show.             │
+│ Next controller check in 15 s.                                                │
 ```
 
 ### 2.5 Empty (no agents registered)
 
 ```
-│ No agents are registered in this project yet.                                │
-│ Approve the team blueprint (Settings › Onboarding), then paste the join prompts. │
-│ [Open onboarding]                                                            │
+│ No agents are registered in this project yet.                                 │
+│ Approve the team blueprint (Settings › Onboarding), then paste join prompts.  │
+│ [Open onboarding]                                                             │
 ```
 
 ### 2.6 Loading, stale and error
@@ -206,7 +204,7 @@ Rows become cards: agent and listener on the first line, activity and tool on th
 
 ## 3. Open points for review
 
-1. M14 wording: confirm the rule names (`deaf`, `declared busy but silent`, `ETA passed`, `start without ETA`) and thresholds with ap-product; they are the controller's rules, so ap-architect should confirm they are deterministic (no LLM, K4).
+1. M14 wording: confirm the rule names (`deaf`, `declared busy but observed quiet or offline`, `ETA passed`, `start without ETA`); the status vocabulary is proposed (with ap-architect) and thresholds with ap-product; they are the controller's rules, so ap-architect should confirm they are deterministic (no LLM, K4).
 2. Nudge rate limit (one per agent per 10 min): proposal, needs ap-qa to agree.
 3. Whether Escalate to the human also needs a note: proposal says yes, matching the destructive rule.
 4. For M13: should a task with zero PRs be allowed at Gate 1 (plan) but refused at Gate 2 only? Proposal: yes, that is what §1.3 shows.

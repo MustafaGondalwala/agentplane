@@ -49,7 +49,9 @@ Kinds the new pages need that are **not** seen yet (to confirm with ap-core):
 | `qa.verdict` (with head SHA) | M13, Tasks & gates |
 | `pr.linked`, `pr.head_moved`, `pr.ready`, `pr.merged` | M13 (stale verdict detection) |
 | `listener.up`, `listener.down` | Agents, M14 controller |
-| `agent.status_changed` (declared status) | M14 declared vs observed |
+| `agent.status_changed` (declared status) | M14 declared status |
+| `agent.observed_state_changed` (monitor: `active`, `quiet`, `offline`) | M14 observed state (proposed name) |
+| `lease.heavy_job.started`, `lease.heavy_job.ended` | M14 heavy badge (proposed names, from the local-ml lease) |
 | `tool.started`, `tool.finished` (name only) | M14 current tool |
 | `controller.reconciled` | M14 "last reconcile" and stale header |
 | `ticket.created`, `ticket.moved`, `ticket.verified`, `ticket.closed` | Tickets |
@@ -91,7 +93,8 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 ### 3.3 Controller (M14)
 
 **`ControllerTable`** (one row per agent)
-- `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status, observed_status (consistent | mismatch), mismatch_text, inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
+- `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status (idle | busy | blocked; set by the agent, proposed), observed_state (active | quiet | offline; derived by the monitor, proposed), mismatch_text (text or null), heavy_job: bool (local-ml lease; a badge, not a status), inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
+- Monitor-to-`observed_state` mapping (proposed): monitor `busy`, `in_tool` -> `active`; `idle`, `stale` -> `quiet` (`stale` also triggers the `stale` rule violation); `offline`, `unknown` -> `offline`.
 - `summary`: `{violations, quarantined, last_reconcile_at, stale: bool}`
 - Refresh: `listener.*`, `tool.*`, `agent.status_changed`, `ask.*`, `ticket.*`, `controller.reconciled` (every 15 s).
 - Sort fixed by the server (violations, then agent id). The UI does not reorder rows while one is expanded.
@@ -100,7 +103,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 ### 3.4 Agents
 
-**`AgentList`**: `items[]`: `{agent_id, role, tier, parent, status_declared, listener_state, last_activity_at, inbox_count, open_tasks_count, bound_project}`. Filters: `active | needs_attention | inactive | all` (server-side).
+**`AgentList`**: `items[]`: `{agent_id, role, tier, parent, declared_status (idle | busy | blocked), observed_state (active | quiet | offline), heavy_job, listener_state, last_activity_at, inbox_count, open_tasks_count, bound_project}`. Filters: `active | needs_attention | inactive | all` (server-side). `observed_state` uses the same monitor mapping as `ControllerTable` (§3.3).
 
 **`AgentDetail`**: `{agent (as above), files_touched[] (recent, path + time), open_tasks[], mail_or_inbox[], knowledge_brief (optional, later), context_modules[]}`.
 
@@ -204,6 +207,6 @@ All writes return the affected object's new state, so the UI updates without a r
 1. Event kinds in §2 (the "not yet seen" table): confirm names and payload fields, especially `review.recorded` and `qa.verdict` carrying `head_sha`.
 2. `expected_head_sha` on gate decisions: wanted for M13 so an approval cannot apply to a head that moved after the view was loaded. Proposal: yes.
 3. Session and CSRF details (ADR-0002): is a CSRF token needed beyond SameSite=Strict plus `Origin`?
-4. Controller rules (M14): are the rule names and thresholds in §3.3 the full set for v0.1 (`deaf`, `silent`, `stale`, `declared busy but silent`, `ETA passed`, `start without ETA`)? Deterministic, no LLM (K4).
+4. Controller rules (M14): are the rule names and thresholds in §3.3 the full set for v0.1 (`deaf`, `silent`, `stale`, `declared busy but observed quiet or offline`, `ETA passed`, `start without ETA`)? The status vocabulary is proposed (with ap-architect): declared `idle | busy | blocked`; observed `active | quiet | offline` (mapped from monitor states per §3.3); heavy work is `heavy_job`, not a status; registry values `done` and `running_heavy` are removed (a finished agent deregisters). Deterministic, no LLM (K4).
 5. Pagination: cursor on `seq` for the activity feed, or on `created_at`? Proposal: `seq`, since it is already ordered.
 6. Whether `ControllerTable` is one endpoint or per-agent detail; proposal: one endpoint, plus `AgentDetail` for depth.
