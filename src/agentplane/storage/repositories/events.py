@@ -1,0 +1,145 @@
+"""Event log and per-agent read cursors: the storage side of the event bus.
+
+Repositories take an open connection. The caller owns the transaction and the clock.
+Dynamic ``IN (?, ?, ...)`` lists are built only from ``?`` markers; every value is bound.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from typing import Any
+
+__all__ = [
+    "get_cursor",
+    "insert_event",
+    "latest_seq",
+    "poll_events",
+    "row_to_event",
+    "set_cursor",
+]
+
+
+def _placeholders(count: int) -> str:
+    return ",".join("?" for _ in range(count))
+
+
+def row_to_event(row: sqlite3.Row) -> dict[str, Any]:
+    """Map an events row to a dict. A payload that is not valid JSON is kept under ``raw``."""
+    payload_raw = row["payload_json"]
+    try:
+        payload = json.loads(payload_raw) if payload_raw else {}
+    except json.JSONDecodeError:
+        payload = {"raw": payload_raw}
+    return {
+        "seq": int(row["seq"]),
+        "ts": row["ts"],
+        "channel": row["channel"],
+        "from_agent": row["from_agent"],
+        "to_agent": row["to_agent"],
+        "task_id": row["task_id"],
+        "kind": row["kind"],
+        "summary": row["summary"],
+        "payload": payload,
+    }
+
+
+def insert_event(
+    conn: sqlite3.Connection,
+    *,
+    ts: str,
+    channel: str,
+    from_agent: str,
+    to_agent: str,
+    kind: str,
+    summary: str,
+    task_id: str | None,
+    payload: dict[str, Any],
+) -> int:
+    """Append one event and return its sequence number."""
+    cur = conn.execute(
+        """
+        INSERT INTO events (ts, channel, from_agent, to_agent, task_id, kind, summary, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            ts,
+            channel,
+            from_agent,
+            to_agent,
+            task_id,
+            kind,
+            summary,
+            json.dumps(payload, ensure_ascii=False),
+        ),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def latest_seq(conn: sqlite3.Connection) -> int:
+    """Return the highest sequence number in the log, or 0 when it is empty."""
+    row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM events").fetchone()
+    return int(row["m"]) if row else 0
+
+
+def poll_events(
+    conn: sqlite3.Connection,
+    *,
+    from_seq: int,
+    addresses: Sequence[str],
+    exclude_sender: str | None,
+    channels: Sequence[str],
+    task_id: str | None,
+    limit: int,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Return ``(unread_count, events)`` after ``from_seq`` for the given addresses."""
+    clauses = ["seq > ?"]
+    params: list[Any] = [from_seq]
+
+    clauses.append(f"to_agent IN ({_placeholders(len(addresses))})")
+    params.extend(addresses)
+
+    if exclude_sender is not None:
+        clauses.append("from_agent != ?")
+        params.append(exclude_sender)
+
+    if channels:
+        clauses.append(f"channel IN ({_placeholders(len(channels))})")
+        params.extend(channels)
+
+    if task_id:
+        clauses.append("task_id = ?")
+        params.append(task_id)
+
+    where = " AND ".join(clauses)
+    count_row = conn.execute(f"SELECT COUNT(*) AS c FROM events WHERE {where}", params).fetchone()  # noqa: S608
+    unread = int(count_row["c"]) if count_row else 0
+    rows = conn.execute(
+        f"SELECT * FROM events WHERE {where} ORDER BY seq ASC LIMIT ?",  # noqa: S608
+        [*params, limit],
+    ).fetchall()
+    return unread, [row_to_event(row) for row in rows]
+
+
+def get_cursor(conn: sqlite3.Connection, agent_id: str) -> int:
+    """Return the last sequence number an agent has read, or 0."""
+    row = conn.execute(
+        "SELECT last_seen_seq FROM cursors WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    return int(row["last_seen_seq"]) if row else 0
+
+
+def set_cursor(conn: sqlite3.Connection, agent_id: str, seq: int, *, now: str) -> int:
+    """Advance an agent's cursor. The cursor never moves backwards. Return the stored value."""
+    conn.execute(
+        """
+        INSERT INTO cursors (agent_id, last_seen_seq, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(agent_id) DO UPDATE SET
+            last_seen_seq = MAX(cursors.last_seen_seq, excluded.last_seen_seq),
+            updated_at = excluded.updated_at
+        """,
+        (agent_id, int(seq), now),
+    )
+    return get_cursor(conn, agent_id)
