@@ -1,0 +1,101 @@
+# API design: REST /v1 and the event stream
+
+Status: proposed (owner: ap-architect) · Data needs: [docs/ux/data-contract.md](../ux/data-contract.md) (ap-ux) · Decisions: K4, K5, K14, [ADR-0002](../adr/0002-browser-authentication.md)
+
+The daemon serves a REST API under `/v1`, an event stream, and the dashboard's static files, all on `127.0.0.1`.
+
+## 1. Scope and resources
+
+Every resource lives under a project: `/v1/projects/{project}/…`. The project registry is the only resource outside a project.
+
+| Resource | Path | Notes |
+|---|---|---|
+| Projects | `/v1/projects` | Registry: list, register (`project.registered`), show |
+| Health | `/v1/health` | Daemon version, uptime, database status per project |
+| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
+| Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
+| Tickets | `/v1/projects/{p}/tickets` | QA-gated states; state change by action, not by PATCH |
+| Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
+| Events | `/v1/projects/{p}/events` | Event stream (§4) |
+| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
+| Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
+
+State changes are **actions** (`POST …/tickets/{id}/actions/start`), not generic PATCH, so each transition has one validation rule and one event.
+
+## 2. Authentication
+
+- **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).
+- **The browser** sends a session cookie: name `ap_session`, `HttpOnly`, `SameSite=Strict`, 12 hours. Changing requests also send the CSRF header `X-AgentPlane-CSRF`, issued with the session (ADR-0002).
+- **Pairing** uses `POST /v1/auth/pair` with the one-time code from the link fragment. It succeeds once.
+- Requests without valid credentials get `401`. Requests with a bad `Host` or `Origin` get `403` (ADR-0002 §7).
+
+## 3. Errors
+
+Every error uses one shape:
+
+```json
+{
+  "error": {
+    "code": "invalid_status",
+    "message": "declared status must be idle, busy or blocked",
+    "details": { "allowed": ["idle", "busy", "blocked"] }
+  },
+  "project": { "id": "demon", "name": "demon", "source": "path" }
+}
+```
+
+`project` is always present when a project resolved; it is `null` only for `project_required`.
+
+| Code | HTTP | When |
+|---|---|---|
+| `unauthorized` | 401 | Missing or wrong credentials |
+| `forbidden` | 403 | Bad host or origin, missing CSRF, action not allowed for this identity |
+| `project_required` | 400 | No project in the request path or resolution |
+| `project_mismatch` | 409 | Identity or tool call names another project (ADR-0003) |
+| `not_found` | 404 | Unknown id in this project |
+| `invalid_status` | 422 | Status value outside the vocabulary (ADR-0004) |
+| `ack_required` | 422 | `working` reply without `eta_minutes` |
+| `invalid_transition` | 409 | Action not allowed from the current state |
+| `gate_required` | 409 | Action needs a decided gate |
+| `conflict` | 409 | Stale write; the response carries the current version |
+| `internal` | 500 | Unexpected error; logged with a correlation id, no details leaked |
+
+Each code maps to one typed domain exception (`docs/standards/errors-and-logging.md`). A new code is a breaking change for clients that switch on codes, so it needs a version note.
+
+## 4. Event stream
+
+`GET /v1/projects/{p}/events?since_seq=<n>` returns Server-Sent Events. Each event:
+
+| Field | Type | Use |
+|---|---|---|
+| `seq` | int, monotonic per project | ordering, resume, gap detection |
+| `ts` | RFC 3339 time | timestamps |
+| `channel` | enum from `bus.py` (`chat`, `task`, `plan`, `review`, `qa`, `gate`, `alert`, `goal`, `system`, `ask`, `order`, `ticket`, `knowledge`) | filters |
+| `kind` | string, for example `task.assigned` | which view to refresh |
+| `from_agent`, `to_agent` | agent id, `all` or `human` | feed routing |
+| `task_id`, `thread_id`, `ticket_id` | optional id | row to refresh |
+| `summary` | short text | feed line |
+| `payload` | object, kind-specific | details |
+
+The kinds listed in the data contract (§2) are the contract. A client that receives an unknown kind ignores it.
+
+Resume rule: the client keeps the last `seq` it applied. After a reconnect it asks with `since_seq`. A gap (the first `seq` is greater than the requested value plus one) means the client reloads the affected views.
+
+## 5. Pagination
+
+List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `seq` or id seen). The response has `next` (the cursor for the next page, or `null`). Lists are sorted by `seq` or by creation time, and the sort is part of the contract.
+
+## 6. Versioning and compatibility
+
+- The version is in the path (`/v1`). A breaking change creates `/v2`; the daemon serves both for one release.
+- Additive changes are allowed in `/v1`: new optional fields, new endpoints, new event kinds, new error details.
+- Removing or renaming a field, changing a type, or changing a status vocabulary is breaking.
+- The PR that changes the API carries the snapshot update (`tests/fixtures/contract/api_v1.json`) and states whether the change is breaking (`docs/testing.md` section 7).
+
+## 7. Tests
+
+- Contract tests against the committed snapshot.
+- Every error code has at least one test that produces it.
+- The event stream test replays a sequence and checks resume and gap detection.
+- The CLI fallback path and the daemon path return identical results for the same scenario (`docs/testing.md` section 6).

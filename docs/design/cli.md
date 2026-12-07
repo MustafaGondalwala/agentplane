@@ -1,0 +1,115 @@
+# CLI design
+
+Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-project-resolution.md) (project), [ADR-0004](../adr/0004-agent-status-vocabulary.md) (status) · Feature rows: F26, F16, F25
+
+## 1. Principles
+
+- **Every command names its project.** The project is resolved by ADR-0003 and printed in the output. No command runs without one (exit 66).
+- **Ack-first messages.** `ask`, `reply` and `ticket` follow the ack rules in `docs/testing.md` section 7.
+- **Stable output.** `--json` prints one JSON object per command with a `project` field. Human output starts with a banner line naming the project and its source.
+- **One binary.** `agentplane` is the only entry point. Hook entry points are subcommands, so hook configuration needs no second script.
+
+## 2. Global options
+
+| Option | Meaning |
+|---|---|
+| `--project <path-or-id>` | Explicit project (ADR-0003 step 1) |
+| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID` |
+| `--json` | JSON output on stdout; errors as JSON on stderr |
+| `-v`, `--verbose` | Log to stderr at INFO; never prints library debug output |
+
+## 3. Command tree
+
+| Command | Purpose | Feature |
+|---|---|---|
+| `agentplane init` | Create `.agentplane/`, write hook and MCP config with the absolute project path. `--repair` rewrites stale paths | F25, M6 |
+| `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
+| `agentplane doctor` | Check the project, database schema, daemon, hook config and token file | new |
+| `agentplane upgrade` | Apply database migrations for the installed version | F1 |
+| `agentplane uninstall` | Remove hook and MCP config written by `init`; keeps the database unless `--purge` | new |
+| `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |
+| `agentplane whoami` | Show the resolved project, source and identity | F26 |
+| `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
+| `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
+| `agentplane sync` | Unread events, actionable tasks, pending gates, inbox. `--format hook` for hooks | F15, F25 |
+| `agentplane listen` | Block until a wake for the agent arrives, then exit (see §5) | F16 |
+| `agentplane ask` | Ask or order another agent; `--wait` blocks for the reply | F4 |
+| `agentplane reply` | Reply in a thread: `--status` and `--body` required; `working` needs `--eta` | F4 |
+| `agentplane thread show \| list \| close \| extend` | Thread lifecycle; `extend` is master or human only after the 20-round stop | F4 |
+| `agentplane status` | Declared status (`idle`, `busy`, `blocked`) and observed activity | F6, ADR-0004 |
+| `agentplane ticket list \| show \| concerns \| raise-concern \| accept-concern \| decline-concern \| report \| triage \| assign \| start \| eta \| fixed \| verify \| close \| reject \| duplicate \| promote` | QA-gated tickets | F7, F8 |
+| `agentplane task create \| list \| show \| assign \| submit-plan \| submit-work \| submit-review \| submit-qa \| gate-decide \| pending-gates \| board` | SDLC tasks and gates. `gate-decide` is human only | F9, F10, F11 |
+| `agentplane bus publish \| poll \| recent \| stats` | Event bus for diagnostics | F2 |
+| `agentplane settings show \| set` | Project and user settings | F26 |
+| `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |
+| `agentplane mcp --project <path>` | Stdio MCP shim (K4) | F28 |
+| `agentplane self-test` | Isolated smoke run on a temporary database | F26 |
+
+Dropped from the origin CLI (F18, F20, F36): `improve`, `grok brief`, dispatch helpers. `watch` is replaced by `serve`, because the watcher becomes the daemon's timer (F17).
+
+Subcommand names for `task` follow F26's rename; the mapping is in the storage standard's migration table.
+
+## 4. Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Error (domain or runtime); message on stderr |
+| 64 | Usage error (bad flags or arguments) |
+| 65 | Project mismatch: two sources name different projects (ADR-0003 §3) |
+| 66 | No project resolved (ADR-0003 §2) |
+| 67 | Daemon unreachable and the direct database path is not allowed by `--no-fallback` |
+
+`listen` has its own codes (§5). Codes are stable; a change is a breaking change for hooks and needs a version note.
+
+## 5. Listener
+
+`agentplane listen --as <agent>` blocks, then exits:
+
+| Exit | Meaning |
+|---|---|
+| 0 | A wake arrived; the report is on stdout. The chat reads it and restarts the listener |
+| 2 | Timeout with no wake (`--timeout`) |
+| 3 | Superseded: a newer listener for the same agent took over |
+
+Restarting the listener after every wake is part of the chat's loop (K4, F16). A listener that is down is visible to the monitor as `offline` (ADR-0004).
+
+## 6. JSON output
+
+```json
+{
+  "project": { "id": "demon", "name": "demon", "source": "env AGENT_PLANE_DIR" },
+  "ok": true,
+  "result": { }
+}
+```
+
+Errors:
+
+```json
+{
+  "project": { "id": "...", "name": "...", "source": "..." },
+  "ok": false,
+  "error": { "code": "invalid_status", "message": "…", "details": { } }
+}
+```
+
+When no project resolves, `project` is `null` and the error code is `project_required`.
+
+## 7. Configuration precedence
+
+From highest to lowest:
+
+1. Command-line flags
+2. Environment variables (`AGENT_PLANE_DIR`, `AGENT_PLANE_AGENT_ID`, `AGENT_PLANE_PORT`). Each one used is printed in the output (K14d)
+3. Project config: `<repo>/.agentplane/config.toml`
+4. User config: `~/.config/agentplane/config.toml` (registry, token file location)
+5. Built-in defaults
+
+Settings that name an agent (QA agent, knowledge agent) have **no built-in default** (migration item 8). The project sets them, and an unset value is an error where it is needed.
+
+## 8. Tests
+
+- Subprocess tests against a temporary state directory (`docs/testing.md` section 8).
+- Each exit code has a test. The `project` field is asserted in every JSON output.
+- Hook commands finish within the hook budget on an empty plane.

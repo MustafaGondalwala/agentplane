@@ -1,0 +1,79 @@
+# MCP design: tools, transports and binding
+
+Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP, stdio shim), K14 (project binding), [ADR-0003](../adr/0003-project-resolution.md) · Feature rows: F15, F28, F29
+
+## 1. Transports
+
+| Transport | Endpoint | Used by |
+|---|---|---|
+| HTTP | `POST /mcp/{project}` on the daemon, JSON-RPC 2.0 | Clients with HTTP MCP support |
+| stdio | `agentplane mcp --project <path>` | Clients without HTTP MCP. Same tool schemas (F28) |
+
+Both transports refuse requests that do not name a resolvable project (ADR-0003 §5). The bare `/mcp` path is answered with an error that names the per-project form; K4's wording is refined by ADR-0003 and needs the master's and human's agreement to amend K4.
+
+Standard output is the protocol channel for the stdio shim. Nothing else may be written to stdout; logs go to stderr (`docs/standards/errors-and-logging.md`).
+
+## 2. Tool catalogue (v0.1)
+
+Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
+
+| Tool | Purpose | Origin tool |
+|---|---|---|
+| `plane_ask` | Ask, reply, wait, inbox, status, close, extend | `demon_plane_ask` |
+| `plane_ticket` | Concerns, tickets, transitions | `demon_plane_ticket` |
+| `plane_task` | Goals, tasks, plans, work, reviews, QA verdicts, gates | `demon_plane_task` |
+| `plane_bus` | Publish, poll, ack, recent, sync, stats | `demon_plane_bus` |
+| `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
+| `plane_knowledge` | Publish and propose entries; events only (F22) | `demon_plane_knowledge` |
+
+Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).
+
+Every tool accepts the same identity rules (§4) and returns the same envelope (§3).
+
+## 3. Result envelope
+
+Each tool result is JSON text with:
+
+```json
+{
+  "project": { "id": "...", "name": "...", "source": "..." },
+  "result": { },
+  "_plane_delta": { "agent_id": "...", "unread_count": 0, "events": [ ], "actionable_tasks": [ ], "pending_gates": [ ] }
+}
+```
+
+- `project` is in every result. A reader sees which board answered (K14c).
+- `_plane_delta` carries the sync banner information for the calling agent (F15). It is attached to tool results, so a chat learns about new work on its next tool call. It is omitted on errors that carry no identity.
+- Errors use the same codes as the API (`docs/design/api.md` §3) inside `error`.
+
+## 4. Identity and project binding
+
+- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7).
+- **Binding.** One MCP session is bound to one project for its lifetime. A tool call that names a different project id gets `project_mismatch` and is not executed.
+- **No silent fallback.** An unbound session with no identity gets `unauthorized`, not a default agent. The F3 env fallback is kept only as an explicit, reported source.
+
+## 5. Ack-first rules at the tool boundary
+
+These are enforced in the tool layer and tested there (`docs/testing.md` section 7):
+
+- A `plane_ask` reply without `status` or without `body` is rejected.
+- `status="working"` without `eta_minutes` is rejected.
+- A settling reply (`answered`, `done`, `declined`) closes the thread (ticket `tkt_9c8485d4b6`).
+
+## 6. Schemas and snapshots
+
+- Tool names, input schemas and output envelopes are snapshotted in `tests/fixtures/contract/mcp_tools.json`.
+- A change to a snapshot is reviewed like an API change (`docs/design/api.md` §6): additive changes are allowed; a removed or renamed field is breaking and needs a version note.
+- JSON-RPC errors are JSON-RPC error objects. A traceback never goes to stdout.
+
+## 7. Server metadata
+
+- Server name: `agentplane`. Version: taken from the package version.
+- The server name is per project in the client configuration (for example `agentplane-<project>`), so two projects never share a tool name (F29).
+
+## 8. Tests
+
+- Contract tests for every tool's schema and envelope.
+- Project binding: foreign project id refused; unbound session refused; env fallback reported.
+- Ack-first rules: rejected without status, body or ETA.
+- Stdio shim: stdout carries only protocol messages; a bad request gets a JSON-RPC error.
