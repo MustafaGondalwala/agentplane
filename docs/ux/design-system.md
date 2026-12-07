@@ -226,5 +226,8 @@ The stream resumes from the last sequence number (`since_seq`), so no event is m
 - Tokens live in one CSS file generated from a single TypeScript token object, so the values exist once. Tests compare the table in §2.1 with the generated file.
 - Components are written once and reused across pages. No page-local styles except layout.
 - No icon font and no web font files; icons are inline SVG.
-- Build output is static HTML, CSS and JS in `src/agentplane/web/`. No external requests at runtime (PRD M11).
-- A Content Security Policy is set by the daemon: `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'`.
+- Build output is static HTML, CSS and JS in `src/agentplane/web/`, generated at release (not committed) and packaged in the wheel. No external requests at runtime (PRD M11). See the ADR, Decision §5.
+- A Content Security Policy is set by the daemon: `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. Every response also sends `Referrer-Policy: no-referrer`.
+- **No inline styles.** No `style` attributes and no `style` props in templates; styling uses classes from the token file, and dynamic values map to a fixed set of classes. This keeps `style-src 'self'` true without `'unsafe-inline'`. Any design that needs an inline style is a change to this section first.
+- **One-time link:** the pair route reads the code from the URL, exchanges it once, and removes it from the address bar with `history.replaceState` before the first render. The sign-in states are in `wireframes.md` §0.
+- **Project in every header:** the store and routes are keyed by the explicit project id (K14); every page header and page title shows the project name.
