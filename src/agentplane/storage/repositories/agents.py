@@ -17,6 +17,7 @@ __all__ = [
     "addresses",
     "get_agent",
     "list_agents",
+    "set_status_and_metadata",
     "touch_agent",
     "upsert_agent",
 ]
@@ -168,3 +169,13 @@ def addresses(conn: sqlite3.Connection, agent_id: str) -> list[str]:
         if alias and alias not in result:
             result.append(alias)
     return result
+
+
+def set_status_and_metadata(
+    conn: sqlite3.Connection, agent_id: str, *, status: str, metadata_json: str, now: str
+) -> None:
+    """Record a heartbeat status with its metadata and last-seen time."""
+    conn.execute(
+        "UPDATE agents SET status = ?, metadata_json = ?, last_seen = ? WHERE agent_id = ?",
+        (status, metadata_json, now, agent_id),
+    )
