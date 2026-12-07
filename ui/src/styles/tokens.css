@@ -1,0 +1,84 @@
+/* Generated from ui/src/tokens/tokens.ts (docs/ux/design-system.md §2). Do not edit by hand. */
+
+:root {
+  --bg: #F7F8FA;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1F5;
+  --border: #7A8491;
+  --text: #111827;
+  --text-muted: #4B5563;
+  --accent: #1D4ED8;
+  --ok: #166534;
+  --warn: #92400E;
+  --danger: #B91C1C;
+  --info: #075985;
+  --focus: #1D4ED8;
+
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --t-xs: 12px;
+  --t-xs-lh: 16px;
+  --t-xs-w: 400;
+  --t-sm: 14px;
+  --t-sm-lh: 20px;
+  --t-sm-w: 400;
+  --t-md: 16px;
+  --t-md-lh: 24px;
+  --t-md-w: 400;
+  --t-lg: 18px;
+  --t-lg-lh: 26px;
+  --t-lg-w: 600;
+  --t-xl: 22px;
+  --t-xl-lh: 30px;
+  --t-xl-w: 600;
+  --t-2xl: 28px;
+  --t-2xl-lh: 36px;
+  --t-2xl-w: 700;
+
+  --sp-4: 4px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+  --sp-48: 48px;
+
+  --radius-control: 6px;
+  --radius-card: 8px;
+
+  --motion-fast: 120ms;
+  --motion-slow: 200ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B0F14;
+    --surface: #111827;
+    --surface-2: #1F2937;
+    --border: #6B7280;
+    --text: #F3F4F6;
+    --text-muted: #9CA3AF;
+    --accent: #60A5FA;
+    --ok: #4ADE80;
+    --warn: #FBBF24;
+    --danger: #F87171;
+    --info: #7DD3FC;
+    --focus: #93C5FD;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0B0F14;
+  --surface: #111827;
+  --surface-2: #1F2937;
+  --border: #6B7280;
+  --text: #F3F4F6;
+  --text-muted: #9CA3AF;
+  --accent: #60A5FA;
+  --ok: #4ADE80;
+  --warn: #FBBF24;
+  --danger: #F87171;
+  --info: #7DD3FC;
+  --focus: #93C5FD;
+}
