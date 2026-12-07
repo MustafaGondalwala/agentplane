@@ -114,7 +114,7 @@ Terms used in the table (from the master's description):
 │ ───────────────────────────────────────────────────────────────────────────── │
 │ ap-architect ● up       12 s            Edit docs/…    busy      ● consistent │
 │ ap-product   ● up       1 min           —              idle      ● consistent │
-│ ap-qa        ✕ down     6 min           —              busy      ▲ deaf (see below)  │
+│ ap-qa        ✕ down     6 min           —              busy      ▲ deaf       │
 │ ap-ux        ● up       now             Edit wire…     busy      ● consistent │
 │ ap-core      ● up       3 min           bash test…     busy      ● consistent │
 │                                                                              │
