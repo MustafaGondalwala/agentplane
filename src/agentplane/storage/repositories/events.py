@@ -117,7 +117,7 @@ def poll_events(
     unread = int(count_row["c"]) if count_row else 0
     rows = conn.execute(
         f"SELECT * FROM events WHERE {where} ORDER BY seq ASC LIMIT ?",  # noqa: S608
-        [*params, limit],
+        [*params, max(1, int(limit))],
     ).fetchall()
     return unread, [row_to_event(row) for row in rows]
 

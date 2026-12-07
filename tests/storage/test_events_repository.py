@@ -116,3 +116,21 @@ def test_cursor_never_moves_backwards(tmp_path: Path) -> None:
         assert events.set_cursor(conn, "ap-qa", 7, now="t1") == 7
         assert events.set_cursor(conn, "ap-qa", 3, now="t2") == 7
         assert events.get_cursor(conn, "ap-qa") == 7
+
+
+def test_limit_is_clamped_to_at_least_one(tmp_path: Path) -> None:
+    # Matches the origin bus: limit 0 and negative limits clamp to 1, never to zero or all rows.
+    with write_connection(tmp_path) as conn:
+        for _ in range(3):
+            _send(conn, to="ap-qa")
+        for limit in (0, -1):
+            _, rows = events.poll_events(
+                conn,
+                from_seq=0,
+                addresses=["ap-qa"],
+                exclude_sender=None,
+                channels=[],
+                task_id=None,
+                limit=limit,
+            )
+            assert len(rows) == 1, f"limit {limit} returned {len(rows)} rows"
