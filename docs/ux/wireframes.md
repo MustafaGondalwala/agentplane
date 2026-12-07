@@ -67,7 +67,7 @@ Session expiry (12 h, or daemon restart while the page is open):
 │ ATTENTION (4)                                                                │
 │  ▲ Gate pending   Tasks ▸ "Migrate control-plane core"     project: core  [Open]│
 │  ▲ Deaf           ap-qa: 1 inbox item, listener down 6m   project: core  [Open]│
-│  ▲ Ticket         T-0042 waiting for verify              project: docs  [Open]│
+│  ▲ Ticket         T-0041 fixed, waiting for QA verify    project: core  [Open]│
 │  ▲ Mismatch       session bound to "docs", page shows "core"  [Fix]          │
 │                                                                              │
 │ PROJECTS (3)                                    [+ Add project]              │
@@ -254,7 +254,7 @@ Skeleton rows keep the same height as the loaded rows, so nothing jumps when dat
 │ [Open] [Escalated] [Closed]                                  [+ New ask]      │
 │ ask_… ap-product → ap-ux   "Confirm F27 line counts"   answered   12:02      │
 │ ask_… ap-architect → ap-ux "Token handoff"             open · ETA 12:40      │
-│ order_… master → ap-ux     "Fix shared checkout"       done                 │
+│ order_… master → ap-ux     "Fix shared checkout"       closed               │
 │                                                                              │
 │ New ask: To [ap-architect ▾]  Question [                         ] [Send]   │
 │          Options (optional) [                    ]   [ ] Send as order       │
@@ -293,11 +293,11 @@ Skeleton rows keep the same height as the loaded rows, so nothing jumps when dat
 ```
 │ core · Tickets                                                               │
 │ [Open] [Awaiting verify] [Closed]          Concerns (2) ▸                    │
-│ T-0041  major   ap-core   fixed · awaiting verify       [Open]               │
+│ T-0041  major   ap-core   fixed · awaiting QA verify    [Open]               │
 │ T-0042  minor   ap-docs   triaged                       [Open]               │
 │                                                                              │
 │ ← T-0041  "Schema migration fails on empty DB"                               │
-│ State: fixed → verify (QA)  ·  owner ap-core  ·  QA ap-qa                    │
+│ State: fixed (waiting for QA verify)  ·  owner ap-core  ·  QA ap-qa          │
 │ Evidence: test run, changed files (2)                                        │
 │ Human action: [Close] (requires closing note)  [Reject] (requires reason)     │
 ```

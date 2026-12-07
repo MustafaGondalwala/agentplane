@@ -29,7 +29,9 @@ Envelope (fields the UI uses):
 |---|---|---|
 | `seq` | int, monotonic per project | ordering, resume, gap detection |
 | `ts` | time | timestamps |
-| `channel` | enum: `gate`, `task`, `review`, `qa`, `chat`, `alert`, `ticket`, `goal`, `order`, `plan`, `knowledge`, `system` | filter chips |
+| `channel` | enum (the code's `VALID_CHANNELS`, `bus.py`): `chat`, `task`, `plan`, `review`, `qa`, `gate`, `alert`, `goal`, `system`, `ask`, `order`, `ticket`, `knowledge` | filter chips |
+
+Channels whose direct events wake a listening agent (`WAKE_CHANNELS`): `ask`, `order`, `ticket`. The UI shows these three as "wakes an agent" in the activity feed.
 | `kind` | string, e.g. `task.assigned` | which row to refresh |
 | `from_agent`, `to_agent` | agent id or `all` or `human` | routing text in feeds |
 | `task_id`, `thread_id`, `ticket_id` | optional id | row to refresh |
@@ -106,7 +108,9 @@ Refresh: `agent.*`, `listener.*`, `task.*` for that agent, `ask.*` addressed to 
 
 ### 3.5 Talk
 
-**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | working | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | escalated | closed`.
+**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | escalated | closed`.
+
+Thread statuses are the code's `THREAD_STATUSES` (`talk.py`): `open`, `answered`, `escalated`, `closed`. Reply statuses are a different set and appear only on messages: `working`, `blocked`, `done`, `answered`, `declined` (`REPLY_STATUSES`). `working` and `done` are never a thread status.
 
 **`ThreadDetail`**: `{thread (as above), messages[]: {msg_id, author, role (question | reply), status_line, body, created_at, eta_at}}`.
 
@@ -114,7 +118,14 @@ Writes: `send_ask(to, text, options?, order: bool, request_id)` (order only for 
 
 ### 3.6 Tickets
 
-**`TicketList`**: `items[]`: `{ticket_id, severity, title, owner, state (filed | triaged | started | fixed | verify | verified | closed | rejected), qa_agent, updated_at}`. Filters by state group.
+**`TicketList`**: `items[]`: `{ticket_id, severity, title, owner, state, qa_agent, updated_at}`, where `state` is one of the code's `TICKET_STATES` (`tickets.py`): `reported`, `triaged`, `assigned`, `fixing`, `fixed`, `verified`, `closed`, `rejected`, `duplicate`. `closed`, `rejected` and `duplicate` are terminal (`TERMINAL_STATES`).
+
+Filter groups (UI only, derived from the states above):
+- **Open:** `reported`, `triaged`, `assigned`, `fixing`
+- **Awaiting verify:** `fixed` (QA verifies it to `verified`)
+- **Closed:** `verified` (ready to close), `closed`, `rejected`, `duplicate`
+
+`filed`, `started`, `verify` and `verified` as a verb are not ticket states; the UI must not show them as state names.
 
 **`TicketDetail`**: `{ticket (as above), root_cause, acceptance[], evidence[], changed_files[], timeline[]}`.
 
@@ -124,7 +135,22 @@ Writes: `close(ticket, note)`, `reject(ticket, reason)`, `triage/assign` (master
 
 ### 3.7 Tasks and gates (SDLC board)
 
-**`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, stage, next_action, blocked: bool, updated_at}`.
+**`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, state, next_action, updated_at}`, where `state` is one of the code's `TASK_STATES` (`workflow.py`): `intake`, `assigned`, `planning`, `plan_review`, `in_progress`, `in_review`, `final_gate`, `done`, `blocked`, `cancelled`.
+
+Board columns are a UI grouping of `TASK_STATES`, not states of their own:
+
+| Board column | `TASK_STATES` shown in it |
+|---|---|
+| Intake | `intake`, `assigned` |
+| Plan | `planning` |
+| Gate 1 | `plan_review` (waiting for the human's plan approval) |
+| Dev | `in_progress` |
+| Rev/QA | `in_review` |
+| Gate 2 | `final_gate` (waiting for the human's final decision) |
+| Done | `done` |
+
+- `blocked` and `cancelled` are **not columns**. A task in `blocked` keeps its column (the one it was in before blocking, from `prev_state`) and shows a "Blocked" badge with the reason. A task in `cancelled` is hidden from the board by default and shown under the filter "Cancelled".
+- Gate 1 and Gate 2 are the two human gates (`plan_review` and `final_gate`); the column names are the UI's wording, the server states are the code's.
 
 **`TaskDetail`**: `{task, plans[] (id, version, summary, steps, test_plan, validation: {passed, total, scope_violations[], lock_conflicts[]}), decisions[] (gate, decided_by (human | agent), decision, note, at), artifacts[], history[]}`.
 
