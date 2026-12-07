@@ -1,0 +1,201 @@
+"""Tests for Master Controller service and repository (services/controller.py)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services import controller, monitor, talk, tickets, workflow
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import settings as settings_repo
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now = self.now + timedelta(minutes=minutes)
+
+
+class _NullKnowledge:
+    def note_changed(self, conn: object, **kwargs: Any) -> None:
+        return None
+
+    def propose(self, conn: object, **kwargs: Any) -> None:
+        return None
+
+
+class _StubListenerHealth:
+    def __init__(self, states: dict[str, dict[str, Any]] | None = None) -> None:
+        self.states = states or {}
+
+    def state(self, agent_id: str) -> Mapping[str, Any]:
+        return self.states.get(agent_id, {"health": "up", "down_since": None})
+
+
+class _StubBackgroundJobs:
+    def crashed_jobs(self) -> Mapping[str, Sequence[str]]:
+        return {}
+
+    def local_ml_agents(self) -> set[str]:
+        return set()
+
+
+def _setup(state: Path) -> None:
+    with write_connection(state) as conn:
+        settings_repo.set_setting(conn, "master_address", "master", now=START.isoformat())
+        settings_repo.set_setting(conn, "qa_agent", "ap-qa", now=START.isoformat())
+        settings_repo.set_setting(
+            conn, "controller_nudge_cooldown_min", "10", now=START.isoformat()
+        )
+        settings_repo.set_setting(conn, "controller_max_nudges", "2", now=START.isoformat())
+        for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=aid,
+                role="coding",
+                tier=tier,
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=START.isoformat(),
+            )
+
+
+def test_missing_db_reads_are_empty(tmp_path: Path) -> None:
+    assert controller.current_lease(tmp_path) is None
+    assert controller.reconcile(tmp_path)["items"] == []
+    assert controller.status(tmp_path)["items"] == []
+
+
+def test_controller_lease_lifecycle(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    lease = controller.acquire_lease(tmp_path, "master", ttl_sec=60, clock=clock)
+    assert lease["owner"] == "master"
+    with pytest.raises(PermissionError, match="held by master"):
+        controller.acquire_lease(tmp_path, "other", ttl_sec=60, clock=clock)
+    forced = controller.acquire_lease(tmp_path, "other", ttl_sec=60, force=True, clock=clock)
+    assert forced["owner"] == "other"
+
+
+def test_reconcile_detects_mismatches_overdue_etas_and_dedupes_nudges(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    t_svc = talk.Talk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    tk_svc = tickets.TicketDesk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+
+    # 1. Agent declares busy with no activity
+    t_svc.post_status("ap-core", "busy", "working")
+
+    # 2. Thread with overdue ETA
+    th = t_svc.ask("master", "ap-core", "status?")
+    t_svc.reply(th["thread_id"], "ap-core", status="working", eta_minutes=5, body="checking")
+
+    # 3. Ticket with overdue ETA
+    tk = tk_svc.report("ap-qa", "bug", severity="minor", evidence=["e"])
+    tk_svc.triage(tk["ticket_id"], "master", root_cause="r", acceptance=["a"])
+    tk_svc.assign(tk["ticket_id"], "master", owner="ap-core")
+    tk_svc.start(tk["ticket_id"], "ap-core", eta_minutes=5)
+
+    # 4. Pending gate
+    task = wf_svc.create_task("Task", "Desc")
+    wf_svc.assign_task(task["task_id"], "ap-core")
+    wf_svc.submit_plan(
+        task["task_id"],
+        "ap-core",
+        summary="Implement controller service",
+        steps=["Step 1", "Step 2"],
+        inputs=["in"],
+        outputs=["out"],
+        test_plan=["pytest"],
+        files_to_touch=["src/a.py"],
+        risks=["low"],
+    )
+
+    clock.advance(15)
+    lh = _StubListenerHealth({"ap-core": {"health": "down", "down_since": START.isoformat()}})
+    monitor.sweep(
+        state_dir=tmp_path, clock=clock, listener_health=lh, background_jobs=_StubBackgroundJobs()
+    )
+
+    res1 = controller.reconcile(
+        tmp_path,
+        clock=clock,
+        listener_health=lh,
+        background_jobs=_StubBackgroundJobs(),
+        apply=True,
+    )
+    kinds = {it["health"] for it in res1["items"]}
+    assert "overdue_eta" in kinds
+    assert "waiting_human" in kinds
+    assert "deaf" in kinds
+    assert len(res1["dispatched"]) >= 1
+
+    # Immediate re-run within cooldown dispatches nothing
+    res2 = controller.reconcile(
+        tmp_path,
+        clock=clock,
+        listener_health=lh,
+        background_jobs=_StubBackgroundJobs(),
+        apply=True,
+    )
+    assert res2["dispatched"] == []
+
+    # After cooldown, second nudge fires and triggers escalation
+    clock.advance(11)
+    res3 = controller.reconcile(
+        tmp_path,
+        clock=clock,
+        listener_health=lh,
+        background_jobs=_StubBackgroundJobs(),
+        apply=True,
+    )
+    assert len(res3["dispatched"]) >= 1
+
+    st = controller.status(
+        tmp_path, clock=clock, listener_health=lh, background_jobs=_StubBackgroundJobs()
+    )
+    assert len(st["items"]) == len(res3["items"])
+    assert "[CONTROLLER" in controller.format_status(st)
+
+
+def test_quarantine_releases_tickets_and_task_leases(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    tk_svc = tickets.TicketDesk(tmp_path, knowledge=_NullKnowledge(), clock=clock)
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+
+    tk = tk_svc.report("ap-qa", "bug", severity="minor", evidence=["e"])
+    tk_svc.triage(tk["ticket_id"], "master", root_cause="r", acceptance=["a"])
+    tk_svc.assign(tk["ticket_id"], "master", owner="ap-core")
+    task = wf_svc.create_task("Task", "Desc")
+    wf_svc.assign_task(task["task_id"], "ap-core")
+    wf_svc.acquire_lease(task["task_id"], "ap-core")
+
+    with pytest.raises(PermissionError, match="moderator"):
+        controller.quarantine_agent(tmp_path, "ap-core", reason="dead", actor="ap-core")
+
+    res = controller.quarantine_agent(
+        tmp_path, "ap-core", reason="listener dead 15m", actor="master", clock=clock
+    )
+    assert res["status"] == "quarantined"
+    assert tk["ticket_id"] in res["tickets"]
+    assert task["task_id"] in res["tasks"]
+    assert tk_svc.show(tk["ticket_id"])["state"] == "triaged"
+    assert wf_svc.get_task(task["task_id"])["lease_owner"] is None
