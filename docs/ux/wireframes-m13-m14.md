@@ -101,7 +101,7 @@ Terms used in the table (from the master's description):
 - **Declared status:** what the agent last said (`busy`, `idle`, `blocked`).
 - **Observed activity:** the last tool call or message the daemon saw from the agent.
 - **Inbox age:** how long the oldest unread ask, order or ticket has waited.
-- **Rule violations:** named rules that the controller checks (for example `deaf`, `ETA passed`, `declared busy but silent`, `start without ETA`).
+- **Rule violations:** named rules that the controller checks (for example `deaf`, `ETA passed`, `start without ETA`). `declared busy but silent` is shown as a **note** below its threshold and becomes a violation only when the threshold is crossed.
 
 ### 2.1 Table, loaded
 
@@ -114,7 +114,7 @@ Terms used in the table (from the master's description):
 │ ───────────────────────────────────────────────────────────────────────────── │
 │ ap-architect ● up       12 s            Edit docs/…    busy      ● consistent │
 │ ap-product   ● up       1 min           —              idle      ● consistent │
-│ ap-qa        ✕ down     6 min           —              busy      ▲ declared busy, silent 6 min │
+│ ap-qa        ✕ down     6 min           —              busy      ▲ deaf       │
 │ ap-ux        ● up       now             Edit wire…     busy      ● consistent │
 │ ap-core      ● up       3 min           bash test…     busy      ● consistent │
 │                                                                              │
@@ -160,7 +160,8 @@ Columns, in order:
 │ ▾ ap-qa · listener ✕ down since 12:04 · declared busy · last activity 12:04  │
 │   VIOLATIONS                                                                 │
 │     ▲ deaf   1 item waiting 6 min (threshold 2 min, from settings)           │
-│     ▲ declared busy but silent 6 min (threshold 10 min is not yet crossed)   │
+│     · note: declared busy, silent 6 min (below the 10 min threshold;         │
+│       not a violation yet, shown for information)                            │
 │       — shown as a warning only; nothing auto-escalates on this rule        │
 │   INBOX                                                                      │
 │     ask_… ap-architect → ap-qa "Review PR #22 test plan"  waiting 6 min     │
