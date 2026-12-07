@@ -1,0 +1,200 @@
+"""HTTP-first CLI client. Direct SQLite is the fallback when the daemon is down."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from http.client import HTTPConnection
+from pathlib import Path
+from typing import Any
+
+from agentplane.api.errors import ApiError, DaemonUnreachableError
+from agentplane.cli.project import ResolvedProject, load_user_config
+
+__all__ = ["execute_over_http"]
+
+_DB_COMMANDS = frozenset(
+    {
+        "agent",
+        "sync",
+        "listen",
+        "status",
+        "ask",
+        "reply",
+        "thread",
+        "ticket",
+        "task",
+        "bus",
+        "settings",
+        "hook",
+        "upgrade",
+        "master",
+        "bind",
+    }
+)
+
+
+def _target(config_path: Path | None) -> tuple[int, str] | None:
+    daemon = load_user_config(config_path).get("daemon") or {}
+    token = daemon.get("bearer_token")
+    port = daemon.get("port")
+    if not token or port is None:
+        return None
+    try:
+        parsed = int(port)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0:
+        return None
+    return parsed, str(token)
+
+
+def _request(
+    method: str,
+    path: str,
+    *,
+    port: int,
+    token: str,
+    body: Mapping[str, Any] | None = None,
+    timeout: float = 2.0,
+) -> tuple[int, dict[str, Any]]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Authorization": f"Bearer {token}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8")
+    finally:
+        conn.close()
+    if not raw:
+        return resp.status, {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise ApiError(f"daemon returned non-JSON: {exc}") from exc
+    return resp.status, parsed if isinstance(parsed, dict) else {"result": parsed}
+
+
+def _probe(port: int, token: str) -> bool:
+    try:
+        status, _body = _request("GET", "/v1/health", port=port, token=token, timeout=0.4)
+    except OSError:
+        return False
+    return status == 200
+
+
+def _raise_for_status(status: int, body: Mapping[str, Any]) -> None:
+    if status < 400:
+        return
+    raw_err = body.get("error")
+    err: Mapping[str, Any] = raw_err if isinstance(raw_err, Mapping) else {}
+    message = str(err.get("message") or f"daemon returned HTTP {status}")
+    raw_details = err.get("details")
+    details = dict(raw_details) if isinstance(raw_details, dict) else {}
+    code = str(err.get("code") or "internal")
+    raise ApiError(message, details=details, code=code, http_status=status)
+
+
+def _http_command(
+    args: Any,
+    resolved: ResolvedProject,
+    *,
+    port: int,
+    token: str,
+    actor: str | None,
+) -> tuple[int, Any] | None:
+    pid = resolved.id
+    cmd = args.cmd
+    if cmd == "ask":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/threads",
+            port=port,
+            token=token,
+            body={
+                "from_agent": actor or "",
+                "to_agent": args.to,
+                "question": args.question,
+                "order": bool(args.order),
+                "deadline_minutes": args.deadline,
+            },
+        )
+        _raise_for_status(status, body)
+        return 0, body.get("thread", body)
+    if cmd == "reply":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/threads/{args.thread}/replies",
+            port=port,
+            token=token,
+            body={
+                "author": actor or "",
+                "status": args.status,
+                "body": args.body,
+                "eta_minutes": args.eta,
+            },
+        )
+        _raise_for_status(status, body)
+        return 0, body.get("thread", body)
+    if cmd == "thread" and args.th_cmd == "list":
+        query = f"status={args.status}" if args.status else ""
+        path = f"/v1/projects/{pid}/threads" + (f"?{query}" if query else "")
+        status, body = _request("GET", path, port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body.get("threads", body)
+    if cmd == "thread" and args.th_cmd == "show":
+        status, body = _request(
+            "GET", f"/v1/projects/{pid}/threads/{args.id}", port=port, token=token
+        )
+        _raise_for_status(status, body)
+        return 0, body.get("thread", body)
+    if cmd == "settings" and args.set_cmd == "show":
+        status, body = _request("GET", f"/v1/projects/{pid}/settings", port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body.get("settings", body)
+    if cmd == "task" and args.ts_cmd == "list":
+        status, body = _request("GET", f"/v1/projects/{pid}/tasks", port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body.get("tasks", body)
+    if cmd == "agent" and args.ag_cmd == "list":
+        status, body = _request("GET", f"/v1/projects/{pid}/agents", port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body.get("agents", body)
+    if cmd == "master" and args.master_cmd == "controller":
+        status, body = _request("GET", f"/v1/projects/{pid}/controller", port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body.get("controller", body)
+    return None
+
+
+def execute_over_http(
+    args: Any,
+    resolved: ResolvedProject,
+    config_path: Path | None,
+    *,
+    actor: str | None = None,
+) -> tuple[int, Any] | None:
+    """Try the daemon first. ``None`` means the caller should use SQLite.
+
+    ``--no-fallback`` exits 67 when the daemon cannot be reached for a database command.
+    """
+    if args.cmd not in _DB_COMMANDS:
+        return None
+    target = _target(config_path)
+    if target is None or not _probe(target[0], target[1]):
+        if getattr(args, "no_fallback", False):
+            raise DaemonUnreachableError(
+                "daemon unreachable and --no-fallback forbids the direct database path"
+            )
+        return None
+    try:
+        return _http_command(args, resolved, port=target[0], token=target[1], actor=actor)
+    except OSError as exc:
+        if getattr(args, "no_fallback", False):
+            raise DaemonUnreachableError(
+                "daemon unreachable and --no-fallback forbids the direct database path"
+            ) from exc
+        return None

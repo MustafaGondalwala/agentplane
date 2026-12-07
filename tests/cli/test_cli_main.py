@@ -6,7 +6,9 @@ import io
 import json
 import os
 import sys
+import threading
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ import pytest
 
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import main
+from agentplane.cli.project import ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -283,3 +286,227 @@ def test_file_listener_health_and_run_listener(tmp_path: Path) -> None:
 
     # handle_hook direct check
     assert handle_hook("cursor", "preToolUse", {"toolName": "Bash"}, state_dir=sdir) is True
+
+
+def test_serve_upgrade_uninstall_master_and_self_test(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, list[str]] = {}
+
+    def _fake_serve(argv: list[str] | None = None) -> int:
+        captured["argv"] = list(argv or [])
+        return 0
+
+    monkeypatch.setattr("agentplane.cli.main.serve_main", _fake_serve)
+    assert main(["serve", "--port", "9", "--interval", "4", "--rotate"]) == 0
+    assert captured["argv"] == ["--port", "9", "--interval", "4.0", "--rotate"]
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    rc, _init = _run_json(
+        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    rc_up, upgraded = _run_json(["--config", str(cfg), "upgrade"], env={}, cwd=repo, capsys=capsys)
+    assert rc_up == 0
+    assert upgraded["result"]["schema_version"] == 1
+
+    rc_self, self_test = _run_json(["self-test"], env={}, cwd=tmp_path, capsys=capsys)
+    assert rc_self == 0
+    assert self_test["result"]["ok"] is True
+
+    mcp = repo / ".cursor" / "mcp.json"
+    mcp.parent.mkdir(parents=True)
+    mcp.write_text('{"mcpServers": {"agentplane": {}}}\n', encoding="utf-8")
+    unrelated = repo / ".claude" / "settings.json"
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text('{"hooks": {}}\n', encoding="utf-8")
+    rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+    assert rc_un == 0
+    assert removed["result"]["removed"] == [".cursor/mcp.json"]
+    assert removed["result"]["purged"] is False
+    assert not mcp.exists()
+    assert unrelated.is_file()
+
+    for sub in ("intake", "scope-check", "tick", "controller"):
+        rc_m, _body = _run_json(
+            ["--config", str(cfg), "--as", "master", "master", sub],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc_m == 0
+
+
+def test_no_fallback_exits_67_when_daemon_is_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    assert (
+        _run_json(
+            ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+            env={},
+            cwd=tmp_path,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    ensure_bearer_token(cfg, port=1)
+    rc, err = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "--no-fallback",
+            "--as",
+            "master",
+            "ask",
+            "--to",
+            "ap-core",
+            "--question",
+            "up?",
+        ],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc == 67
+    assert err["ok"] is False
+    assert err["error"]["code"] == "daemon_unreachable"
+
+
+class _StubDaemon(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path == "/v1/health":
+            self._send(200, {"status": "ok"})
+            return
+        if path == "/v1/projects/demo/threads":
+            self._send(200, {"threads": [{"thread_id": "th1"}]})
+            return
+        if path == "/v1/projects/demo/threads/th1":
+            self._send(200, {"thread": {"thread_id": "th1", "status": "open"}})
+            return
+        if path == "/v1/projects/demo/settings":
+            self._send(200, {"settings": {"qa_agent": "ap-qa"}})
+            return
+        if path == "/v1/projects/demo/tasks":
+            self._send(200, {"tasks": []})
+            return
+        if path == "/v1/projects/demo/agents":
+            self._send(200, {"agents": []})
+            return
+        if path == "/v1/projects/demo/controller":
+            self._send(200, {"controller": {"items": []}})
+            return
+        self._send(404, {"error": {"code": "not_found", "message": path, "details": {}}})
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length)
+        server = self.server
+        if isinstance(server, ThreadingHTTPServer):
+            posts = getattr(server, "posts", None)
+            if isinstance(posts, list):
+                posts.append(self.path)
+        if self.path.endswith("/replies"):
+            self._send(
+                422, {"error": {"code": "ack_required", "message": "eta required", "details": {}}}
+            )
+            return
+        self._send(200, {"thread": {"thread_id": "from-http", "status": "open"}})
+        del raw
+
+    def _send(self, status: int, body: dict[str, Any]) -> None:
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        return
+
+
+def test_http_first_client_uses_daemon_when_it_is_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _StubDaemon)
+    httpd.posts = []  # type: ignore[attr-defined]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cfg = tmp_path / "config.toml"
+        repo = tmp_path / "demo"
+        repo.mkdir()
+        assert (
+            _run_json(
+                ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+                env={},
+                cwd=tmp_path,
+                capsys=capsys,
+            )[0]
+            == 0
+        )
+        ensure_bearer_token(cfg, port=int(httpd.server_address[1]))
+        rc, body = _run_json(
+            [
+                "--config",
+                str(cfg),
+                "--as",
+                "master",
+                "ask",
+                "--to",
+                "ap-core",
+                "--question",
+                "ping",
+            ],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc == 0
+        assert body["result"]["thread_id"] == "from-http"
+        assert httpd.posts == ["/v1/projects/demo/threads"]  # type: ignore[attr-defined]
+
+        rc_reply, err = _run_json(
+            [
+                "--config",
+                str(cfg),
+                "--as",
+                "ap-core",
+                "reply",
+                "--thread",
+                "th1",
+                "--status",
+                "working",
+                "--body",
+                "on it",
+            ],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc_reply == 1
+        assert err["error"]["code"] == "ack_required"
+
+        for argv in (
+            ["--config", str(cfg), "thread", "list"],
+            ["--config", str(cfg), "thread", "show", "--id", "th1"],
+            ["--config", str(cfg), "settings", "show"],
+            ["--config", str(cfg), "task", "list"],
+            ["--config", str(cfg), "agent", "list"],
+            ["--config", str(cfg), "master", "controller"],
+        ):
+            rc_cmd, _payload = _run_json(argv, env={}, cwd=repo, capsys=capsys)
+            assert rc_cmd == 0
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=3)
+        httpd.server_close()

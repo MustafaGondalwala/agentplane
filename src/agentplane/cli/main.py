@@ -5,14 +5,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
+    DEFAULT_PORT,
     ResolvedProject,
     add_project,
     ensure_bearer_token,
@@ -22,14 +26,16 @@ from agentplane.cli.project import (
     remove_project,
     resolve_project,
 )
+from agentplane.cli.serve import main as serve_main
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.hook_events import handle_hook
-from agentplane.services import bus, monitor
+from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.migrations import schema_version
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -131,6 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project", dest="project", default=None, help="Project id or path")
     p.add_argument("--as", dest="as_agent", default=None, help="Acting agent id")
     p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+    p.add_argument(
+        "--no-fallback",
+        dest="no_fallback",
+        action="store_true",
+        help="Exit 67 when the daemon is unreachable instead of opening the database",
+    )
     p.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
     p.add_argument("--config", type=Path, default=None, help="Override user config TOML path")
 
@@ -154,6 +166,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp_prem.add_argument("project_id")
 
     sub.add_parser("whoami", help="Show resolved project, source, and identity")
+
+    sp_serve = sub.add_parser("serve", help="Run the local daemon")
+    sp_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    sp_serve.add_argument("--rotate", action="store_true")
+    sp_serve.add_argument("--interval", type=float, default=15.0)
+
+    sub.add_parser("upgrade", help="Apply database migrations")
+    sp_un = sub.add_parser("uninstall", help="Remove hook and MCP config written by init")
+    sp_un.add_argument("--purge", action="store_true", help="Also delete the project database")
+    sub.add_parser("self-test", help="Isolated smoke run on a temporary database")
+
+    sp_master = sub.add_parser("master", help="Master intake, scope check, and controller")
+    master_sub = sp_master.add_subparsers(dest="master_cmd", required=True)
+    master_sub.add_parser("intake")
+    master_sub.add_parser("scope-check")
+    master_sub.add_parser("tick")
+    master_sub.add_parser("controller")
 
     sp_bind = sub.add_parser("bind", help="Bind session id to agent id")
     sp_bind.add_argument("--agent", required=True)
@@ -291,6 +320,17 @@ def _run_command(
         if args.proj_cmd == "remove":
             return 0, {"removed": remove_project(args.project_id, cfg)}, None
 
+    if cmd == "serve":
+        argv = ["--port", str(args.port), "--interval", str(args.interval)]
+        if args.rotate:
+            argv.append("--rotate")
+        if cfg is not None:
+            argv.extend(["--config", str(cfg)])
+        return serve_main(argv), None, None
+
+    if cmd == "self-test":
+        return 0, _run_self_test(clock), None
+
     if cmd == "mcp":
         rc = serve_stdio(
             project_arg=args.project,
@@ -302,21 +342,42 @@ def _run_command(
 
     resolved = resolve_project(project_arg=args.project, env=env, cwd=cwd, config_path=cfg)
     sdir = resolved.state_dir
+    actor_hint = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip() or None
+    http_hit = execute_over_http(args, resolved, cfg, actor=actor_hint)
+    if http_hit is not None:
+        return http_hit[0], http_hit[1], resolved
 
     if cmd == "whoami":
         actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or None
         return 0, {"project": resolved.to_meta(), "agent_id": actor}, resolved
 
     if cmd == "doctor":
+        version = None
+        if database_file(sdir).exists():
+            with read_connection(sdir) as conn:
+                version = schema_version(conn)
         return (
             0,
             {
                 "db_exists": database_file(sdir).exists(),
+                "schema_version": version,
                 "token_configured": read_bearer_token(cfg) is not None,
                 "state_dir": str(sdir),
             },
             resolved,
         )
+
+    if cmd == "upgrade":
+        with write_connection(sdir) as conn:
+            version = schema_version(conn)
+        return 0, {"schema_version": version}, resolved
+
+    if cmd == "uninstall":
+        return 0, _uninstall(resolved, cfg, purge=bool(args.purge)), resolved
+
+    if cmd == "master":
+        rc_master, master_result = _run_master(args, resolved, sdir, clock)
+        return rc_master, master_result, resolved
 
     if cmd == "hook":
         raw = sys.stdin.read().strip()
@@ -464,6 +525,103 @@ def _run_command(
     return 64, None, resolved
 
 
+_POLICY_HEALTH = ("wrong_worktree", "wrong_project", "pr_not_draft", "unowned_paths")
+_HOOK_CONFIGS = (
+    Path(".cursor/mcp.json"),
+    Path(".mcp.json"),
+    Path(".claude/settings.json"),
+    Path(".cursor/hooks.json"),
+)
+
+
+def _run_master(
+    args: argparse.Namespace,
+    resolved: ResolvedProject,
+    state_dir: Path,
+    clock: Clock,
+) -> tuple[int, Any]:
+    listener = FileListenerHealth(state_dir)
+    if args.master_cmd == "controller":
+        st = controller.status(state_dir, clock=clock, listener_health=listener)
+        return 0, st if args.as_json else controller.format_status(st)
+    if args.master_cmd == "tick":
+        return 0, controller.reconcile(
+            state_dir,
+            clock=clock,
+            listener_health=listener,
+            apply=True,
+            project_id=resolved.id,
+            repo_path=resolved.repo_path,
+        )
+    if args.master_cmd == "scope-check":
+        res = controller.reconcile(
+            state_dir,
+            clock=clock,
+            listener_health=listener,
+            apply=False,
+            project_id=resolved.id,
+            repo_path=resolved.repo_path,
+        )
+        items = [it for it in res["items"] if it.get("health") in _POLICY_HEALTH]
+        return 0, {"items": items}
+    if args.master_cmd == "intake":
+        tasks = WorkflowEngine(state_dir, clock=clock, knowledge=_NullKnowledge()).list_tasks(
+            state="intake"
+        )
+        return 0, tasks
+    return 64, None
+
+
+def _uninstall(
+    resolved: ResolvedProject, config_path: Path | None, *, purge: bool
+) -> dict[str, Any]:
+    removed: list[str] = []
+    for rel in _HOOK_CONFIGS:
+        path = resolved.repo_path / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if "agentplane" not in text:
+            continue
+        path.unlink()
+        removed.append(rel.as_posix())
+    purged = False
+    if purge:
+        if resolved.state_dir.exists():
+            shutil.rmtree(resolved.state_dir)
+        remove_project(resolved.id, config_path)
+        purged = True
+    return {"removed": removed, "purged": purged}
+
+
+def _run_self_test(clock: Clock) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="agentplane-self-test-") as raw:
+        state = Path(raw)
+        now = iso(clock())
+        with write_connection(state) as conn:
+            settings_repo.set_setting(conn, "master_address", "master", now=now)
+            for aid, tier in (("master", "master"), ("ap-core", "lead")):
+                agents_repo.upsert_agent(
+                    conn,
+                    agent_id=aid,
+                    role="coding",
+                    tier=tier,
+                    parent_agent=None,
+                    runtime="cli",
+                    session_ref=None,
+                    status="idle",
+                    owned_paths=[],
+                    metadata={},
+                    now=now,
+                )
+        talk = Talk(state, knowledge=_NullKnowledge(), clock=clock)
+        thread = talk.ask("master", "ap-core", "self-test")
+        talk.reply(thread["thread_id"], "ap-core", status="working", body="ack", eta_minutes=5)
+        talk.reply(thread["thread_id"], "ap-core", status="answered", body="ok")
+        closed = talk.close(thread["thread_id"], "master", note="self-test")
+    return {"ok": closed.get("status") == "closed", "thread_id": thread["thread_id"]}
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -486,7 +644,7 @@ def main(
     resolved: ResolvedProject | None = None
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
-        if args.cmd != "mcp":
+        if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc
     except ProjectRequiredError as err:

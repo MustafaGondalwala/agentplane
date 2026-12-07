@@ -1,0 +1,99 @@
+{
+  "tools": [
+    {
+      "name": "plane_ask",
+      "description": "Ask or order an agent, reply with status+ETA, list/show/close threads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plane_ticket",
+      "description": "Raise concerns and manage QA-gated tickets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plane_task",
+      "description": "Manage goals, 9-stage SDLC tasks, plans, reviews, and HITL gates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plane_bus",
+      "description": "Publish, poll, and sync events on the project event bus.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plane_master",
+      "description": "Master status and monitor views.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plane_knowledge",
+      "description": "Publish and propose knowledge events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  ],
+  "result_envelope": [
+    "project",
+    "result",
+    "_plane_delta"
+  ]
+}
