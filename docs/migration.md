@@ -52,7 +52,9 @@ src/agentplane/
                 ports.py holds every port the services call: worker dispatch, transcript source, external signals (fix 9)
   api/          REST /v1 and events (not in this migration)
   mcp/          tool schemas, JSON-RPC, transport-agnostic; stdio shim
-  cli/          argparse entrypoint and command modules
+  cli/          argparse entrypoint and command modules: identity.py (the only reader of the environment for identity),
+                listen.py (the only reader of the listener pidfile), project.py (the one state-dir resolver),
+                compose.py (the one composition root), external.py (job files and locks)
   scheduler/    watch loop and daemon (not in this migration beyond the watch loop)
   runtimes/     Claude Code, Cursor, Antigravity: identity, hooks, adapters
   web/          prebuilt static UI (ap-ux; not in this migration)
@@ -62,7 +64,7 @@ Note: `plan_v1` (gate `gate_133c580b3c`, approved) named `interfaces/mcp` and `i
 
 ## 3. Mapping table
 
-Rule for this table: SQL read queries (the `*_in_conn` functions) live in `storage/repositories` and services call them (architect fix 6; this covers talk, tickets, knowledge and monitor). Every public (non-underscore) top-level name, and every module-level constant or dispatch table, has its own row or is named in a row. Private helpers (leading `_`) move with the public symbol that owns them unless their row says otherwise. "Dropped" means not carried into agentplane; see section 5.
+Rule for this table: every SQL statement, read or write, lives in `storage/repositories`. Services call repository functions and never run SQL themselves (K3, architect fix 6). Where a row names a function that runs SQL inline, the row says where that SQL moves. Every public (non-underscore) top-level name, and every module-level constant or dispatch table, has its own row or is named in a row. Private helpers (leading `_`) move with the public symbol that owns them unless their row says otherwise. "Dropped" means not carried into agentplane; see section 5.
 
 ### 3.1 `src/agent_plane/`
 
@@ -81,12 +83,12 @@ Rule for this table: SQL read queries (the `*_in_conn` functions) live in `stora
 | `tickets.py` | `inbox_in_conn`, `waiting_in_conn` | queries in `storage/repositories/tickets.py`; `services/tickets.py` calls them (fix 6) | read models |
 | `talk.py` | `THREAD_KINDS`, `THREAD_STATUSES`, `REPLY_STATUSES`, `SETTLING_STATUSES`, `HUMAN`, `turn_for`, `_last_message_in_conn` | `domain/talk.py` | see ticket `tkt_9c8485d4b6` (settling replies) |
 | `talk.py` | `current_session_id`, `detect_runtime`, `resolve_identity` | `cli/identity.py`: the interface reads the environment and passes the resolved identity into services (fix 4) | `ENV_AGENT_ID` stays `AGENT_PLANE_AGENT_ID` (see 5) |
-| `talk.py` | `SESSION_ENV_VARS`, `RUNTIME_ENV_VARS`, `ENV_AGENT_ID` | `runtimes/env.py` (data: per-runtime variable names) | |
+| `talk.py` | `SESSION_ENV_VARS`, `RUNTIME_ENV_VARS`, `ENV_AGENT_ID` | `cli/identity.py`: the only reader of these variables. No service imports it (QA item b) | `ENV_AGENT_ID` stays `AGENT_PLANE_AGENT_ID` (see 5) |
 | `talk.py` | `is_moderator_in_conn`, `_master_address`, `_row_to_thread`, `_thread_in_conn`, `_messages_in_conn`, `_last_author_in_conn`, `_clip`, `_hhmm`, `_parse_iso`, `_iso`, `_now` | `storage/repositories/talk.py`, `domain/talk.py` | split by I/O |
 | `talk.py` | `Talk` | `services/talk.py` | ask / reply / wait / inbox; takes the resolved identity as an argument (fix 4) |
 | `talk.py` | `waiting_in_conn`, `inbox_in_conn` | queries in `storage/repositories/talk.py`; `services/talk.py` calls them (fix 6) | read models |
 | `talk.py` | `format_wake`, `LISTENER_BEAT_S`, `LISTENER_HUNG_S` | `domain/listener.py` | pure formatting and timing rules |
-| `talk.py` | `listen`, `listener_state`, `_listener_file`, `_pid_alive`, `_listen_cursor_key` | `cli/listen.py` | blocking loop, pidfile and heartbeat are interface code (fix 7) |
+| `talk.py` | `listen`, `listener_state`, `_listener_file`, `_pid_alive`, `_listen_cursor_key` | `cli/listen.py` | blocking loop, pidfile and heartbeat are interface code. The listener pidfile is read only by the interface; services see it through the `ListenerHealth` port (fix 7, QA item c) |
 | `talk.py` | `_wake_events_in_conn` | `storage/repositories/events.py` | SQL query |
 | `bus.py` | `VALID_CHANNELS`, `WAKE_CHANNELS` | `domain/bus.py` | |
 | `bus.py` | `publish_in_tx`, `poll_in_conn`, `get_cursor`, `set_cursor`, `_row_to_event` | `storage/repositories/events.py` | |
@@ -101,14 +103,19 @@ Rule for this table: SQL read queries (the `*_in_conn` functions) live in `stora
 | `store.py` | `DEFAULT_SETTINGS` | `storage/repositories/settings.py` (defaults) | demon-specific keys and defaults: section 5 |
 | `store.py` | `utc_now_iso`, `new_id` | `storage/ids.py` | |
 | `knowledge.py` | `CHANNEL`, `SUMMARY_MAX` | `domain/knowledge.py` | constants |
-| `knowledge.py` | `propose_in_tx`, `propose`, `note_changed_in_tx`, `note_changed`, `record_published`, `sweep_stale`, `maybe_sweep`, `due_in_conn`, `inbox_in_conn`, `clear_due_in_tx`, `match_contract`, `rel_path`, `contract_patterns_in_conn`, `knowledge_agent_in_conn`, `_clip`, `_last_change_ts`, `_last_published_ts` | `services/knowledge.py` | publish and sweep |
+| `knowledge.py` | `due_in_conn`, `inbox_in_conn`, `contract_patterns_in_conn`, `knowledge_agent_in_conn` | `storage/repositories/knowledge.py`; `services/knowledge.py` calls them (fix 6) | read queries |
+| `knowledge.py` | `propose_in_tx`, `propose`, `note_changed_in_tx`, `note_changed`, `record_published`, `sweep_stale`, `maybe_sweep`, `clear_due_in_tx`, `_clip`, `_last_change_ts`, `_last_published_ts` | `services/knowledge.py`. The SQL inside `propose_in_tx`, `note_changed_in_tx`, `record_published`, `sweep_stale`, `clear_due_in_tx` and `_last_published_ts` moves to `storage/repositories/knowledge.py` (fix 6). `match_contract` and `rel_path` are domain, see `domain/knowledge.py` | publish and sweep |
 | `knowledge.py` | `transcript_paths` | port `TranscriptSource` in `services/ports.py`; the per-runtime globs in `runtimes/transcripts.py` implement it (fix 2) | |
 | `monitor.py` | `EVENT_MAP` | per-runtime table in `runtimes/hook_events.py`, passed into services as config (fix 3) | the state mapping stays in domain |
 | `monitor.py` | `FIELDS`, `RULES`, `INBOX_RULES`, `STATE_FOR`, `RAW_RETENTION_DAYS`, `ROLLUP_RETENTION_DAYS`, `FYI_RETENTION_DAYS` | `domain/monitor.py` | constants |
 | `monitor.py` | `_conditions`, `_evaluate`, `_personal`, `_age_min`, `_minutes` | `domain/monitor.py` | pure rules |
-| `monitor.py` | `record`, `record_hook`, `_read_new`, `_agent_for`, `_apply`, `_tokens`, `_retention`, `sweep`, `status`, `format_status`, `inbox_in_conn` | `services/monitor.py` | |
-| `monitor.py` | `activity_dir`, `_tool_of`, `_listener_health`, `_bg_crashed` | `services/monitor.py` (ports) | `_bg_crashed` reads a demon background-job file: external signal port, see 5 |
-| `controller.py` | `_collect_items`, `_maybe_dispatch_actions`, `_item`, `_is_agent_offline`, `_active_eta_agents_in_conn`, `reconcile`, `quarantine_agent`, `status`, `format_status`, `current_lease`, `acquire_lease` | `services/controller.py` | deterministic policy loop, not an LLM (K4) |
+| `monitor.py` | `record`, `record_hook`, `_agent_for`, `format_status` | `services/monitor.py` | |
+| `monitor.py` | `_read_new`, `_apply`, `_tokens`, `_retention`, `sweep`, `status`, `inbox_in_conn` | `services/monitor.py` calls them. The SQL moves to `storage/repositories/monitor.py` (fix 6) | |
+| `monitor.py` | `activity_dir`, `_tool_of` | `services/monitor.py` | |
+| `monitor.py` | `_listener_health` | port `ListenerHealth` in `services/ports.py`, implemented by `cli/listen.py`, the only reader of the listener pidfile (QA items a and c) | |
+| `monitor.py` | `_bg_crashed` | port `BackgroundJobs` in `services/ports.py`, implemented in `cli/external.py`, which reads the job file (QA item a) | external signal, see 5 |
+| `controller.py` | `_collect_items`, `_maybe_dispatch_actions`, `_item`, `_is_agent_offline`, `reconcile`, `quarantine_agent`, `status`, `format_status` | `services/controller.py`: deterministic policy loop, not an LLM (K4). The SQL inside `reconcile`, `quarantine_agent` and `status` moves to `storage/repositories/controller.py` (fix 6) | |
+| `controller.py` | `_active_eta_agents_in_conn`, `current_lease`, `acquire_lease` | `storage/repositories/controller.py`; `services/controller.py` calls them (fix 6) | queries and lease rows |
 | `controller.py` | `_load_bg_jobs_state`, `_knowledge_backlog`, `_KB_CACHE` (mtime cache of the knowledge backlog) | external-signal ports, see 5 | demon-specific inputs |
 | `controller.py` | `build_bootstrap_prompt` | `services/bootstrap.py` | text generalised, see 5 |
 | `controller.py` | `_now`, `_iso`, `_parse`, `_pid_alive`, `_setting_float` | `domain/time.py` and `services/` | helpers |
