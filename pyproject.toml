@@ -12,6 +12,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # Runtime: standard library only (KICKOFF K2). Keep this list empty.
 dependencies = []
+
+[project.scripts]
+agentplane = "agentplane.cli.main:main"
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Programming Language :: Python :: 3",

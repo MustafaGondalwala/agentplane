@@ -1,0 +1,500 @@
+"""Unified ``agentplane`` CLI entry point (docs/design/cli.md, ADR-0003)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli.listen import FileListenerHealth, run_listener
+from agentplane.cli.project import (
+    ResolvedProject,
+    add_project,
+    ensure_bearer_token,
+    format_project_banner,
+    list_projects,
+    read_bearer_token,
+    remove_project,
+    resolve_project,
+)
+from agentplane.mcp.stdio import serve_stdio
+from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services import bus, monitor
+from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.talk import Talk
+from agentplane.services.tickets import TicketDesk
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import sessions as sessions_repo
+from agentplane.storage.repositories import settings as settings_repo
+
+__all__ = ["build_parser", "main"]
+
+_DECLARED_STATUSES = ("idle", "busy", "blocked")
+
+
+class _NullKnowledge:
+    def note_changed(
+        self,
+        conn: Any,
+        *,
+        actor: str,
+        files: Any,
+        source: str,
+        ref_id: str,
+        now: str,
+    ) -> None:
+        return None
+
+    def propose(
+        self,
+        conn: Any,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: Any,
+        now: str,
+    ) -> None:
+        return None
+
+
+def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
+    actor = getattr(args, "as_agent", None) or env.get("AGENT_PLANE_AGENT_ID") or ""
+    actor = actor.strip()
+    if not actor:
+        raise ValueError("agent identity required: pass --as <agent-id> or set AGENT_PLANE_AGENT_ID")
+    return actor
+
+
+def _emit_ok(
+    result: Any,
+    *,
+    resolved: ResolvedProject | None,
+    as_json: bool,
+) -> None:
+    meta = resolved.to_meta() if resolved is not None else None
+    if as_json:
+        sys.stdout.write(
+            json.dumps({"project": meta, "ok": True, "result": result}, ensure_ascii=False) + "\n"
+        )
+        return
+    if resolved is not None:
+        sys.stdout.write(format_project_banner(resolved) + "\n")
+    if isinstance(result, str):
+        sys.stdout.write(result + "\n")
+    else:
+        sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+
+
+def _emit_err(
+    code: str,
+    message: str,
+    *,
+    details: dict[str, Any] | None = None,
+    resolved: ResolvedProject | None = None,
+    as_json: bool,
+) -> None:
+    meta = resolved.to_meta() if resolved is not None else None
+    if as_json:
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "project": meta,
+                    "ok": False,
+                    "error": {"code": code, "message": message, "details": details or {}},
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    else:
+        if resolved is not None:
+            sys.stderr.write(format_project_banner(resolved) + "\n")
+        sys.stderr.write(f"error [{code}]: {message}\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level ``agentplane`` argument parser."""
+    p = argparse.ArgumentParser(prog="agentplane", description="AgentPlane coordination CLI.")
+    p.add_argument("--project", dest="project", default=None, help="Project id or path")
+    p.add_argument("--as", dest="as_agent", default=None, help="Acting agent id")
+    p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+    p.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
+    p.add_argument("--config", type=Path, default=None, help="Override user config TOML path")
+
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    # init
+    sp = sub.add_parser("init", help="Initialize .agentplane/ and register project")
+    sp.add_argument("path", nargs="?", default=".", help="Repository path")
+    sp.add_argument("--id", dest="project_id", default=None)
+    sp.add_argument("--name", default=None)
+
+    # project
+    sp_proj = sub.add_parser("project", help="Manage project registry")
+    proj_sub = sp_proj.add_subparsers(dest="proj_cmd", required=True)
+    proj_sub.add_parser("list")
+    sp_padd = proj_sub.add_parser("add")
+    sp_padd.add_argument("path")
+    sp_padd.add_argument("--id", dest="project_id", default=None)
+    sp_padd.add_argument("--name", default=None)
+    sp_prem = proj_sub.add_parser("remove")
+    sp_prem.add_argument("project_id")
+
+    sub.add_parser("whoami", help="Show resolved project, source, and identity")
+
+    sp_bind = sub.add_parser("bind", help="Bind session id to agent id")
+    sp_bind.add_argument("--agent", required=True)
+    sp_bind.add_argument("--session", required=True)
+    sp_bind.add_argument("--runtime", default="cli")
+
+    # agent
+    sp_ag = sub.add_parser("agent", help="Agent registry and heartbeat")
+    ag_sub = sp_ag.add_subparsers(dest="ag_cmd", required=True)
+    sp_ag_reg = ag_sub.add_parser("register")
+    sp_ag_reg.add_argument("--id", required=True)
+    sp_ag_reg.add_argument("--role", default="coding")
+    sp_ag_reg.add_argument("--tier", default="worker")
+    sp_ag_reg.add_argument("--parent", default=None)
+    sp_ag_reg.add_argument("--runtime", default="cli")
+    ag_sub.add_parser("list")
+    sp_ag_hb = ag_sub.add_parser("heartbeat")
+    sp_ag_hb.add_argument("--status", required=True)
+    sp_ag_hb.add_argument("--note", default="")
+
+    # sync & listen & status
+    sp_sync = sub.add_parser("sync", help="Sync unread events, tasks, gates, and inbox")
+    sp_sync.add_argument("--advance", action="store_true")
+    sp_sync.add_argument("--limit", type=int, default=20)
+
+    sp_listen = sub.add_parser("listen", help="Block until a wake arrives for --as")
+    sp_listen.add_argument("--timeout", type=float, default=600.0)
+
+    sub.add_parser("status", help="Show agent declared status and observed activity")
+
+    # ask / reply / thread
+    sp_ask = sub.add_parser("ask", help="Ask or order another agent")
+    sp_ask.add_argument("--to", required=True)
+    sp_ask.add_argument("--question", required=True)
+    sp_ask.add_argument("--order", action="store_true")
+    sp_ask.add_argument("--deadline", type=float, default=30.0)
+
+    sp_rep = sub.add_parser("reply", help="Reply in a thread")
+    sp_rep.add_argument("--thread", required=True)
+    sp_rep.add_argument("--status", required=True)
+    sp_rep.add_argument("--body", required=True)
+    sp_rep.add_argument("--eta", type=float, default=None)
+
+    sp_th = sub.add_parser("thread", help="Thread commands")
+    th_sub = sp_th.add_subparsers(dest="th_cmd", required=True)
+    sp_th_list = th_sub.add_parser("list")
+    sp_th_list.add_argument("--status", default=None)
+    sp_th_show = th_sub.add_parser("show")
+    sp_th_show.add_argument("--id", required=True)
+    sp_th_close = th_sub.add_parser("close")
+    sp_th_close.add_argument("--id", required=True)
+    sp_th_close.add_argument("--note", default="")
+
+    # ticket
+    sp_tk = sub.add_parser("ticket", help="Ticket commands")
+    tk_sub = sp_tk.add_subparsers(dest="tk_cmd", required=True)
+    sp_tk_list = tk_sub.add_parser("list")
+    sp_tk_list.add_argument("--state", default=None)
+    sp_tk_show = tk_sub.add_parser("show")
+    sp_tk_show.add_argument("--id", required=True)
+    sp_tk_rc = tk_sub.add_parser("raise-concern")
+    sp_tk_rc.add_argument("--title", required=True)
+    sp_tk_rc.add_argument("--body", default="")
+    sp_tk_rc.add_argument("--module", default=None)
+    sp_tk_rc.add_argument("--evidence", nargs="*", default=[])
+
+    # task
+    sp_ts = sub.add_parser("task", help="Task & gate commands")
+    ts_sub = sp_ts.add_subparsers(dest="ts_cmd", required=True)
+    sp_ts_list = ts_sub.add_parser("list")
+    sp_ts_list.add_argument("--state", default=None)
+    sp_ts_list.add_argument("--assignee", default=None)
+    sp_ts_show = ts_sub.add_parser("show")
+    sp_ts_show.add_argument("--id", required=True)
+    ts_sub.add_parser("pending-gates")
+    ts_sub.add_parser("board")
+
+    # bus
+    sp_bus = sub.add_parser("bus", help="Event bus commands")
+    bus_sub = sp_bus.add_subparsers(dest="bus_cmd", required=True)
+    sp_bp = bus_sub.add_parser("publish")
+    sp_bp.add_argument("--to", required=True)
+    sp_bp.add_argument("--kind", required=True)
+    sp_bp.add_argument("--summary", required=True)
+    sp_bp.add_argument("--channel", default="chat")
+
+    # settings
+    sp_set = sub.add_parser("settings", help="Project settings")
+    set_sub = sp_set.add_subparsers(dest="set_cmd", required=True)
+    set_sub.add_parser("show")
+    sp_ss = set_sub.add_parser("set")
+    sp_ss.add_argument("key")
+    sp_ss.add_argument("value")
+
+    # hook / mcp / doctor
+    sp_hk = sub.add_parser("hook", help="Record a runtime hook event from stdin")
+    sp_hk.add_argument("runtime", choices=("claude", "cursor", "antigravity"))
+    sp_hk.add_argument("event")
+
+    sub.add_parser("mcp", help="Run stdio MCP shim bound to the resolved project")
+    sub.add_parser("doctor", help="Check project, database, and user token config")
+    return p
+
+
+def _run_command(
+    args: argparse.Namespace,
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    clock: Clock,
+) -> tuple[int, Any, ResolvedProject | None]:
+    now = iso(clock())
+    cfg = args.config
+    cmd = args.cmd
+
+    if cmd == "init":
+        repo = Path(args.path).expanduser().resolve()
+        sdir = repo / ".agentplane"
+        sdir.mkdir(parents=True, exist_ok=True)
+        with write_connection(sdir) as conn:
+            settings_repo.set_setting(conn, "project_name", repo.name, now=now)
+        rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
+        ensure_bearer_token(cfg)
+        resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
+        return 0, rec.to_summary(), resolved
+
+    if cmd == "project":
+        if args.proj_cmd == "list":
+            return 0, [r.to_summary() for r in list_projects(cfg)], None
+        if args.proj_cmd == "add":
+            rec = add_project(
+                args.path, project_id=args.project_id, name=args.name, config_path=cfg
+            )
+            return 0, rec.to_summary(), None
+        if args.proj_cmd == "remove":
+            return 0, {"removed": remove_project(args.project_id, cfg)}, None
+
+    if cmd == "mcp":
+        rc = serve_stdio(
+            project_arg=args.project,
+            agent_id=args.as_agent or env.get("AGENT_PLANE_AGENT_ID"),
+            config_path=cfg,
+            clock=clock,
+        )
+        return rc, None, None
+
+    resolved = resolve_project(project_arg=args.project, env=env, cwd=cwd, config_path=cfg)
+    sdir = resolved.state_dir
+
+    if cmd == "whoami":
+        actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or None
+        return 0, {"project": resolved.to_meta(), "agent_id": actor}, resolved
+
+    if cmd == "doctor":
+        return (
+            0,
+            {
+                "db_exists": database_file(sdir).exists(),
+                "token_configured": read_bearer_token(cfg) is not None,
+                "state_dir": str(sdir),
+            },
+            resolved,
+        )
+
+    if cmd == "hook":
+        raw = sys.stdin.read().strip()
+        payload = json.loads(raw) if raw else {}
+        ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
+        return 0, {"recorded": ok}, resolved
+
+    if cmd == "bind":
+        with write_connection(sdir) as conn:
+            sessions_repo.bind_session(
+                conn, args.session, args.agent, runtime=args.runtime, now=now
+            )
+        return 0, {"session_id": args.session, "agent_id": args.agent}, resolved
+
+    if cmd == "agent":
+        if args.ag_cmd == "register":
+            with write_connection(sdir) as conn:
+                agents_repo.upsert_agent(
+                    conn,
+                    agent_id=args.id,
+                    role=args.role,
+                    tier=args.tier,
+                    parent_agent=args.parent,
+                    runtime=args.runtime,
+                    session_ref=None,
+                    status="idle",
+                    owned_paths=[],
+                    metadata={},
+                    now=now,
+                )
+                row = agents_repo.get_agent(conn, args.id)
+            return 0, row, resolved
+        if args.ag_cmd == "list":
+            if not database_file(sdir).exists():
+                return 0, [], resolved
+            with read_connection(sdir) as conn:
+                return 0, agents_repo.list_agents(conn), resolved
+        if args.ag_cmd == "heartbeat":
+            if args.status not in _DECLARED_STATUSES:
+                raise InvalidStatusError(
+                    f"status must be one of {_DECLARED_STATUSES}",
+                    details={"allowed": list(_DECLARED_STATUSES)},
+                )
+            actor = _identity(args, env)
+            res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).post_status(
+                actor, args.status, note=args.note
+            )
+            return 0, res, resolved
+
+    if cmd == "sync":
+        actor = _identity(args, env)
+        res = WorkflowEngine(sdir, clock=clock, knowledge=_NullKnowledge()).sync_agent(
+            actor, advance_cursor=bool(args.advance), limit=args.limit
+        )
+        return 0, res, resolved
+
+    if cmd == "listen":
+        actor = _identity(args, env)
+        rc, msg = run_listener(sdir, actor, timeout_s=args.timeout, clock=clock)
+        return rc, msg, resolved
+
+    if cmd == "status":
+        st = monitor.status(
+            state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir)
+        )
+        return 0, st if args.as_json else monitor.format_status(st), resolved
+
+    if cmd == "ask":
+        actor = _identity(args, env)
+        res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).ask(
+            actor,
+            args.to,
+            args.question,
+            kind="order" if args.order else "ask",
+            deadline_minutes=args.deadline,
+        )
+        return 0, res, resolved
+
+    if cmd == "reply":
+        actor = _identity(args, env)
+        res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).reply(
+            args.thread, actor, status=args.status, body=args.body, eta_minutes=args.eta
+        )
+        return 0, res, resolved
+
+    if cmd == "thread":
+        t_svc = Talk(sdir, knowledge=_NullKnowledge(), clock=clock)
+        if args.th_cmd == "list":
+            return 0, t_svc.list(status=args.status), resolved
+        if args.th_cmd == "show":
+            return 0, t_svc.show(args.id), resolved
+        if args.th_cmd == "close":
+            return 0, t_svc.close(args.id, _identity(args, env), note=args.note), resolved
+
+    if cmd == "ticket":
+        tk_svc = TicketDesk(sdir, knowledge=_NullKnowledge(), clock=clock)
+        if args.tk_cmd == "list":
+            return 0, tk_svc.list(state=args.state), resolved
+        if args.tk_cmd == "show":
+            return 0, tk_svc.show(args.id), resolved
+        if args.tk_cmd == "raise-concern":
+            res = tk_svc.raise_concern(
+                _identity(args, env),
+                args.title,
+                body=args.body,
+                module=args.module,
+                evidence=list(args.evidence),
+            )
+            return 0, res, resolved
+
+    if cmd == "task":
+        wf = WorkflowEngine(sdir, clock=clock, knowledge=_NullKnowledge())
+        if args.ts_cmd == "list":
+            return 0, wf.list_tasks(state=args.state, assignee=args.assignee), resolved
+        if args.ts_cmd == "show":
+            return 0, wf.get_task(args.id), resolved
+        if args.ts_cmd == "pending-gates":
+            return 0, wf.pending_gates(), resolved
+        if args.ts_cmd == "board":
+            return 0, wf.board_snapshot(), resolved
+
+    if cmd == "bus" and args.bus_cmd == "publish":
+        actor = _identity(args, env)
+        with write_connection(sdir) as conn:
+            res = bus.publish(
+                conn,
+                channel=args.channel,
+                from_agent=actor,
+                to_agent=args.to,
+                kind=args.kind,
+                summary=args.summary,
+                now=now,
+            )
+        return 0, res, resolved
+
+    if cmd == "settings":
+        if args.set_cmd == "show":
+            if not database_file(sdir).exists():
+                return 0, {}, resolved
+            with read_connection(sdir) as conn:
+                return 0, settings_repo.all_settings(conn), resolved
+        if args.set_cmd == "set":
+            with write_connection(sdir) as conn:
+                settings_repo.set_setting(conn, args.key, args.value, now=now)
+            return 0, {"key": args.key, "value": args.value}, resolved
+
+    return 64, None, resolved
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+    clock: Clock | None = None,
+) -> int:
+    """Entry point for the ``agentplane`` CLI."""
+    environ = env if env is not None else os.environ
+    work_dir = cwd or Path.cwd()
+    clk = clock or utc_now
+    parser = build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 64
+        return 0 if code == 0 else 64
+
+    as_json = bool(args.as_json)
+    resolved: ResolvedProject | None = None
+    try:
+        rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
+        if args.cmd != "mcp":
+            _emit_ok(result, resolved=resolved, as_json=as_json)
+        return rc
+    except ProjectRequiredError as err:
+        _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
+        return err.cli_exit
+    except ApiError as err:
+        _emit_err(err.code, err.message, details=err.details, resolved=resolved, as_json=as_json)
+        return err.cli_exit
+    except (KeyError, PermissionError, ValueError) as err:
+        _emit_err("error", str(err), resolved=resolved, as_json=as_json)
+        return 1
