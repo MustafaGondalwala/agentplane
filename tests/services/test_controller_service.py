@@ -13,6 +13,7 @@ from agentplane.services import controller, monitor, talk, tickets, workflow
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
+from agentplane.storage.repositories import workflow as wf_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -199,3 +200,91 @@ def test_quarantine_releases_tickets_and_task_leases(tmp_path: Path) -> None:
     assert task["task_id"] in res["tasks"]
     assert tk_svc.show(tk["ticket_id"])["state"] == "triaged"
     assert wf_svc.get_task(task["task_id"])["lease_owner"] is None
+
+
+def _rewrite_agent(state: Path, agent_id: str, *, metadata: dict[str, Any]) -> None:
+    with write_connection(state) as conn:
+        row = agents_repo.get_agent(conn, agent_id)
+        assert row is not None
+        agents_repo.upsert_agent(
+            conn,
+            agent_id=agent_id,
+            role=str(row["role"]),
+            tier=str(row["tier"]),
+            parent_agent=row["parent_agent"],
+            runtime=str(row["runtime"]),
+            session_ref=row["session_ref"],
+            status=str(row["status"]),
+            owned_paths=list(row["owned_paths"]),
+            metadata=metadata,
+            now=START.isoformat(),
+        )
+
+
+def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/agentplane/cli/"])
+    wf_svc.assign_task(task["task_id"], "ap-core")
+    _rewrite_agent(
+        tmp_path,
+        "ap-core",
+        metadata={
+            "worktree": str(tmp_path / "shared"),
+            "bound_project": "other-board",
+            "pr_draft": False,
+            "changed_files": ["src/agentplane/api/routes.py"],
+        },
+    )
+    _rewrite_agent(
+        tmp_path,
+        "ap-qa",
+        metadata={
+            "worktree": str(tmp_path / ".worktrees" / "ap-qa"),
+            "bound_project": "demo",
+            "pr_draft": True,
+            "changed_files": ["src/agentplane/cli/main.py"],
+        },
+    )
+    _rewrite_agent(
+        tmp_path,
+        "master",
+        metadata={"worktree": str(tmp_path / "shared"), "bound_project": "other-board"},
+    )
+
+    res = controller.reconcile(
+        tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
+    )
+    by_owner: dict[str, set[str]] = {}
+    for item in res["items"]:
+        if item["health"] in {"wrong_worktree", "wrong_project", "pr_not_draft", "unowned_paths"}:
+            by_owner.setdefault(str(item["owner"]), set()).add(str(item["health"]))
+    assert by_owner["ap-core"] == {
+        "wrong_worktree",
+        "wrong_project",
+        "pr_not_draft",
+        "unowned_paths",
+    }
+    assert "ap-qa" not in by_owner
+    assert "master" not in by_owner
+    with write_connection(tmp_path) as conn:
+        wf_repo.insert_review(
+            conn,
+            review_id="rev_qa_pass",
+            task_id=task["task_id"],
+            reviewer="ap-qa",
+            kind="qa_test",
+            verdict="pass",
+            summary="qa passed",
+            findings_json="[]",
+            test_results_json="[]",
+            now=START.isoformat(),
+        )
+    cleared = controller.reconcile(
+        tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
+    )
+    healths = {item["health"] for item in cleared["items"] if item["owner"] == "ap-core"}
+    assert "pr_not_draft" not in healths
+    assert "wrong_worktree" in healths
+    assert "unowned_paths" in healths

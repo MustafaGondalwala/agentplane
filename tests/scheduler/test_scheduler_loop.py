@@ -7,6 +7,7 @@ from pathlib import Path
 
 from agentplane.cli.project import add_project
 from agentplane.scheduler.loop import DaemonScheduler
+from agentplane.services import controller
 from agentplane.services.talk import Talk
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -76,3 +77,35 @@ def test_scheduler_tick_once_runs_sweeps_and_controller_hook(tmp_path: Path) -> 
     # Background start/stop exits cleanly
     sched.start()
     sched.stop()
+
+
+def test_scheduler_reconciles_controller_with_apply(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    clock = Clock()
+    with write_connection(state) as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={"worktree": str(repo), "bound_project": "other"},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", config_path=cfg)
+    sched = DaemonScheduler(config_path=cfg, interval_s=15.0, clock=clock)
+    res = sched.tick_once()
+    ctrl = res["projects"]["demo"]["controller"]
+    assert ctrl["items"] >= 1
+    assert ctrl["dispatched"] >= 1
+    st = controller.status(state, clock=clock)
+    healths = {item["health"] for item in st["items"]}
+    assert "wrong_worktree" in healths
+    assert "wrong_project" in healths

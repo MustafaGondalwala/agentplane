@@ -21,6 +21,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+agentplane = "agentplane.cli.main:main"
+
 [dependency-groups]
 dev = [
     "mypy>=1.11",

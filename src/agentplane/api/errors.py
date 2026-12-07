@@ -9,6 +9,7 @@ __all__ = [
     "AckRequiredError",
     "ApiError",
     "ConflictError",
+    "DaemonUnreachableError",
     "ForbiddenError",
     "GateRequiredError",
     "InternalError",
@@ -104,6 +105,14 @@ class ConflictError(ApiError):
 class InternalError(ApiError):
     code = "internal"
     http_status = 500
+
+
+class DaemonUnreachableError(ApiError):
+    """The daemon did not answer and ``--no-fallback`` forbids the direct database path."""
+
+    code = "daemon_unreachable"
+    http_status = 503
+    cli_exit = 67
 
 
 def error_envelope(err: ApiError, *, project: Mapping[str, Any] | None = None) -> dict[str, Any]:

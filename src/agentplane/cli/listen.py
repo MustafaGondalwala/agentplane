@@ -1,0 +1,111 @@
+"""Listener pidfile adapter (``ListenerHealth``) and ``agentplane listen`` (cli.md §5)."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from agentplane.services import bus, talk, tickets
+from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.repositories import agents as agents_repo
+
+__all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
+
+
+def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
+    """Return the pidfile path for ``agent_id`` under ``state_dir``."""
+    return state_dir / "listeners" / f"{agent_id}.pid"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class FileListenerHealth:
+    """Implements ``services.ports.ListenerHealth`` from listener pidfiles."""
+
+    def __init__(self, state_dir: Path | str) -> None:
+        self._state_dir = Path(state_dir)
+
+    def state(self, agent_id: str) -> Mapping[str, Any]:
+        pidfile = listener_pid_path(self._state_dir, agent_id)
+        if not pidfile.is_file():
+            return {"health": "down", "down_since": None}
+        try:
+            raw = pidfile.read_text(encoding="utf-8").strip()
+            pid = int(raw.splitlines()[0]) if raw else 0
+            mtime = datetime.fromtimestamp(pidfile.stat().st_mtime, tz=UTC).isoformat()
+        except (OSError, ValueError):
+            return {"health": "down", "down_since": None}
+        if _pid_alive(pid):
+            return {"health": "up", "down_since": None}
+        return {"health": "down", "down_since": mtime}
+
+
+def run_listener(
+    state_dir: Path,
+    agent_id: str,
+    *,
+    timeout_s: float = 600.0,
+    poll_s: float = 1.0,
+    clock: Clock | None = None,
+) -> tuple[int, str]:
+    """Block until a wake event arrives for ``agent_id``, timeout, or supersession.
+
+    Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
+    0 = wake arrived, 2 = timeout, 3 = superseded.
+    """
+    clk = clock or utc_now
+    pidfile = listener_pid_path(state_dir, agent_id)
+    pidfile.parent.mkdir(parents=True, exist_ok=True)
+    my_pid = os.getpid()
+    pidfile.write_text(f"{my_pid}\n", encoding="utf-8")
+
+    deadline = time.monotonic() + max(0.05, float(timeout_s))
+    while True:
+        # Check supersession
+        try:
+            current_pid = int(pidfile.read_text(encoding="utf-8").strip().splitlines()[0])
+            if current_pid != my_pid:
+                return 3, f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
+        except (OSError, ValueError):
+            return 3, f"[LISTEN agent={agent_id}] pidfile removed"
+
+        if database_file(state_dir).exists():
+            with read_connection(state_dir) as conn:
+                aliases = agents_repo.addresses(conn, agent_id)[1:]
+                delta = bus.poll(
+                    conn,
+                    agent_id,
+                    now=iso(clk()),
+                    limit=20,
+                    advance_cursor=False,
+                    aliases=aliases,
+                )
+                inbox = talk.inbox_items(conn, agent_id) + tickets.inbox_items(conn, agent_id)
+            if delta["events"] or inbox:
+                lines = [
+                    f"[WAKE agent={agent_id} · {len(delta['events'])} new · {len(inbox)} in inbox]"
+                ]
+                for ev in delta["events"][:5]:
+                    lines.append(
+                        f"  - #{ev['seq']} {ev['kind']} from {ev['from_agent']}: {ev['summary']}"
+                    )
+                return 0, "\n".join(lines)
+
+        if time.monotonic() >= deadline:
+            return 2, f"[LISTEN agent={agent_id}] timeout after {int(timeout_s)}s"
+        time.sleep(min(poll_s, max(0.01, deadline - time.monotonic())))
