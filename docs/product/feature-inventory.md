@@ -31,7 +31,7 @@ Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-a
 | F16 | Listener: blocks until an ask, order or ticket arrives; exits 0 with a wake report, 2 on timeout, 3 on superseded; restarted after each wake | `talk.py` listener, `cli.py` `listen` | **Keep** | v0.1 | M5. Wake latency is a success metric |
 | F17 | Daemon watcher thread: periodic advance, gate alerts, idle checks | `daemon.py` (138) | **Change** | v0.1 (as part of M9) | It is a thread, not a service: no API, no events, no dashboard. Fold it into `agentplane serve` as the timer |
 | F18 | Idle-safe health improver (host load, stale gates, stale reviews, preflight) | `improver.py` (217) | **Drop** | later | Depends on the origin host's ML guard (`agent_hub.system_health`). Generic checks can come back in v0.2 |
-| F19 | Master controller: 15-second health table, quarantine, bootstrap; deterministic | `controller.py` (951) | **Drop** | v0.2 (T2) | Largest module. The stuck rules it depends on need the noise fix (F21) first |
+| F19 | Master controller: 15-second health table, quarantine, bootstrap; deterministic | `controller.py` (951) | **Change** | v0.1 (M14) for the health table, validation, alerts, nudge and escalate; v0.2 (T2) for quarantine | Human requirement (M14): the master checks and validates every worker chat every 10–20 s. Quarantine stays out of v0.1. The stuck rules it depends on need the noise fix (F21) first |
 | F20 | Compact brief for an external orchestrator (read-only JSON) | `grok_brief.py` (202) | **Drop** | later | Built for one external bot and a remote Mac. Not part of v0.1's local-first design |
 | F21 | Activity monitoring: allow-listed activity log, presence, rollups, stuck rules `silent`, `long_tool`, `waiting`, `deaf`, `bg_crashed`, `stale`, `host` | `monitor.py` (511) | **Change** | v0.1 for `deaf`, `stale`, `silent` (S1); others v0.2 | 7 Dec, master review: the `deaf` rule raised alerts after about 2 minutes and some alerts concerned the sender's own chat. Fix both before shipping. `host` and `bg_crashed` depend on origin tooling and wait for v0.2 (T2 in the PRD) |
 | F22 | Knowledge capture events: `knowledge.candidate` on closed threads, verified tickets, gate approvals; publish reminders; stale-contract sweep | `knowledge.py` (321) | **Change** | v0.1 for events (S2) | Keep the events. The "contract files" setting and the knowledge store are origin-specific: the store is out of scope, and contract paths become a generic user setting |
@@ -70,16 +70,17 @@ These belong to the origin project's own tooling, not to a coordination product.
 | G4 | Monitoring noise fix (deaf and self-alerts) | 7 Dec master review | S1, v0.1 Should |
 | G5 | Goals table: origin has `goal.created` events but an empty goals table (handover open issue 5) | Not yet investigated in the origin | Open. Check before the goal commands are kept |
 | G6 | PR-level review records: one task spans many PRs (for example the core migration: PR-0, 1a, 1b, …), but reviews and QA verdicts are accepted once per task at `in_review` | Found while building v0.1 (master, 7 Dec) | M13, v0.1 Must. Interim: QA comments its verdict on each GitHub PR |
+| G7 | Worker validation loop: nothing checks every worker chat every 10–20 s (listener, activity, rule breaks such as self-merge or wrong project) | Human requirement (master, 7 Dec). Reported by the master, not verified in the PR record: an architect self-merged PR #2 and idled 14 min with its listener down | M14, v0.1 Must. Builds on F19 |
 
 ## 4. Summary count
 
 | Decision | Core plane (section 1) | Origin tooling (section 2) |
 |---|---|---|
 | Keep | F2, F4, F5, F6, F7, F8, F9, F10, F11, F15, F16, F23, F24, F25 (14) | — |
-| Change | F1, F3, F12, F13, F17, F21, F22, F26, F27, F28, F29 (11) | F30, F34 (2) |
-| Drop | F14, F18, F19, F20 (4) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
+| Change | F1, F3, F12, F13, F17, F19, F21, F22, F26, F27, F28, F29 (12) | F30, F34 (2) |
+| Drop | F14, F18, F20 (3) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
 
-Of the 29 core rows, 25 are kept or changed. Two of those are partly deferred to v0.2 (F13 for dispatch, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept with changes, and F34 is a change in the origin tooling. The counts exclude the gaps in section 3.
+Of the 29 core rows, 26 are kept or changed. Three of those are partly deferred to v0.2 (F13 for dispatch, F19 for quarantine, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept with changes, and F34 is a change in the origin tooling. The counts exclude the gaps in section 3.
 
 ## 5. Open points for ap-architect and ap-qa
 
