@@ -15,6 +15,7 @@ __all__ = [
     "get_cursor",
     "insert_event",
     "latest_seq",
+    "list_after_seq",
     "poll_events",
     "row_to_event",
     "set_cursor",
@@ -143,3 +144,14 @@ def set_cursor(conn: sqlite3.Connection, agent_id: str, seq: int, *, now: str) -
         (agent_id, int(seq), now),
     )
     return get_cursor(conn, agent_id)
+
+
+def list_after_seq(
+    conn: sqlite3.Connection, *, from_seq: int, limit: int = 100
+) -> list[dict[str, Any]]:
+    """Return project events with ``seq > from_seq`` in ascending order for SSE streaming."""
+    rows = conn.execute(
+        "SELECT * FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+        (int(from_seq), max(1, int(limit))),
+    ).fetchall()
+    return [row_to_event(row) for row in rows]

@@ -13,7 +13,9 @@ from urllib.parse import parse_qs, urlparse
 
 from agentplane.api.auth import AuthManager
 from agentplane.api.errors import ApiError, InternalError, NotFoundError, error_envelope
+from agentplane.api.events import iter_sse_frames
 from agentplane.api.routes import ApiRouter
+from agentplane.mcp.http import McpHttpHandler
 
 __all__ = ["DaemonServer"]
 
@@ -60,10 +62,12 @@ class _DaemonHTTPServer(ThreadingHTTPServer):
         *,
         auth: AuthManager,
         router: ApiRouter,
-        web_dir: Path | None,
+        mcp_handler: McpHttpHandler | None = None,
+        web_dir: Path | None = None,
     ) -> None:
         self.auth = auth
         self.router = router
+        self.mcp_handler = mcp_handler
         self.web_dir = web_dir
         super().__init__(server_address, _RequestHandler)
 
@@ -150,10 +154,34 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self.server.auth.authenticate(headers, method=method, port=port)
                 parts = [p for p in path.split("/") if p]
                 if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "projects":
-                    project_meta = self.server.router.resolve_project_for_route(parts[2]).to_meta()
+                    resolved = self.server.router.resolve_project_for_route(parts[2])
+                    project_meta = resolved.to_meta()
+                    if method == "GET" and len(parts) == 4 and parts[3] == "events":
+                        raw_since = (query.get("since_seq") or ["0"])[0]
+                        try:
+                            since_seq = max(0, int(raw_since))
+                        except ValueError:
+                            since_seq = 0
+                        self._send_sse(resolved.state_dir, since_seq=since_seq)
+                        return
                 body = self._read_json_body() if method in ("POST", "PUT", "PATCH") else {}
                 resp = self.server.router.handle(method, path, query=query, body=body)
                 self._send_json(resp.status, resp.body, extra_headers=resp.headers)
+                return
+
+            if (path == "/mcp" or path.startswith("/mcp/")) and method == "POST":
+                self.server.auth.authenticate(headers, method=method, port=port)
+                handler = self.server.mcp_handler or McpHttpHandler()
+                parts = [p for p in path.split("/") if p]
+                project_id = parts[1] if len(parts) >= 2 else None
+                if project_id:
+                    project_meta = self.server.router.resolve_project_for_route(
+                        project_id
+                    ).to_meta()
+                body = self._read_json_body()
+                agent_hdr = headers.get("X-AgentPlane-Agent")
+                st_code, rpc_resp = handler.handle_http(project_id, body, agent_id=agent_hdr)
+                self._send_json(st_code, rpc_resp)
                 return
 
             if method == "GET" and self._try_static(path):
@@ -166,6 +194,16 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.exception("unexpected error handling %s %s", method, path)
             internal = InternalError("internal server error")
             self._send_json(500, error_envelope(internal, project=project_meta))
+
+    def _send_sse(self, state_dir: Path, *, since_seq: int) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        for frame in iter_sse_frames(state_dir, since_seq=since_seq):
+            self.wfile.write(frame)
+        self.wfile.flush()
 
     def _try_static(self, path: str) -> bool:
         web_dir = self.server.web_dir
@@ -212,10 +250,15 @@ class DaemonServer:
         port: int = 8766,
         auth: AuthManager,
         router: ApiRouter,
+        mcp_handler: McpHttpHandler | None = None,
         web_dir: Path | None = None,
     ) -> None:
         self._httpd = _DaemonHTTPServer(
-            ("127.0.0.1", int(port)), auth=auth, router=router, web_dir=web_dir
+            ("127.0.0.1", int(port)),
+            auth=auth,
+            router=router,
+            mcp_handler=mcp_handler,
+            web_dir=web_dir,
         )
         self._thread: threading.Thread | None = None
 
