@@ -1,0 +1,118 @@
+"""Typed API error hierarchy and uniform JSON error envelope (docs/design/api.md §3)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+__all__ = [
+    "AckRequiredError",
+    "ApiError",
+    "ConflictError",
+    "ForbiddenError",
+    "GateRequiredError",
+    "InternalError",
+    "InvalidStatusError",
+    "InvalidTransitionError",
+    "NotFoundError",
+    "ProjectMismatchError",
+    "ProjectRequiredError",
+    "UnauthorizedError",
+    "error_envelope",
+]
+
+
+class ApiError(Exception):
+    """Base typed error mapped to an HTTP status, CLI exit code, and JSON error envelope."""
+
+    code: str = "internal"
+    http_status: int = 500
+    cli_exit: int = 1
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        code: str | None = None,
+        http_status: int | None = None,
+        cli_exit: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details: dict[str, Any] = details or {}
+        if code is not None:
+            self.code = code
+        if http_status is not None:
+            self.http_status = http_status
+        if cli_exit is not None:
+            self.cli_exit = cli_exit
+
+
+class UnauthorizedError(ApiError):
+    code = "unauthorized"
+    http_status = 401
+
+
+class ForbiddenError(ApiError):
+    code = "forbidden"
+    http_status = 403
+
+
+class ProjectRequiredError(ApiError):
+    code = "project_required"
+    http_status = 400
+    cli_exit = 66
+
+
+class ProjectMismatchError(ApiError):
+    code = "project_mismatch"
+    http_status = 409
+    cli_exit = 65
+
+
+class NotFoundError(ApiError):
+    code = "not_found"
+    http_status = 404
+
+
+class InvalidStatusError(ApiError):
+    code = "invalid_status"
+    http_status = 422
+
+
+class AckRequiredError(ApiError):
+    code = "ack_required"
+    http_status = 422
+
+
+class InvalidTransitionError(ApiError):
+    code = "invalid_transition"
+    http_status = 409
+
+
+class GateRequiredError(ApiError):
+    code = "gate_required"
+    http_status = 409
+
+
+class ConflictError(ApiError):
+    code = "conflict"
+    http_status = 409
+
+
+class InternalError(ApiError):
+    code = "internal"
+    http_status = 500
+
+
+def error_envelope(err: ApiError, *, project: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Build the uniform error JSON payload from ``docs/design/api.md`` §3."""
+    return {
+        "error": {
+            "code": err.code,
+            "message": err.message,
+            "details": dict(err.details),
+        },
+        "project": dict(project) if project is not None else None,
+    }
