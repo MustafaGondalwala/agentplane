@@ -86,12 +86,12 @@ def serve_stdio(
     stdout: IO[str] | None = None,
     config_path: Path | None = None,
     clock: Clock | None = None,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> int:
     """Run the stdio MCP shim bound to the resolved project; stdout carries JSON-RPC only."""
-    resolved = resolve_project(project_arg=project_arg, config_path=config_path)
-    srv = StdioMcpServer(
-        resolved, config_path=config_path, clock=clock, default_agent=agent_id
-    )
+    resolved = resolve_project(project_arg=project_arg, env=env, cwd=cwd, config_path=config_path)
+    srv = StdioMcpServer(resolved, config_path=config_path, clock=clock, default_agent=agent_id)
     in_stream = stdin or sys.stdin
     out_stream = stdout or sys.stdout
     for line in in_stream:

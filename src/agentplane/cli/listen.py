@@ -1,4 +1,4 @@
-"""Listener pidfile adapter (``ListenerHealth``) and ``agentplane listen`` loop (docs/design/cli.md §5)."""
+"""Listener pidfile adapter (``ListenerHealth``) and ``agentplane listen`` (cli.md §5)."""
 
 from __future__ import annotations
 
@@ -101,7 +101,9 @@ def run_listener(
                     f"[WAKE agent={agent_id} · {len(delta['events'])} new · {len(inbox)} in inbox]"
                 ]
                 for ev in delta["events"][:5]:
-                    lines.append(f"  - #{ev['seq']} {ev['kind']} from {ev['from_agent']}: {ev['summary']}")
+                    lines.append(
+                        f"  - #{ev['seq']} {ev['kind']} from {ev['from_agent']}: {ev['summary']}"
+                    )
                 return 0, "\n".join(lines)
 
         if time.monotonic() >= deadline:

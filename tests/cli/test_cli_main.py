@@ -144,8 +144,7 @@ def test_cli_end_to_end_commands(
 
     assert _run_json(["--config", str(cfg), "status"], env=env, cwd=repo, capsys=capsys)[0] == 0
     assert (
-        _run_json(["--config", str(cfg), "task", "board"], env=env, cwd=repo, capsys=capsys)[0]
-        == 0
+        _run_json(["--config", str(cfg), "task", "board"], env=env, cwd=repo, capsys=capsys)[0] == 0
     )
 
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id": "s1", "tool_name": "Read"}'))
@@ -157,6 +156,106 @@ def test_cli_end_to_end_commands(
     )
     assert rc_hk == 0
     assert hk_out["result"]["recorded"] is True
+
+    # Additional CLI subcommands
+    assert (
+        _run_json(["--config", str(cfg), "agent", "list"], env=env, cwd=repo, capsys=capsys)[0] == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "bind", "--agent", "ap-core", "--session", "s1"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(["--config", str(cfg), "thread", "list"], env=env, cwd=repo, capsys=capsys)[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "thread", "show", "--id", tid], env=env, cwd=repo, capsys=capsys
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "--as", "master", "thread", "close", "--id", tid],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "--as", "ap-core", "ticket", "raise-concern", "--title", "c1"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(["--config", str(cfg), "ticket", "list"], env=env, cwd=repo, capsys=capsys)[0]
+        == 0
+    )
+    assert (
+        _run_json(["--config", str(cfg), "task", "list"], env=env, cwd=repo, capsys=capsys)[0] == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "task", "pending-gates"], env=env, cwd=repo, capsys=capsys
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            [
+                "--config",
+                str(cfg),
+                "--as",
+                "ap-core",
+                "bus",
+                "publish",
+                "--to",
+                "all",
+                "--kind",
+                "chat.note",
+                "--summary",
+                "hi",
+            ],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "settings", "set", "foo", "bar"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    assert (
+        _run_json(["--config", str(cfg), "settings", "show"], env=env, cwd=repo, capsys=capsys)[0]
+        == 0
+    )
+    assert (
+        _run_json(["--config", str(cfg), "project", "list"], env=env, cwd=repo, capsys=capsys)[0]
+        == 0
+    )
+    assert (
+        _run_json(
+            ["--config", str(cfg), "project", "remove", "demo"], env=env, cwd=repo, capsys=capsys
+        )[0]
+        == 0
+    )
 
 
 def test_file_listener_health_and_run_listener(tmp_path: Path) -> None:

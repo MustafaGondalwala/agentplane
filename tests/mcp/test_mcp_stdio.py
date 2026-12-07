@@ -21,7 +21,9 @@ def test_stdio_mcp_requires_project(tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     with pytest.raises(ProjectRequiredError):
-        serve_stdio(project_arg=None, stdin=io.StringIO(""), stdout=io.StringIO())
+        serve_stdio(
+            project_arg=None, env={}, cwd=empty, stdin=io.StringIO(""), stdout=io.StringIO()
+        )
 
 
 def test_stdio_mcp_handles_initialize_list_and_call(tmp_path: Path) -> None:

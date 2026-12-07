@@ -72,7 +72,9 @@ def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
     actor = getattr(args, "as_agent", None) or env.get("AGENT_PLANE_AGENT_ID") or ""
     actor = actor.strip()
     if not actor:
-        raise ValueError("agent identity required: pass --as <agent-id> or set AGENT_PLANE_AGENT_ID")
+        raise ValueError(
+            "agent identity required: pass --as <agent-id> or set AGENT_PLANE_AGENT_ID"
+        )
     return actor
 
 
@@ -377,9 +379,7 @@ def _run_command(
         return rc, msg, resolved
 
     if cmd == "status":
-        st = monitor.status(
-            state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir)
-        )
+        st = monitor.status(state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir))
         return 0, st if args.as_json else monitor.format_status(st), resolved
 
     if cmd == "ask":
