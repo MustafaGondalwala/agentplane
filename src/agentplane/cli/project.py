@@ -1,0 +1,335 @@
+"""User config, multi-project registry, and ADR-0003 explicit project resolution.
+
+Every interface (CLI, daemon HTTP routes, MCP sessions, hooks) resolves the target
+project through ``resolve_project`` so there is never a silent default board.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from agentplane.api.errors import NotFoundError, ProjectMismatchError, ProjectRequiredError
+
+__all__ = [
+    "DEFAULT_PORT",
+    "ProjectRecord",
+    "ResolvedProject",
+    "add_project",
+    "default_config_path",
+    "ensure_bearer_token",
+    "format_project_banner",
+    "get_project",
+    "list_projects",
+    "load_user_config",
+    "read_bearer_token",
+    "remove_project",
+    "resolve_project",
+]
+
+DEFAULT_PORT = 8766
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectRecord:
+    """One project registered in ``~/.config/agentplane/config.toml``."""
+
+    id: str
+    name: str
+    repo_path: Path
+    state_dir: Path
+    db_path: Path
+
+    def to_summary(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "repo_path": str(self.repo_path),
+            "state_dir": str(self.state_dir),
+            "db_path": str(self.db_path),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedProject:
+    """Resolved target project together with the source that selected it (ADR-0003)."""
+
+    id: str
+    name: str
+    repo_path: Path
+    state_dir: Path
+    db_path: Path
+    source: str
+
+    def to_meta(self) -> dict[str, str]:
+        return {"id": self.id, "name": self.name, "source": self.source}
+
+
+def default_config_path() -> Path:
+    """Return the user-level agentplane config file path."""
+    return Path.home() / ".config" / "agentplane" / "config.toml"
+
+
+def _toml_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _dump_user_config(doc: Mapping[str, Any]) -> str:
+    lines: list[str] = []
+    daemon = doc.get("daemon")
+    if isinstance(daemon, Mapping):
+        lines.append("[daemon]")
+        if daemon.get("bearer_token") is not None:
+            lines.append(f"bearer_token = {_toml_quote(str(daemon['bearer_token']))}")
+        if daemon.get("port") is not None:
+            lines.append(f"port = {int(daemon['port'])}")
+        lines.append("")
+
+    projects = doc.get("projects")
+    if isinstance(projects, Mapping):
+        for pid in sorted(projects):
+            proj = projects[pid]
+            if not isinstance(proj, Mapping):
+                continue
+            lines.append(f"[projects.{pid}]")
+            for key in ("name", "repo_path", "state_dir", "db_path"):
+                if proj.get(key) is not None:
+                    lines.append(f"{key} = {_toml_quote(str(proj[key]))}")
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def load_user_config(config_path: Path | None = None) -> dict[str, Any]:
+    """Load the user TOML config, returning an empty structure when absent."""
+    path = config_path or default_config_path()
+    if not path.is_file():
+        return {"daemon": {}, "projects": {}}
+    with path.open("rb") as fh:
+        data = tomllib.load(fh)
+    raw_daemon = data.get("daemon")
+    raw_projects = data.get("projects")
+    daemon = dict(raw_daemon) if isinstance(raw_daemon, dict) else {}
+    projects = dict(raw_projects) if isinstance(raw_projects, dict) else {}
+    return {"daemon": daemon, "projects": projects}
+
+
+def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -> Path:
+    path = config_path or default_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_suffix(".toml.tmp")
+    tmp.write_text(_dump_user_config(doc), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+    os.chmod(path, 0o600)
+    return path
+
+
+def read_bearer_token(config_path: Path | None = None) -> str | None:
+    """Return the configured daemon bearer token, or None if not yet generated."""
+    doc = load_user_config(config_path)
+    token = doc.get("daemon", {}).get("bearer_token")
+    return str(token) if token else None
+
+
+def ensure_bearer_token(
+    config_path: Path | None = None, *, rotate: bool = False, port: int | None = None
+) -> str:
+    """Return the daemon bearer token, generating and saving it (mode 0600) if needed."""
+    doc = load_user_config(config_path)
+    daemon = dict(doc.get("daemon") or {})
+    existing = daemon.get("bearer_token")
+    if existing and not rotate and port is None:
+        return str(existing)
+    token = secrets.token_urlsafe(32) if (rotate or not existing) else str(existing)
+    daemon["bearer_token"] = token
+    daemon["port"] = int(port if port is not None else daemon.get("port") or DEFAULT_PORT)
+    doc["daemon"] = daemon
+    _save_user_config(doc, config_path)
+    return token
+
+
+def _record_from_entry(pid: str, entry: Mapping[str, Any]) -> ProjectRecord:
+    repo = Path(str(entry["repo_path"])).expanduser().resolve()
+    state_dir = Path(str(entry.get("state_dir") or (repo / ".agentplane"))).expanduser().resolve()
+    db_path = Path(str(entry.get("db_path") or (state_dir / "plane.db"))).expanduser().resolve()
+    return ProjectRecord(
+        id=pid,
+        name=str(entry.get("name") or pid),
+        repo_path=repo,
+        state_dir=state_dir,
+        db_path=db_path,
+    )
+
+
+def list_projects(config_path: Path | None = None) -> list[ProjectRecord]:
+    """Return all registered projects sorted by id."""
+    doc = load_user_config(config_path)
+    projects = doc.get("projects") or {}
+    return [
+        _record_from_entry(pid, entry)
+        for pid, entry in sorted(projects.items())
+        if isinstance(entry, Mapping)
+    ]
+
+
+def get_project(project_id: str, config_path: Path | None = None) -> ProjectRecord:
+    """Return one registered project by id, or raise ``NotFoundError``."""
+    doc = load_user_config(config_path)
+    entry = (doc.get("projects") or {}).get(project_id)
+    if not isinstance(entry, Mapping):
+        raise NotFoundError(f"unknown project: {project_id}", details={"project_id": project_id})
+    return _record_from_entry(project_id, entry)
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-_")
+    return slug or "project"
+
+
+def add_project(
+    repo_path: Path | str,
+    *,
+    project_id: str | None = None,
+    name: str | None = None,
+    config_path: Path | None = None,
+) -> ProjectRecord:
+    """Register a repository in the user-level project registry."""
+    repo = Path(repo_path).expanduser().resolve()
+    if repo.name == ".agentplane":
+        state_dir = repo
+        repo = repo.parent
+    else:
+        state_dir = repo / ".agentplane"
+    pid = (project_id or _slugify(repo.name)).strip()
+    if not _ID_RE.match(pid):
+        raise ValueError(f"invalid project id: {pid!r}")
+    display = (name or repo.name or pid).strip()
+    db_path = state_dir / "plane.db"
+
+    doc = load_user_config(config_path)
+    projects = dict(doc.get("projects") or {})
+    projects[pid] = {
+        "name": display,
+        "repo_path": str(repo),
+        "state_dir": str(state_dir),
+        "db_path": str(db_path),
+    }
+    doc["projects"] = projects
+    _save_user_config(doc, config_path)
+    return ProjectRecord(id=pid, name=display, repo_path=repo, state_dir=state_dir, db_path=db_path)
+
+
+def remove_project(project_id: str, config_path: Path | None = None) -> bool:
+    """Remove a project from the user-level registry; returns True if it existed."""
+    doc = load_user_config(config_path)
+    projects = dict(doc.get("projects") or {})
+    if project_id not in projects:
+        return False
+    del projects[project_id]
+    doc["projects"] = projects
+    _save_user_config(doc, config_path)
+    return True
+
+
+def _resolve_path_candidate(raw: Path | str, *, source: str) -> ResolvedProject:
+    candidate = Path(raw).expanduser().resolve()
+    if candidate.name == ".agentplane":
+        state_dir = candidate
+        repo = candidate.parent
+    else:
+        state_dir = candidate / ".agentplane"
+        repo = candidate
+    return ResolvedProject(
+        id=_slugify(repo.name),
+        name=repo.name or "project",
+        repo_path=repo,
+        state_dir=state_dir,
+        db_path=state_dir / "plane.db",
+        source=source,
+    )
+
+
+def _walk_up_for_agentplane(cwd: Path) -> Path | None:
+    cur = cwd.expanduser().resolve()
+    for parent in (cur, *cur.parents):
+        if (parent / ".agentplane").is_dir():
+            return parent / ".agentplane"
+    return None
+
+
+def resolve_project(
+    *,
+    project_arg: str | None = None,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+    config_path: Path | None = None,
+) -> ResolvedProject:
+    """Resolve the target project per ADR-0003: flag -> AGENT_PLANE_DIR -> cwd walk-up.
+
+    Refuses mismatches between explicit flag and ``AGENT_PLANE_DIR`` (exit 65 / HTTP 409).
+    Raises ``ProjectRequiredError`` (exit 66 / HTTP 400) when no project can be resolved.
+    """
+    environ = env if env is not None else os.environ
+    flag_resolved: ResolvedProject | None = None
+    if project_arg:
+        raw_arg = project_arg.strip()
+        if raw_arg:
+            doc = load_user_config(config_path)
+            entry = (doc.get("projects") or {}).get(raw_arg)
+            if isinstance(entry, Mapping):
+                rec = _record_from_entry(raw_arg, entry)
+                flag_resolved = ResolvedProject(
+                    id=rec.id,
+                    name=rec.name,
+                    repo_path=rec.repo_path,
+                    state_dir=rec.state_dir,
+                    db_path=rec.db_path,
+                    source=f"--project {raw_arg}",
+                )
+            else:
+                flag_resolved = _resolve_path_candidate(raw_arg, source=f"--project {raw_arg}")
+
+    env_val = (environ.get("AGENT_PLANE_DIR") or "").strip()
+    env_resolved = (
+        _resolve_path_candidate(env_val, source="env AGENT_PLANE_DIR") if env_val else None
+    )
+
+    if flag_resolved and env_resolved and flag_resolved.state_dir != env_resolved.state_dir:
+        raise ProjectMismatchError(
+            f"project mismatch: {flag_resolved.source} ({flag_resolved.state_dir}) "
+            f"conflicts with {env_resolved.source} ({env_resolved.state_dir})",
+            details={
+                "flag_source": flag_resolved.source,
+                "flag_state_dir": str(flag_resolved.state_dir),
+                "env_source": env_resolved.source,
+                "env_state_dir": str(env_resolved.state_dir),
+            },
+        )
+
+    if flag_resolved is not None:
+        return flag_resolved
+    if env_resolved is not None:
+        return env_resolved
+
+    walked = _walk_up_for_agentplane(cwd or Path.cwd())
+    if walked is not None:
+        return _resolve_path_candidate(walked, source=f"cwd {walked.parent}")
+
+    raise ProjectRequiredError(
+        "no project resolved: pass --project <path-or-id>, set AGENT_PLANE_DIR, "
+        "or run inside a directory containing .agentplane/"
+    )
+
+
+def format_project_banner(resolved: ResolvedProject) -> str:
+    """Format the human-readable project banner line required by ADR-0003 §4."""
+    return f"project: {resolved.name} (source: {resolved.source})"
