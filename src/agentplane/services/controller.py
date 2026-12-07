@@ -1,0 +1,425 @@
+"""Master controller service: deterministic 10-20s health table, nudges, and quarantine.
+
+Ported from the origin ``controller.py`` (provenance in ``docs/migration.md``) with PRD M14
+checks: listener up/down, declared status vs observed activity (ADR-0004), inbox age,
+overdue ETAs, deduplicated nudges/escalations, and never alerting an agent about itself.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from agentplane.services import bus, monitor
+from agentplane.services.clock import Clock, parse_iso, utc_now
+from agentplane.services.ports import BackgroundJobs, ListenerHealth
+from agentplane.services.roles import is_moderator, master_address, qa_agent
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import controller as repo
+from agentplane.storage.repositories import settings as settings_repo
+
+__all__ = [
+    "acquire_lease",
+    "current_lease",
+    "format_status",
+    "quarantine_agent",
+    "reconcile",
+    "status",
+]
+
+
+def _setting_float(conn: sqlite3.Connection, key: str, default: float) -> float:
+    raw = settings_repo.get_setting(conn, key)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _item(
+    item_id: str,
+    kind: str,
+    owner: str | None,
+    item_status: str,
+    health: str,
+    *,
+    eta_at: str | None = None,
+    priority: int = 2,
+    blocked_by: str | None = None,
+    next_step: str,
+    next_actor: str,
+    auto_action: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "item_id": item_id,
+        "kind": kind,
+        "owner": owner,
+        "status": item_status,
+        "health": health,
+        "eta_at": eta_at,
+        "priority": priority,
+        "blocked_by": blocked_by,
+        "next_step": next_step,
+        "next_actor": next_actor,
+        "auto_action": auto_action,
+        "details": details or {},
+    }
+
+
+def current_lease(state_dir: Path | str) -> dict[str, Any] | None:
+    """Return the active controller lease if present."""
+    sdir = Path(state_dir)
+    if not database_file(sdir).exists():
+        return None
+    with read_connection(sdir) as conn:
+        return repo.current_lease(conn)
+
+
+def acquire_lease(
+    state_dir: Path | str,
+    owner: str,
+    *,
+    ttl_sec: int = 600,
+    force: bool = False,
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Acquire or renew the singleton controller lease."""
+    sdir = Path(state_dir)
+    now_dt = (clock or utc_now)()
+    now_iso = now_dt.isoformat()
+    exp_iso = (now_dt + timedelta(seconds=max(1, int(ttl_sec)))).isoformat()
+    with write_connection(sdir) as conn:
+        existing = repo.current_lease(conn)
+        if existing and not force and existing["owner"] != owner:
+            exp_dt = parse_iso(existing["expires_at"])
+            if exp_dt is not None and exp_dt > now_dt:
+                raise PermissionError(
+                    f"controller lease held by {existing['owner']} until {existing['expires_at']}"
+                )
+        return repo.acquire_lease(conn, owner=owner, now_iso=now_iso, expires_at=exp_iso)
+
+
+def _collect_items(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    mon_status: dict[str, Any],
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    master = master_address(conn)
+    qa = qa_agent(conn)
+    mon_by_id = {str(a["agent_id"]): a for a in mon_status.get("agents", [])}
+    active_eta = repo.active_eta_agents(conn, now_iso=now.isoformat())
+
+    # 1. Agent health & ADR-0004 mismatch checks (never alert an agent about itself)
+    for aid, ag in sorted(mon_by_id.items()):
+        if aid == master:
+            continue
+        declared = str(ag.get("declared_status") or "idle")
+        observed = str(ag.get("observed_activity") or "offline")
+        listener = str(ag.get("listener") or "down")
+        inbox_cnt = int(ag.get("inbox") or 0)
+        alerts = list(ag.get("alerts") or [])
+
+        if "deaf" in alerts or (listener != "up" and inbox_cnt > 0):
+            items.append(
+                _item(
+                    f"agent:{aid}:deaf",
+                    "agent",
+                    aid,
+                    declared,
+                    "deaf" if "deaf" in alerts else "quiet",
+                    priority=1,
+                    next_step=f"restart listener for {aid} ({inbox_cnt} inbox item(s))",
+                    next_actor=master,
+                    auto_action="nudge" if "deaf" in alerts else None,
+                    details={"listener": listener, "inbox": inbox_cnt, "alerts": alerts},
+                )
+            )
+        elif declared == "busy" and observed in ("quiet", "offline") and aid not in active_eta:
+            items.append(
+                _item(
+                    f"agent:{aid}:mismatch",
+                    "agent",
+                    aid,
+                    declared,
+                    "mismatch",
+                    priority=2,
+                    next_step=f"declared busy but observed {observed}; verify progress",
+                    next_actor=aid,
+                    auto_action="nudge",
+                    details={"declared": declared, "observed": observed},
+                )
+            )
+
+    # 2. Overdue threads
+    for th in repo.open_threads_for_reconcile(conn):
+        tid = str(th["thread_id"])
+        th_status = str(th["status"])
+        eta_at = th.get("eta_at")
+        eta_dt = parse_iso(eta_at)
+        if th_status == "escalated":
+            items.append(
+                _item(
+                    tid,
+                    "thread",
+                    th.get("to_agent"),
+                    th_status,
+                    "escalated",
+                    priority=1,
+                    next_step="master extend or close escalated thread",
+                    next_actor=master,
+                )
+            )
+        elif eta_dt is not None and eta_dt <= now and th.get("eta_by"):
+            target = str(th["eta_by"])
+            items.append(
+                _item(
+                    tid,
+                    "thread",
+                    target,
+                    th_status,
+                    "overdue_eta",
+                    eta_at=eta_at,
+                    priority=1,
+                    next_step=f"{target} missed ETA on {tid}",
+                    next_actor=target,
+                    auto_action="nudge" if target != master else None,
+                )
+            )
+
+    # 3. Open tickets
+    for tk in repo.open_tickets_for_reconcile(conn):
+        tk_id = str(tk["ticket_id"])
+        tk_state = str(tk["state"])
+        owner = tk.get("owner")
+        eta_dt = parse_iso(tk.get("eta_at"))
+        if tk_state in ("assigned", "fixing") and eta_dt is not None and eta_dt <= now and owner:
+            items.append(
+                _item(
+                    tk_id,
+                    "ticket",
+                    str(owner),
+                    tk_state,
+                    "overdue_eta",
+                    eta_at=tk.get("eta_at"),
+                    priority=1,
+                    next_step=f"{owner} update ETA or mark fixed on {tk_id}",
+                    next_actor=str(owner),
+                    auto_action="nudge" if owner != master else None,
+                )
+            )
+        elif tk_state == "fixed":
+            next_actor = qa or master
+            items.append(
+                _item(
+                    tk_id,
+                    "ticket",
+                    owner,
+                    tk_state,
+                    "waiting_qa",
+                    priority=2,
+                    next_step=f"verify fix on {tk_id}",
+                    next_actor=next_actor,
+                )
+            )
+
+    # 4. Pending HITL gates
+    for g in repo.open_gates_for_reconcile(conn):
+        gid = str(g["gate_id"])
+        items.append(
+            _item(
+                gid,
+                "gate",
+                g.get("requested_by"),
+                "pending",
+                "waiting_human",
+                priority=1,
+                next_step=f"human decide {g['gate_type']} ({gid})",
+                next_actor="human",
+            )
+        )
+
+    return items
+
+
+def _dispatch_nudges(
+    conn: sqlite3.Connection,
+    items: list[dict[str, Any]],
+    *,
+    now: datetime,
+    actor: str,
+) -> list[dict[str, Any]]:
+    master = master_address(conn)
+    cooldown_min = _setting_float(conn, "controller_nudge_cooldown_min", 15.0)
+    max_nudges = int(_setting_float(conn, "controller_max_nudges", 2.0))
+    now_iso = now.isoformat()
+    dispatched: list[dict[str, Any]] = []
+
+    for it in items:
+        if it.get("auto_action") != "nudge":
+            continue
+        target = str(it.get("next_actor") or "")
+        if not target or target in ("human", actor):
+            continue
+        nudge_key = f"{it['item_id']}:{target}"
+        prev = repo.get_nudge(conn, nudge_key)
+        if prev is not None:
+            last_dt = parse_iso(prev["last_nudged_at"])
+            if last_dt is not None and (now - last_dt).total_seconds() / 60.0 < cooldown_min:
+                continue
+
+        rec = repo.record_nudge(
+            conn,
+            nudge_key=nudge_key,
+            item_id=str(it["item_id"]),
+            target_agent=target,
+            now_iso=now_iso,
+        )
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=actor,
+            to_agent=target,
+            kind="controller.nudge",
+            summary=f"Controller nudge ({it['health']}): {it['next_step']}",
+            now=now_iso,
+            payload={"item_id": it["item_id"], "health": it["health"], "count": rec["count"]},
+        )
+        dispatched.append({"item_id": it["item_id"], "target": target, "count": rec["count"]})
+
+        if (
+            int(rec["count"]) >= max_nudges
+            and not int(rec["candidate_emitted"])
+            and target != master
+        ):
+            repo.mark_candidate_emitted(conn, nudge_key)
+            bus.publish(
+                conn,
+                channel="alert",
+                from_agent=actor,
+                to_agent=master,
+                kind="controller.escalated",
+                summary=f"{target} repeated nudge ({rec['count']}x) on {it['item_id']}",
+                now=now_iso,
+                payload={"item_id": it["item_id"], "target": target, "count": rec["count"]},
+            )
+    return dispatched
+
+
+def reconcile(
+    state_dir: Path | str,
+    *,
+    clock: Clock | None = None,
+    listener_health: ListenerHealth | None = None,
+    background_jobs: BackgroundJobs | None = None,
+    apply: bool = False,
+    actor: str | None = None,
+) -> dict[str, Any]:
+    """Build the controller health plan and optionally dispatch deduplicated nudges."""
+    sdir = Path(state_dir)
+    now = (clock or utc_now)()
+    now_iso = now.isoformat()
+    if not database_file(sdir).exists():
+        return {"items": [], "dispatched": [], "generated_at": now_iso}
+
+    mon_status = monitor.status(
+        state_dir=sdir,
+        clock=lambda: now,
+        listener_health=listener_health,
+        background_jobs=background_jobs,
+    )
+    with write_connection(sdir) as conn:
+        items = _collect_items(conn, now=now, mon_status=mon_status)
+        repo.replace_plan(conn, items, now_iso=now_iso)
+        dispatched = (
+            _dispatch_nudges(conn, items, now=now, actor=actor or master_address(conn))
+            if apply
+            else []
+        )
+    return {"items": items, "dispatched": dispatched, "generated_at": now_iso}
+
+
+def quarantine_agent(
+    state_dir: Path | str,
+    agent_id: str,
+    *,
+    reason: str,
+    actor: str | None = None,
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Quarantine a dead/misbehaving agent and release its active leases and tickets."""
+    sdir = Path(state_dir)
+    now_iso = (clock or utc_now)().isoformat()
+    with write_connection(sdir) as conn:
+        master = master_address(conn)
+        caller = actor or master
+        if not is_moderator(conn, caller):
+            raise PermissionError("only a moderator or human can quarantine an agent")
+        if agents_repo.get_agent(conn, agent_id) is None:
+            raise KeyError(f"unknown agent: {agent_id}")
+        task_ids, ticket_ids = repo.quarantine_agent_rows(conn, agent_id, now_iso=now_iso)
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=caller,
+            to_agent=master,
+            kind="agent.quarantined",
+            summary=f"Quarantined {agent_id}: {reason}",
+            now=now_iso,
+            payload={
+                "agent_id": agent_id,
+                "reason": reason,
+                "tasks": task_ids,
+                "tickets": ticket_ids,
+            },
+        )
+    return {"agent_id": agent_id, "status": "quarantined", "tasks": task_ids, "tickets": ticket_ids}
+
+
+def status(
+    state_dir: Path | str,
+    *,
+    clock: Clock | None = None,
+    listener_health: ListenerHealth | None = None,
+    background_jobs: BackgroundJobs | None = None,
+) -> dict[str, Any]:
+    """Return the current controller plan, lease, and monitor summary."""
+    sdir = Path(state_dir)
+    now_iso = (clock or utc_now)().isoformat()
+    if not database_file(sdir).exists():
+        return {"items": [], "lease": None, "agents": [], "generated_at": now_iso}
+    mon = monitor.status(
+        state_dir=sdir,
+        clock=clock,
+        listener_health=listener_health,
+        background_jobs=background_jobs,
+    )
+    with read_connection(sdir) as conn:
+        items = repo.list_plan(conn)
+        lease = repo.current_lease(conn)
+    return {
+        "items": items,
+        "lease": lease,
+        "agents": mon["agents"],
+        "alerts": mon["alerts"],
+        "generated_at": now_iso,
+    }
+
+
+def format_status(st: dict[str, Any]) -> str:
+    """Format the controller health table for CLI and master sync banners."""
+    items = st.get("items") or []
+    lines = [f"[CONTROLLER · {len(items)} item(s) · {len(st.get('agents') or [])} agent(s)]"]
+    for it in items:
+        lines.append(
+            f"  P{it.get('priority', 2)} [{it['health']}] {it['item_id']} "
+            f"({it['kind']}) -> {it['next_actor']}: {it['next_step']}"
+        )
+    return "\n".join(lines)
