@@ -27,9 +27,11 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.cli.serve import main as serve_main
+from agentplane.domain.scan import ScanError
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services import bus, controller, monitor
+from agentplane.services import scan as scan_service
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -153,6 +155,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("path", nargs="?", default=".", help="Repository path")
     sp.add_argument("--id", dest="project_id", default=None)
     sp.add_argument("--name", default=None)
+
+    # scan (lane D1): local filesystem only; does not require the daemon
+    sp_scan = sub.add_parser(
+        "scan",
+        help="Scan the repository into .agentplane/scan.json, scan.md, modules.proposed.toml",
+    )
+    sp_scan.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
 
     # project
     sp_proj = sub.add_parser("project", help="Manage project registry")
@@ -308,6 +322,35 @@ def _run_command(
         ensure_bearer_token(cfg)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         return 0, rec.to_summary(), resolved
+
+    if cmd == "scan":
+        scan_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            scan_resolved = None
+        else:
+            scan_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = scan_resolved.repo_path
+        try:
+            result = scan_service.run_scan(repo)
+        except ScanError as err:
+            raise ValueError(str(err)) from err
+        written = scan_service.write_scan_outputs(result, repo / ".agentplane")
+        included = sum(1 for f in result.files if not f.excluded)
+        summary = {
+            "root": result.root,
+            "tracked_files": len(result.files),
+            "included_files": included,
+            "languages": {k: v.get("files", 0) for k, v in result.languages.items()},
+            "modules": [m.name for m in result.modules],
+            "symbols": len(result.symbols),
+            "docs": len(result.docs),
+            "tests": len(result.tests),
+            "written": written,
+        }
+        return 0, summary, scan_resolved
 
     if cmd == "project":
         if args.proj_cmd == "list":
