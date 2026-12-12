@@ -1,0 +1,56 @@
+# Tickets
+
+Tickets track defects, with a separate step where QA verifies the fix.
+
+`reported` → `triaged` → `assigned` → `fixing` → `fixed` → `verified` → `closed`
+
+## Set the QA agent
+
+```sh
+agentplane agent register --id qa-1 --role qa
+agentplane settings set qa_agent qa-1
+```
+
+Only the QA agent or a human can report or verify. Only a `master` or a human can triage and assign.
+
+## Concerns
+
+Any agent can raise a concern:
+
+```sh
+agentplane --as core-1 ticket raise-concern --title "Parser drops the last line" --body "Seen with no final newline"
+```
+
+It shows up in the QA agent's `sync` output. There is no way yet to accept or decline a concern from the
+command line, the API or MCP. The QA agent reports a ticket for it instead, and the concern stays open.
+
+## The ticket lifecycle
+
+Only listing and showing have commands:
+
+```sh
+agentplane ticket list
+agentplane ticket show --id <ticket_id>
+```
+
+The other steps use the HTTP API. Define `post` as in [Tasks and gates](tasks-and-gates.md).
+
+```sh
+# QA reports; evidence is required. Severity: blocker, major, minor or trivial.
+post /tickets '{"actor":"qa-1","title":"Parser drops the last line","severity":"major","evidence":["src/parser.py: the loop stops one line early"]}'
+
+# master triages and assigns
+post /tickets/<ticket_id>/actions/triage '{"actor":"master","root_cause":"off by one","acceptance":["last line is kept"]}'
+post /tickets/<ticket_id>/actions/assign '{"actor":"master","owner":"core-1"}'
+
+# the owner starts with an ETA in minutes, then reports the fix
+post /tickets/<ticket_id>/actions/start '{"actor":"core-1","eta_minutes":15}'
+post /tickets/<ticket_id>/actions/fixed '{"actor":"core-1","note":"Fixed the bound, ran the tests","knowledge":{"candidates":[],"none_reason":"small fix","used":[]}}'
+
+# QA verifies; "passed": false sends it back to the owner
+post /tickets/<ticket_id>/actions/verify '{"actor":"qa-1","passed":true,"note":"Re-ran the failing case"}'
+
+post /tickets/<ticket_id>/actions/close '{"actor":"master"}'
+```
+
+The owner can post a new ETA with the `eta` action. `reject` takes a `reason`.
