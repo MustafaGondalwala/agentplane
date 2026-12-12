@@ -99,7 +99,9 @@ def pack(
     if section is not None and section not in _DISPLAY:
         raise ContextError(f"unknown section {section!r}; expected one of {', '.join(_DISPLAY)}")
     kind, value = _one_selector(module, role, task)
-    tasks, tickets, threads, others, database_missing = _open_rows(state_dir, agent)
+    tasks, tickets, threads, others, database_missing = _open_rows(
+        state_dir, agent, value if kind == "task" else None
+    )
     loaded = _read_modules(root)
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
     bodies = {
@@ -346,7 +348,7 @@ def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _open_rows(
-    state_dir: Path, agent: str
+    state_dir: Path, agent: str, task_id: str | None
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -356,8 +358,13 @@ def _open_rows(
 ]:
     try:
         with read_connection(state_dir) as conn:
+            tasks = workflow_repo.tasks_for_agent_sync(conn, agent)
+            # A named task is read whatever its state or assignee.
+            named = workflow_repo.get_task(conn, task_id) if task_id else None
+            if named is not None and all(row["task_id"] != task_id for row in tasks):
+                tasks.insert(0, named)
             return (
-                workflow_repo.tasks_for_agent_sync(conn, agent),
+                tasks,
                 ticket_repo.inbox_tickets(conn, agent),
                 talk_repo.inbox_threads(conn, agent),
                 agent_repo.list_agents(conn),
@@ -395,7 +402,7 @@ def _open_work(
         matched = True
         lines.append(f"{row['task_id']} [{row['state']}] {row['title']}")
     if kind == "task" and not matched:
-        lines.append(f"{value} is not in this agent's open work")
+        lines.append(f"{value} is not a task on this board")
     for row in tickets:
         lines.append(f"{row['ticket_id']} [{row['state']}] {row['title']}")
     for row in threads:
