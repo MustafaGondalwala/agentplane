@@ -42,6 +42,7 @@ jobs:
           pnpm build
       - name: Build wheel and check contents
         run: |
-          uv build --wheel
+          # Without --wheel, so the wheel is built from the sdist, as a release is.
+          uv build
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/py.typed'
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/index.html'
