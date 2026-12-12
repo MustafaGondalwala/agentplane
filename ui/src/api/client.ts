@@ -8,6 +8,7 @@ import {
   normalizeHealth,
   normalizeHome,
   normalizeProject,
+  normalizeKnowledge,
   normalizeProjectHealth,
   normalizeProjectList,
   normalizePulls,
@@ -21,6 +22,7 @@ import {
 } from "./normalize";
 import { USE_READ_MOCKS } from "./mocks/mode";
 import { mockProjectHealth } from "./mocks/health";
+import { mockKnowledge } from "./mocks/knowledge";
 import { enrichTicketsWithMockFields } from "./mocks/tickets";
 import type {
   AgentListItem,
@@ -31,6 +33,7 @@ import type {
   GateDecisionName,
   GateItem,
   HomeModel,
+  KnowledgeModel,
   ProjectHealthModel,
   ProjectSummary,
   PullRequestRecords,
@@ -210,6 +213,16 @@ export async function loadProjectHealth(projectId: string, projectName?: string)
   }
   return normalizeProjectHealth(
     await requestJson(projectPath(projectId, "health"), { projectId }),
+  );
+}
+
+export async function loadKnowledge(projectId: string, projectName?: string): Promise<KnowledgeModel> {
+  // No GET /v1/projects/{p}/knowledge yet (ap-context). Always mock domain shapes for U3.
+  if (USE_READ_MOCKS) {
+    return mockKnowledge(projectId, projectName ?? projectId);
+  }
+  return normalizeKnowledge(
+    await requestJson(projectPath(projectId, "knowledge"), { projectId }),
   );
 }
 

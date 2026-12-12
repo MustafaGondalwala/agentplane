@@ -385,4 +385,42 @@ export interface GateItem {
 
 export type GateDecisionName = "approved" | "changes_requested" | "rejected";
 
+/** domain/knowledge.py STATUSES / KINDS (ap-context ask_b6d266d62e). */
+export type KnowledgeStatus = "proposed" | "active" | "needs_review" | "superseded";
+export type KnowledgeKind = "gotcha" | "invariant" | "decision" | "contract" | "benchmark";
+
+export interface KnowledgeEvidence {
+  path: string;
+  start_line: number | null;
+  end_line: number | null;
+  line_hash: string | null;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  kind: KnowledgeKind | string;
+  scopes: string[];
+  title: string;
+  summary: string;
+  evidence: KnowledgeEvidence[];
+  author: string;
+  status: KnowledgeStatus | string;
+  verified_at: string | null;
+  subject: string | null;
+  supersedes: string | null;
+}
+
+export interface KnowledgeCandidate {
+  kind: KnowledgeKind | string;
+  scopes: string[];
+  title: string;
+  summary: string;
+  evidence: KnowledgeEvidence[];
+}
+
+export interface KnowledgeModel extends ReadMeta {
+  entries: KnowledgeEntry[];
+  candidates: KnowledgeCandidate[];
+}
+
 export type LoadPhase = "loading" | "error" | "ready";

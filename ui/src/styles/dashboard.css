@@ -302,6 +302,49 @@ h1, h2, h3, p {
   line-height: var(--t-sm-lh);
 }
 
+.knowledge-module {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.knowledge-module-title {
+  margin: var(--sp-16) 0 0;
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
+}
+
+.knowledge-status-title {
+  margin: var(--sp-8) 0;
+  font-size: var(--t-md);
+  line-height: var(--t-md-lh);
+  font-weight: 600;
+}
+
+.knowledge-status-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.knowledge-title {
+  margin: 0;
+}
+
+.knowledge-summary {
+  margin: var(--sp-4) 0 0;
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+}
+
+.knowledge-evidence {
+  margin: 0;
+  padding-left: var(--sp-16);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+}
+
 @media (max-width: 768px) {
   .shell-layout {
     grid-template-columns: 1fr;
