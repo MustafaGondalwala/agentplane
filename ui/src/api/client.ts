@@ -61,16 +61,18 @@ export class ApiClientError extends Error {
   }
 }
 
+/** The daemon returns 50 rows unless asked, and caps a page at 200 (docs/design/api.md §5). */
+const LIST_LIMIT = 200;
+
 export function projectPath(project: string, ...parts: string[]): string {
   const encoded = [encodeURIComponent(project), ...parts.map(encodeURIComponent)];
   return `/v1/projects/${encoded.join("/")}`;
 }
 
+/** The pair page stores the session CSRF token under this key (api/server.py, ADR-0002). */
 function csrfToken(): string | null {
-  if (typeof document === "undefined") return null;
-  const meta = document.querySelector('meta[name="agentplane-csrf"]');
-  const content = meta?.getAttribute("content");
-  return content && content.length > 0 ? content : null;
+  if (typeof sessionStorage === "undefined") return null;
+  return sessionStorage.getItem("ap_csrf") || null;
 }
 
 async function parseBody(response: Response): Promise<unknown> {
@@ -160,11 +162,19 @@ export async function loadHealth(): Promise<DaemonStatus> {
 }
 
 export async function loadGates(projectId: string): Promise<GateItem[]> {
-  return normalizeGates(await requestJson(projectPath(projectId, "gates"), { projectId }));
+  const gates = normalizeGates(await requestJson(projectPath(projectId, "gates"), { projectId }));
+  if (gates.every((gate) => gate.title !== gate.task_id)) return gates;
+  // GET /gates returns no task title, so take it from the task list. A failed lookup keeps the id.
+  const titles = await requestJson(`${projectPath(projectId, "tasks")}?limit=200`, { projectId })
+    .then((body) => new Map(normalizeTaskCards(body).map((task) => [task.task_id, task.title])))
+    .catch(() => new Map<string, string>());
+  return gates.map((gate) =>
+    gate.title === gate.task_id ? { ...gate, title: titles.get(gate.task_id) ?? gate.title } : gate,
+  );
 }
 
 export async function loadTasks(projectId: string): Promise<TaskCard[]> {
-  return normalizeTaskCards(await requestJson(projectPath(projectId, "tasks"), { projectId }));
+  return normalizeTaskCards(await requestJson(`${projectPath(projectId, "tasks")}?limit=${LIST_LIMIT}`, { projectId }));
 }
 
 export async function loadTask(projectId: string, taskId: string): Promise<TaskDetail> {
@@ -187,9 +197,9 @@ export async function loadPulls(projectId: string, taskId: string): Promise<Pull
 }
 
 export async function loadThreads(projectId: string, status: ThreadStatus | "all"): Promise<ThreadSummary[]> {
-  const query = status === "all" ? "" : `?status=${encodeURIComponent(status)}`;
+  const filter = status === "all" ? "" : `&status=${encodeURIComponent(status)}`;
   return normalizeThreads(
-    await requestJson(`${projectPath(projectId, "threads")}${query}`, { projectId }),
+    await requestJson(`${projectPath(projectId, "threads")}?limit=${LIST_LIMIT}${filter}`, { projectId }),
   );
 }
 
@@ -201,7 +211,7 @@ export async function loadThread(projectId: string, threadId: string): Promise<T
 
 export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
   const tickets = normalizeTickets(
-    await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
+    await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true&limit=${LIST_LIMIT}`, { projectId }),
   );
   // Live list always (including module). Overlay fills short_id/stale/links only.
   return USE_TICKET_MOCK_OVERLAY ? enrichTicketsWithMockFields(tickets) : tickets;
@@ -238,7 +248,10 @@ export async function loadConcerns(projectId: string): Promise<Concern[]> {
       await requestJson(projectPath(projectId, "tickets", "concerns"), { projectId }),
     );
   } catch (err) {
-    if (err instanceof ApiClientError && (err.status === 404 || err.code === "not_found")) return [];
+    // A missing route is not an empty list: saying "No concerns" would hide open ones.
+    if (err instanceof ApiClientError && err.status === 404) {
+      throw new ApiClientError("This daemon cannot list concerns yet.", err.code, err.status, false);
+    }
     throw err;
   }
 }

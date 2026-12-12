@@ -20,7 +20,7 @@ This document describes the system as it is built for v0.1: the context it lives
 - **Human** approves Gate 1 (plan) and Gate 2 (final) and reads the dashboard. Only the human decides gates (F11).
 - **Agent chats** coordinate through asks, orders, tickets and tasks. They never launch workers (N1: we coordinate, we do not launch).
 - **Master** (`dev-mcp-agent-1` in this repository) is an agent chat that merges PRs under K16. It is not a service.
-- Out of scope for v0.1: launching workers, shared-folder locks, background-job registries, knowledge packs, domain pipelines (feature inventory F13–F14, F31–F39).
+- Out of scope: launching workers, shared-folder locks, background-job registries, domain pipelines (feature inventory F13–F14, F31–F39). Context packs, the knowledge store, the index and work items are described in [ADR-0005](adr/0005-context-and-knowledge-store.md), [ADR-0006](adr/0006-semantic-repo-index.md) and [ADR-0007](adr/0007-work-spec-and-dispatch-packet.md).
 
 ## 2. Containers (C4 level 2)
 
@@ -33,6 +33,7 @@ This document describes the system as it is built for v0.1: the context it lives
 | **Listener** (`agentplane listen`) | Blocks until a wake event for its agent, then exits with a wake report (F16) | per chat, restarted after each wake | Daemon or SQLite |
 | **Dashboard** | Static UI built from `ui/` into the wheel (K6, frontend ADR) | browser | Daemon `/v1` and event stream |
 | **Project database** | SQLite in WAL mode, one file per project (K5) | file | Daemon, CLI, shims |
+| **Search index** | `.agentplane/index.db`, rebuildable, not in git ([ADR-0006](adr/0006-semantic-repo-index.md)) | file | CLI (`index`, `search`) |
 
 Every container reads the same project database through the same storage layer, so the fallback path and the daemon path produce the same results (see `docs/testing.md` section 6).
 
@@ -44,8 +45,8 @@ The package `src/agentplane` is layered (K3). Dependencies point inward only:
    interfaces:  api · mcp · cli · scheduler · runtimes · web (static)
                        │
                        ▼
-   services:    talk · tickets · workflow · bus · monitor · knowledge
-                controller · master · improver · subagents · ports
+   services:    talk · tickets · workflow · bus · monitor · controller · roles
+                context · checkpoints · knowledge · scan · chunk · index · dispatch · ports
                        │
                        ▼
    storage:     db · migrations · repositories (all SQL lives here)
@@ -65,9 +66,10 @@ The package `src/agentplane` is layered (K3). Dependencies point inward only:
 Two rules keep the layers honest:
 
 - **Ports.** When a service needs something from outside (worker dispatch, transcript locations, external signals such as the background-job file), the port is an interface in `services/ports.py`. The interface layer implements it and passes it in. Services never import `runtimes`.
-- **One composition root.** `cli/compose.py` builds the object graph. The daemon and the CLI both use it.
+- **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services, and the two differ today: the CLI passes a `KnowledgeStore` as the knowledge sink, while the daemon and the stdio shim use a sink that discards what it is given. One shared composition root is the target.
+- **Adapters.** `embeddings/` holds the embedding provider adapters (ADR-0006). `cli` builds a provider and passes it to `services/index.py` through the port in `services/ports.py`.
 
-The import rules are enforced by an AST test in `tests/test_layers.py` (see `docs/testing.md` section 10).
+`tests/test_layers.py` enforces the `domain` rows of this table with an AST scan: `domain` imports no other layer and no I/O module. The rules for the other layers have no automated test yet and are checked in review.
 
 ## 4. Runtime model (K4)
 

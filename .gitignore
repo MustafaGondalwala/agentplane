@@ -21,3 +21,4 @@ src/agentplane/web/
 # OS / editors
 .DS_Store
 .idea/
+ui/coverage/

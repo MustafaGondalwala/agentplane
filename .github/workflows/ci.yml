@@ -79,7 +79,7 @@ jobs:
         working-directory: ui
         run: |
           pnpm typecheck
-          pnpm test
+          pnpm test:coverage
           pnpm build
       - uses: astral-sh/setup-uv@v5
       - name: Build wheel and verify web/index.html

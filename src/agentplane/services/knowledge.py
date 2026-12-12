@@ -142,11 +142,13 @@ class KnowledgeStore:
 
     def active(self, *, scope: str | None = None) -> list[dict[str, Any]]:
         """Return indexed entries whose folded status is ``active``."""
+        self.reindex()
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="active", scope=scope)
 
     def needs_review_queue(self) -> list[dict[str, Any]]:
         """Return indexed entries whose folded status is ``needs_review`` (curator queue)."""
+        self.reindex()
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="needs_review")
 
@@ -157,6 +159,7 @@ class KnowledgeStore:
         rewrites an entry. Returns one row per flagged id.
         """
         root = _require_path(root, "root")
+        self.reindex()
         flagged: list[dict[str, Any]] = []
         for entry_id, body in self._entry_bodies().items():
             reason = _evidence_drift(root, body.get("evidence"))
