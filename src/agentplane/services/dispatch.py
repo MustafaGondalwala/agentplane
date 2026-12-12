@@ -139,37 +139,78 @@ class DispatchService:
         with read_connection(self.state_dir) as conn:
             item = _ready_item(conn, item_id)
             _may_order(conn, by, str(item["owner"] or owner))
-            if item["order_thread_id"]:
+            if _ordered(item):
                 return item
+        if not self._claim(item_id):
+            adopted = self._adopt_order(item_id, owner)
+            if adopted is not None:
+                return adopted
+            raise ValueError(f"work item {item_id} assignment is already in progress")
         body = (
             f"Work item {item_id}: edit {item['file']}. "
             f"Acceptance: {item['acceptance']}. "
             "Acknowledge with status working and an ETA."
         )
-        thread = Talk(self.state_dir, knowledge=_NoKnowledge(), clock=self._clock).ask(
-            by,
-            owner,
-            body,
-            kind="order",
-            ref_id=item_id,
-        )
+        try:
+            thread = Talk(self.state_dir, knowledge=_NoKnowledge(), clock=self._clock).ask(
+                by,
+                owner,
+                body,
+                kind="order",
+                ref_id=item_id,
+            )
+        except Exception:
+            self._clear_claim(item_id)
+            raise
+        stored = self._store_order(item_id, owner, str(thread["thread_id"]))
+        log.debug("ordered %s to %s on %s", item_id, owner, thread["thread_id"])
+        return stored
+
+    def _claim(self, item_id: str) -> bool:
+        with write_connection(self.state_dir) as conn:
+            current = _ready_item(conn, item_id)
+            if _ordered(current) or current["order_thread_id"] == items_repo.ORDER_CLAIM:
+                return False
+            return items_repo.claim_order(conn, item_id, items_repo.ORDER_CLAIM)
+
+    def _clear_claim(self, item_id: str) -> None:
+        with write_connection(self.state_dir) as conn:
+            items_repo.clear_order_claim(conn, item_id, items_repo.ORDER_CLAIM)
+
+    def _adopt_order(self, item_id: str, owner: str) -> dict[str, Any] | None:
+        """Store an order that was already sent, or return one that is already stored."""
+        thread_id = self._order_thread(item_id)
         with write_connection(self.state_dir) as conn:
             current = items_repo.get_item(conn, item_id)
             if current is None:
                 raise KeyError(f"unknown work item: {item_id}")
-            if current["order_thread_id"]:
+            if _ordered(current):
                 return current
-            items_repo.set_owner(
-                conn,
-                item_id,
-                owner=owner,
-                order_thread_id=str(thread["thread_id"]),
-            )
+            if thread_id is None:
+                return None
+            items_repo.set_owner(conn, item_id, owner=owner, order_thread_id=thread_id)
+            stored = items_repo.get_item(conn, item_id)
+        return stored
+
+    def _store_order(self, item_id: str, owner: str, thread_id: str) -> dict[str, Any]:
+        with write_connection(self.state_dir) as conn:
+            current = items_repo.get_item(conn, item_id)
+            if current is None:
+                raise KeyError(f"unknown work item: {item_id}")
+            if _ordered(current):
+                return current
+            items_repo.set_owner(conn, item_id, owner=owner, order_thread_id=thread_id)
             stored = items_repo.get_item(conn, item_id)
         if stored is None:
             raise KeyError(f"unknown work item: {item_id}")
-        log.debug("ordered %s to %s on %s", item_id, owner, thread["thread_id"])
         return stored
+
+    def _order_thread(self, item_id: str) -> str | None:
+        talk = Talk(self.state_dir, knowledge=_NoKnowledge(), clock=self._clock)
+        for row in talk.list(kind="order", limit=100):
+            if row.get("ref_id") == item_id:
+                return str(row["thread_id"])
+        return None
 
     def complete(self, item_id: str) -> list[dict[str, Any]]:
         """Mark one item done and recompute the rest of its task."""
@@ -206,6 +247,11 @@ class _NoKnowledge:
 
     def propose(self, conn: Any, **kwargs: Any) -> None:
         """Ignore knowledge proposals."""
+
+
+def _ordered(item: dict[str, Any]) -> bool:
+    thread_id = item.get("order_thread_id")
+    return bool(thread_id) and thread_id != items_repo.ORDER_CLAIM
 
 
 def _ready_item(conn: Any, item_id: str) -> dict[str, Any]:

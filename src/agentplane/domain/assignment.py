@@ -1,7 +1,7 @@
 """Choose an owner for a ready work item. Pure: no I/O and no process launch.
 
 The module lead wins when that agent is eligible. Otherwise the least-loaded
-agent whose role matches the module wins. A listener that is down is skipped.
+agent whose role matches the module wins. Only a listener that is up is eligible.
 """
 
 from __future__ import annotations
@@ -57,4 +57,4 @@ def _eligible(candidate: Candidate, module_role: str) -> bool:
         return False
     if candidate.role != module_role:
         return False
-    return candidate.listener != "down"
+    return candidate.listener == "up"

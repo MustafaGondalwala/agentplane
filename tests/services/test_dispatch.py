@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,8 +12,9 @@ import pytest
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.talk import Talk
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import work_items as items_repo
 
 START = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 
@@ -181,6 +183,81 @@ tests = ["tests/beta/**"]
     orders = talk.list(kind="order")
     assert len(orders) == 1
     assert "Acknowledge with status working and an ETA" in str(orders[0]["subject"])
+
+
+def test_a_failed_send_clears_the_claim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, item_id = _alpha(tmp_path)
+
+    def boom(*args: object, **kwargs: object) -> dict[str, str]:
+        raise RuntimeError("talk down")
+
+    monkeypatch.setattr(Talk, "ask", boom)
+    with pytest.raises(RuntimeError, match="talk down"):
+        service.confirm(item_id, "alpha-lead", by="master-1")
+    with read_connection(tmp_path) as conn:
+        item = items_repo.get_item(conn, item_id)
+    assert item is not None
+    assert item["order_thread_id"] is None
+    assert item["owner"] is None
+
+    monkeypatch.undo()
+    assigned = service.confirm(item_id, "alpha-lead", by="master-1")
+    assert assigned["order_thread_id"]
+    assert assigned["order_thread_id"] != items_repo.ORDER_CLAIM
+    talk = Talk(tmp_path, knowledge=_Sink(), clock=lambda: START)
+    assert len(talk.list(kind="order")) == 1
+
+
+def test_a_failed_store_does_not_send_a_second_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, item_id = _alpha(tmp_path)
+    real_set = items_repo.set_owner
+    failed = {"once": False}
+
+    def flaky(conn: object, row_id: str, *, owner: str, order_thread_id: str) -> None:
+        if not failed["once"]:
+            failed["once"] = True
+            raise sqlite3.OperationalError("disk full")
+        real_set(conn, row_id, owner=owner, order_thread_id=order_thread_id)
+
+    monkeypatch.setattr(
+        "agentplane.services.dispatch.items_repo.set_owner",
+        flaky,
+    )
+    with pytest.raises(sqlite3.OperationalError, match="disk full"):
+        service.confirm(item_id, "alpha-lead", by="master-1")
+    assigned = service.confirm(item_id, "alpha-lead", by="master-1")
+    assert assigned["owner"] == "alpha-lead"
+    assert str(assigned["order_thread_id"]).startswith("order_")
+    talk = Talk(tmp_path, knowledge=_Sink(), clock=lambda: START)
+    assert len(talk.list(kind="order")) == 1
+
+
+def _alpha(tmp_path: Path) -> tuple[DispatchService, str]:
+    modules = """
+[modules.alpha]
+role = "coding"
+lead = "alpha-lead"
+paths = ["src/alpha/**"]
+
+[modules.beta]
+paths = ["src/beta/**"]
+tests = ["tests/beta/**"]
+"""
+    task_id = _approve(tmp_path, _steps())
+    _register(tmp_path, "master-1", tier="master", parent=None, role="coordination")
+    _register(tmp_path, "alpha-lead", tier="lead", parent="master-1")
+    _register(tmp_path, "worker-1", tier="worker", parent="master-1")
+    service = DispatchService(
+        tmp_path,
+        clock=lambda: START,
+        modules_toml=modules,
+        listener_health=_Listeners({"alpha-lead", "master-1"}),
+    )
+    item = next(row for row in service.materialize(task_id) if row["step_index"] == 1)
+    return service, str(item["item_id"])
 
 
 def test_materialize_requires_an_approved_plan(tmp_path: Path) -> None:

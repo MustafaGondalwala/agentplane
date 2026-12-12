@@ -45,6 +45,20 @@ def test_a_down_listener_is_skipped() -> None:
     assert proposal.reason == "least loaded matching role"
 
 
+def test_a_hung_listener_is_skipped() -> None:
+    proposal = propose_owner(
+        module_lead="alpha-lead",
+        module_role="coding",
+        candidates=(
+            _person("alpha-lead", tier="lead", listener="hung", load=0),
+            _person("busy", load=4),
+            _person("free", load=1),
+        ),
+    )
+    assert proposal.owner == "free"
+    assert proposal.reason == "least loaded matching role"
+
+
 def test_least_loaded_role_match_wins() -> None:
     proposal = propose_owner(
         module_lead="",

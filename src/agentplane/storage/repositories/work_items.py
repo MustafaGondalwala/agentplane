@@ -7,6 +7,8 @@ import sqlite3
 from typing import Any
 
 __all__ = [
+    "claim_order",
+    "clear_order_claim",
     "get_item",
     "insert_item",
     "list_by_status",
@@ -16,6 +18,8 @@ __all__ = [
     "set_owner",
     "set_status",
 ]
+
+ORDER_CLAIM = "pending"
 
 
 def _loads(raw: str) -> list[int]:
@@ -136,6 +140,34 @@ def list_by_status(
 def set_status(conn: sqlite3.Connection, item_id: str, status: str) -> None:
     """Set one item's status. The service recomputes the rest of the task."""
     conn.execute("UPDATE work_items SET status = ? WHERE item_id = ?", (status, item_id))
+
+
+def claim_order(conn: sqlite3.Connection, item_id: str, claim: str) -> bool:
+    """Mark the item as being ordered, but only when no thread is stored yet.
+
+    A second caller sees no row change and must not send another order.
+    """
+    cursor = conn.execute(
+        """
+        UPDATE work_items
+        SET order_thread_id = ?
+        WHERE item_id = ? AND order_thread_id IS NULL
+        """,
+        (claim, item_id),
+    )
+    return cursor.rowcount == 1
+
+
+def clear_order_claim(conn: sqlite3.Connection, item_id: str, claim: str) -> None:
+    """Drop a claim left behind when sending the order failed."""
+    conn.execute(
+        """
+        UPDATE work_items
+        SET order_thread_id = NULL
+        WHERE item_id = ? AND order_thread_id = ?
+        """,
+        (item_id, claim),
+    )
 
 
 def set_owner(
