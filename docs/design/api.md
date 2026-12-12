@@ -16,7 +16,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
-| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. This is an HTTP rule, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
