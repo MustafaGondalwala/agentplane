@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "preact": "^10.25.4",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.9.2",
+    "@vitest/coverage-v8": "^2.1.9",
     "axe-core": "^4.10.2",
     "jsdom": "^25.0.1",
     "typescript": "^5.7.2",
