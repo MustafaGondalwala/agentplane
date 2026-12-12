@@ -145,6 +145,7 @@ def start_detached(
     directory = daemon_runtime_dir(config_path)
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
+    log_path = daemon_log_path(config_path)
     cmd = [
         sys.executable,
         "-m",
@@ -159,15 +160,23 @@ def start_detached(
         cmd.append("--rotate")
     if config_path is not None:
         cmd.extend(["--config", str(config_path)])
-    subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    log_handle = log_path.open("ab")
+    try:
+        os.chmod(log_path, 0o600)
+        proc = subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=_daemon_child_env(),
+        )
+    finally:
+        log_handle.close()
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            break
         pid = read_daemon_pid(config_path)
         if pid is not None and port_open(port):
             return {
@@ -179,6 +188,9 @@ def start_detached(
             }
         time.sleep(0.05)
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
+    excerpt = _log_excerpt(log_path)
+    if excerpt:
+        detail = f"{detail} ({excerpt})"
     return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
 
 
@@ -202,16 +214,34 @@ def _serve_foreground(args: argparse.Namespace) -> int:
     return 0
 
 
+def _daemon_child_env() -> dict[str, str]:
+    """Environment for the detached process.
+
+    Coverage tracers in the parent (``COVERAGE_*`` / ``COV_*``) deadlock or exit
+    the child on macOS when two processes share one data file. The daemon is not
+    part of the test measurement.
+    """
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("COVERAGE_") and not key.startswith("COV_")
+    }
+
+
+def _log_excerpt(path: Path, *, limit: int = 300) -> str:
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    if len(text) <= limit:
+        return text.replace("\n", " ")
+    return text[-limit:].replace("\n", " ")
+
+
 def _serve_child(args: argparse.Namespace) -> int:
-    """Redirect the process to the log, record its pid, and serve until signaled."""
+    """Record this pid and serve until signaled. stdout already points at the log."""
     directory = daemon_runtime_dir(args.config)
     directory.mkdir(parents=True, exist_ok=True)
-    log_path = daemon_log_path(args.config)
     pid_path = daemon_pid_path(args.config)
-    with log_path.open("a", encoding="utf-8") as log:
-        os.chmod(log_path, 0o600)
-        os.dup2(log.fileno(), 1)
-        os.dup2(log.fileno(), 2)
     pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
     os.chmod(pid_path, 0o600)
     return _serve_foreground(args)
