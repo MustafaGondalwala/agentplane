@@ -20,6 +20,8 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
+This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `task` has only `list`, `show`, `pending-gates` and `board`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+
 | Command | Purpose | Feature |
 |---|---|---|
 | `agentplane init [--yes] [--autostart\|--no-autostart]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes`. `--yes` / `--autostart` also installs a login item (launchd) or systemd user unit so `serve --detach` runs after reboot; `uninstall` removes it | F25, M6, lane A |
