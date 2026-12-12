@@ -44,6 +44,8 @@ __all__ = [
 
 DEFAULT_PORT = 8766
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# TOML basic strings may not hold these raw.
+_TOML_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +90,7 @@ def default_config_path() -> Path:
 
 def _toml_quote(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = _TOML_CONTROL_RE.sub(lambda match: f"\\u{ord(match.group()):04x}", escaped)
     return f'"{escaped}"'
 
 
