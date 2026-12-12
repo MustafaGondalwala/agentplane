@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import shutil
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
-from agentplane.cli.autostart import install_autostart, uninstall_autostart
+from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
@@ -30,6 +31,7 @@ from agentplane.cli.project import (
     read_bearer_token,
     remove_project,
     resolve_project,
+    set_daemon_autostart,
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
@@ -37,6 +39,8 @@ from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
+    MARKER_END,
+    MARKER_START,
     ClaudeCodeWriter,
     ClientConfigError,
     apply_planned,
@@ -841,6 +845,7 @@ _CLIENT_NEXT = "agentplane init --yes"
 _NEXT_DETACH = "agentplane serve --detach"
 _NEXT_UPGRADE = "agentplane upgrade"
 _NEXT_LISTEN = "agentplane listen --as"
+_NEXT_AUTOSTART = "agentplane init --autostart"
 
 
 def _check(name: str, ok: bool, detail: str, next_cmd: str | None) -> dict[str, Any]:
@@ -861,13 +866,14 @@ def _command_in_groups(groups: list[Any], command: str) -> bool:
 
 
 def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
-    """Check daemon, port, token, client files, hooks, listeners, and schema."""
+    """Check daemon, port, token, client files, hooks, autostart, listeners, and schema."""
     checks = [
         _doctor_daemon(config_path),
         _doctor_port(config_path),
         _doctor_token(config_path),
         _doctor_client(resolved),
         _doctor_hooks(resolved),
+        _doctor_autostart(config_path),
         _doctor_listeners(resolved),
         _doctor_schema(resolved),
     ]
@@ -937,12 +943,20 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         http = servers.get("agentplane") if isinstance(servers, dict) else None
         if isinstance(http, dict):
             url = str(http.get("url") or "")
-    if f"/mcp/{resolved.id}" in url:
-        return _check("client", True, "Claude Code MCP entry is present", None)
+    agents = resolved.repo_path / "AGENTS.md"
+    agents_text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    has_agents = MARKER_START in agents_text and MARKER_END in agents_text
+    if f"/mcp/{resolved.id}" in url and has_agents:
+        return _check("client", True, "Claude Code MCP entry and AGENTS.md block are present", None)
+    missing: list[str] = []
+    if f"/mcp/{resolved.id}" not in url:
+        missing.append("MCP entry")
+    if not has_agents:
+        missing.append("AGENTS.md block")
     return _check(
         "client",
         False,
-        f"client config was not written. next: {_CLIENT_NEXT}",
+        f"client config incomplete ({', '.join(missing)}). next: {_CLIENT_NEXT}",
         _CLIENT_NEXT,
     )
 
@@ -986,6 +1000,28 @@ def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
             _CLIENT_NEXT,
         )
     return _check("hooks", True, "hook commands match the current events", None)
+
+
+def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
+    """Fail only when init recorded that a login unit should exist and it is gone."""
+    wanted = bool((load_user_config(config_path).get("daemon") or {}).get("autostart"))
+    if not wanted:
+        return _check("autostart", True, "autostart not enabled", None)
+    sys_name = platform.system().lower()
+    paths = autostart_paths()
+    unit = paths.get("launchd") if sys_name == "darwin" else None
+    if sys_name == "linux":
+        unit = paths.get("systemd")
+    if unit is None:
+        return _check("autostart", True, f"autostart not supported on {sys_name}", None)
+    if unit.is_file():
+        return _check("autostart", True, f"autostart unit at {unit}", None)
+    return _check(
+        "autostart",
+        False,
+        f"autostart unit is missing. next: {_NEXT_AUTOSTART}",
+        _NEXT_AUTOSTART,
+    )
 
 
 def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
@@ -1106,25 +1142,34 @@ def _init_autostart(
 ) -> dict[str, Any]:
     """Offer or install the login/user service that restarts the daemon after reboot."""
     if skip:
+        set_daemon_autostart(False, config_path)
         return {"ok": True, "skipped": True, "detail": "autostart skipped (--no-autostart)"}
     if force or yes:
-        return install_autostart(config_path=config_path)
+        outcome = install_autostart(config_path=config_path)
+        if outcome.get("ok") and not outcome.get("skipped"):
+            set_daemon_autostart(True, config_path)
+        return outcome
     if not sys.stdin.isatty():
+        set_daemon_autostart(False, config_path)
         return {
             "ok": True,
             "skipped": True,
-            "detail": "autostart not installed. next: agentplane init --autostart",
-            "next": "agentplane init --autostart",
+            "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
+            "next": _NEXT_AUTOSTART,
         }
     answer = input("Install a login item so the daemon starts after reboot? [y/N] ").strip().lower()
     if answer not in {"y", "yes"}:
+        set_daemon_autostart(False, config_path)
         return {
             "ok": True,
             "skipped": True,
-            "detail": "autostart not installed. next: agentplane init --autostart",
-            "next": "agentplane init --autostart",
+            "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
+            "next": _NEXT_AUTOSTART,
         }
-    return install_autostart(config_path=config_path)
+    outcome = install_autostart(config_path=config_path)
+    if outcome.get("ok") and not outcome.get("skipped"):
+        set_daemon_autostart(True, config_path)
+    return outcome
 
 
 def _uninstall(
@@ -1132,6 +1177,7 @@ def _uninstall(
 ) -> dict[str, Any]:
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
     auto = uninstall_autostart()
+    set_daemon_autostart(False, config_path)
     purged = False
     if purge:
         if resolved.state_dir.exists():

@@ -24,8 +24,22 @@ START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
-def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """init must not bind port 8766. Detach itself is tested in test_compose_serve.py."""
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+
+    def _install(**_kwargs: object) -> dict[str, object]:
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text("stub\n", encoding="utf-8")
+        return {"ok": True, "kind": "test", "path": str(unit)}
+
+    def _uninstall(**_kwargs: object) -> dict[str, object]:
+        removed: list[str] = []
+        if unit.is_file():
+            unit.unlink()
+            removed.append(str(unit))
+        return {"ok": True, "kind": "test", "removed": removed}
+
     monkeypatch.setattr(
         "agentplane.cli.main.start_detached",
         lambda **_kwargs: {
@@ -36,19 +50,13 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch) -> None:
             "next": None,
         },
     )
+    monkeypatch.setattr("agentplane.cli.main.install_autostart", _install)
+    monkeypatch.setattr("agentplane.cli.main.uninstall_autostart", _uninstall)
     monkeypatch.setattr(
-        "agentplane.cli.main.install_autostart",
-        lambda **_kwargs: {
-            "ok": True,
-            "kind": "test",
-            "skipped": True,
-            "detail": "autostart skipped in unit tests",
-        },
+        "agentplane.cli.main.autostart_paths",
+        lambda: {"launchd": unit, "systemd": tmp_path / "unit.service"},
     )
-    monkeypatch.setattr(
-        "agentplane.cli.main.uninstall_autostart",
-        lambda **_kwargs: {"ok": True, "kind": "test", "removed": []},
-    )
+    monkeypatch.setattr("agentplane.cli.main.platform.system", lambda: "Darwin")
 
 
 def _run_json(
@@ -735,10 +743,15 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     assert ".mcp.json" in removed["result"]["edited"]
     restored = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
     assert "agentplane" not in restored["mcpServers"]
+    assert "agentplane-stdio" not in restored["mcpServers"]
     assert restored["mcpServers"]["other"]["command"] == "echo"
     assert "<!-- agentplane:start -->" not in (repo / "AGENTS.md").read_text(encoding="utf-8")
     assert "Keep this." in (repo / "AGENTS.md").read_text(encoding="utf-8")
     assert not (repo / ".claude" / "settings.json").exists()
+    assert removed["result"]["autostart"]["removed"]
+    from agentplane.cli.project import load_user_config
+
+    assert load_user_config(cfg)["daemon"].get("autostart") is False
 
 
 def test_init_prompt_decline_names_next_command(
@@ -957,6 +970,43 @@ def test_doctor_rejects_a_world_readable_token_file(
     rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
     assert rc == 1
     assert _checks(body)["token"]["next"] == "agentplane init --yes"
+
+
+def test_doctor_names_init_when_agents_block_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    (repo / "AGENTS.md").write_text("# Notes only\n", encoding="utf-8")
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    assert rc == 1
+    assert _checks(body)["client"]["next"] == "agentplane init --yes"
+    assert "AGENTS.md block" in _checks(body)["client"]["detail"]
+
+
+def test_doctor_names_autostart_when_the_unit_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.cli.project import set_daemon_autostart
+
+    cfg, repo = _init_demo(tmp_path, capsys)
+    set_daemon_autostart(True, cfg)
+    missing = tmp_path / "gone.plist"
+    monkeypatch.setattr(
+        "agentplane.cli.main.autostart_paths",
+        lambda: {"launchd": missing, "systemd": tmp_path / "gone.service"},
+    )
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    assert rc == 1
+    assert _checks(body)["autostart"]["next"] == "agentplane init --autostart"
 
 
 def test_join_prints_paste_prompt_without_banner(
