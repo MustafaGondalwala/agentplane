@@ -263,6 +263,7 @@ export function ThreadView({
   const [closeError, setCloseError] = useState<string | null>(null);
   const [closeId, setCloseId] = useState(() => requestId());
   const [extending, setExtending] = useState(false);
+  const [extendError, setExtendError] = useState<string | null>(null);
 
   return (
     <>
@@ -350,7 +351,14 @@ export function ThreadView({
                 <button type="button" class="btn" onClick={() => setClosing(true)}>
                   Close thread
                 </button>
-                <button type="button" class="btn" onClick={() => setExtending(true)}>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    setExtendError(null);
+                    setExtending(true);
+                  }}
+                >
                   Extend thread
                 </button>
               </div>
@@ -384,13 +392,15 @@ export function ThreadView({
               confirmLabel="Extend thread"
               tone="primary"
               note="optional"
-              error={null}
+              error={extendError}
               pending={false}
               onCancel={() => setExtending(false)}
               onConfirm={(note) => {
                 void onExtend(note, requestId())
                   .then(() => setExtending(false))
-                  .catch(() => setExtending(true));
+                  .catch((err: unknown) => {
+                    setExtendError(err instanceof Error ? err.message : "Could not extend the thread.");
+                  });
               }}
             />
           ) : null}
