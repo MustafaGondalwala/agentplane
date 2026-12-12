@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from agentplane.api.errors import ApiError, DaemonUnreachableError
 from agentplane.cli.project import ResolvedProject, is_registered, load_user_config
 from agentplane.cli.task_verbs import plan_fields
+from agentplane.domain.talk import HUMAN
 
 __all__ = ["execute_over_http"]
 
@@ -250,9 +251,14 @@ def execute_over_http(
 ) -> tuple[int, Any] | None:
     """Try the daemon first. ``None`` means the caller should use SQLite.
 
+    The daemon refuses a bearer call that claims to be ``human``, so that identity
+    goes to SQLite.
+
     ``--no-fallback`` exits 67 when the daemon cannot be reached for a database command.
     """
     if args.cmd not in _DB_COMMANDS:
+        return None
+    if actor == HUMAN and not getattr(args, "no_fallback", False):
         return None
     target = _target(config_path)
     if target is None or not _probe(target[0], target[1]):

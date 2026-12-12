@@ -36,7 +36,7 @@ Link used, expired, or daemon restarted:
 │                                                                              │
 │   ▲ This link has expired or was already used.                               │
 │                                                                              │
-│   Run `agentplane serve` in your project to print a new link.                │
+│   Run `agentplane serve --detach` in a terminal to get a new link.           │
 │   Links are valid for 10 minutes and work once. A daemon restart              │
 │   also ends the session.                                                     │
 │                                                                              │
@@ -47,7 +47,7 @@ Link used, expired, or daemon restarted:
 
 Session expiry (12 h, or daemon restart while the page is open):
 
-- The header changes to "Signed out" (text) and every write action is disabled with the reason "Sign in again: run `agentplane serve`." Read-only data stays on screen with its last-updated time, as in §10 "Error (page)".
+- The header changes to "Signed out" (text) and every write action is disabled with the reason "Sign in again: run `agentplane serve --detach` in a terminal." Read-only data stays on screen with its last-updated time, as in §10 "Error (page)".
 - The page never shows the token or the link again after the code is used.
 
 - **Error (daemon unreachable):** "Cannot reach the agentplane daemon on 127.0.0.1:8766. Run `agentplane doctor`." The red state also has the text "✕ unreachable".
