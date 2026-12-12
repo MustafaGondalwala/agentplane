@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,7 @@ from agentplane.domain.gates import (
     heading_slugs,
     render_plan_markdown,
     render_review_markdown,
+    step_paths,
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
@@ -32,6 +35,7 @@ from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address
+from agentplane.services.scan import file_symbols
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -104,6 +108,49 @@ def _standards_catalog(root: Path) -> dict[str, list[str]]:
     return {
         f"docs/standards/{path.name}": heading_slugs(path.read_text(encoding="utf-8"))
         for path in (root / "docs" / "standards").glob("*.md")
+    }
+
+
+def _read_anchors(root: Path, steps: Sequence[Any]) -> dict[str, Any]:
+    """What ``validate_plan`` needs to check the anchors of ``steps`` under ``root``.
+
+    A path that resolves outside ``root`` is reported and never opened.
+    """
+    root = root.resolve()
+    symbols: list[dict[str, Any]] = []
+    file_lines: dict[str, int] = {}
+    existing: set[str] = set()
+    mapped: set[str] = set()
+    outside: set[str] = set()
+    pairs = [step_paths(raw) for raw in steps if isinstance(raw, Mapping)]
+    targets = {target for target, _ in pairs if target is not None}
+    patterns = {pattern for _, pattern in pairs if pattern is not None}
+    for name in sorted(targets | patterns):
+        try:
+            path = (root / name).resolve()
+            if not path.is_relative_to(root):
+                outside.add(name)
+                continue
+            if not path.is_file():
+                continue
+            if name in patterns:
+                file_lines[name] = len(path.read_text("utf-8", errors="replace").splitlines())
+        except (OSError, ValueError) as exc:
+            log.warning("cannot read the plan anchor %r: %s", name, exc)
+            continue
+        if name not in targets:
+            continue
+        existing.add(name)
+        records = file_symbols(root, name) if name.endswith(".py") else None
+        if records is not None:
+            mapped.add(name)
+            symbols.extend(asdict(record) for record in records)
+    return {
+        "symbols": symbols,
+        "file_lines": file_lines,
+        "mapped_files": sorted(mapped),
+        "existing_files": sorted(existing),
+        "outside_root": sorted(outside),
     }
 
 
@@ -518,13 +565,14 @@ class WorkflowEngine:
         no_code_changes: bool = False,
         require_spec: bool = False,
         executor_paths: list[str] | None = None,
-        standards_root: Path | None = None,
+        repo_root: Path | None = None,
     ) -> dict[str, Any]:
         """Validate and store a plan, and open Gate 1 when it is valid.
 
-        With ``require_spec``, standards refs must resolve under
-        ``standards_root/docs/standards``. The root defaults to the repository
-        that holds the state directory.
+        With ``require_spec``, the repository under ``repo_root`` is read: standards
+        refs must resolve under ``docs/standards``, ``how`` ranges must exist, and
+        symbols named in ``where`` must be in the step's Python file. The root
+        defaults to the repository that holds the state directory.
         """
         plan_input = {
             "summary": summary,
@@ -540,11 +588,11 @@ class WorkflowEngine:
         paths = executor_paths
         if require_spec and paths is None:
             paths = self._owned_paths(task_id)
-        standards_sections = (
-            _standards_catalog(standards_root or self.state_dir.resolve().parent)
-            if require_spec
-            else None
-        )
+        anchors: dict[str, Any] = {}
+        if require_spec:
+            root = repo_root or self.state_dir.resolve().parent
+            anchors = _read_anchors(root, steps)
+            anchors["standards_sections"] = _standards_catalog(root)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -552,7 +600,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
-            standards_sections=standards_sections,
+            **anchors,
         )
         now = self._now()
         pid = new_id("plan")

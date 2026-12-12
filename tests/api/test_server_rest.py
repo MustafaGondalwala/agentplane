@@ -470,6 +470,26 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
     assert ok["quarantine"]["agent_id"] == "ap-core"
 
 
+def test_register_project_refuses_a_held_or_invalid_id(daemon: Any, tmp_path: Path) -> None:
+    srv, _, _ = daemon
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    for project_id, code, message in (
+        ("demo", "conflict", "belongs to"),
+        ("Not Valid", "invalid_transition", "invalid project id"),
+    ):
+        status, _, body = _request(
+            srv.port,
+            "POST",
+            "/v1/projects",
+            body={"repo_path": str(other), "project_id": project_id},
+            headers=auth_hdr,
+        )
+        assert (status, body["error"]["code"]) == (409, code)
+        assert message in body["error"]["message"]
+
+
 def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any) -> None:
     srv, auth, _ = daemon
     _, hdrs, paired = _request(

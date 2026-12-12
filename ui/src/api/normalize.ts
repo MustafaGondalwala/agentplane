@@ -51,7 +51,7 @@ import type {
   TimelineEntry,
 } from "./types";
 
-const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task"];
+const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
 const KNOWLEDGE_STATUSES: readonly KnowledgeStatus[] = [
   "proposed",
   "active",
@@ -252,7 +252,7 @@ export function normalizeHealth(body: unknown): DaemonStatus {
           detail: str(check.detail),
         }))
       : asRows(row.projects).map((project) => ({
-          check: str(project.id, "project"),
+          check: `database of ${str(project.id, "project")}`,
           ok: project.db_exists !== false,
           detail: str(project.name, str(project.id)),
         }));
