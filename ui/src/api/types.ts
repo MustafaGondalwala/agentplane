@@ -180,7 +180,7 @@ export interface TicketSummary {
 export type TicketExtraFilter = "mine" | "stale";
 
 /** E1 project health: GET /v1/projects/{project}/health (ap-core ask_eeb12d107e). */
-export type HealthItemKind = "agent" | "thread" | "ticket" | "task";
+export type HealthItemKind = "agent" | "thread" | "ticket" | "task" | "gate";
 export type HealthItemHealth =
   | "ok"
   | "overdue_eta"
