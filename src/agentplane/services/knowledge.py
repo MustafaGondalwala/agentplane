@@ -115,9 +115,7 @@ class KnowledgeStore:
         source = _require_path(source, "source")
         lines = [line for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
         with self._locked():
-            for line in lines:
-                _append_line(self.knowledge_dir / name, line)
-            self._reindex_unlocked(name)
+            self._append_folded(name, lines)
         return len(lines)
 
     def reindex(self, name: str = _ENTRIES) -> bool:
@@ -138,10 +136,23 @@ class KnowledgeStore:
 
     def _append_both(self, name: str, *lines: str) -> None:
         with self._locked():
-            path = self.knowledge_dir / name
-            for line in lines:
-                _append_line(path, line)
-            self._reindex_unlocked(name)
+            self._append_folded(name, list(lines))
+
+    def _append_folded(self, name: str, lines: list[str]) -> None:
+        """Append only after the current file plus the new lines still folds.
+
+        A repeated id or a status event for an unknown id raises here, before
+        any byte is written, so a bad line cannot make the log unreadable.
+        """
+        path = self.knowledge_dir / name
+        current = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if current and not current.endswith("\n"):
+            current += "\n"
+        addition = "".join(line if line.endswith("\n") else line + "\n" for line in lines)
+        fold_jsonl(current + addition)
+        for line in lines:
+            _append_line(path, line)
+        self._reindex_unlocked(name)
 
     def _reindex_unlocked(self, name: str) -> bool:
         path = self.knowledge_dir / name

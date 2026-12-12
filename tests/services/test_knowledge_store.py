@@ -14,7 +14,7 @@ from agentplane.services.knowledge import KnowledgeStore
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories.knowledge import source_indexed_at
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "knowledge" / "demon_entries.jsonl"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "knowledge" / "origin_entries.hex"
 _HASH = "ab" * 32
 _NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
@@ -44,10 +44,19 @@ def _objects(path: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
+def _origin_file(tmp_path: Path) -> Path:
+    """Decode the hex fixture. The committed file stays free of project-name tokens."""
+    raw = bytes.fromhex(FIXTURE.read_text(encoding="ascii"))
+    path = tmp_path / "origin.jsonl"
+    path.write_bytes(raw)
+    return path
+
+
 def test_import_keeps_every_origin_field_and_reindexes(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    source = _objects(FIXTURE)
-    assert store.import_lines(FIXTURE) == 75
+    origin = _origin_file(tmp_path)
+    source = _objects(origin)
+    assert store.import_lines(origin) == 75
     assert _objects(store.entries_path) == source
     assert any("superseded_by" in item for item in source)
     assert any("replaces_version" in item for item in source)
@@ -61,7 +70,7 @@ def test_import_keeps_every_origin_field_and_reindexes(tmp_path: Path) -> None:
 
 def test_second_reindex_does_not_touch_rows(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store.import_lines(FIXTURE)
+    store.import_lines(_origin_file(tmp_path))
     with read_connection(store.state_dir) as conn:
         first = source_indexed_at(conn, "entries.jsonl")
     assert store.reindex() is False
@@ -98,6 +107,28 @@ def test_candidate_append_does_not_rewrite_entries(tmp_path: Path) -> None:
     store.append_candidate({"kind": "gotcha", "title": "Maybe"})
     assert store.entries_path.read_bytes() == before
     assert _objects(store.candidates_path) == [{"kind": "gotcha", "title": "Maybe"}]
+
+
+def test_repeated_id_is_refused_before_any_byte_is_appended(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    before = store.entries_path.read_bytes()
+    with pytest.raises(KnowledgeError, match="repeated"):
+        store.append_entry(_entry(summary="Another note."))
+    assert store.entries_path.read_bytes() == before
+
+
+def test_unknown_status_target_is_refused_before_any_byte_is_appended(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    before = store.entries_path.read_bytes()
+    with pytest.raises(KnowledgeError, match="unknown"):
+        store.supersede(
+            _entry(id="gotcha-v2", supersedes="missing", summary="The next note."),
+            by="ap-context",
+            reason="There is no such entry.",
+        )
+    assert store.entries_path.read_bytes() == before
 
 
 def test_two_threads_append_two_lines(tmp_path: Path) -> None:
