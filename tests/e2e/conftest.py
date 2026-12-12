@@ -6,6 +6,7 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -13,8 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.cli.compose import build_daemon
 from agentplane.cli.project import ensure_bearer_token
 from agentplane.cli.serve import read_daemon_pid
+
+from .harness import FakeClock, Plane
 
 PROJECT_ID = "five-min"
 PROJECT_NAME = "Five Minute Demo"
@@ -86,3 +90,34 @@ def e2e_daemon(e2e_workspace: dict[str, object]) -> Iterator[StartedDaemon]:
         yield StartedDaemon(port=port)
     finally:
         _stop_daemon(read_daemon_pid(cfg))
+
+
+@pytest.fixture
+def plane(
+    tmp_path: Path,
+    free_port: int,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Plane]:
+    """A daemon over an empty registry. ``HOME`` and the config are temporary."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("AGENT_PLANE_DIR", raising=False)
+    monkeypatch.delenv("AGENT_PLANE_AGENT_ID", raising=False)
+    config = tmp_path / "config.toml"
+    clock = FakeClock()
+    # The port is written first, so no client in the test can fall back to the default one.
+    ensure_bearer_token(config, port=free_port)
+    runtime = build_daemon(port=free_port, config_path=config, clock=clock)
+    runtime.server.start_background()
+    try:
+        yield Plane(tmp_path, config, clock, runtime, capsys)
+    finally:
+        runtime.stop()
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    """The pid of a process that has already exited."""
+    proc = subprocess.Popen([sys.executable, "-c", ""])
+    proc.wait()
+    return proc.pid

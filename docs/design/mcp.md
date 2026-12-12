@@ -76,6 +76,7 @@ These are enforced in the tool layer and tested there (`docs/testing.md` section
 
 ## 6. Schemas and snapshots
 
+- Each input schema declares the tool's actions as an `enum` and every argument it reads; `agent_id` is declared on every tool. A test compares the schemas with the dispatcher.
 - Tool names, input schemas and output envelopes are snapshotted in `tests/fixtures/contract/mcp_tools.json`.
 - A change to a snapshot is reviewed like an API change (`docs/design/api.md` §6): additive changes are allowed; a removed or renamed field is breaking and needs a version note.
 - JSON-RPC errors are JSON-RPC error objects. A traceback never goes to stdout.

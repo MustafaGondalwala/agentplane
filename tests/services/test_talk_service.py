@@ -260,3 +260,17 @@ def test_missing_database_reads_are_empty(tmp_path: Path) -> None:
     assert talk.list() == []
     assert talk.sweep_overdue() == []
     assert talk.sweep_nudges() == {"ack_missed": [], "eta_missed": []}
+
+
+def test_ask_refuses_an_unknown_recipient_or_sender(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    talk = _talk(tmp_path)
+
+    for sender, receiver, unknown in (("ap-core", "nobody", "nobody"), ("ghost", "ap-qa", "ghost")):
+        with pytest.raises(ValueError, match=f"unknown agent: '{unknown}'.*ap-core, ap-qa"):
+            talk.ask(sender, receiver, "hi")
+    assert talk.list() == []
+
+    # The human and the master role address are read by someone without registering.
+    assert talk.ask("human", "ap-qa", "hi")["to_agent"] == "ap-qa"
+    assert talk.ask("ap-core", "master", "hi")["to_agent"] == "master"

@@ -280,7 +280,7 @@ def test_mcp_submit_plan_enforces_require_spec_as_the_calling_agent(tmp_path: Pa
     add_project(repo, project_id="demo", name="Demo", config_path=cfg)
     flow = WorkflowEngine(repo / ".agentplane", clock=lambda: START)
     task_id = flow.create_task("Spec", "d")["task_id"]
-    flow.assign_task(task_id, "ap-core")
+    flow.assign_task(task_id, "ap-core", assigned_by="human")
     handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
 
     def submit(**overrides: Any) -> dict[str, Any]:
