@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import struct
 import urllib.error
@@ -17,12 +18,16 @@ __all__ = [
     "OpenAICompatibleEmbeddingProvider",
     "StubEmbeddingProvider",
     "get_provider",
+    "ollama_ready",
 ]
 
 _STUB_DIM = 32
 _OLLAMA_DIM = 768
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _OLLAMA_URL = "http://127.0.0.1:11434/api/embeddings"
 _OLLAMA_MODEL = "nomic-embed-text"
+# What a failed or non-HTTP exchange raises (``HTTPException`` is not an ``OSError``).
+_HTTP_ERRORS = (urllib.error.URLError, http.client.HTTPException, ValueError, OSError)
 
 
 class StubEmbeddingProvider:
@@ -89,9 +94,9 @@ class OllamaEmbeddingProvider:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                with _open(req, timeout_s=self._timeout) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
-            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            except _HTTP_ERRORS as exc:
                 raise RuntimeError(f"ollama embed failed: {exc}") from exc
             vec = body.get("embedding")
             if not isinstance(vec, list) or not vec:
@@ -118,8 +123,7 @@ class OpenAICompatibleEmbeddingProvider:
         self._model = model
         self._timeout = timeout_s
         self._dim = dim
-        host = urlparse(self._url).hostname or ""
-        if host not in {"127.0.0.1", "localhost", "::1"} and not allow_remote:
+        if not _is_loopback(self._url) and not allow_remote:
             raise ValueError(
                 "remote embedding endpoint requires index.allow_remote = true "
                 "(or pass agentplane index --allow-remote; N6)"
@@ -140,9 +144,9 @@ class OpenAICompatibleEmbeddingProvider:
             headers["Authorization"] = f"Bearer {self._api_key}"
         req = urllib.request.Request(self._url, data=payload, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open(req, timeout_s=self._timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        except _HTTP_ERRORS as exc:
             raise RuntimeError(f"openai-compatible embed failed: {exc}") from exc
         data = body.get("data")
         if not isinstance(data, list) or len(data) != len(texts):
@@ -158,6 +162,30 @@ class OpenAICompatibleEmbeddingProvider:
         return out
 
 
+def ollama_ready(
+    *,
+    base_url: str = "http://127.0.0.1:11434",
+    model: str = _OLLAMA_MODEL,
+    timeout_s: float = 0.5,
+) -> bool:
+    """True when a loopback Ollama answers and already holds ``model``.
+
+    Lists the installed models only; it never loads one.
+    """
+    url = base_url.rstrip("/") + "/api/tags"
+    _assert_loopback(url)
+    try:
+        with _open(url, timeout_s=timeout_s) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except _HTTP_ERRORS:
+        return False
+    models = body.get("models") if isinstance(body, dict) else None
+    if not isinstance(models, list):
+        return False
+    names = {str(m.get("name", "")) for m in models if isinstance(m, dict)}
+    return bool(names & {model, f"{model}:latest"})
+
+
 def get_provider(
     name: str,
     *,
@@ -165,8 +193,14 @@ def get_provider(
     openai_base_url: str = "",
     openai_api_key: str = "",
 ) -> Any:
-    """Build a provider by name (``stub``, ``none``, ``ollama``, ``openai-compatible``)."""
+    """Build a provider by name.
+
+    ``auto`` is ``ollama`` when :func:`ollama_ready`, else ``none`` (ADR-0006 §1).
+    Other names: ``stub`` (tests only), ``none``, ``ollama``, ``openai-compatible``.
+    """
     key = name.strip().lower()
+    if key == "auto":
+        key = "ollama" if ollama_ready() else "none"
     if key == "stub":
         return StubEmbeddingProvider()
     if key == "none":
@@ -198,7 +232,19 @@ def _stub_vec(text: str) -> list[float]:
     return vals[:_STUB_DIM]
 
 
+def _is_loopback(url: str) -> bool:
+    return (urlparse(url).hostname or "") in _LOOPBACK
+
+
+def _open(target: str | urllib.request.Request, *, timeout_s: float) -> Any:
+    """``urlopen`` that never proxies the loopback, whatever the environment says (N6)."""
+    url = target if isinstance(target, str) else target.full_url
+    if _is_loopback(url):
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return direct.open(target, timeout=timeout_s)
+    return urllib.request.urlopen(target, timeout=timeout_s)
+
+
 def _assert_loopback(url: str) -> None:
-    host = urlparse(url).hostname or ""
-    if host not in {"127.0.0.1", "localhost", "::1"}:
+    if not _is_loopback(url):
         raise ValueError("ollama provider must target loopback")

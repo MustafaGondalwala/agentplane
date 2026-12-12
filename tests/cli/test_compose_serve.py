@@ -329,7 +329,7 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
     else:
         flow = WorkflowEngine(state, knowledge=store)
         item = str(flow.create_task("Build it", "One change")["task_id"])
-        flow.assign_task(item, "worker")
+        flow.assign_task(item, "worker", assigned_by="human")
         gate = flow.submit_plan(
             item,
             "worker",

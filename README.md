@@ -24,10 +24,8 @@ terminal.
 
 ```sh
 cd path/to/your-repo
-agentplane init 3</dev/null
+agentplane init
 ```
-
-`3</dev/null` works around a known bug: without it, `init` stops with `OSError: [Errno 9] Bad file descriptor`.
 
 `init` shows a diff and asks two questions:
 
@@ -100,14 +98,14 @@ restart its listener again and again.
 `serve` uses it from then on:
 
 ```sh
-agentplane init --port 8800 3</dev/null
+agentplane init --port 8800
 ```
 
 ### Stop and remove
 
 ```sh
 agentplane uninstall                                 # removes the client config init wrote, and the login item
-kill -9 "$(cat ~/.config/agentplane/daemon.pid)"     # plain kill does not stop the daemon yet (known bug)
+kill "$(cat ~/.config/agentplane/daemon.pid)"
 ```
 
 The daemon and the login item are shared by all your repositories: if another repository still uses agentplane,
