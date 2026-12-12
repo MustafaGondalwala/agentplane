@@ -18,23 +18,29 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agentplane.domain.knowledge import (
+    CHANNEL,
     KnowledgeEntry,
     KnowledgeError,
+    automatic_candidate,
     evidence_line_hash,
+    file_reference,
     fold_jsonl,
     validate_entry,
     validate_report,
     validate_status_event,
 )
+from agentplane.domain.modules import parse_modules
+from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import knowledge as repo
+from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = ["KnowledgeStore"]
 
@@ -150,17 +156,22 @@ class KnowledgeStore:
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="needs_review")
 
-    def sweep_evidence(self, root: Path) -> list[dict[str, Any]]:
+    def sweep_evidence(
+        self, root: Path, *, reader: Callable[[str], str | None] | None = None
+    ) -> list[dict[str, Any]]:
         """Flag active entries whose evidence file is missing or whose line hash drifted.
 
-        Stub for lane C3: the daemon only appends ``needs_review`` events. It never
-        rewrites an entry. Returns one row per flagged id.
+        ``reader`` maps a repo-relative path to its text, or ``None`` when it has no
+        such file; the default reads the working tree. A reference that is not a
+        file (a record id, a URL, free text) is skipped. Only ``needs_review``
+        events are appended; no entry is rewritten. Returns one row per flagged id.
         """
         root = _require_path(root, "root")
+        read = reader or _working_tree_reader(root)
         self.reindex()
         flagged: list[dict[str, Any]] = []
         for entry_id, body in self._entry_bodies().items():
-            reason = _evidence_drift(root, body.get("evidence"))
+            reason = _evidence_drift(root, body.get("evidence"), read)
             if reason is None:
                 continue
             at = iso(self._clock())
@@ -221,8 +232,67 @@ class KnowledgeStore:
         evidence: object,
         now: str,
     ) -> None:
-        """KnowledgeSink stub. Automatic candidates are lane C2."""
-        _ = (conn, source, ref_id, author, title, summary, kind_hint, evidence, now)
+        """Append an unverified candidate for something the plane recorded.
+
+        One per ``source`` and ``ref_id``, and none when an entry or candidate
+        already has the title. A failure is logged and never fails the caller's
+        close, verify or gate decision.
+        """
+        try:
+            refs = evidence if isinstance(evidence, (list, tuple)) else []
+            body = automatic_candidate(
+                kind_hint=kind_hint, title=title, summary=summary, evidence=refs
+            )
+            if body is None:
+                return
+            line = {
+                **body,
+                "scopes": self._module_scopes([item["path"] for item in body["evidence"]]),
+                "author": author,
+                "source": source,
+                "ref_id": ref_id,
+                "at": now,
+                "auto": True,
+            }
+            if self._append_new_candidate(line) and isinstance(conn, sqlite3.Connection):
+                curator = settings_repo.get_setting(conn, "knowledge_agent")
+                if curator:
+                    bus.publish(
+                        conn,
+                        channel=CHANNEL,
+                        from_agent=author,
+                        to_agent=curator,
+                        kind="knowledge.candidate",
+                        summary=f"candidate from {source} {ref_id}: {body['title']}",
+                        payload={"source": source, "ref_id": ref_id},
+                        now=now,
+                    )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _log.warning("no knowledge candidate for %s %s: %s", source, ref_id, exc)
+
+    def _append_new_candidate(self, line: Mapping[str, Any]) -> bool:
+        """Append unless this event or this title is already recorded."""
+        title = str(line["title"]).casefold()
+        with self._locked():
+            candidates = list(_objects(self.candidates_path))
+            event = (line["source"], line["ref_id"])
+            if any((old.get("source"), old.get("ref_id")) == event for old in candidates):
+                return False
+            known = [*_objects(self.entries_path), *candidates]
+            if any(str(old.get("title", "")).casefold() == title for old in known):
+                return False
+            _append_line(self.candidates_path, _dumps(line))
+        return True
+
+    def _module_scopes(self, paths: list[str]) -> list[str]:
+        """The owning modules of ``paths`` from ``modules.toml``, else ``general``."""
+        for folder in (self.knowledge_dir.parent, self.state_dir):
+            path = folder / "modules.toml"
+            if path.is_file():
+                modules = parse_modules(path.read_text(encoding="utf-8"))
+                found = [modules.primary(item) for item in paths]
+                return list(dict.fromkeys(name for name in found if name)) or ["general"]
+        return ["general"]
 
     def accept_report(
         self,
@@ -362,8 +432,22 @@ class KnowledgeStore:
                 os.close(fd)
 
 
-def _evidence_drift(root: Path, evidence: object) -> str | None:
-    """Return a reason when any evidence item is missing or its hash no longer matches."""
+def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
+    """Read cited files from the checkout itself."""
+
+    def read(path: str) -> str | None:
+        target = root / path
+        return target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+
+    return read
+
+
+def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | None]) -> str | None:
+    """Return a reason when any evidence file is missing or its hash no longer matches.
+
+    A path that ``read`` does not have but that exists under ``root`` (a directory,
+    an untracked or ignored file) is left alone: there is nothing to compare.
+    """
     if not isinstance(evidence, list) or not evidence:
         return "evidence is missing"
     for item in evidence:
@@ -372,26 +456,29 @@ def _evidence_drift(root: Path, evidence: object) -> str | None:
         end: int | None = None
         expected: str | None = None
         if isinstance(item, str):
-            path_text = item.split(":", 1)[0]
+            path_text = file_reference(item)
+            if path_text is None:
+                continue
         elif isinstance(item, Mapping):
             path_text = item.get("path") if isinstance(item.get("path"), str) else None
             if path_text is None and isinstance(item.get("ref"), str):
-                path_text = str(item["ref"]).split(":", 1)[0]
+                path_text = file_reference(str(item["ref"]))
+                if path_text is None:
+                    continue
             start = item.get("start_line") if isinstance(item.get("start_line"), int) else None
             end = item.get("end_line") if isinstance(item.get("end_line"), int) else None
             raw_hash = item.get("line_hash")
             expected = raw_hash.lower() if isinstance(raw_hash, str) else None
         if not path_text:
             return "evidence path is missing"
-        file_path = root / path_text
-        if not file_path.is_file():
-            return f"evidence file missing: {path_text}"
-        if expected is None:
-            continue
         try:
-            text = file_path.read_text(encoding="utf-8")
-            actual = evidence_line_hash(text, start, end)
-        except (OSError, UnicodeError, KnowledgeError) as exc:
+            text = read(path_text)
+            if text is None:
+                if (root / path_text).exists():
+                    continue
+                return f"evidence file missing: {path_text}"
+            actual = None if expected is None else evidence_line_hash(text, start, end)
+        except (OSError, KnowledgeError) as exc:
             return f"evidence unreadable: {path_text} ({exc})"
         if actual != expected:
             return f"evidence hash changed: {path_text}"

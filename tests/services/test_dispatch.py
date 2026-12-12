@@ -14,6 +14,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import work_items as items_repo
 
 START = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
@@ -53,10 +54,99 @@ def _steps() -> list[dict[str, Any]]:
     ]
 
 
+class _Sink:
+    def note_changed(self, conn: object, **kwargs: object) -> None:
+        return None
+
+    def propose(self, conn: object, **kwargs: object) -> None:
+        return None
+
+    def accept_report(self, conn: object, **kwargs: object) -> None:
+        return None
+
+
+_REPORT: dict[str, Any] = {"candidates": [], "none_reason": "Nothing new.", "used": []}
+
+
+class _Reports(_Sink):
+    def __init__(self) -> None:
+        self.reports: list[dict[str, Any]] = []
+
+    def accept_report(self, conn: object, **kwargs: Any) -> None:
+        self.reports.append(kwargs)
+
+
+def _closable(tmp_path: Path, sink: _Reports | None) -> tuple[DispatchService, dict[int, str]]:
+    task_id = _approve(tmp_path, _steps())
+    service = DispatchService(tmp_path, clock=lambda: START, knowledge=sink)
+    items = service.materialize(task_id)
+    return service, {int(item["step_index"]): str(item["item_id"]) for item in items}
+
+
+def test_complete_refuses_without_a_report_and_records_one_with_it(tmp_path: Path) -> None:
+    sink = _Reports()
+    service, ids = _closable(tmp_path, sink)
+
+    with pytest.raises(ValueError, match="knowledge report required"):
+        service.complete(ids[1], by="human")
+    assert [item["step_index"] for item in service.ready()] == [1, 3]
+
+    service.complete(ids[1], by="human", knowledge=_REPORT)
+
+    assert [(r["source"], r["ref_id"], r["actor"]) for r in sink.reports] == [
+        ("work", ids[1], "human")
+    ]
+    with pytest.raises(ValueError, match="not ready"):
+        service.complete(ids[1], by="human", knowledge=_REPORT)
+    with pytest.raises(ValueError, match="not ready"):
+        service.complete(ids[4], by="human", knowledge=_REPORT)
+
+
+def test_complete_is_for_the_owner_its_parent_or_a_moderator(tmp_path: Path) -> None:
+    sink = _Reports()
+    service, ids = _closable(tmp_path, sink)
+    _register(tmp_path, "lead", tier="lead", parent=None)
+    _register(tmp_path, "worker", tier="worker", parent="lead")
+    _register(tmp_path, "other", tier="lead", parent=None)
+    with write_connection(tmp_path) as conn:
+        for step in (1, 3):
+            items_repo.set_owner(conn, ids[step], owner="worker", order_thread_id="t")
+
+    with pytest.raises(PermissionError, match="may not close"):
+        service.complete(ids[1], by="other", knowledge=_REPORT)
+    with pytest.raises(ValueError, match="by is required"):
+        service.complete(ids[1], by=" ", knowledge=_REPORT)
+    service.complete(ids[1], by="worker", knowledge=_REPORT)
+    service.complete(ids[3], by="lead", knowledge=_REPORT)
+
+    assert [r["parent_agent"] for r in sink.reports] == ["lead", None]
+
+
+def test_complete_in_warn_mode_alerts_the_master(tmp_path: Path) -> None:
+    service, ids = _closable(tmp_path, None)
+    with write_connection(tmp_path) as conn:
+        settings_repo.set_setting(conn, "knowledge.require_report", "warn", now=START.isoformat())
+
+    service.complete(ids[1], by="human")
+
+    with read_connection(tmp_path) as conn:
+        rows = conn.execute("SELECT kind, summary FROM events").fetchall()
+    assert any(row[0] == "knowledge.report.missing" and ids[1] in row[1] for row in rows)
+
+
+def test_complete_never_drops_a_report_when_there_is_no_sink(tmp_path: Path) -> None:
+    service, ids = _closable(tmp_path, None)
+
+    with pytest.raises(ValueError, match="no knowledge sink"):
+        service.complete(ids[1], by="human", knowledge=_REPORT)
+
+    assert [item["step_index"] for item in service.ready()] == [1, 3]
+
+
 def _approve(tmp_path: Path, steps: list[Any]) -> str:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
     task = wf.create_task("Split the goal", "Four steps, two modules")
-    wf.assign_task(task["task_id"], "ap-core")
+    wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
     submitted = wf.submit_plan(
         task["task_id"],
         "ap-core",
@@ -74,7 +164,9 @@ def _approve(tmp_path: Path, steps: list[Any]) -> str:
 
 def test_one_plan_yields_four_items_across_two_modules(tmp_path: Path) -> None:
     task_id = _approve(tmp_path, _steps())
-    service = DispatchService(tmp_path, clock=lambda: START, modules_toml=MODULES)
+    service = DispatchService(
+        tmp_path, clock=lambda: START, modules_toml=MODULES, knowledge=_Sink()
+    )
     items = service.materialize(task_id)
     assert len(items) == 4
     assert {item["module"] for item in items} == {"alpha", "beta"}
@@ -86,7 +178,7 @@ def test_one_plan_yields_four_items_across_two_modules(tmp_path: Path) -> None:
     assert [item["item_id"] for item in again] == [item["item_id"] for item in items]
 
     first = next(item for item in items if item["step_index"] == 1)
-    service.complete(str(first["item_id"]))
+    service.complete(str(first["item_id"]), by="human", knowledge=_REPORT)
     assert [item["step_index"] for item in service.ready()] == [2, 3]
 
 
@@ -100,7 +192,7 @@ def test_free_text_plan_cannot_be_materialized(tmp_path: Path) -> None:
 def test_complete_unknown_item_raises(tmp_path: Path) -> None:
     service = DispatchService(tmp_path, clock=lambda: START)
     with pytest.raises(KeyError, match="unknown work item"):
-        service.complete("item_missing")
+        service.complete("item_missing", by="human")
 
 
 class _Listeners:
@@ -112,17 +204,6 @@ class _Listeners:
     def state(self, agent_id: str) -> dict[str, str | None]:
         health = "up" if agent_id in self.up else "down"
         return {"health": health, "down_since": None}
-
-
-class _Sink:
-    def note_changed(self, conn: object, **kwargs: object) -> None:
-        return None
-
-    def propose(self, conn: object, **kwargs: object) -> None:
-        return None
-
-    def accept_report(self, conn: object, **kwargs: object) -> None:
-        return None
 
 
 def _register(

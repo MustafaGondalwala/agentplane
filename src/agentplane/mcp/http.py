@@ -15,13 +15,16 @@ from agentplane.api.errors import (
     ProjectRequiredError,
     UnauthorizedError,
 )
+from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ResolvedProject,
     get_project,
     knowledge_store,
     resolve_project,
 )
+from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.talk import HUMAN
+from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -38,83 +41,6 @@ from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
-
-MCP_TOOLS: tuple[dict[str, Any], ...] = (
-    {
-        "name": "plane_ask",
-        "description": "Ask or order an agent, reply with status+ETA, list/show/close threads.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_ticket",
-        "description": "Raise concerns and manage QA-gated tickets.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_task",
-        "description": "Manage goals, 9-stage SDLC tasks, plans, reviews, and HITL gates.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_bus",
-        "description": "Publish, poll, and sync events on the project event bus.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_master",
-        "description": "Master status and monitor views.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_health",
-        "description": "Project health: the same object as the controller status.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plane_knowledge",
-        "description": "Publish and propose knowledge events.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_context",
-        "description": "Build a budgeted context pack for a module, role, or task.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "module": {"type": "string"},
-                "role": {"type": "string"},
-                "task": {"type": "string"},
-                "budget": {"type": "integer"},
-                "agent_id": {"type": "string"},
-                "project_id": {"type": "string"},
-            },
-        },
-    },
-)
 
 
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -216,7 +142,11 @@ class McpHttpHandler:
                 details={"bound_project": resolved.id, "requested_project": str(explicit_project)},
             )
 
-        actor = str(args_map.get("agent_id") or header_agent or "").strip()
+        declared = str(args_map.get("agent_id") or "").strip()
+        bound = str(header_agent or "").strip()
+        if declared and bound and declared != bound:
+            raise ForbiddenError(f"agent_id {declared!r} contradicts the session agent {bound!r}")
+        actor = declared or bound
         if not actor:
             raise UnauthorizedError("agent identity is required for MCP tool calls")
 
@@ -323,19 +253,32 @@ class McpHttpHandler:
                 return wf_svc.list_tasks(state=args.get("state"), assignee=args.get("assignee"))
             if action == "board":
                 return wf_svc.board_snapshot()
+            if action == "submit_plan":
+                return wf_svc.submit_plan(
+                    str(args.get("task_id") or ""),
+                    actor,
+                    repo_root=resolved.repo_path,
+                    **plan_arguments(args),
+                )
 
         if name == "plane_bus":
             if action == "sync":
                 return wf_svc.sync_agent(actor, advance_cursor=bool(args.get("advance", False)))
             if action == "publish":
                 now = iso(self._clock())
+                channel = str(args.get("channel") or "chat")
+                kind = str(args.get("kind") or "chat.note")
+                if is_reserved_event(channel, kind):
+                    raise ForbiddenError(
+                        "gate, system and task events are emitted by the plane only"
+                    )
                 with write_connection(sdir) as conn:
                     return bus.publish(
                         conn,
-                        channel=str(args.get("channel") or "chat"),
+                        channel=channel,
                         from_agent=actor,
                         to_agent=str(args.get("to_agent") or "all"),
-                        kind=str(args.get("kind") or "chat.note"),
+                        kind=kind,
                         summary=str(args.get("summary") or ""),
                         now=now,
                     )

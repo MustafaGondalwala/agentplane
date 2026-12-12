@@ -14,6 +14,7 @@ from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -344,7 +345,12 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 srv.port,
                 "POST",
                 f"/v1/projects/proj/tasks/{task_id}/actions/assign",
-                body={"assignee": "ap-core", "reviewer": "ap-architect", "qa_agent": "ap-qa"},
+                body={
+                    "assignee": "ap-core",
+                    "reviewer": "ap-architect",
+                    "qa_agent": "ap-qa",
+                    "assigned_by": "master",
+                },
                 headers=auth_hdr,
             )[0]
             == 200
@@ -477,6 +483,59 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
     assert ok["quarantine"]["agent_id"] == "ap-core"
 
 
+def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) -> None:
+    srv, _, cfg = daemon
+    state = cfg.parent / "demo" / ".agentplane"
+    wf = WorkflowEngine(state, clock=lambda: START)
+    task = wf.create_task("Split the goal", "One step")["task_id"]
+    wf.assign_task(task, "planner", assigned_by="human")
+    step = {
+        "file": "src/a.py",
+        "action": "modify",
+        "where": "new module",
+        "what": "Add the step.",
+        "how": "src/a.py:1-4",
+        "check": "uv run pytest -q",
+        "standards": [],
+        "depends_on": [],
+    }
+    submitted = wf.submit_plan(
+        task,
+        "planner",
+        summary="Turn the goal into one work item",
+        steps=[step],
+        inputs=["docs/a.md"],
+        outputs=["src/a.py"],
+        test_plan=["uv run pytest -q"],
+        files_to_touch=["src/a.py"],
+    )
+    wf.decide_gate(submitted["gate"]["gate_id"], decision="approved", decided_by="human")
+    auth = {"Authorization": "Bearer test-bearer"}
+
+    def post(path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        status, _, payload = _request(
+            srv.port, "POST", f"/v1/projects/demo{path}", body=body, headers=auth
+        )
+        return status, payload
+
+    assert post("/agents", {"agent_id": "master", "tier": "master"})[0] == 200
+    status, made = post("/work", {"task_id": task})
+    assert status == 200
+    close = f"/work/{made['items'][0]['item_id']}/close"
+
+    status, refused = post(close, {"actor": "master"})
+    assert status >= 400
+    assert "knowledge report required" in json.dumps(refused)
+    status, refused = post(close, {"actor": "master", "knowledge": "none"})
+    assert status >= 400
+    assert "must be an object" in json.dumps(refused)
+
+    report = {"candidates": [], "none_reason": "Nothing new.", "used": []}
+    status, closed = post(close, {"actor": "master", "knowledge": report})
+    assert status == 200
+    assert [row["status"] for row in closed["items"]] == ["done"]
+
+
 def test_register_project_refuses_a_held_or_invalid_id(daemon: Any, tmp_path: Path) -> None:
     srv, _, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}
@@ -514,3 +573,65 @@ def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any
         ({**cookie, "Host": "evil.example"}, 403),
     ):
         assert _request(srv.port, "GET", "/v1/auth/session", headers=headers)[0] == expected
+
+
+def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
+    srv, _, cfg = daemon
+    repo = cfg.parent / "demo"
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    hdr = {"Authorization": "Bearer test-bearer"}
+    tasks = "/v1/projects/demo/tasks"
+    master = {"agent_id": "master", "tier": "master"}
+    assert (
+        _request(srv.port, "POST", "/v1/projects/demo/agents", body=master, headers=hdr)[0] == 200
+    )
+    spec = {"title": "Spec", "created_by": "master"}
+    created = _request(srv.port, "POST", tasks, body=spec, headers=hdr)[2]
+    base = f"{tasks}/{created['task']['task_id']}/actions"
+    assignment = {"assignee": "ap-core", "assigned_by": "master"}
+    assert _request(srv.port, "POST", f"{base}/assign", body=assignment, headers=hdr)[0] == 200
+
+    def submit(**overrides: Any) -> tuple[int, dict[str, Any]]:
+        step = {
+            "file": "mod.py",
+            "action": "test",
+            "where": "after `main`",
+            "what": "Cover it.",
+            "how": "mod.py:1-2",
+            "check": "pytest",
+        }
+        body: dict[str, Any] = {
+            "author": "ap-core",
+            "summary": "Cover the main function",
+            "steps": [step],
+            "inputs": ["mod.py"],
+            "outputs": ["test"],
+            "test_plan": ["pytest"],
+            "files_to_touch": ["mod.py"],
+            "require_spec": True,
+        }
+        body.update(overrides)
+        status, _, out = _request(srv.port, "POST", f"{base}/submit-plan", body=body, headers=hdr)
+        return status, out
+
+    for flag in ("require_spec", "no_code_changes"):
+        status, out = submit(**{flag: "false"})
+        assert status == 409
+        assert out["error"]["message"] == f"{flag} must be true or false"
+
+    status, out = submit(steps=["free text"])
+    assert (status, out["gate"]) == (200, None)
+    assert any("step must be an object" in e for e in out["validation"]["errors"])
+
+    bad = {"file": "mod.py", "action": "test", "where": "after `gone`", "what": "x"}
+    status, out = submit(steps=[{**bad, "how": "mod.py:1-9", "check": "pytest"}])
+    assert out["gate"] is None
+    assert out["validation"]["errors"] == [
+        "step 1: where anchor not in the symbol map: gone",
+        "step 1: how range 1-9 is outside mod.py (2 lines)",
+    ]
+
+    status, out = submit()
+    assert out["validation"]["errors"] == []
+    assert out["plan"]["require_spec"] is True
+    assert out["gate"]["status"] == "pending"

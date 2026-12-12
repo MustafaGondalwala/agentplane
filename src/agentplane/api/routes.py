@@ -18,6 +18,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
 )
+from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ProjectIdInUseError,
     ResolvedProject,
@@ -340,7 +341,7 @@ class ApiRouter:
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
         if tail[0] == "tasks":
-            return self._handle_tasks(wf_svc, method, tail, qs, body, auth)
+            return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body, auth)
         if tail[0] == "gates":
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
@@ -454,6 +455,7 @@ class ApiRouter:
             clock=self._clock,
             modules_toml=modules_toml_text(resolved),
             listener_health=self._listener_health(resolved.state_dir),
+            knowledge=self._sink(resolved),
         )
         if tail == ["work", "ready"] and method == "GET":
             return {"items": svc.ready(module=_first_qs(qs, "module")), "next": None}
@@ -485,6 +487,17 @@ class ApiRouter:
                 reason=str(body.get("reason") or ""),
                 planner=None if body.get("planner") is None else str(body.get("planner")),
             )
+        if len(tail) == 3 and tail[2] == "close" and method == "POST":
+            knowledge = body.get("knowledge")
+            if knowledge is not None and not isinstance(knowledge, dict):
+                raise InvalidTransitionError("knowledge must be an object")
+            return {
+                "items": svc.complete(
+                    tail[1],
+                    by=str(body.get("actor") or body.get("by") or ""),
+                    knowledge=knowledge,
+                )
+            }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
 
     def _handle_tickets(
@@ -598,6 +611,7 @@ class ApiRouter:
     def _handle_tasks(
         self,
         svc: WorkflowEngine,
+        repo_root: Path,
         method: str,
         tail: list[str],
         qs: Mapping[str, list[str]],
@@ -646,13 +660,8 @@ class ApiRouter:
                 return svc.submit_plan(
                     tid,
                     str(body.get("author") or ""),
-                    summary=str(body.get("summary") or ""),
-                    steps=list(body.get("steps") or []),
-                    inputs=list(body.get("inputs") or []),
-                    outputs=list(body.get("outputs") or []),
-                    test_plan=list(body.get("test_plan") or []),
-                    files_to_touch=list(body.get("files_to_touch") or []),
-                    risks=list(body.get("risks") or []),
+                    repo_root=repo_root,
+                    **plan_arguments(body),
                 )
             if action == "submit-work":
                 knowledge = body.get("knowledge")
@@ -677,13 +686,15 @@ class ApiRouter:
             if action == "block":
                 return {
                     "task": svc.block_task(
-                        tid, str(body.get("reason") or ""), actor=body.get("actor")
+                        tid, str(body.get("reason") or ""), actor=_caller(body, "actor", auth)
                     )
                 }
             if action == "unblock":
                 return {
                     "task": svc.unblock_task(
-                        tid, actor=body.get("actor"), target_state=body.get("target_state")
+                        tid,
+                        actor=_caller(body, "actor", auth),
+                        target_state=body.get("target_state"),
                     )
                 }
             if action == "cancel":

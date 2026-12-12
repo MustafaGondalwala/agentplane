@@ -97,6 +97,9 @@ def plane(tmp_path: Path) -> Any:
         ("tasks/t/actions/assign", {"assignee": "worker", "assigned_by": "human"}),
         ("tasks/t/actions/submit-review", {"reviewer": "human", "verdict": "approved"}),
         ("tasks/t/actions/cancel", {"reason": "r"}),
+        ("tasks/t/actions/block", {"reason": "r"}),
+        ("tasks/t/actions/unblock", {}),
+        ("tasks/t/actions/block", {"actor": "human", "reason": "r"}),
         ("work/w/block", {"by": "human", "reason": "r"}),
         ("agents", {"agent_id": "human"}),
         ("agents/human/actions/heartbeat", {"status": "idle"}),
@@ -122,6 +125,9 @@ def test_a_dashboard_session_is_the_human(plane: _Plane) -> None:
     assert plane.status_of("worker") == "idle"
     created = plane.post(f"{BASE}/tasks", {"title": "t", "description": "d"}, plane.session)
     assert created[1]["task"]["created_by"] == "human"
+    task = f"{BASE}/tasks/{created[1]['task']['task_id']}/actions"
+    assert plane.post(f"{task}/block", {"reason": "r"}, plane.session)[0] == 200
+    assert plane.post(f"{task}/unblock", {}, plane.session)[0] == 200
 
 
 def test_a_quarantined_agent_cannot_release_itself(plane: _Plane) -> None:

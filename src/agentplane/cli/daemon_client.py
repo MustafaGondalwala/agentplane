@@ -208,6 +208,16 @@ def _http_command(
         )
         _raise_for_status(status, body)
         return 0, body
+    if cmd == "work" and args.work_cmd == "close":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/close",
+            port=port,
+            token=token,
+            body={"actor": actor or "", "knowledge": args.knowledge_json},
+        )
+        _raise_for_status(status, body)
+        return 0, body
     if cmd == "agent" and args.ag_cmd == "list":
         status, body = _request("GET", f"/v1/projects/{pid}/agents", port=port, token=token)
         _raise_for_status(status, body)
