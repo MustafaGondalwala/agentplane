@@ -7,6 +7,7 @@ writing the rendered text to disk is a service concern (``services/artifacts.py`
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -20,6 +21,8 @@ __all__ = [
 
 _MIN_SUMMARY_CHARS = 10
 _BASE_CHECKS = 7
+_HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
+_WHERE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _norm_path(p: str) -> str:
@@ -95,6 +98,9 @@ def _spec_errors(
     *,
     executor_paths: Sequence[str] | None,
     diff_lines: Mapping[str, int] | None,
+    symbols: Sequence[Mapping[str, Any]] | None,
+    file_lines: Mapping[str, int] | None,
+    standards_sections: Mapping[str, Sequence[str]] | None,
 ) -> list[str]:
     """Refusals for a plan that set ``require_spec``. Shape comes from ``validate_steps``."""
     errors: list[str] = []
@@ -121,6 +127,12 @@ def _spec_errors(
             errors.append(
                 f"step {index}: {line_count} lines exceeds the limit of {MAX_CHANGED_LINES}"
             )
+        if symbols is not None:
+            errors.extend(_where_errors(index, raw, symbols))
+        if file_lines is not None:
+            errors.extend(_how_errors(index, raw, file_lines))
+        if standards_sections is not None:
+            errors.extend(_standards_errors(index, raw, standards_sections))
     if shape.ok and not any(step.action == "test" for step in shape.steps):
         errors.append("require_spec plans need a step with action test")
 
@@ -132,6 +144,105 @@ def _spec_errors(
     return errors
 
 
+def _where_errors(
+    index: int,
+    raw: Mapping[str, Any],
+    symbols: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Refuse a ``where`` whose named symbols are missing from the map for that file."""
+    where = raw.get("where")
+    file_name = _spec_step_file(raw)
+    if not isinstance(where, str) or not where.strip() or file_name is None:
+        return []
+    names = _where_names(where.strip())
+    if not names:
+        return []
+    known = _symbols_for_file(symbols, file_name)
+    missing = [name for name in names if name not in known]
+    if not missing:
+        return []
+    joined = ", ".join(missing)
+    return [f"step {index}: where anchor not in the symbol map: {joined}"]
+
+
+def _how_errors(
+    index: int,
+    raw: Mapping[str, Any],
+    file_lines: Mapping[str, int],
+) -> list[str]:
+    """Refuse a ``how`` that is not ``path:start-end`` inside a known file."""
+    how = raw.get("how")
+    if not isinstance(how, str) or not how.strip():
+        return []
+    match = _HOW_RANGE.fullmatch(how.strip().replace("\\", "/"))
+    if match is None:
+        return [f"step {index}: how must be path:start-end with existing lines"]
+    path = _norm_path(match.group("path"))
+    start = int(match.group("start"))
+    end = int(match.group("end"))
+    total = file_lines.get(path)
+    if total is None:
+        return [f"step {index}: how file {path} is not in the line map"]
+    if start > end or end > total:
+        return [f"step {index}: how range {start}-{end} is outside {path} ({total} lines)"]
+    return []
+
+
+def _standards_errors(
+    index: int,
+    raw: Mapping[str, Any],
+    sections: Mapping[str, Sequence[str]],
+) -> list[str]:
+    """Refuse a standards ref whose path or heading is missing."""
+    refs = raw.get("standards", [])
+    if not isinstance(refs, list):
+        return []
+    errors: list[str] = []
+    for ref in refs:
+        if not isinstance(ref, str) or not ref.strip():
+            continue
+        path, _, fragment = ref.strip().partition("#")
+        path = _norm_path(path)
+        known = sections.get(path)
+        if known is None:
+            errors.append(f"step {index}: standards path not found: {path}")
+            continue
+        if not fragment:
+            continue
+        if fragment not in set(known):
+            errors.append(f"step {index}: standards heading not found: {ref.strip()}")
+    return errors
+
+
+def _where_names(where: str) -> tuple[str, ...]:
+    """Symbol names named in a ``where`` string (``Foo``, ``after Bar.baz``).
+
+    Plain English anchors such as ``top of file`` name no symbol and are skipped.
+    """
+    found: list[str] = []
+    for match in _WHERE_TOKEN.finditer(where):
+        token = match.group(0)
+        if "." in token or token[:1].isupper():
+            found.append(token)
+    return tuple(found)
+
+
+def _symbols_for_file(symbols: Sequence[Mapping[str, Any]], file_name: str) -> set[str]:
+    path = _norm_path(file_name)
+    names: set[str] = set()
+    for item in symbols:
+        item_path = _norm_path(str(item.get("path") or ""))
+        if item_path != path:
+            continue
+        name = str(item.get("name") or "").strip()
+        parent = str(item.get("parent") or "").strip()
+        if name:
+            names.add(name)
+        if parent and name:
+            names.add(f"{parent}.{name}")
+    return names
+
+
 def validate_plan(
     plan: Mapping[str, Any],
     *,
@@ -141,13 +252,17 @@ def validate_plan(
     require_spec: bool = False,
     executor_paths: Sequence[str] | None = None,
     diff_lines: Mapping[str, int] | None = None,
+    symbols: Sequence[Mapping[str, Any]] | None = None,
+    file_lines: Mapping[str, int] | None = None,
+    standards_sections: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
     When ``require_spec`` is false, free-text steps stay valid. When it is true, steps
     must pass ``validate_steps`` and the work-spec rules in ADR-0007. A plan that
     already carries ``require_spec`` is checked from that field, so a later read cannot
-    drop the flag. Anchor, ``how`` range and standards-heading checks are not done here.
+    drop the flag. When ``symbols``, ``file_lines``, or ``standards_sections`` are
+    passed, ``where``, ``how``, and standards refs are checked against them (G2).
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -222,7 +337,14 @@ def validate_plan(
     spec_required = bool(plan["require_spec"]) if "require_spec" in plan else require_spec
     if spec_required:
         checks_total += 1
-        spec_errors = _spec_errors(plan, executor_paths=executor_paths, diff_lines=diff_lines)
+        spec_errors = _spec_errors(
+            plan,
+            executor_paths=executor_paths,
+            diff_lines=diff_lines,
+            symbols=symbols,
+            file_lines=file_lines,
+            standards_sections=standards_sections,
+        )
         if spec_errors:
             errors.extend(spec_errors)
         else:
