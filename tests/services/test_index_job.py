@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -10,10 +11,20 @@ from pathlib import Path
 import pytest
 
 from agentplane.cli.main import main
-from agentplane.embeddings import StubEmbeddingProvider, host
+from agentplane.embeddings import (
+    NoneEmbeddingProvider,
+    StubEmbeddingProvider,
+    get_provider,
+    host,
+)
 from agentplane.scheduler import indexing
 from agentplane.scheduler.loop import DaemonScheduler
-from agentplane.services.index import search, stored_providers, sync_index
+from agentplane.services.index import (
+    search,
+    stored_providers,
+    sync_index,
+    wanted_provider,
+)
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "repos" / "mini_py"
 
@@ -45,6 +56,10 @@ def _fake_ollama(monkeypatch: pytest.MonkeyPatch, *modules: str) -> _FakeOllama:
     fake = _FakeOllama()
     for module in modules:
         monkeypatch.setattr(f"{module}.get_provider", lambda name, **_: fake)
+    # The job asks for ``none`` too; only the model name may hand out the fake.
+    monkeypatch.setattr(
+        indexing, "get_provider", lambda name: fake if name == "ollama" else get_provider(name)
+    )
     monkeypatch.setattr(indexing, "ollama_ready", lambda: True)
     return fake
 
@@ -138,7 +153,7 @@ def test_job_loads_a_model_only_for_an_index_that_has_its_vectors(
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
     sync_index(repo, provider=_FakeOllama())
-    fake = _fake_ollama(monkeypatch, "agentplane.scheduler.indexing")
+    fake = _fake_ollama(monkeypatch)
     lock = tmp_path / host.LOCK_NAME
     job = indexing.IndexJob(lock_path=lock, pressure=lambda: False)
     (repo / "src" / "mini_py" / "util.py").write_text("def zebra() -> None: ...\n")
@@ -149,6 +164,87 @@ def test_job_loads_a_model_only_for_an_index_that_has_its_vectors(
     assert job.run(repo) is not None
     assert fake.batches
     assert stored_providers(state) == {"ollama"}
+
+
+def _vectors(repo: Path) -> dict[str, bytes]:
+    with sqlite3.connect(repo / ".agentplane" / "index.db") as conn:
+        return dict(conn.execute("SELECT chunk_id, embedding FROM chunks").fetchall())
+
+
+@pytest.mark.parametrize("provider", [_FakeOllama(), NoneEmbeddingProvider()], ids=lambda p: p.name)
+def test_forced_run_that_embeds_nothing_keeps_the_vectors(
+    tmp_path: Path, provider: StubEmbeddingProvider
+) -> None:
+    repo = _mini_repo(tmp_path)
+    sync_index(repo, provider=_FakeOllama())
+    before = _vectors(repo)
+
+    sync_index(repo, provider=provider, force=True, should_pause=lambda: True)
+
+    assert _vectors(repo) == before
+    assert all(before.values())
+    assert stored_providers(repo / ".agentplane") == {"ollama"}
+
+
+def test_job_finishes_a_paused_first_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _mini_repo(tmp_path)
+    sync_index(repo, provider=_FakeOllama(), should_pause=lambda: True)
+    fake = _fake_ollama(monkeypatch)
+    job = indexing.IndexJob(lock_path=tmp_path / host.LOCK_NAME, pressure=lambda: False)
+
+    assert job.run(repo) is not None
+
+    assert fake.batches
+    assert stored_providers(repo / ".agentplane") == {"ollama"}
+    assert job.run(repo) is None
+
+
+def test_job_finishes_a_pause_made_after_its_last_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _mini_repo(tmp_path)
+    sync_index(repo, provider=StubEmbeddingProvider())
+    fake = _fake_ollama(monkeypatch)
+    job = indexing.IndexJob(lock_path=tmp_path / host.LOCK_NAME, pressure=lambda: False)
+    assert job.run(repo) is not None
+    # A paused switch to the model leaves the tracked files as the job last saw them.
+    sync_index(repo, provider=_FakeOllama(), should_pause=lambda: True)
+
+    assert job.run(repo) is not None
+
+    assert fake.batches
+    assert stored_providers(repo / ".agentplane") == {"ollama"}
+
+
+def test_job_embeds_what_changed_while_ollama_was_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _mini_repo(tmp_path)
+    sync_index(repo, provider=_FakeOllama())
+    fake = _fake_ollama(monkeypatch)
+    ready = [False]
+    monkeypatch.setattr(indexing, "ollama_ready", lambda: ready[0])
+    job = indexing.IndexJob(lock_path=tmp_path / host.LOCK_NAME, pressure=lambda: False)
+    (repo / "src" / "mini_py" / "util.py").write_text("def zebra() -> None: ...\n")
+
+    assert job.run(repo) is not None
+    assert "none" in stored_providers(repo / ".agentplane")
+    assert job.run(repo) is None
+    ready[0] = True
+    assert job.run(repo) is not None
+
+    assert fake.batches == [1]
+    assert stored_providers(repo / ".agentplane") == {"ollama"}
+
+
+def test_index_without_a_record_counts_its_ollama_vectors(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, provider=_FakeOllama())
+    with sqlite3.connect(state / "index.db") as conn:
+        conn.execute("DELETE FROM meta WHERE key = 'wanted'")
+
+    assert wanted_provider(state) == "ollama"
 
 
 def test_job_skips_under_pressure_and_logs_failures(

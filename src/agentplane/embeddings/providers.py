@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import struct
 import urllib.error
@@ -25,6 +26,8 @@ _OLLAMA_DIM = 768
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _OLLAMA_URL = "http://127.0.0.1:11434/api/embeddings"
 _OLLAMA_MODEL = "nomic-embed-text"
+# What a failed or non-HTTP exchange raises (``HTTPException`` is not an ``OSError``).
+_HTTP_ERRORS = (urllib.error.URLError, http.client.HTTPException, ValueError, OSError)
 
 
 class StubEmbeddingProvider:
@@ -93,7 +96,7 @@ class OllamaEmbeddingProvider:
             try:
                 with _open(req, timeout_s=self._timeout) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
-            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            except _HTTP_ERRORS as exc:
                 raise RuntimeError(f"ollama embed failed: {exc}") from exc
             vec = body.get("embedding")
             if not isinstance(vec, list) or not vec:
@@ -143,7 +146,7 @@ class OpenAICompatibleEmbeddingProvider:
         try:
             with _open(req, timeout_s=self._timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        except _HTTP_ERRORS as exc:
             raise RuntimeError(f"openai-compatible embed failed: {exc}") from exc
         data = body.get("data")
         if not isinstance(data, list) or len(data) != len(texts):
@@ -174,7 +177,7 @@ def ollama_ready(
     try:
         with _open(url, timeout_s=timeout_s) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+    except _HTTP_ERRORS:
         return False
     models = body.get("models") if isinstance(body, dict) else None
     if not isinstance(models, list):

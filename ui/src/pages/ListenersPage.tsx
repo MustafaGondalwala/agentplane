@@ -88,7 +88,7 @@ export function ListenersView({
         <p class="muted">
           Violations ({model.summary.violations}).{" "}
           {model.summary.violations === 0 ? "No agent breaks its rules; notes may still show." : "Rule violations are listed in the table."}{" "}
-          Next controller check in 15 s.
+          Reload the page to refresh.
         </p>
       ) : null}
       {actionsDisabledReason ? <p class="banner banner--danger">{actionsDisabledReason}</p> : null}
@@ -163,8 +163,8 @@ export function ListenersView({
                       </td>
                       <td data-label="Heavy">{row.heavy_job ? "heavy" : "—"}</td>
                       <td data-label="Inbox">
-                        {row.inbox.count === 0
-                          ? "0"
+                        {row.inbox.oldest_at === null
+                          ? row.inbox.count
                           : `${row.inbox.count} · ${ageBetween(row.inbox.oldest_at, now)}`}
                       </td>
                       <td data-label="Rules violated">

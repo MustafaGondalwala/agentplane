@@ -160,7 +160,7 @@ Automated in `tests/e2e/test_five_minute_journey.py`:
 4. Two chat identities register, ask, acknowledge with ETA, answer, and close.
 5. Every step's CLI envelope asserts the project **name** (K14). Soft wall-clock budget: 300 s.
 
-CI job: `e2e five-minute (macos)` runs `uv run pytest tests/e2e -q` on `macos-latest` / Python 3.12. The main matrix also collects `tests/e2e/` under the usual `pytest --cov` job.
+CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run; the full matrix runs it on every OS and Python version.
 
 ## 10. Architecture tests
 
@@ -202,29 +202,11 @@ CI job: `e2e five-minute (macos)` runs `uv run pytest tests/e2e -q` on `macos-la
 
 ## 13. CI matrix and required checks for `main`
 
-Matrix:
+Every pull request and push to `main` runs one job, `check`, on Linux with Python 3.11: ruff, format check, mypy,
+pytest with the coverage gate (including architecture, contract and e2e tests), the UI gates and the wheel contents.
 
-| Python | Linux (ubuntu-latest) | macOS (macos-latest) |
-|---|---|---|
-| 3.11 | yes | yes |
-| 3.12 | yes | yes |
-| 3.13 | yes | yes |
-
-macOS is in the matrix because the human's machine is a Mac and the daemon, SQLite file locking and paths behave
-differently there. Proposed for ap-architect to confirm in the bootstrap PR.
-
-Required status checks on `main` (K8: CI must be green, agents never merge):
-
-1. `lint`: `ruff check` and `ruff format --check`.
-2. `types`: `mypy --strict src/`.
-3. `test`: pytest over the matrix above, excluding the `quarantine` marker.
-4. `coverage`: the ≥ 85% gate from §11, once enforced.
-5. `architecture`: the tests in §10.
-6. `contract`: API and MCP snapshot checks from §7.
-7. `e2e`: the two-chats smoke from §9.
-
-Non-blocking jobs: quarantined tests, `vulture` report, and a nightly run of the concurrency suite with a higher
-iteration count.
+macOS and Python 3.12 and 3.13 are covered by the `Full matrix` workflow, which is started by hand and must be green
+before a release tag. Run tests on a Mac locally before asking for review.
 
 ## 14. QA verdict process
 
