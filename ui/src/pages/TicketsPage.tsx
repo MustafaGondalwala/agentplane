@@ -283,8 +283,9 @@ export function TicketView({
       {ticket && detail ? (
         <div class="stack">
           <p>
+            {ticket.short_id ? `${ticket.short_id} · ` : ""}
             {ticket.ticket_id} · {ticket.severity} ·{" "}
-            <StatusPill tone={stateTone(ticket.state)}>{ticketStateLabel(ticket.state)}</StatusPill>
+            <StatusPill tone={stateTone(ticket.state)}>{ticketStateLabel(ticket.state)}</StatusPill>{" "}
             · owner {ticket.owner || "—"} · QA {ticket.qa_agent || "—"}
           </p>
           {ticket.state === "fixed" ? <p>Waiting for {ticket.qa_agent || "QA"} to verify.</p> : null}
@@ -335,7 +336,7 @@ export function TicketView({
           {terminal ? <p>This ticket is {ticket.state}.</p> : null}
           {!terminal ? (
             <div class="cluster">
-              {ticket.state === "fixed" || ticket.state === "verified" ? (
+              {ticket.state === "verified" ? (
                 <button type="button" class="btn" onClick={() => { setActionError(null); setAction("close"); }}>
                   Close
                 </button>
@@ -352,7 +353,7 @@ export function TicketView({
           ) : null}
           {action ? (
             <Dialog
-              title={`${action} ${ticket.ticket_id}`}
+              title={`${action === "close" ? "Close" : action === "reject" ? "Reject" : "Verify"} ${ticketShortId(ticket)}`}
               description={
                 action === "verify"
                   ? `Record QA verification for ${ticket.title} in ${projectName}.`
