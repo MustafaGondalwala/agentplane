@@ -18,6 +18,18 @@ body {
   outline-offset: 2px;
 }
 
+.shell-header-link {
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.shell-header-link.is-current {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .shell-header {
   background-color: var(--surface);
   border-bottom: 1px solid var(--border);

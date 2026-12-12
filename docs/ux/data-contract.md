@@ -196,6 +196,14 @@ UI layout: group entries by module (first scope) then status; separate Candidate
 
 Packs show only `active` entries; the Knowledge page shows all statuses.
 
+**#74 note:** B2/C1 landed packs, checkpoints, and `KnowledgeSink.accept_report` — still **no** `GET /v1/projects/{p}/knowledge` list route. UI stays on `USE_KNOWLEDGE_MOCKS`.
+
+### 3.6c Search (stub)
+
+**Read (proposed):** `GET /v1/projects/{project}/search?q=…` (hybrid / keyword fallback, lane D) — **not on main yet**.
+
+UI: `/p/{project}/search` is a stub page (header Search link + empty state) until that route ships. No query UI and no mock hit list until the contract is confirmed.
+
 ### 3.7 Tasks and gates (SDLC board)
 
 **`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, state, next_action, updated_at}`, where `state` is one of the code's `TASK_STATES` (`workflow.py`): `intake`, `assigned`, `planning`, `plan_review`, `in_progress`, `in_review`, `final_gate`, `done`, `blocked`, `cancelled`.
