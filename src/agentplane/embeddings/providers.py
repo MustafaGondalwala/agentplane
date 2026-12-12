@@ -17,6 +17,7 @@ __all__ = [
     "OpenAICompatibleEmbeddingProvider",
     "StubEmbeddingProvider",
     "get_provider",
+    "ollama_ready",
 ]
 
 _STUB_DIM = 32
@@ -158,6 +159,30 @@ class OpenAICompatibleEmbeddingProvider:
         return out
 
 
+def ollama_ready(
+    *,
+    base_url: str = "http://127.0.0.1:11434",
+    model: str = _OLLAMA_MODEL,
+    timeout_s: float = 0.5,
+) -> bool:
+    """True when a loopback Ollama answers and already holds ``model``.
+
+    Lists the installed models only; it never loads one.
+    """
+    url = base_url.rstrip("/") + "/api/tags"
+    _assert_loopback(url)
+    try:
+        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return False
+    models = body.get("models") if isinstance(body, dict) else None
+    if not isinstance(models, list):
+        return False
+    names = {str(m.get("name", "")) for m in models if isinstance(m, dict)}
+    return bool(names & {model, f"{model}:latest"})
+
+
 def get_provider(
     name: str,
     *,
@@ -165,8 +190,14 @@ def get_provider(
     openai_base_url: str = "",
     openai_api_key: str = "",
 ) -> Any:
-    """Build a provider by name (``stub``, ``none``, ``ollama``, ``openai-compatible``)."""
+    """Build a provider by name.
+
+    ``auto`` is ``ollama`` when :func:`ollama_ready`, else ``none`` (ADR-0006 §1).
+    Other names: ``stub`` (tests only), ``none``, ``ollama``, ``openai-compatible``.
+    """
     key = name.strip().lower()
+    if key == "auto":
+        key = "ollama" if ollama_ready() else "none"
     if key == "stub":
         return StubEmbeddingProvider()
     if key == "none":
