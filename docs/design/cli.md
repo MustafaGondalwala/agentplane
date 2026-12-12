@@ -29,7 +29,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, `AGENTS.md` block, and login/user autostart unit that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
-| `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
+| `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
 | `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
 | `agentplane sync` | Unread events, actionable tasks, pending gates, inbox. `--format hook` for hooks | F15, F25 |
@@ -119,3 +119,4 @@ Settings that name an agent (QA agent, knowledge agent) have **no built-in defau
 - Subprocess tests against a temporary state directory (`docs/testing.md` section 8).
 - Each exit code has a test. The `project` field is asserted in every JSON output.
 - Hook commands finish within the hook budget on an empty plane.
+- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it as `e2e five-minute (macos)`.

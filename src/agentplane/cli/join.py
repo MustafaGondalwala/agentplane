@@ -17,13 +17,15 @@ def build_join_prompt(
     """Return the text a human pastes into a new chat so it can join the plane.
 
     The prompt is enough for the chat to register, listen, and acknowledge asks
-    without hand-written instructions. Lane B will later inject a context pack
-    on register / session-start; this string leaves an explicit hook for that.
+    without hand-written instructions. Register and session-start already attach
+    the context pack; this string tells the chat to expect that.
     """
     aid = (agent_id or "").strip() or f"{role}-1"
+    register = f"agentplane --as {aid} agent register --id {aid} --role {role}"
+    if module:
+        register = f"{register} --module {module}"
     module_line = (
-        f"- Module for this chat: `{module}` "
-        "(context pack attaches on register once lane B lands).\n"
+        f"- Module for this chat: `{module}` (register returns the context pack for that module).\n"
         if module
         else ""
     )
@@ -32,7 +34,8 @@ def build_join_prompt(
         f"(role `{role}`).\n"
         "\n"
         "Do this first, in order:\n"
-        f"1. `agentplane --as {aid} agent register --id {aid} --role {role}`.\n"
+        f"1. `{register}` "
+        "(the JSON result includes the context pack).\n"
         f"{module_line}"
         f"2. Keep `agentplane --as {aid} listen` running (restart after every wake).\n"
         "3. Acknowledge every ask/order/ticket immediately with a status "

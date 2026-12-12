@@ -1131,7 +1131,10 @@ def test_join_prints_paste_prompt_without_banner(
     assert "project:" not in out
     assert "agentplane project `demo`" in out
     assert "agent `coding-1`" in out
-    assert "agentplane --as coding-1 agent register" in out
+    assert "agentplane --as coding-1 agent register --id coding-1 --role coding --module cli" in out
+    assert "JSON result includes the context pack" in out
+    assert "register returns the context pack" in out
+    assert "lane B" not in out
     assert "agentplane --as coding-1 listen" in out
     assert "Module for this chat: `cli`" in out
     assert out.endswith("ready (module cli).\n")
