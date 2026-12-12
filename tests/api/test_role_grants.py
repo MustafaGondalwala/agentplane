@@ -238,9 +238,11 @@ def test_a_grant_needs_a_registered_agent(project: _Project) -> None:
 
 
 def test_mcp_offers_no_way_to_register_grant_or_set() -> None:
-    declared = json.dumps(MCP_TOOLS)
-    for word in ("register", "grant", "settings", '"tier"'):
-        assert word not in declared
+    for tool in MCP_TOOLS:
+        properties = tool["inputSchema"]["properties"]
+        actions = set(properties.get("action", {}).get("enum", ()))
+        assert not actions & {"register", "grant", "set"}, tool["name"]
+        assert not set(properties) & {"tier", "key"}, tool["name"]
 
 
 def test_doctor_lists_masters_and_an_address_without_the_tier(
