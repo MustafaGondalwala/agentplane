@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
@@ -59,6 +60,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -417,6 +419,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ctx.add_argument("--role", default=None)
     sp_ctx.add_argument("--task", default=None)
     sp_ctx.add_argument("--budget", type=int, default=4000)
+
+    sp_quiz = add(sub, "quiz", help="Score a context pack against its onboarding quiz")
+    sp_quiz.add_argument("--module", default=None)
+    sp_quiz.add_argument("--quiz", default=None, help="Quiz file (.agentplane/quiz.toml)")
+    sp_quiz.add_argument("--budget", type=int, default=4000)
+    quiz_mode = sp_quiz.add_mutually_exclusive_group()
+    quiz_mode.add_argument(
+        "--print", action="store_true", dest="show", help="Print pack and questions, no key"
+    )
+    quiz_mode.add_argument("--answers", default=None, help="Grade a JSON answers file")
 
     sp_know = add(sub, "knowledge", help="Knowledge queue and evidence sweep")
     know_sub = sp_know.add_subparsers(dest="know_cmd", required=True)
@@ -839,6 +851,35 @@ def _run_command(
             state_dir=sdir,
         )
         return 0, _pack_dict(ctx_pack), resolved
+
+    if cmd == "quiz":
+        quiz_path = (
+            Path(args.quiz) if args.quiz else resolved.repo_path / ".agentplane" / "quiz.toml"
+        )
+        if args.show:
+            prompts = quiz_prompt(
+                quiz_path,
+                root=resolved.repo_path,
+                state_dir=sdir,
+                module=args.module,
+                budget=args.budget,
+            )
+            return 0, {"modules": prompts}, resolved
+        scores = run_quiz(
+            quiz_path,
+            root=resolved.repo_path,
+            state_dir=sdir,
+            module=args.module,
+            budget=args.budget,
+            answers=load_answers(Path(args.answers)) if args.answers else None,
+        )
+        passed = all(item.passed for item in scores)
+        report = {
+            "mode": "graded" if args.answers else "coverage",
+            "passed": passed,
+            "modules": [{**asdict(item), "passed": item.passed} for item in scores],
+        }
+        return (0 if passed else 1), report, resolved
 
     if cmd == "knowledge":
         store = _knowledge(resolved, clock=clock)
