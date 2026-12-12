@@ -23,7 +23,7 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import task_verbs, ticket_verbs
+from agentplane.cli import talk_verbs, task_verbs, ticket_verbs
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -628,6 +628,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bp.add_argument("--summary", required=True)
     sp_bp.add_argument("--channel", default="chat")
 
+    talk_verbs.add_parsers(add, th_sub, bus_sub)
+
     # settings
     sp_set = add(sub, "settings", help="Project settings")
     set_sub = sp_set.add_subparsers(dest="set_cmd", required=True)
@@ -1117,6 +1119,8 @@ def _run_command(
             return 0, t_svc.show(args.id), resolved
         if args.th_cmd == "close":
             return 0, t_svc.close(args.id, _identity(args, env), note=args.note), resolved
+        if args.th_cmd == "extend":
+            return 0, talk_verbs.extend(args, t_svc, actor=_identity(args, env)), resolved
 
     if cmd == "ticket":
         tk_svc = TicketDesk(sdir, knowledge=sink, clock=clock, repo_path=resolved.repo_path)
@@ -1210,6 +1214,13 @@ def _run_command(
                 now=now,
             )
         return 0, res, resolved
+
+    if cmd == "bus" and args.bus_cmd == "poll":
+        actor = _identity(args, env)
+        return 0, talk_verbs.poll(args, sdir, actor=actor, clock=clock), resolved
+
+    if cmd == "bus" and args.bus_cmd == "recent":
+        return 0, talk_verbs.recent(args, sdir), resolved
 
     if cmd == "settings":
         if args.set_cmd == "show":
