@@ -6,7 +6,6 @@ import io
 import shutil
 import subprocess
 import urllib.error
-import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,7 @@ from typing import Any
 import pytest
 
 from agentplane.cli.main import main
-from agentplane.embeddings import StubEmbeddingProvider, get_provider
+from agentplane.embeddings import StubEmbeddingProvider, get_provider, providers
 from agentplane.services.index import search, sync_index
 from agentplane.storage import index_db
 from agentplane.storage.index_db import IndexStore
@@ -41,13 +40,13 @@ def test_get_provider_stub_and_none() -> None:
 def _fake_tags(monkeypatch: pytest.MonkeyPatch, body: bytes | None) -> None:
     """Answer Ollama's model list with ``body``; ``None`` means nothing is listening."""
 
-    def urlopen(url: str, timeout: float) -> io.BytesIO:
+    def fake_open(url: str, *, timeout_s: float) -> io.BytesIO:
         assert url == "http://127.0.0.1:11434/api/tags"
         if body is None:
             raise urllib.error.URLError("refused")
         return io.BytesIO(body)
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(providers, "_open", fake_open)
 
 
 @pytest.mark.parametrize(

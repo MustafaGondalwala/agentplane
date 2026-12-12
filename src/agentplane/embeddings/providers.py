@@ -22,6 +22,7 @@ __all__ = [
 
 _STUB_DIM = 32
 _OLLAMA_DIM = 768
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _OLLAMA_URL = "http://127.0.0.1:11434/api/embeddings"
 _OLLAMA_MODEL = "nomic-embed-text"
 
@@ -90,7 +91,7 @@ class OllamaEmbeddingProvider:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                with _open(req, timeout_s=self._timeout) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
             except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
                 raise RuntimeError(f"ollama embed failed: {exc}") from exc
@@ -119,8 +120,7 @@ class OpenAICompatibleEmbeddingProvider:
         self._model = model
         self._timeout = timeout_s
         self._dim = dim
-        host = urlparse(self._url).hostname or ""
-        if host not in {"127.0.0.1", "localhost", "::1"} and not allow_remote:
+        if not _is_loopback(self._url) and not allow_remote:
             raise ValueError(
                 "remote embedding endpoint requires index.allow_remote = true "
                 "(or pass agentplane index --allow-remote; N6)"
@@ -141,7 +141,7 @@ class OpenAICompatibleEmbeddingProvider:
             headers["Authorization"] = f"Bearer {self._api_key}"
         req = urllib.request.Request(self._url, data=payload, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open(req, timeout_s=self._timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
             raise RuntimeError(f"openai-compatible embed failed: {exc}") from exc
@@ -172,7 +172,7 @@ def ollama_ready(
     url = base_url.rstrip("/") + "/api/tags"
     _assert_loopback(url)
     try:
-        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+        with _open(url, timeout_s=timeout_s) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         return False
@@ -229,7 +229,19 @@ def _stub_vec(text: str) -> list[float]:
     return vals[:_STUB_DIM]
 
 
+def _is_loopback(url: str) -> bool:
+    return (urlparse(url).hostname or "") in _LOOPBACK
+
+
+def _open(target: str | urllib.request.Request, *, timeout_s: float) -> Any:
+    """``urlopen`` that never proxies the loopback, whatever the environment says (N6)."""
+    url = target if isinstance(target, str) else target.full_url
+    if _is_loopback(url):
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return direct.open(target, timeout=timeout_s)
+    return urllib.request.urlopen(target, timeout=timeout_s)
+
+
 def _assert_loopback(url: str) -> None:
-    host = urlparse(url).hostname or ""
-    if host not in {"127.0.0.1", "localhost", "::1"}:
+    if not _is_loopback(url):
         raise ValueError("ollama provider must target loopback")
