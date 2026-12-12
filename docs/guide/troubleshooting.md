@@ -5,23 +5,22 @@ Start with `agentplane doctor` in the repository. Each failed check names a next
 
 ## Stop or restart the daemon
 
-There is no stop command, and `Ctrl-C` and `kill` do not currently stop the daemon. Use:
+There is no stop command. Signal the background daemon:
 
 ```sh
-kill -9 "$(head -n 1 ~/.config/agentplane/daemon.pid)"
-agentplane serve --detach 3</dev/null
+kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
+agentplane serve --detach
 ```
 
 The second line starts it again. While a daemon is running, `serve --detach` only reports
 `daemon already running`, even with `--rotate` or another `--port`.
 
-A daemon started in the foreground has no pid file; stop it with `kill -9` and its process id.
+A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 
 ## Symptoms
 
 | Symptom | Cause and fix |
 |---|---|
-| `OSError: [Errno 9] Bad file descriptor` from `init` or `serve --detach` | Add `3</dev/null` to the command |
 | `daemon did not stay up` | Read `~/.config/agentplane/daemon.log` |
 | `port 8766 is in use by another process` | Stop that process, or [use another port](init.md#using-another-port) |
 | `error [project_required]` (exit 66) | Run inside the repository or pass `--project <id-or-path>` |
@@ -46,8 +45,8 @@ HTTP MCP server and timed follow-ups need the daemon. Add `--no-fallback` to mak
 [Stop the daemon](#stop-or-restart-the-daemon), then:
 
 ```sh
-agentplane serve --detach --rotate 3</dev/null
-agentplane init --no-autostart 3</dev/null     # rewrites .mcp.json; repeat in every project
+agentplane serve --detach --rotate
+agentplane init --no-autostart     # rewrites .mcp.json; repeat in every project
 ```
 
 Then restart your chats.

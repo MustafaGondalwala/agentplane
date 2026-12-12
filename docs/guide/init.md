@@ -9,13 +9,10 @@ Run this in the repository:
 
 ```sh
 cd path/to/your/repo
-agentplane init --no-autostart 3</dev/null
+agentplane init --no-autostart
 ```
 
-- `3</dev/null` works around a bug: without it, starting the background daemon fails with
-  `OSError: [Errno 9] Bad file descriptor`.
-- `--no-autostart` skips the login item that would start the daemon after a reboot. Leave it off for
-  now: the login item starts the daemon the same way and can hit the same bug.
+- `--no-autostart` skips the login item that would start the daemon after a reboot.
 - `--yes` writes the Claude Code files without asking. **Without `--no-autostart`, `--yes` also installs
   the login item.**
 
