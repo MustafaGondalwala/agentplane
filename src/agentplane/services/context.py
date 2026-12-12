@@ -28,6 +28,7 @@ from agentplane.domain.modules import (
 )
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import sessions as session_repo
 from agentplane.storage.repositories import talk as talk_repo
@@ -195,6 +196,9 @@ def _rules(root: Path) -> str:
     path = root / "AGENTS.md"
     if not path.is_file():
         return ""
+    if not is_inside(root, path):
+        _log.warning("AGENTS.md at %s leads outside the repository; not read", path)
+        return ""
     try:
         return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError) as exc:
@@ -207,6 +211,9 @@ def _read_modules(root: Path) -> ModuleMap | str:
     path = root / ".agentplane" / "modules.toml"
     if not path.is_file():
         return "modules.toml is not in this repo"
+    if not is_inside(root, path):
+        _log.warning("modules.toml at %s leads outside the repository; not read", path)
+        return "modules.toml could not be read"
     try:
         text = path.read_text(encoding="utf-8")
         return parse_modules(text)
@@ -279,6 +286,9 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
     path = root / ".agentplane" / "knowledge" / "entries.jsonl"
     if not modules or not path.is_file():
         return ""
+    if not is_inside(root, path):
+        _log.warning("knowledge entries at %s lead outside the repository; not read", path)
+        return "knowledge entries could not be read: .agentplane/knowledge/entries.jsonl"
     try:
         text = path.read_text(encoding="utf-8")
         records = fold_jsonl(text)

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Final
 
 from agentplane.storage.migrations import migrate
+from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
     "DATABASE_FILENAME",
@@ -78,7 +79,7 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     """
     state_dir = _require_state_dir(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
-    conn = _open(database_file(state_dir))
+    conn = _open(require_inside(state_dir, database_file(state_dir)))
     try:
         _enable_wal(conn)
         conn.execute("PRAGMA synchronous=NORMAL;")
@@ -103,7 +104,7 @@ def read_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     path = database_file(_require_state_dir(state_dir))
     if not path.is_file():
         raise DatabaseNotFoundError(f"plane database does not exist: {path}")
-    conn = _open(path)
+    conn = _open(require_inside(state_dir, path))
     try:
         yield conn
     finally:

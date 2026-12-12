@@ -26,11 +26,11 @@ The dashboard therefore needs a way to get an authenticated session without expo
    - The code is valid for **10 minutes** and works **once**.
    - It is carried in the **URL fragment**, so it is not sent to the server in the request line, and it is not in server logs.
 3. **The pair page exchanges the code once** at the daemon's exchange endpoint, then removes the fragment with `history.replaceState` **before the first render** (frontend ADR, decision 7). If the exchange fails, the page shows the expired-link state (`wireframes.md` §0) and keeps no code.
-4. **The daemon answers the exchange with a session cookie**: `HttpOnly`, `SameSite=Strict`, `Path=/`, lifetime **12 hours** from the exchange, with an idle timeout. The cookie is not readable by page scripts.
+4. **The daemon answers the exchange with a session cookie**: `HttpOnly`, `SameSite=Strict`, `Path=/`, lifetime **12 hours** from the exchange, with an idle timeout of **2 hours** without a request. The cookie is not readable by page scripts.
 5. **Every API request from the browser carries the cookie.** Requests that change state also need a CSRF token issued with the session. `SameSite=Strict` is the first defence; the token is the second.
 6. **The daemon sends `Referrer-Policy: no-referrer`** on every response, so the code cannot leak to another origin.
 7. **Host and origin checks.** The daemon accepts requests only when the `Host` header is `127.0.0.1:<port>` or `localhost:<port>`, and refuses cross-origin state changes. This blocks DNS rebinding.
-8. **Lifetime of codes and sessions.** Pair codes and sessions live in daemon memory. A daemon restart invalidates both. The user runs `agentplane serve` again to get a new link. Nothing is written to disk.
+8. **Lifetime of codes and sessions.** Pair codes and sessions live in daemon memory. A daemon restart invalidates both. Only a daemon that is starting can give a link: to get a new one, the user stops the running daemon (`kill <pid>`) and runs `agentplane serve --detach` in a terminal, with the same `--port` and `--config`. `serve --detach` on a running daemon prints these two steps. The login item starts the daemon with no terminal, so it prints no link and the same two steps apply. There is deliberately no API route or command that asks a running daemon for a code: an agent that holds the bearer token could use it to sign in as the human. Nothing is written to disk: the link is printed only when the output is a terminal. `serve --detach` and `init` make the code themselves and hand it to the daemon over a pipe, so it never enters `daemon.log`.
 9. **Revocation.** `agentplane serve --rotate` changes the bearer token and drops all sessions. The CLI picks up the new token from the config file.
 
 ## Consequences
@@ -43,9 +43,10 @@ Positive:
 
 Negative or accepted:
 
-- After a restart the user must run `serve` again to open the dashboard. This is the price of keeping sessions in memory.
+- To open the dashboard after a login, an expired session or a closed link, the user restarts the daemon from a terminal. A restart also ends every session. This is the price of keeping sessions in memory and of having no route that mints codes.
 - A user with a second browser profile needs a new link. Each link works once.
 - The one-time link is a bearer credential for ten minutes. It is printed to the terminal of the user who started the daemon, so it inherits that user's local trust. The daemon does not try to protect it against other processes running as the same user.
+- Browsers do not scope cookies by port, so another local web server that the browser visits receives the session cookie and can read with it. It cannot change state without the CSRF token.
 
 ## Alternatives rejected
 
