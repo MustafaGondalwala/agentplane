@@ -516,3 +516,22 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
     status, closed = post(close, {"actor": "human", "knowledge": report})
     assert status == 200
     assert [row["status"] for row in closed["items"]] == ["done"]
+
+
+def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any) -> None:
+    srv, auth, _ = daemon
+    _, hdrs, paired = _request(
+        srv.port, "POST", "/v1/auth/pair", body={"code": auth.create_pair_code()}
+    )
+    cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+
+    status, got_headers, body = _request(srv.port, "GET", "/v1/auth/session", headers=cookie)
+    assert (status, body["csrf_token"]) == (200, paired["csrf_token"])
+    assert "Access-Control-Allow-Origin" not in got_headers
+    for headers, expected in (
+        ({}, 401),
+        ({"Authorization": "Bearer test-bearer"}, 401),
+        ({**cookie, "Origin": "http://127.0.0.1:1"}, 403),
+        ({**cookie, "Host": "evil.example"}, 403),
+    ):
+        assert _request(srv.port, "GET", "/v1/auth/session", headers=headers)[0] == expected

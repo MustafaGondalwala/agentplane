@@ -29,6 +29,7 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 - **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).
 - **The browser** sends a session cookie: name `ap_session`, `HttpOnly`, `SameSite=Strict`, 12 hours. Changing requests also send the CSRF header `X-AgentPlane-CSRF`, issued with the session (ADR-0002).
 - **Pairing** uses `POST /v1/auth/pair` with the one-time code from the link fragment. It succeeds once.
+- `GET /v1/auth/session` returns `{csrf_token}` to a request with a valid session cookie, so a second tab can write. It refuses a bearer token and a foreign `Origin`, and the daemon sends no CORS headers.
 - Requests without valid credentials get `401`. Requests with a bad `Host` or `Origin` get `403` (ADR-0002 §7).
 
 ## 3. Errors
@@ -137,3 +138,21 @@ Routes (also `agentplane work …`):
 ```
 
 `action` is `create`, `modify`, `delete`, or `test`. `sketch` is optional. `context_pack` is null or an object; the context lane defines its fields. `step.file` is one of `files`.
+
+## 9. Search hit
+
+Lane D returns hits from hybrid search. The same shape is what a context pack cites. The shape is `domain/search.py` (ADR-0006 §5). No route serves it yet.
+
+```json
+{
+  "path": "src/agentplane/domain/search.py",
+  "start_line": 1,
+  "end_line": 12,
+  "symbol": "validate_hit",
+  "module": "domain",
+  "score": 0.83,
+  "source": "both"
+}
+```
+
+`source` is `vector`, `keyword`, or `both`. `start_line` is at least 1. `end_line` is at least `start_line`. `score` is a finite number; a higher score ranks first. `symbol` and `module` are strings or null.
