@@ -8,6 +8,12 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - **Bearer token:** stored in `~/.config/agentplane/config.toml` with directory mode `0700` and file mode `0600`. Used only by CLI, hooks, and MCP clients.
 - **Browser sessions (ADR-0002):** the browser never receives the bearer token. `agentplane serve` prints a one-time `/pair#<code>` link (256-bit code, 10-minute TTL, single-use, in-memory). `/v1/auth/pair` exchanges it for an `HttpOnly; SameSite=Strict` cookie (`ap_session`, 12-hour TTL) plus `X-AgentPlane-CSRF` header required on all mutating requests.
 - **Referrer & secret hygiene:** send `Referrer-Policy: no-referrer` on all responses; mask secret keys (`token`, `secret`, `password`, `api_key`) in `/v1/projects/{p}/settings`.
+- **Request limits:** a body over 4 MiB (4 KiB on the unauthenticated `/v1/auth/pair`) is refused with `403 forbidden` without being read, and a socket that stays silent for 30 seconds is dropped.
+
+### Trust model: one token
+
+- One bearer token per user reaches every registered project and can register any directory. The per-project MCP URL and `--project` prevent mistakes, not access: whoever reads the token, which is any process of the same user, has the whole plane.
+- When the daemon is down, the CLI still sends the token to whatever listens on the configured port. On a shared machine another user could listen there and receive it; run `agentplane serve --rotate` if that may have happened.
 
 ## 2. Public repository hygiene (K10)
 - Never commit secrets, API keys, `.env` files, personal usernames, local home paths, or unrelated project data.

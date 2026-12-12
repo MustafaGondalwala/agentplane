@@ -11,6 +11,12 @@ Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP, stdio sh
 
 `agentplane init --yes` writes the Claude Code HTTP entry as `http://127.0.0.1:<port>/mcp/<project-id>` and the stdio fallback as `agentplane mcp --project <project-id>`. Neither value is a filesystem path.
 
+**No token in the repository.** `.mcp.json` is a file that gets committed, so the HTTP entry carries `"headersHelper": "agentplane mcp-headers"` and no `headers` (ticket `tkt_bbdf248c0b`). Claude Code runs the helper on each connection, after the user has trusted the folder. The helper reads the user config and prints `{"Authorization": "Bearer <token>"}`.
+
+The URL in `.mcp.json` comes from the repository, so the helper must not trust it. It prints the token only when `CLAUDE_CODE_MCP_SERVER_URL` is `http`, its host is `127.0.0.1` and its port is the daemon's port from the user config. In every other case it prints nothing on stdout, names the reason on stderr and exits non-zero.
+
+`init` replaces a static `Authorization` header that an earlier version wrote. Because that token may already be in git history, `init` then tells the user to run `agentplane serve --rotate`.
+
 Both transports refuse requests that do not name a resolvable project (ADR-0003 §5). The bare `/mcp` path is answered with an error that names the per-project form; K4's wording is refined by ADR-0003 and needs the master's and human's agreement to amend K4.
 
 Standard output is the protocol channel for the stdio shim. Nothing else may be written to stdout; logs go to stderr (`docs/standards/errors-and-logging.md`).
@@ -68,6 +74,7 @@ These are enforced in the tool layer and tested there (`docs/testing.md` section
 
 ## 6. Schemas and snapshots
 
+- Each input schema declares the tool's actions as an `enum` and every argument it reads; `agent_id` is declared on every tool. A test compares the schemas with the dispatcher.
 - Tool names, input schemas and output envelopes are snapshotted in `tests/fixtures/contract/mcp_tools.json`.
 - A change to a snapshot is reviewed like an API change (`docs/design/api.md` §6): additive changes are allowed; a removed or renamed field is breaking and needs a version note.
 - JSON-RPC errors are JSON-RPC error objects. A traceback never goes to stdout.

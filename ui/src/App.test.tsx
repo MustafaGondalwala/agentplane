@@ -27,7 +27,7 @@ describe("HomePage", () => {
     expect(h1?.textContent).toBe("Home");
     expect(container.querySelector(".shell-brand")?.textContent).toBe("agentplane");
     expect(container.querySelector(".shell-project-name")?.textContent).toBe("All projects");
-    expect(container.querySelector(".conn-pill")?.textContent).toContain("Live");
+    expect(container.querySelector(".conn-pill")?.textContent).toContain("Connected");
     expect(container.querySelectorAll("[style]").length).toBe(0);
   });
 
@@ -52,7 +52,7 @@ describe("ConnectionIndicator", () => {
     document.body.appendChild(container);
 
     render(<ConnectionIndicator state="connected" />, container);
-    expect(container.textContent).toContain("Live");
+    expect(container.textContent).toContain("Connected");
 
     render(<ConnectionIndicator state="reconnecting" />, container);
     expect(container.textContent).toBe("Reconnecting…");
