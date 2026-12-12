@@ -7,7 +7,9 @@ Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP, stdio sh
 | Transport | Endpoint | Used by |
 |---|---|---|
 | HTTP | `POST /mcp/{project}` on the daemon, JSON-RPC 2.0 | Clients with HTTP MCP support |
-| stdio | `agentplane mcp --project <path>` | Clients without HTTP MCP. Same tool schemas (F28) |
+| stdio | `agentplane mcp --project <id>` | Clients without HTTP MCP. Same tool schemas (F28) |
+
+`agentplane init --yes` writes the Claude Code HTTP entry as `http://127.0.0.1:<port>/mcp/<project-id>` and the stdio fallback as `agentplane mcp --project <project-id>`. Neither value is a filesystem path.
 
 Both transports refuse requests that do not name a resolvable project (ADR-0003 §5). The bare `/mcp` path is answered with an error that names the per-project form; K4's wording is refined by ADR-0003 and needs the master's and human's agreement to amend K4.
 

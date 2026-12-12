@@ -22,11 +22,11 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 | Command | Purpose | Feature |
 |---|---|---|
-| `agentplane init` | Create `.agentplane/`, write hook and MCP config with the absolute project path. `--repair` rewrites stale paths | F25, M6 |
+| `agentplane init [--yes]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes` | F25, M6 |
 | `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
 | `agentplane doctor` | Check the project, database schema, daemon, hook config and token file | new |
 | `agentplane upgrade` | Apply database migrations for the installed version | F1 |
-| `agentplane uninstall` | Remove hook and MCP config written by `init`; keeps the database unless `--purge` | new |
+| `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, and `AGENTS.md` block that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
@@ -42,8 +42,10 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | `agentplane bus publish \| poll \| recent \| stats` | Event bus for diagnostics | F2 |
 | `agentplane settings show \| set` | Project and user settings | F26 |
 | `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |
-| `agentplane mcp --project <path>` | Stdio MCP shim (K4) | F28 |
+| `agentplane mcp --project <id>` | Stdio MCP shim (K4). `init` passes the project id, not a filesystem path | F28 |
 | `agentplane self-test` | Isolated smoke run on a temporary database | F26 |
+
+**Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
 Dropped from the origin CLI (F18, F20, F36): `improve`, `grok brief`, dispatch helpers. `watch` is replaced by `serve`, because the watcher becomes the daemon's timer (F17).
 
