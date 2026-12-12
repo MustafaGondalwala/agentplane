@@ -14,6 +14,7 @@ from agentplane.api.errors import (
     ProjectRequiredError,
     UnauthorizedError,
 )
+from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ResolvedProject,
     get_project,
@@ -318,6 +319,13 @@ class McpHttpHandler:
                 return wf_svc.list_tasks(state=args.get("state"), assignee=args.get("assignee"))
             if action == "board":
                 return wf_svc.board_snapshot()
+            if action == "submit_plan":
+                return wf_svc.submit_plan(
+                    str(args.get("task_id") or ""),
+                    actor,
+                    repo_root=resolved.repo_path,
+                    **plan_arguments(args),
+                )
 
         if name == "plane_bus":
             if action == "sync":
