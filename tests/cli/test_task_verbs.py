@@ -1,4 +1,4 @@
-"""``agentplane task`` write verbs and the human-only gate decision."""
+"""``agentplane task`` write verbs. Gate decisions have no CLI command."""
 
 from __future__ import annotations
 
@@ -11,11 +11,7 @@ from typing import Any
 import pytest
 
 from agentplane.cli.main import main
-
-
-class _Terminal(io.StringIO):
-    def isatty(self) -> bool:
-        return True
+from agentplane.services.workflow import WorkflowEngine
 
 
 @pytest.fixture
@@ -76,55 +72,20 @@ def _planned_task(repo: Path, capsys: pytest.CaptureFixture[str]) -> tuple[str, 
     return tid, out["gate"]["gate_id"]
 
 
-@pytest.mark.parametrize(
-    ("argv", "env", "terminal", "typed"),
-    [
-        ([], {}, False, ""),
-        (["--as", "human"], {}, False, ""),
-        (["--as", "dev"], {}, True, "{gate}\n"),
-        (["--as", "human"], {"AGENT_PLANE_AGENT_ID": "dev"}, True, "{gate}\n"),
-        ([], {}, True, "yes\n"),
-    ],
-)
-def test_gate_decide_refuses_everyone_but_a_confirming_human(
-    repo: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    argv: list[str],
-    env: dict[str, str],
-    terminal: bool,
-    typed: str,
-) -> None:
+def test_the_cli_cannot_decide_a_gate(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tid, gate = _planned_task(repo, capsys)
-    stream = _Terminal if terminal else io.StringIO
-    monkeypatch.setattr(sys, "stdin", stream(typed.format(gate=gate)))
-    rc, err = _run(
-        repo,
-        capsys,
-        *argv,
-        "task",
-        "gate-decide",
-        "--gate",
-        gate,
-        "--decision",
-        "approved",
-        env=env,
-    )
-    assert rc == 1
-    assert err["code"] == "forbidden"
+    rc, _ = _run(repo, capsys, "task", "gate-decide", "--gate", gate, "--decision", "approved")
+    assert rc == 64
     rc, task = _run(repo, capsys, "task", "show", "--id", tid)
     assert task["state"] == "plan_review"
 
 
 def test_task_runs_from_create_to_final_gate(
-    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tid, gate = _planned_task(repo, capsys)
-    monkeypatch.setattr(sys, "stdin", _Terminal(f"{gate}\n"))
-    rc, out = _run(repo, capsys, "task", "gate-decide", "--gate", gate, "--decision", "approved")
-    assert rc == 0, out
-    assert out["gate"]["decided_by"] == "human"
-    assert out["task"]["state"] == "in_progress"
+    # The human decides on the dashboard; stand in for that with the service.
+    WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
 
     rc, out = _run(
         repo,

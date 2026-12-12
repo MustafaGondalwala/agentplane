@@ -1007,8 +1007,7 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
-        actor = "" if args.ts_cmd == "gate-decide" else _identity(args, env)
-        return 0, task_verbs.run(args, wf, actor=actor, env=env), resolved
+        return 0, task_verbs.run(args, wf, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)
