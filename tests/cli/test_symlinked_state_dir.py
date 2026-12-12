@@ -61,16 +61,17 @@ def test_purge_keeps_the_target_when_a_registered_state_dir_becomes_a_symlink(
 
 
 @pytest.mark.parametrize("verb", [["scan"], ["index"], ["search", "x"]], ids=lambda v: v[0])
-def test_path_verbs_refuse_a_symlinked_state_dir(tmp_path: Path, verb: list[str]) -> None:
+def test_path_verbs_refuse_a_symlinked_state_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: list[str]
+) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     outside = _outside(tmp_path)
     (repo / ".agentplane").symlink_to(outside, target_is_directory=True)
-    argv = ["--config", str(tmp_path / "config.toml"), *verb, "--path", str(repo)]
-    if verb[0] != "search":
-        argv = ["--config", str(tmp_path / "config.toml"), *verb, str(repo)]
+    argv = ["--config", str(tmp_path / "config.toml"), *verb, str(repo)]
 
     assert main(argv, env={}, cwd=tmp_path) != 0
+    assert "is a symlink" in capsys.readouterr().err
     assert sorted(item.name for item in outside.iterdir()) == ["keep.txt"]
 
 
