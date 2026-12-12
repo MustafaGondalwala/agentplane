@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import socketserver
+import subprocess
 import sys
 import threading
 import time
@@ -19,7 +21,7 @@ import pytest
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
@@ -387,6 +389,30 @@ def test_register_pack_session_start_and_checkpoint(
     )
     assert rc_ctx == 0
     assert "lead: ada" in ctx["result"]["text"]
+    quiz = repo / ".agentplane" / "quiz.toml"
+    quiz.write_text(
+        "".join(
+            f'[[modules.cards.questions]]\nid = "q{n}"\nask = "Who leads?"\n'
+            f'expect = ["ada"]\nsource = ".agentplane/modules.toml"\n'
+            for n in range(10)
+        ),
+        encoding="utf-8",
+    )
+    base = ["--config", str(cfg), "quiz"]
+    rc_quiz, scored = _run_json(base, env=env, cwd=repo, capsys=capsys)
+    assert rc_quiz == 0
+    assert scored["result"]["mode"] == "coverage"
+    assert scored["result"]["modules"][0]["score"] == 10
+    rc_show, shown = _run_json([*base, "--print"], env=env, cwd=repo, capsys=capsys)
+    assert rc_show == 0
+    assert "expect" not in shown["result"]["modules"][0]["questions"][0]
+    answers = repo / "answers.json"
+    answers.write_text('{"cards": {"q0": "ada"}}', encoding="utf-8")
+    # A failed score is a result on stdout with exit code 1, not an error.
+    graded_argv = ["--json", *base, "--quiz", str(quiz), "--answers", str(answers)]
+    assert main(graded_argv, env=env, cwd=repo, clock=lambda: START) == 1
+    graded = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert graded["result"]["modules"][0]["score"] == 1
     rc_cp, cp = _run_json(
         [
             "--config",
@@ -1186,6 +1212,53 @@ def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert "agentplane --as ap-qa listen" in result["prompt"]
 
 
+def test_init_keeps_the_database_out_of_git_and_is_idempotent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    (state / "local").mkdir(parents=True)
+    (state / ".gitignore").write_text("mine.txt", encoding="utf-8")
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
+    argv = ["--config", str(cfg), "init", str(repo), "--id", "demo"]
+
+    rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
+    assert rc == 0
+    first = (state / ".gitignore").read_text(encoding="utf-8")
+    assert first.splitlines() == [
+        "mine.txt",
+        "plane.db*",
+        "index.db*",
+        "local/",
+        "backups/",
+        "activity/",
+        "listeners/",
+        "artifacts/",
+        "client.json",
+        "scan.json",
+        "scan.md",
+        "knowledge/.lock",
+    ]
+    rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
+    assert rc == 0
+    assert (state / ".gitignore").read_text(encoding="utf-8") == first
+
+    for name in ("plane.db-wal", "index.db", "local/secret", "knowledge.jsonl"):
+        (state / name).write_text("x", encoding="utf-8")
+    assert (state / "plane.db").is_file()
+    listed = subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert ".agentplane/knowledge.jsonl" in listed
+    assert not [p for p in listed if "plane.db" in p or "index.db" in p or "local/" in p]
+
+
 def test_daemon_client_stays_in_the_project_of_the_current_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1232,7 +1305,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
     )
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
-    wf.assign_task(task, "planner")
+    wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/alpha/a.py",
         "action": "modify",
@@ -1298,3 +1371,41 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         assert blocked["result"]["planner"] == "planner"
     finally:
         runtime.stop()
+
+
+def test_nothing_init_backs_up_lets_the_token_into_git(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
+    init = ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"]
+
+    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+    # A second write over a changed file copies the token-bearing original to backups/.
+    mcp = repo / ".mcp.json"
+    edited = json.loads(mcp.read_text(encoding="utf-8"))
+    edited["mcpServers"]["agentplane"]["url"] = "http://127.0.0.1:1/mcp/demo"
+    mcp.write_text(json.dumps(edited), encoding="utf-8")
+    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+
+    token = read_bearer_token(cfg)
+    assert token is not None
+    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
+    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+    listed = subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "ls-files", "--others", "--exclude-standard"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert ".mcp.json" in listed
+    leaks = [
+        name
+        for name in listed
+        if name != ".mcp.json" and token in (repo / name).read_text("utf-8", errors="replace")
+    ]
+    assert leaks == []

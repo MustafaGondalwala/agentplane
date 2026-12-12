@@ -27,11 +27,13 @@ from agentplane.services.knowledge import KnowledgeStore
 
 __all__ = [
     "DEFAULT_PORT",
+    "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
     "default_config_path",
     "ensure_bearer_token",
+    "ensure_state_gitignore",
     "format_project_banner",
     "get_project",
     "is_registered",
@@ -48,6 +50,8 @@ __all__ = [
 
 DEFAULT_PORT = 8766
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# TOML basic strings may not hold these raw.
+_TOML_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +96,7 @@ def default_config_path() -> Path:
 
 def _toml_quote(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = _TOML_CONTROL_RE.sub(lambda match: f"\\u{ord(match.group()):04x}", escaped)
     return f'"{escaped}"'
 
 
@@ -260,6 +265,10 @@ def is_registered(resolved: ResolvedProject, config_path: Path | None = None) ->
     return _record_from_entry(resolved.id, entry).state_dir == resolved.state_dir
 
 
+class ProjectIdInUseError(ValueError):
+    """The requested project id belongs to another repository."""
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -289,7 +298,7 @@ def add_project(
         if isinstance(other, Mapping):
             holder = _record_from_entry(pid, other)
             if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                raise ValueError(
+                raise ProjectIdInUseError(
                     f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
                     f"or run: agentplane project remove {pid}"
                 )
@@ -363,9 +372,42 @@ def _resolve_path_candidate(
     )
 
 
-def _walk_up_for_agentplane(cwd: Path) -> Path | None:
+def _main_checkout(root: Path) -> Path | None:
+    """Return the main checkout when ``root`` is the top of a linked git worktree."""
+    pointer = root / ".git"
+    try:
+        if not pointer.is_file():
+            return None
+        text = pointer.read_text(encoding="utf-8").strip()
+        if not text.startswith("gitdir:"):
+            return None
+        git_dir = (root / text.removeprefix("gitdir:").strip()).resolve()
+        common = git_dir.parent.parent
+        if git_dir.parent.name != "worktrees" or common.name != ".git":
+            return None
+        # The repository's own record must point back, so a copied or crafted
+        # ``.git`` file cannot send a directory to another project's board.
+        back = (git_dir / "gitdir").read_text(encoding="utf-8").strip()
+        if (git_dir / back).resolve() != pointer.resolve():
+            return None
+    except (OSError, UnicodeDecodeError):
+        return None
+    return common.parent
+
+
+def _walk_up_for_agentplane(cwd: Path, config_path: Path | None) -> Path | None:
+    """Return the nearest ``.agentplane``, preferring the main checkout's over a worktree's.
+
+    A worktree checks out the tracked files under ``.agentplane``, so it has a directory
+    of its own with no board in it. It keeps that one only if the registry names it.
+    """
     cur = cwd.expanduser().resolve()
     for parent in (cur, *cur.parents):
+        main = _main_checkout(parent)
+        if main is not None and (main / ".agentplane").is_dir():
+            projects = load_user_config(config_path).get("projects") or {}
+            if _state_dir_record((parent / ".agentplane").resolve(), projects) is None:
+                return main / ".agentplane"
         if (parent / ".agentplane").is_dir():
             return parent / ".agentplane"
     return None
@@ -423,7 +465,7 @@ def resolve_project(
     if env_resolved is not None:
         return env_resolved
 
-    walked = _walk_up_for_agentplane(cwd or Path.cwd())
+    walked = _walk_up_for_agentplane(cwd or Path.cwd(), config_path)
     if walked is not None:
         return _resolve_path_candidate(
             walked, source=f"cwd {walked.parent}", config_path=config_path
@@ -438,6 +480,39 @@ def resolve_project(
 def format_project_banner(resolved: ResolvedProject) -> str:
     """Format the human-readable project banner line required by ADR-0003 §4."""
     return f"project: {resolved.name} (source: {resolved.source})"
+
+
+# What is local to one machine (ADR-0005). ``backups/`` holds copies of client
+# config files, which can contain the daemon token.
+_STATE_IGNORES = (
+    "plane.db*",
+    "index.db*",
+    "local/",
+    "backups/",
+    "activity/",
+    "listeners/",
+    "artifacts/",
+    "client.json",
+    "scan.json",
+    "scan.md",
+    "knowledge/.lock",
+)
+
+
+def ensure_state_gitignore(state_dir: Path) -> Path:
+    """Make ``<state_dir>/.gitignore`` ignore the machine-local files (ADR-0005).
+
+    Missing patterns are appended; lines already in the file are kept. A second
+    call changes nothing.
+    """
+    path = state_dir / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    present = {line.strip() for line in text.splitlines()}
+    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    if missing:
+        separator = "\n" if text and not text.endswith("\n") else ""
+        path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
+    return path
 
 
 def knowledge_store(repo_path: Path, state_dir: Path, *, clock: Clock = utc_now) -> KnowledgeStore:

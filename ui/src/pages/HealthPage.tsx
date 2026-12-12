@@ -5,12 +5,19 @@ import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/
 import { ageBetween, formatTime } from "../format";
 import { useProject } from "../project-context";
 
-const POLICY_HEALTH = new Set([
+/** Controller item health that is already broken; any other non-ok value is a warning. */
+const DANGER_HEALTH = new Set([
+  "deaf",
+  "escalated",
   "unowned_paths",
   "wrong_worktree",
   "wrong_project",
   "pr_not_draft",
 ]);
+
+function needsAttention(item: HealthItem): boolean {
+  return item.health !== "ok";
+}
 
 function listenerTone(value: string): "ok" | "danger" | "neutral" {
   if (value === "up") return "ok";
@@ -25,17 +32,14 @@ function observedTone(value: string): "ok" | "warn" | "danger" | "neutral" {
   return "neutral";
 }
 
-function itemHealthTone(value: string): "ok" | "warn" | "danger" | "neutral" {
-  if (value === "ok") return "ok";
-  if (value === "overdue_eta") return "warn";
-  if (POLICY_HEALTH.has(value)) return "danger";
-  return "neutral";
+function itemHealthTone(value: string): "warn" | "danger" {
+  return DANGER_HEALTH.has(value) ? "danger" : "warn";
 }
 
 function agentFindings(agent: HealthAgent, items: HealthItem[]): string {
   const fromAlerts = agent.alerts;
   const fromItems = items
-    .filter((item) => item.owner === agent.agent_id && (item.health === "overdue_eta" || POLICY_HEALTH.has(item.health)))
+    .filter((item) => item.owner === agent.agent_id && needsAttention(item))
     .map((item) => item.health);
   const all = [...new Set([...fromAlerts, ...fromItems])];
   return all.length === 0 ? "—" : all.join(", ");
@@ -59,9 +63,7 @@ export function HealthView({
   const agents = model?.agents ?? [];
   const items = model?.items ?? [];
   const alerts = model?.alerts ?? [];
-  const findings = items.filter(
-    (item) => item.health === "overdue_eta" || POLICY_HEALTH.has(item.health),
-  );
+  const findings = items.filter(needsAttention);
   const now = Date.now();
 
   return (
@@ -69,7 +71,7 @@ export function HealthView({
       <h1 class="page-title">{projectName} · Health</h1>
       <p class="lede">
         Controller table from project health: declared status, observed activity, listener, current tool,
-        inbox count, overdue ETAs, and policy findings. Open alerts only (E1).
+        inbox count, and the items the controller says need attention. Open alerts only (E1).
       </p>
       {model?.lease ? (
         <p class="muted">
@@ -145,14 +147,14 @@ export function HealthView({
       ) : null}
 
       <section aria-labelledby="health-findings-heading">
-        <h2 id="health-findings-heading">Overdue ETAs and policy findings</h2>
+        <h2 id="health-findings-heading">Items needing attention</h2>
         {model && findings.length === 0 ? (
-          <EmptyState title="No overdue ETAs or policy findings." />
+          <EmptyState title="Nothing needs attention." />
         ) : null}
         {findings.length > 0 ? (
           <div class="table-wrap">
             <table class="data-table">
-              <caption>Items with health overdue_eta or a policy finding.</caption>
+              <caption>Every controller item whose health is not ok.</caption>
               <thead>
                 <tr>
                   <th scope="col">Item</th>
@@ -160,7 +162,7 @@ export function HealthView({
                   <th scope="col">Owner</th>
                   <th scope="col">Health</th>
                   <th scope="col">ETA</th>
-                  <th scope="col">Details</th>
+                  <th scope="col">Next step</th>
                 </tr>
               </thead>
               <tbody>
@@ -175,7 +177,10 @@ export function HealthView({
                       <StatusPill tone={itemHealthTone(item.health)}>{item.health}</StatusPill>
                     </td>
                     <td data-label="ETA">{item.eta_at ? formatTime(item.eta_at) : "—"}</td>
-                    <td data-label="Details">{item.details || item.next_step || "—"}</td>
+                    <td data-label="Next step">
+                      {item.next_step || "—"}
+                      {item.details ? <p class="muted">{item.details}</p> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

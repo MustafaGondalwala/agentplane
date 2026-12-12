@@ -7,6 +7,8 @@ import json
 import os
 import signal
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -21,7 +23,7 @@ from agentplane.cli.project import (
     knowledge_store,
     read_bearer_token,
 )
-from agentplane.cli.serve import build_parser, read_daemon_pid, start_detached
+from agentplane.cli.serve import build_parser, port_open, read_daemon_pid, start_detached
 from agentplane.services.clock import utc_now
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -166,6 +168,32 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
         held.close()
 
 
+def test_detached_daemon_does_not_import_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    package = repo / "agentplane" / "cli"
+    package.mkdir(parents=True)
+    (repo / "agentplane" / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    marker = tmp_path / "imported-from-cwd"
+    (package / "serve.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(repo)
+
+    started = start_detached(
+        port=_free_port(),
+        config_path=tmp_path / "cfg" / "config.toml",
+        interval_s=60.0,
+        wait_s=60.0,
+    )
+    try:
+        assert not marker.exists()
+        assert started["ok"] is True, started
+    finally:
+        _stop(started.get("pid"))
+
+
 def test_init_doctor_reports_a_live_daemon(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -195,6 +223,47 @@ def test_init_doctor_reports_a_live_daemon(
         assert body["result"]["ok"] is True
     finally:
         _stop(pid)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
+def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None:
+    port = _free_port()
+    argv = ["-m", "agentplane.cli.serve", "--port", str(port), "--config"]
+    proc = subprocess.Popen(  # noqa: S603
+        [sys.executable, *argv, str(tmp_path / "config.toml")],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 30.0
+        while not port_open(port) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert port_open(port)
+        proc.send_signal(signum)
+        assert proc.wait(timeout=8.0) == 0
+        assert not port_open(port)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_detach_spawn_works_when_the_log_lands_on_fd_3(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from agentplane.cli.serve import _spawn_detached\n"
+        "os.closerange(3, 256)\n"
+        "child = [sys.executable, '-c', 'print(\"from the child\")']\n"
+        f"pid = _spawn_detached(child, Path({str(log)!r}), dict(os.environ))\n"
+        "sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert "from the child" in log.read_text(encoding="utf-8")
 
 
 _REPORT = {
@@ -260,7 +329,7 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
     else:
         flow = WorkflowEngine(state, knowledge=store)
         item = str(flow.create_task("Build it", "One change")["task_id"])
-        flow.assign_task(item, "worker")
+        flow.assign_task(item, "worker", assigned_by="human")
         gate = flow.submit_plan(
             item,
             "worker",
