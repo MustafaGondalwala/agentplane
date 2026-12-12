@@ -3,7 +3,7 @@
 Status: accepted for the **1.0.0** tag · Owner: ap-product · Last updated: 2026-12-12
 Related: [roadmap-v1.0.0.md](roadmap-v1.0.0.md) · [roadmap-v0.2.md](roadmap-v0.2.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) · [feature-inventory.md](feature-inventory.md)
 
-The first tagged release is **1.0.0**. Its Must list is the original v0.1 Musts (M1–M14) plus the human-approved changes in [roadmap-v0.2.md](roadmap-v0.2.md) §7 (folded below on 2026-12-12). Phasing to the tag is in [roadmap-v1.0.0.md](roadmap-v1.0.0.md). **Which Musts already landed on `main`** (merged PRs #60–#76, audited 2026-12-12) is tracked as checkmarks in [roadmap-v1.0.0.md](roadmap-v1.0.0.md) §3 — not by deleting rows here.
+The first tagged release is **1.0.0**. Its Must list is the original v0.1 Musts (M1–M14) plus the human-approved changes in [roadmap-v0.2.md](roadmap-v0.2.md) §7 (folded below on 2026-12-12). Phasing to the tag is in [roadmap-v1.0.0.md](roadmap-v1.0.0.md). **Which Musts already landed on `main`** (merged PRs #60–#100, audited 2026-12-12) is tracked as checkmarks in [roadmap-v1.0.0.md](roadmap-v1.0.0.md) §3 — not by deleting rows here.
 
 ## 1. Problem
 
