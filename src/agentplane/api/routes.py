@@ -242,7 +242,9 @@ class ApiRouter:
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
         talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
-        ticket_svc = TicketDesk(sdir, knowledge=self._knowledge, clock=self._clock)
+        ticket_svc = TicketDesk(
+            sdir, knowledge=self._knowledge, clock=self._clock, repo_path=resolved.repo_path
+        )
         wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
 
         routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
@@ -331,6 +333,15 @@ class ApiRouter:
             return self._handle_gates(wf_svc, method, tail, qs, body)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body)
+        if tail == ["health"] and method == "GET":
+            return {
+                "health": controller.status(
+                    sdir,
+                    clock=self._clock,
+                    listener_health=self._listener_health,
+                    background_jobs=self._background_jobs,
+                )
+            }
         if tail == ["controller"] and method == "GET":
             return {
                 "controller": controller.status(

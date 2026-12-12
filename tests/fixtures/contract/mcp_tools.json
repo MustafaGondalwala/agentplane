@@ -76,6 +76,14 @@
       }
     },
     {
+      "name": "health",
+      "description": "Project health: the same object as the controller status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
       "name": "plane_knowledge",
       "description": "Publish and propose knowledge events.",
       "inputSchema": {

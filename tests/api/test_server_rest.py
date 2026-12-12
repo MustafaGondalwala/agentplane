@@ -410,6 +410,10 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
     assert st_get == 200
     assert body["controller"]["items"] == []
     assert "agents" in body["controller"]
+    st_health, _, health = _request(srv.port, "GET", "/v1/projects/demo/health", headers=auth_hdr)
+    assert st_health == 200
+    assert health["project"]["id"] == "demo"
+    assert health["health"]["agents"] == body["controller"]["agents"]
 
     st_missing, _, missing = _request(
         srv.port,

@@ -54,7 +54,7 @@ def test_migration_1_matches_golden_schema(tmp_path: Path) -> None:
 
 def test_latest_migration_adds_the_knowledge_index(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == LATEST_VERSION == 2
+        assert schema_version(conn) == LATEST_VERSION == 3
         names = {
             str(row[0])
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")

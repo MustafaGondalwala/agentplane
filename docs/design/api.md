@@ -14,11 +14,12 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Health | `/v1/health` | Daemon version, uptime, database status per project |
 | Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
-| Tickets | `/v1/projects/{p}/tickets` | QA-gated states; state change by action, not by PATCH |
+| Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
 | Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
+| Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
 | Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
 
 State changes are **actions** (`POST …/tickets/{id}/actions/start`), not generic PATCH, so each transition has one validation rule and one event.

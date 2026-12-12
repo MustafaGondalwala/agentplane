@@ -248,3 +248,37 @@ def test_mark_fixed_notifies_master_when_no_qa_agent_is_set(tmp_path: Path) -> N
     fixed_events = [r for r in rows if r["kind"] == "ticket.fixed"]
     assert len(fixed_events) == 1
     assert fixed_events[0]["to_agent"] == "master"
+
+
+_MODULE_MAP = """
+[modules.cli]
+paths = ["src/cli/**"]
+"""
+
+
+def test_ticket_gets_a_module_and_a_short_id(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    first = desk.report("ap-qa", "one", severity="minor", evidence=["notes"])
+    assert first["module"] == "general"
+    assert first["short_id"] == "T-1"
+
+    (tmp_path / "modules.toml").write_text(_MODULE_MAP, encoding="utf-8")
+    named = desk.report("ap-qa", "two", severity="minor", evidence=["x"], module="general")
+    assert named["module"] == "general"
+    assert named["short_id"] == "T-2"
+    derived = desk.report(
+        "ap-qa", "three", severity="minor", evidence=["src/cli/main.py", "README.md"]
+    )
+    assert derived["module"] == "cli"
+    missed = desk.report("ap-qa", "four", severity="minor", evidence=["docs/readme.md"])
+    assert missed["module"] == "general"
+    with pytest.raises(ValueError, match="not in modules"):
+        desk.report("ap-qa", "bad", severity="minor", evidence=["e"], module="missing")
+
+    (tmp_path / "modules.toml").write_text("modules = [\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="is invalid"):
+        desk.report("ap-qa", "bad toml", severity="minor", evidence=["e"])
+    (tmp_path / "modules.toml").unlink()
+    after = desk.report("ap-qa", "five", severity="minor", evidence=["e"])
+    assert after["short_id"] == "T-5"

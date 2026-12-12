@@ -88,7 +88,18 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
             "plane_bus",
             "plane_master",
             "plane_knowledge",
+            "health",
         }
+        st_health, b_health = _post_mcp(
+            srv.port,
+            "/mcp/demo",
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "health"}},
+            agent="master",
+        )
+        assert st_health == 200
+        health_env = json.loads(b_health["result"]["content"][0]["text"])
+        assert health_env["project"]["id"] == "demo"
+        assert "agents" in health_env["result"]
 
         # Foreign project_id refused -> 409 project_mismatch
         st_mis, b_mis = _post_mcp(

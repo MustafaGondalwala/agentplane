@@ -16,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.tickets import SEVERITIES, TERMINAL_STATES, TICKET_STATES
 from agentplane.services import bus
@@ -47,9 +48,15 @@ class TicketDesk:
     """Ticket and concern lifecycle over one plane database."""
 
     def __init__(
-        self, state_dir: Path, *, knowledge: KnowledgeSink, clock: Clock = utc_now
+        self,
+        state_dir: Path,
+        *,
+        knowledge: KnowledgeSink,
+        clock: Clock = utc_now,
+        repo_path: Path | None = None,
     ) -> None:
         self.state_dir = _require_path(state_dir)
+        self.repo_path = repo_path
         self._knowledge = knowledge
         self._clock = clock
 
@@ -145,6 +152,44 @@ class TicketDesk:
             now=self._now(),
         )
 
+    def _module_map_paths(self) -> tuple[Path, ...]:
+        paths: list[Path] = []
+        if self.repo_path is not None:
+            paths.append(self.repo_path / ".agentplane" / "modules.toml")
+        paths.append(self.state_dir / "modules.toml")
+        return tuple(paths)
+
+    def _load_module_map(self) -> ModuleMap | None:
+        for path in self._module_map_paths():
+            if not path.is_file():
+                continue
+            try:
+                return parse_modules(path.read_text(encoding="utf-8"))
+            except ModuleMapError as exc:
+                raise ValueError(
+                    f"{path} is invalid ({exc}). next: fix {path.name} and file the ticket again"
+                ) from exc
+        return None
+
+    def _resolve_module(self, module: str | None, evidence: list[str]) -> str:
+        """Every ticket stores a module. A missing map keeps an explicit name."""
+        explicit = str(module).strip() if module else ""
+        module_map = self._load_module_map()
+        if module_map is None:
+            return explicit or "general"
+        if explicit:
+            if explicit == "general" or module_map.get(explicit) is not None:
+                return explicit
+            raise ValueError(
+                f"module {explicit!r} is not in modules.toml. "
+                "next: use a name from that file, or general"
+            )
+        for path in evidence:
+            found = module_map.primary(path)
+            if found:
+                return found
+        return "general"
+
     def _insert_ticket(
         self,
         conn: sqlite3.Connection,
@@ -163,6 +208,7 @@ class TicketDesk:
             raise ValueError("title is required")
         if not evidence:
             raise ValueError("a ticket needs evidence (file paths, ids, log lines, measurements)")
+        module = self._resolve_module(module, evidence)
         ticket_id = new_id("tkt")
         now = self._now()
         repo.insert_ticket(
@@ -418,7 +464,7 @@ class TicketDesk:
             if severity:
                 sets["severity"] = severity
             if module:
-                sets["module"] = module
+                sets["module"] = self._resolve_module(module, [])
             self._move(
                 conn,
                 tk,

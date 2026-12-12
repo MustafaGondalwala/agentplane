@@ -16,7 +16,7 @@ from agentplane.api.errors import (
     UnauthorizedError,
 )
 from agentplane.cli.project import ResolvedProject, get_project, resolve_project
-from agentplane.services import bus, monitor
+from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.talk import Talk
@@ -72,6 +72,11 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "properties": {"action": {"type": "string"}},
             "required": ["action"],
         },
+    },
+    {
+        "name": "health",
+        "description": "Project health: the same object as the controller status.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "plane_knowledge",
@@ -248,7 +253,12 @@ class McpHttpHandler:
         sdir = resolved.state_dir
         action = str(args.get("action") or "")
         talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
-        ticket_svc = TicketDesk(sdir, knowledge=self._knowledge, clock=self._clock)
+        ticket_svc = TicketDesk(
+            sdir,
+            knowledge=self._knowledge,
+            clock=self._clock,
+            repo_path=resolved.repo_path,
+        )
         wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
 
         if name == "plane_ask":
@@ -316,6 +326,8 @@ class McpHttpHandler:
                         now=now,
                     )
 
+        if name == "health":
+            return controller.status(sdir, clock=self._clock)
         if name == "plane_master" and action == "status":
             return monitor.status(state_dir=sdir, clock=self._clock)
 

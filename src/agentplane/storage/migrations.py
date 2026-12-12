@@ -54,9 +54,24 @@ def _apply_v2(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _apply_v3(conn: sqlite3.Connection) -> None:
+    """Add per-project ticket numbers. Existing rows are numbered in created_at order."""
+    _ensure_columns(conn, "tickets", {"short_n": "INTEGER"})
+    pending = conn.execute(
+        "SELECT ticket_id FROM tickets WHERE short_n IS NULL ORDER BY created_at, ticket_id"
+    ).fetchall()
+    current = conn.execute("SELECT COALESCE(MAX(short_n), 0) FROM tickets").fetchone()
+    nxt = int(current[0]) if current is not None else 0
+    for row in pending:
+        nxt += 1
+        conn.execute("UPDATE tickets SET short_n = ? WHERE ticket_id = ?", (nxt, row[0]))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_short_n ON tickets(short_n)")
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
+    Migration(version=3, apply=_apply_v3),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
