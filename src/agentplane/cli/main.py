@@ -1462,6 +1462,20 @@ def main(
                 as_json=as_json,
             )
             return rc
+        if args.cmd == "task" and args.ts_cmd == "submit-plan":
+            message = task_verbs.refusal(result)
+            if message is not None:
+                _emit_err(
+                    "plan_refused",
+                    message,
+                    details={
+                        "plan_id": result["plan"]["plan_id"],
+                        "errors": result["validation"]["errors"],
+                    },
+                    resolved=resolved,
+                    as_json=as_json,
+                )
+                return 1
         if args.cmd == "join" and not as_json and isinstance(result, dict):
             # Paste prompt only — no project banner (humans copy the whole stdout).
             sys.stdout.write(str(result.get("prompt") or ""))

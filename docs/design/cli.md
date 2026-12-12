@@ -54,6 +54,8 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 
 **Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. The `task` write verbs accept the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
+**Plan submission.** `task submit-plan --id ID --summary TEXT` takes `--steps-json`, `--inputs-json`, `--outputs-json`, `--test-plan-json`, `--risks-json` (JSON arrays), `--files`, `--no-code-changes` and `--require-spec`. With `--require-spec` the steps must be work steps whose anchors exist in the repository (`docs/design/api.md` §9). A refused plan is stored as `validation_failed`, and the command exits 1 with `plan_refused` and the errors. It goes through the daemon when the daemon is up.
+
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
 Dropped from the origin CLI (F18, F20, F36): `improve`, `grok brief`, dispatch helpers. `watch` is replaced by `serve`, because the watcher becomes the daemon's timer (F17).
