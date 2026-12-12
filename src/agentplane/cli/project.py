@@ -24,6 +24,7 @@ __all__ = [
     "add_project",
     "default_config_path",
     "ensure_bearer_token",
+    "ensure_state_gitignore",
     "format_project_banner",
     "get_project",
     "list_projects",
