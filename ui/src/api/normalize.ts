@@ -449,6 +449,18 @@ export function normalizeThreadDetail(body: unknown): ThreadDetail {
 function mapTicket(row: Record<string, unknown>): TicketSummary | null {
   const ticketId = str(row.ticket_id);
   if (!ticketId) return null;
+  const shortId = str(row.short_id);
+  const moduleName = str(row.module);
+  const prSource = Array.isArray(row.pr_numbers)
+    ? row.pr_numbers
+    : Array.isArray(row.prs)
+      ? row.prs
+      : [];
+  const knowledgeSource = Array.isArray(row.knowledge_ids)
+    ? row.knowledge_ids
+    : Array.isArray(row.knowledge)
+      ? row.knowledge
+      : [];
   return {
     ticket_id: ticketId,
     severity: str(row.severity, "minor"),
@@ -457,6 +469,17 @@ function mapTicket(row: Record<string, unknown>): TicketSummary | null {
     state: oneOf<TicketState>(row.state, TICKET_STATES, "reported"),
     qa_agent: str(row.qa_agent),
     updated_at: str(row.updated_at),
+    module: moduleName.length > 0 ? moduleName : null,
+    short_id: shortId.length > 0 ? shortId : null,
+    eta_at: str(row.eta_at) || null,
+    stale: row.stale === true,
+    task_id: str(row.task_id) || null,
+    pr_numbers: prSource
+      .map((value) => (typeof value === "number" ? value : Number(value)))
+      .filter((value) => Number.isFinite(value)),
+    knowledge_ids: knowledgeSource
+      .map((value) => (typeof value === "string" ? value : str(value)))
+      .filter((value) => value.length > 0),
   };
 }
 

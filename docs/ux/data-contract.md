@@ -92,7 +92,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 ### 3.3 Controller (M14)
 
-**`ControllerTable`** (one row per agent)
+**`ControllerTable`** (one row per agent) — still used by the Listeners page via `GET /v1/projects/{project}/controller`.
 - `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status (idle | busy | blocked; set by the agent, proposed), observed_state (active | quiet | offline; derived by the monitor, proposed), mismatch_text (text or null), heavy_job: bool (local-ml lease; a badge, not a status), inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
 - Monitor-to-`observed_state` mapping (proposed): monitor `busy`, `in_tool` -> `active`; `idle`, `stale` -> `quiet` (`stale` also triggers the `stale` rule violation); `offline`, `unknown` -> `offline`.
 - `summary`: `{violations, quarantined, last_reconcile_at, stale: bool}`
@@ -100,6 +100,37 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - Sort fixed by the server (violations, then agent id). The UI does not reorder rows while one is expanded.
 
 **Actions (writes)**: `nudge(agent)`, `alert(agent)`, `escalate(item, to: master | human, note)`, `quarantine(agent, note)`, `release(agent, note)`. Each returns the new row state.
+
+### 3.3b Project Health (v0.2 U1 / lane E)
+
+**Read:** `GET /v1/projects/{project}/health` (E1; confirmed by ap-core). Daemon `GET /v1/health` stays liveness-only and is not this page.
+
+**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}` (UI also accepts the inner `health` object at the top level after normalize).
+
+**`health.agents[]`** (controller table rows):
+- `agent_id`, `role`, `tier`, `parent`, `runtime`
+- `declared_status` (agent-set)
+- `observed_activity` (`active` | `quiet` | `offline`)
+- `state` (presence detail)
+- `listener` (`up` | `down`)
+- `last_tool`, `tool_started_at`
+- `inbox` (count only; not an age)
+- `heavy_job`, `last_event`, `last_event_at`, `state_since`, `last_mcp_at`
+- hourly counters: `tools_1h`, `tools_24h`, `failures_24h`, `prompts_24h`, `tokens_1h`, `tokens_24h`
+- `alerts` (rule name strings for that agent)
+
+**`health.items[]`** (work items feeding overdue ETA and policy findings):
+- `item_id`, `kind` (`agent` | `thread` | `ticket` | `task`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
+- Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (paths in `details`)
+
+**`health.alerts[]`:** open alerts only — `{id, agent_id, rule, detail, opened_at}`. Cleared alerts are not returned. **No alert-history field in E1.**
+
+**`health.lease`:** `{owner, acquired_at, expires_at}` or `null`.
+
+**Out of scope for E1 (do not require in the UI):** knowledge health (work closed without a report, curator queue age, stale entries per module) lands in a later controller increment after lane C.
+
+Refresh: same as controller (`listener.*`, `tool.*`, `agent.*`, `ask.*`, `ticket.*`, `controller.reconciled`) plus `alert.*`.
 
 ### 3.4 Agents
 
@@ -121,12 +152,21 @@ Writes: `send_ask(to, text, options?, order: bool, request_id)` (order only for 
 
 ### 3.6 Tickets
 
-**`TicketList`**: `items[]`: `{ticket_id, severity, title, owner, state, qa_agent, updated_at}`, where `state` is one of the code's `TICKET_STATES` (`tickets.py`): `reported`, `triaged`, `assigned`, `fixing`, `fixed`, `verified`, `closed`, `rejected`, `duplicate`. `closed`, `rejected` and `duplicate` are terminal (`TERMINAL_STATES`).
+**`TicketList`**: `items[]`: `{ticket_id, severity, title, owner, state, qa_agent, updated_at, module, short_id, eta_at, stale, task_id, pr_numbers[], knowledge_ids[]}`, where `state` is one of the code's `TICKET_STATES` (`tickets.py`): `reported`, `triaged`, `assigned`, `fixing`, `fixed`, `verified`, `closed`, `rejected`, `duplicate`. `closed`, `rejected` and `duplicate` are terminal (`TERMINAL_STATES`).
+
+Lane E additions (U2; mocked in the UI until the API ships them):
+- `module` (string or null → UI group **unassigned**)
+- `short_id` (display id such as `T-12`; fall back to `ticket_id` when absent)
+- `eta_at` (ISO time or null)
+- `stale` (bool; severity age limit crossed)
+- `task_id`, `pr_numbers[]`, `knowledge_ids[]` (links shown on the list)
 
 Filter groups (UI only, derived from the states above):
 - **Open:** `reported`, `triaged`, `assigned`, `fixing`
 - **Awaiting verify:** `fixed` (QA verifies it to `verified`)
 - **Closed:** `verified` (ready to close), `closed`, `rejected`, `duplicate`
+
+Extra chips (client-side until query params exist): **Mine** (`owner` equals the viewer), **Stale** (`stale === true`). List layout: group by `module`, then by `state`.
 
 `filed`, `started`, `verify` and `verified` as a verb are not ticket states; the UI must not show them as state names.
 

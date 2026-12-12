@@ -1,24 +1,61 @@
 import { useState } from "preact/hooks";
 import { loadConcerns, loadTicket, loadTickets, ticketAction } from "../api/client";
+import { USE_READ_MOCKS } from "../api/mocks/mode";
+import { mockTickets, mockTicketsAsOf } from "../api/mocks/tickets";
 import type { Concern, LoadPhase, TicketDetail, TicketFilter, TicketState, TicketSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { Dialog } from "../components/Dialog";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
-import { formatTime, projectHref, requestId } from "../format";
+import { ageBetween, formatTime, projectHref, requestId } from "../format";
 import { ticketGroup, ticketStateLabel } from "../model/board";
+import { filterTickets, groupTicketsByModule, ticketShortId } from "../model/tickets";
 import { useProject } from "../project-context";
 
-const FILTERS: Array<{ id: TicketFilter; label: string }> = [
+const FILTERS: Array<{ id: TicketFilter | "all"; label: string }> = [
+  { id: "all", label: "All states" },
   { id: "open", label: "Open" },
   { id: "awaiting_verify", label: "Awaiting verify" },
   { id: "closed", label: "Closed" },
 ];
+
+/** Viewer used for the Mine filter while mocks are on (human dashboard). */
+export const TICKETS_VIEWER_ID = "human";
 
 function stateTone(state: TicketState): "ok" | "warn" | "danger" | "neutral" {
   if (state === "fixed" || state === "verified") return "warn";
   if (state === "rejected") return "danger";
   if (state === "closed" || state === "duplicate") return "neutral";
   return "ok";
+}
+
+function TicketLinks({
+  projectId,
+  ticket,
+}: {
+  projectId: string;
+  ticket: TicketSummary;
+}) {
+  const parts: Array<{ href: string; label: string }> = [];
+  if (ticket.task_id) {
+    parts.push({ href: projectHref(projectId, "tasks", ticket.task_id), label: `task ${ticket.task_id}` });
+  }
+  for (const number of ticket.pr_numbers) {
+    parts.push({ href: `#pr-${number}`, label: `PR #${number}` });
+  }
+  for (const kid of ticket.knowledge_ids) {
+    parts.push({ href: `#knowledge-${encodeURIComponent(kid)}`, label: kid });
+  }
+  if (parts.length === 0) return <span>—</span>;
+  return (
+    <span class="ticket-links">
+      {parts.map((part, index) => (
+        <span key={part.href}>
+          {index > 0 ? " · " : null}
+          <a href={part.href}>{part.label}</a>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 export function TicketsView({
@@ -33,6 +70,7 @@ export function TicketsView({
   concerns,
   concernsError,
   onRetryConcerns,
+  viewerId = TICKETS_VIEWER_ID,
 }: {
   projectId: string;
   projectName: string;
@@ -45,12 +83,23 @@ export function TicketsView({
   concerns: Concern[] | null;
   concernsError: string | null;
   onRetryConcerns: () => void;
+  viewerId?: string;
 }) {
-  const [filter, setFilter] = useState<TicketFilter>("open");
-  const rows = (tickets ?? []).filter((ticket) => ticketGroup(ticket.state) === filter);
+  const [filter, setFilter] = useState<TicketFilter | "all">("all");
+  const [mine, setMine] = useState(false);
+  const [staleOnly, setStaleOnly] = useState(false);
+  const now = Date.now();
+  const rows = filterTickets(tickets ?? [], {
+    group: filter,
+    mine,
+    stale: staleOnly,
+    viewerId,
+  });
+  const groups = groupTicketsByModule(rows);
   return (
     <>
       <h1 class="page-title">{projectName} · Tickets</h1>
+      <p class="lede">Grouped by module, then by state. Short ids, age, owner, ETA, and links to task, PRs, and knowledge.</p>
       <div class="filters">
         {FILTERS.map((item) => (
           <button
@@ -63,6 +112,22 @@ export function TicketsView({
             {item.label}
           </button>
         ))}
+        <button
+          type="button"
+          class="chip"
+          aria-pressed={mine}
+          onClick={() => setMine((value) => !value)}
+        >
+          Mine
+        </button>
+        <button
+          type="button"
+          class="chip"
+          aria-pressed={staleOnly}
+          onClick={() => setStaleOnly((value) => !value)}
+        >
+          Stale
+        </button>
       </div>
       {phase === "loading" && !tickets ? <LoadingState label="Loading tickets…" /> : null}
       {phase === "error" ? (
@@ -77,39 +142,65 @@ export function TicketsView({
           }
         />
       ) : null}
-      {rows.length > 0 ? (
-        <div class="table-wrap">
-          <table class="data-table">
-            <caption>Tickets</caption>
-            <thead>
-              <tr>
-                <th scope="col">Id</th>
-                <th scope="col">Severity</th>
-                <th scope="col">Title</th>
-                <th scope="col">Owner</th>
-                <th scope="col">State</th>
-                <th scope="col">QA</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((ticket) => (
-                <tr key={ticket.ticket_id}>
-                  <td class="mono">{ticket.ticket_id}</td>
-                  <td>{ticket.severity}</td>
-                  <th scope="row">
-                    <a href={projectHref(projectId, "tickets", ticket.ticket_id)}>{ticket.title}</a>
-                  </th>
-                  <td>{ticket.owner || "—"}</td>
-                  <td>
-                    <StatusPill tone={stateTone(ticket.state)}>{ticketStateLabel(ticket.state)}</StatusPill>
-                  </td>
-                  <td>{ticket.qa_agent || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
+      {groups.map((group) => (
+        <section key={group.module} class="ticket-module" aria-labelledby={`module-${group.module}`}>
+          <h2 id={`module-${group.module}`} class="ticket-module-title">
+            Module {group.module}
+          </h2>
+          {group.states.map((stateGroup) => (
+            <div key={`${group.module}-${stateGroup.state}`} class="ticket-state-block">
+              <h3 class="ticket-state-title">
+                <StatusPill tone={stateTone(stateGroup.state)}>
+                  {ticketStateLabel(stateGroup.state)}
+                </StatusPill>
+              </h3>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption>
+                    {group.module} · {ticketStateLabel(stateGroup.state)}
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Id</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Title</th>
+                      <th scope="col">Age</th>
+                      <th scope="col">Owner</th>
+                      <th scope="col">ETA</th>
+                      <th scope="col">Links</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stateGroup.tickets.map((ticket) => (
+                      <tr key={ticket.ticket_id}>
+                        <td data-label="Id" class="mono">
+                          {ticketShortId(ticket)}
+                          {ticket.stale ? (
+                            <>
+                              {" "}
+                              <StatusPill tone="warn">stale</StatusPill>
+                            </>
+                          ) : null}
+                        </td>
+                        <td data-label="Severity">{ticket.severity}</td>
+                        <th scope="row">
+                          <a href={projectHref(projectId, "tickets", ticket.ticket_id)}>{ticket.title}</a>
+                        </th>
+                        <td data-label="Age">{ageBetween(ticket.updated_at, now)}</td>
+                        <td data-label="Owner">{ticket.owner || "—"}</td>
+                        <td data-label="ETA">{ticket.eta_at ? formatTime(ticket.eta_at) : "—"}</td>
+                        <td data-label="Links">
+                          <TicketLinks projectId={projectId} ticket={ticket} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
       <section aria-labelledby="concerns-heading">
         <h2 id="concerns-heading">Concerns{concerns ? ` (${concerns.length})` : ""}</h2>
         {concernsPhase === "loading" && !concerns ? <LoadingState label="Loading concerns…" /> : null}
@@ -133,8 +224,17 @@ export function TicketsView({
 
 export function TicketsPage() {
   const { id, name } = useProject();
-  const read = useRead(`tickets:${id}`, () => loadTickets(id));
-  const concerns = useRead(`concerns:${id}`, () => loadConcerns(id));
+  const read = useRead(
+    `tickets:${id}`,
+    async () => {
+      if (USE_READ_MOCKS) return mockTickets();
+      return loadTickets(id);
+    },
+    () => (USE_READ_MOCKS ? mockTicketsAsOf() : null),
+  );
+  const concerns = useRead(`concerns:${id}`, () =>
+    USE_READ_MOCKS ? Promise.resolve([]) : loadConcerns(id),
+  );
   return (
     <TicketsView
       projectId={id}

@@ -6,6 +6,7 @@ import { AppShell } from "./components/AppShell";
 import { ErrorState, LoadingState } from "./components/states";
 import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
+import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
 import { ListenersPage } from "./pages/ListenersPage";
 import { TaskPage } from "./pages/TaskPage";
@@ -18,6 +19,7 @@ const PAGE_TITLES: Record<string, string> = {
   tasks: "Board",
   talk: "Talk",
   tickets: "Tickets",
+  health: "Health",
   listeners: "Listeners",
 };
 
@@ -45,6 +47,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
   if (section === "tickets") return <TicketsPage />;
+  if (section === "health") return <HealthPage />;
   if (section === "listeners") return <ListenersPage />;
   return (
     <>
