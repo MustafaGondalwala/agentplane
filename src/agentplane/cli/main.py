@@ -264,7 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # scan (lane D1): local filesystem only; does not require the daemon
-    sp_scan = sub.add_parser(
+    sp_scan = add(
+        sub,
         "scan",
         help="Scan the repository into .agentplane/scan.json, scan.md, modules.proposed.toml",
     )
@@ -276,7 +277,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # index (lane D2-D4): local; stub/none by default for CI
-    sp_index = sub.add_parser(
+    sp_index = add(
+        sub,
         "index",
         help="Build or refresh .agentplane/index.db from a scan (embeddings + FTS)",
     )
@@ -305,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
-    sp_search = sub.add_parser("search", help="Keyword search over .agentplane/index.db (FTS5)")
+    sp_search = add(sub, "search", help="Keyword search over .agentplane/index.db (FTS5)")
     sp_search.add_argument("query", help="Search query")
     sp_search.add_argument(
         "path",
