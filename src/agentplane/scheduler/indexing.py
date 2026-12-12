@@ -29,7 +29,8 @@ class IndexJob:
     """Refreshes one repository at a time, off the scheduler thread.
 
     Only repositories that already have an ``index.db`` are touched, and a model
-    is loaded only when that index already holds its vectors.
+    is loaded only when that index asked for it. Chunks left without vectors by a
+    pause or an Ollama outage are embedded once the model is ready.
     """
 
     def __init__(
@@ -67,14 +68,21 @@ class IndexJob:
             self._thread.join(timeout)
 
     def run(self, repo: Path) -> dict[str, Any] | None:
-        """Sync ``repo`` when its files changed; None when skipped or failed."""
+        """Sync ``repo`` when files changed or vectors are missing; None if skipped or failed."""
         if self._pressure():
             return None
         try:
             fingerprint = _fingerprint(repo)
-            if self._indexed.get(repo) == fingerprint:
+            unchanged = self._indexed.get(repo) == fingerprint
+            state_dir = repo / ".agentplane"
+            wanted = index_service.wanted_provider(state_dir)
+            behind = bool(index_service.stored_providers(state_dir) - {wanted})
+            if unchanged and not (wanted == "ollama" and behind):
                 return None
-            summary = self._sync(repo)
+            name = "ollama" if wanted == "ollama" and ollama_ready() else "none"
+            if unchanged and name == "none":
+                return None
+            summary = self._sync(repo, name)
         except (OSError, sqlite3.Error, ScanError, ValueError, RuntimeError) as exc:
             log.warning("background index of %s failed: %s", repo, exc)
             return None
@@ -82,11 +90,8 @@ class IndexJob:
             self._indexed[repo] = fingerprint
         return summary
 
-    def _sync(self, repo: Path) -> dict[str, Any] | None:
+    def _sync(self, repo: Path, name: str) -> dict[str, Any] | None:
         state_dir = repo / ".agentplane"
-        name = "none"
-        if "ollama" in index_service.stored_providers(state_dir) and ollama_ready():
-            name = "ollama"
         provider = get_provider(name)
         if not loads_local_model(name):
             return index_service.sync_index(repo, state_dir=state_dir, provider=provider)

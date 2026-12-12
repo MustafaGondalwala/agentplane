@@ -15,7 +15,7 @@ from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.scan import run_scan
 from agentplane.storage.index_db import IndexStore
 
-__all__ = ["keyword_search", "stored_providers", "sync_index"]
+__all__ = ["keyword_search", "stored_providers", "sync_index", "wanted_provider"]
 
 
 def sync_index(
@@ -32,7 +32,8 @@ def sync_index(
 
     Embeds ``batch_size`` chunks at a time, committing each batch and sleeping
     ``pause_s`` between them. When ``should_pause`` returns True, the chunks left
-    over are stored for keyword search only and embedded by a later run.
+    over are not embedded: new ones are stored for keyword search only and embedded
+    by a later run, and unchanged ones keep the vector they have, even with ``force``.
 
     Returns counts of embedded, reused, deleted and pending chunks. Callers that
     use a real local model must hold the model lock.
@@ -42,6 +43,9 @@ def sync_index(
     scan = run_scan(repo)
     chunks = chunk_from_scan(scan, root=repo)
     with IndexStore(sdir) as store:
+        # ``none`` asks for nothing, so an outage does not forget the model.
+        if provider.name != "none":
+            store.set_wanted_provider(provider.name)
         existing = store.stored_chunks()
         wanted_ids: set[str] = set()
         to_embed: list[tuple[str, Chunk]] = []
@@ -53,16 +57,11 @@ def sync_index(
             seen[key] += 1
             wanted_ids.add(cid)
             stored = existing.get(cid)
-            # ``none`` has no vectors to add, so it keeps whatever another provider stored.
-            if not force and stored is not None and provider.name in (stored, "none"):
-                store.move_chunk(
-                    chunk_id=cid,
-                    start_line=chunk.start_line,
-                    end_line=chunk.end_line,
-                    symbol=chunk.symbol,
-                    module=chunk.module,
-                    file_hash=chunk.file_hash,
-                )
+            # ``none`` has no vectors to add, so even ``force`` keeps what is stored.
+            if stored is not None and (
+                provider.name == "none" or (not force and stored == provider.name)
+            ):
+                _move(store, cid, chunk)
                 reused += 1
                 continue
             to_embed.append((cid, chunk))
@@ -73,7 +72,13 @@ def sync_index(
             if should_pause is not None and should_pause():
                 rest = to_embed[offset:]
                 pending = len(rest)
-                _store(store, rest, [[] for _ in rest], provider="none")
+                new: list[tuple[str, Chunk]] = []
+                for cid, chunk in rest:
+                    if cid in existing:
+                        _move(store, cid, chunk)
+                    else:
+                        new.append((cid, chunk))
+                _store(store, new, [[] for _ in new], provider="none")
                 break
             if offset and pause_s:
                 time.sleep(pause_s)
@@ -108,6 +113,18 @@ def stored_providers(state_dir: Path) -> set[str]:
         return set(store.stored_chunks().values())
 
 
+def wanted_provider(state_dir: Path) -> str:
+    """What the index should be embedded with; ``none`` when it is keyword-only.
+
+    An index written before this was recorded counts as ``ollama`` if it holds such vectors.
+    """
+    with IndexStore(state_dir) as store:
+        recorded = store.wanted_provider()
+        if recorded is not None:
+            return recorded
+        return "ollama" if "ollama" in store.stored_chunks().values() else "none"
+
+
 def keyword_search(
     state_dir: Path,
     query: str,
@@ -117,6 +134,17 @@ def keyword_search(
     """FTS5 keyword search over the index (works with provider ``none`` / empty vectors)."""
     with IndexStore(state_dir) as store:
         return store.keyword_search(query, limit=limit)
+
+
+def _move(store: IndexStore, chunk_id: str, chunk: Chunk) -> None:
+    store.move_chunk(
+        chunk_id=chunk_id,
+        start_line=chunk.start_line,
+        end_line=chunk.end_line,
+        symbol=chunk.symbol,
+        module=chunk.module,
+        file_hash=chunk.file_hash,
+    )
 
 
 def _store(

@@ -165,6 +165,15 @@ class IndexStore:
         rows = self._conn.execute("SELECT chunk_id, provider FROM chunks").fetchall()
         return {str(r["chunk_id"]): str(r["provider"]) for r in rows}
 
+    def wanted_provider(self) -> str | None:
+        """The provider the last model run asked for; None before any such run."""
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'wanted'").fetchone()
+        return str(row["value"]) if row else None
+
+    def set_wanted_provider(self, name: str) -> None:
+        """Remember what the chunks should be embedded with, finished or not."""
+        self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('wanted', ?)", (name,))
+
     def move_chunk(
         self,
         *,
