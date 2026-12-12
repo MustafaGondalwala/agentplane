@@ -345,3 +345,22 @@ def resolve_project(
 def format_project_banner(resolved: ResolvedProject) -> str:
     """Format the human-readable project banner line required by ADR-0003 §4."""
     return f"project: {resolved.name} (source: {resolved.source})"
+
+
+_STATE_IGNORES = ("plane.db*", "index.db*", "local/")
+
+
+def ensure_state_gitignore(state_dir: Path) -> Path:
+    """Make ``<state_dir>/.gitignore`` ignore the databases and ``local/`` (ADR-0005).
+
+    Missing patterns are appended; lines already in the file are kept. A second
+    call changes nothing.
+    """
+    path = state_dir / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    present = {line.strip() for line in text.splitlines()}
+    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    if missing:
+        separator = "\n" if text and not text.endswith("\n") else ""
+        path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
+    return path

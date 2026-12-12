@@ -25,6 +25,7 @@ from agentplane.cli.project import (
     add_project,
     default_config_path,
     ensure_bearer_token,
+    ensure_state_gitignore,
     format_project_banner,
     list_projects,
     load_user_config,
@@ -523,6 +524,8 @@ def _run_command(
         repo = Path(args.path).expanduser().resolve()
         sdir = repo / ".agentplane"
         sdir.mkdir(parents=True, exist_ok=True)
+        # Before the database exists, so it is never visible to ``git add``.
+        ensure_state_gitignore(sdir)
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)

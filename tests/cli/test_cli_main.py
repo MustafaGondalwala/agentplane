@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import socketserver
+import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
@@ -1175,3 +1177,37 @@ def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert result["agent_id"] == "ap-qa"
     assert result["module"] is None
     assert "agentplane --as ap-qa listen" in result["prompt"]
+
+
+def test_init_keeps_the_database_out_of_git_and_is_idempotent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    (state / "local").mkdir(parents=True)
+    (state / ".gitignore").write_text("mine.txt", encoding="utf-8")
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
+    argv = ["--config", str(cfg), "init", str(repo), "--id", "demo"]
+
+    rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
+    assert rc == 0
+    first = (state / ".gitignore").read_text(encoding="utf-8")
+    assert first == "mine.txt\nplane.db*\nindex.db*\nlocal/\n"
+    rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
+    assert rc == 0
+    assert (state / ".gitignore").read_text(encoding="utf-8") == first
+
+    for name in ("plane.db-wal", "index.db", "local/secret", "knowledge.jsonl"):
+        (state / name).write_text("x", encoding="utf-8")
+    assert (state / "plane.db").is_file()
+    listed = subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert ".agentplane/knowledge.jsonl" in listed
+    assert not [p for p in listed if "plane.db" in p or "index.db" in p or "local/" in p]
