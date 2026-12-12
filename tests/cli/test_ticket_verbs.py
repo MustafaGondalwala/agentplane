@@ -93,6 +93,47 @@ def test_report_reject_duplicate_decline_and_promote(run: Any) -> None:
 
 
 @pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ("promoted", "already promoted"),
+        ("rejected", "is rejected"),
+        ("duplicate", "is duplicate"),
+        ("closed", "is closed"),
+    ],
+)
+def test_promote_refusal_creates_no_task(run: Any, state: str, message: str) -> None:
+    tid, other = (
+        _ok(run, "qa", "report", "--title", title, "--severity", "minor", "--evidence", "log")[
+            "ticket_id"
+        ]
+        for title in ("one", "two")
+    )
+    if state == "promoted":
+        _ok(run, "master", "promote", "--id", tid)
+    elif state == "rejected":
+        _ok(run, "qa", "reject", "--id", tid, "--reason", "no")
+    elif state == "duplicate":
+        _ok(run, "qa", "duplicate", "--id", tid, "--of", other)
+    else:
+        _ok(run, "master", "triage", "--id", tid, "--root-cause", "r", "--acceptance", "a")
+        _ok(run, "master", "assign", "--id", tid, "--owner", "dev")
+        _ok(run, "dev", "start", "--id", tid, "--eta", "5")
+        report = json.dumps({"candidates": [], "none_reason": "nothing new"})
+        _ok(run, "dev", "fixed", "--id", tid, "--note", "done", "--knowledge-json", report)
+        _ok(run, "qa", "verify", "--id", tid, "--passed", "--note", "yes")
+        _ok(run, "master", "close", "--id", tid)
+    before = run("", "task", "list")[1]
+    linked = _ok(run, "", "show", "--id", tid)["task_id"]
+
+    rc, err = run("master", "ticket", "promote", "--id", tid)
+
+    assert rc == 1
+    assert message in err["message"]
+    assert run("", "task", "list")[1] == before
+    assert _ok(run, "", "show", "--id", tid)["task_id"] == linked
+
+
+@pytest.mark.parametrize(
     "argv",
     [
         ("report", "--title", "t", "--severity", "minor"),

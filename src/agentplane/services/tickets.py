@@ -710,11 +710,27 @@ class TicketDesk:
             )
             return self._ticket(conn, ticket_id)
 
+    def _promotable(self, conn: sqlite3.Connection, ticket_id: str, actor: str) -> dict[str, Any]:
+        self._require_moderator(conn, actor, "promote a ticket to a task")
+        tk = self._ticket(conn, ticket_id)
+        if tk["state"] in TERMINAL_STATES:
+            raise ValueError(f"ticket {ticket_id} is {tk['state']}; it cannot be promoted")
+        if tk["task_id"]:
+            raise ValueError(f"ticket {ticket_id} was already promoted to task {tk['task_id']}")
+        return tk
+
+    def check_promotable(self, ticket_id: str, actor: str) -> dict[str, Any]:
+        """Return the ticket if ``actor`` may promote it now, else raise.
+
+        Call this before creating the task, so a refusal leaves no orphan task.
+        """
+        with write_connection(self.state_dir) as conn:
+            return self._promotable(conn, ticket_id, actor)
+
     def link_task(self, ticket_id: str, actor: str, task_id: str) -> dict[str, Any]:
         """Record that a ticket was promoted to a full SDLC task (with its own human gates)."""
         with write_connection(self.state_dir) as conn:
-            self._require_moderator(conn, actor, "promote a ticket to a task")
-            tk = self._ticket(conn, ticket_id)
+            tk = self._promotable(conn, ticket_id, actor)
             now = self._now()
             repo.update_ticket_fields(conn, ticket_id, {"task_id": task_id, "updated_at": now})
             repo.insert_ticket_event(
