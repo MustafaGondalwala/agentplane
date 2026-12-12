@@ -572,3 +572,60 @@ def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any
         ({**cookie, "Host": "evil.example"}, 403),
     ):
         assert _request(srv.port, "GET", "/v1/auth/session", headers=headers)[0] == expected
+
+
+def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
+    srv, _, cfg = daemon
+    repo = cfg.parent / "demo"
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    hdr = {"Authorization": "Bearer test-bearer"}
+    tasks = "/v1/projects/demo/tasks"
+    created = _request(srv.port, "POST", tasks, body={"title": "Spec"}, headers=hdr)[2]
+    base = f"{tasks}/{created['task']['task_id']}/actions"
+    assignment = {"assignee": "ap-core", "assigned_by": "human"}
+    assert _request(srv.port, "POST", f"{base}/assign", body=assignment, headers=hdr)[0] == 200
+
+    def submit(**overrides: Any) -> tuple[int, dict[str, Any]]:
+        step = {
+            "file": "mod.py",
+            "action": "test",
+            "where": "after `main`",
+            "what": "Cover it.",
+            "how": "mod.py:1-2",
+            "check": "pytest",
+        }
+        body: dict[str, Any] = {
+            "author": "ap-core",
+            "summary": "Cover the main function",
+            "steps": [step],
+            "inputs": ["mod.py"],
+            "outputs": ["test"],
+            "test_plan": ["pytest"],
+            "files_to_touch": ["mod.py"],
+            "require_spec": True,
+        }
+        body.update(overrides)
+        status, _, out = _request(srv.port, "POST", f"{base}/submit-plan", body=body, headers=hdr)
+        return status, out
+
+    for flag in ("require_spec", "no_code_changes"):
+        status, out = submit(**{flag: "false"})
+        assert status == 409
+        assert out["error"]["message"] == f"{flag} must be true or false"
+
+    status, out = submit(steps=["free text"])
+    assert (status, out["gate"]) == (200, None)
+    assert any("step must be an object" in e for e in out["validation"]["errors"])
+
+    bad = {"file": "mod.py", "action": "test", "where": "after `gone`", "what": "x"}
+    status, out = submit(steps=[{**bad, "how": "mod.py:1-9", "check": "pytest"}])
+    assert out["gate"] is None
+    assert out["validation"]["errors"] == [
+        "step 1: where anchor not in the symbol map: gone",
+        "step 1: how range 1-9 is outside mod.py (2 lines)",
+    ]
+
+    status, out = submit()
+    assert out["validation"]["errors"] == []
+    assert out["plan"]["require_spec"] is True
+    assert out["gate"]["status"] == "pending"
