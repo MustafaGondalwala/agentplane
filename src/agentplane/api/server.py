@@ -54,7 +54,7 @@ _PAIR_HTML = """<!doctype html>
     sessionStorage.setItem("ap_csrf", data.csrf_token || "");
     window.location.replace("/");
   } else {
-    el.textContent = "Expired or invalid pairing link. Run agentplane serve again.";
+    el.textContent = "Invalid or expired link. In a terminal, run agentplane serve --detach.";
   }
 })();
 </script>

@@ -97,13 +97,19 @@ def test_goal_is_planned_dispatched_and_closed(
         "POST",
         project,
         "tasks",
-        {"title": "Two files", "description": "d", "goal_id": goal_id, "module": "app"},
+        {
+            "title": "Two files",
+            "description": "d",
+            "goal_id": goal_id,
+            "module": "app",
+            "created_by": MASTER,
+        },
     )["task"]["task_id"]
     plane.api(
         "POST",
         project,
         f"tasks/{task_id}/actions/assign",
-        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa", "assigned_by": "human"},
+        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa", "assigned_by": MASTER},
     )
     submitted = plane.api(
         "POST",
