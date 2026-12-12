@@ -14,7 +14,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | Option | Meaning |
 |---|---|
 | `--project <path-or-id>` | Explicit project (ADR-0003 step 1) |
-| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID` |
+| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID`. `human` is accepted only at an interactive terminal |
 | `--json` | JSON output on stdout; errors as JSON on stderr |
 | `-v`, `--verbose` | Log to stderr at INFO; never prints library debug output |
 
@@ -53,7 +53,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider auto\|none\|ollama\|openai-compatible\|stub` (default `auto`: `ollama` when it answers on `127.0.0.1:11434` and has `nomic-embed-text`, else `none`; `stub` is for tests); `--force` re-embeds; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
 | `agentplane search <query> [path]` | Keyword (FTS5) search over `index.db`; works with `--provider none`. Hybrid vector search is a later D5 surface | ADR-0006, lane D |
 
-**Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. The `task` write verbs accept the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
+**Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 

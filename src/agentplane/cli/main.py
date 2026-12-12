@@ -40,6 +40,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
+from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
@@ -553,6 +554,9 @@ def _run_command(
     now = iso(clock())
     cfg = args.config
     cmd = args.cmd
+    # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
+    claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+    require_human_terminal(claimed)
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
