@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agentplane.api.auth import AuthManager
+from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
@@ -374,16 +374,28 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         assert st_p == 200
         gate_id = b_p["gate"]["gate_id"]
         assert _request(srv.port, "GET", "/v1/projects/proj/gates", headers=auth_hdr)[0] == 200
-        assert (
-            _request(
-                srv.port,
-                "POST",
-                f"/v1/projects/proj/gates/{gate_id}/actions/decide",
-                body={"decision": "approved", "decided_by": "human"},
-                headers=auth_hdr,
-            )[0]
-            == 200
+        decide = f"/v1/projects/proj/gates/{gate_id}/actions/decide"
+        st_bearer, _, b_bearer = _request(
+            srv.port, "POST", decide, body={"decision": "approved"}, headers=auth_hdr
         )
+        assert st_bearer == 403
+        assert b_bearer["error"]["code"] == "forbidden"
+        _, _, b_pending = _request(srv.port, "GET", "/v1/projects/proj/gates", headers=auth_hdr)
+        assert [g["gate_id"] for g in b_pending["gates"]] == [gate_id]
+
+        session = auth.exchange_pair_code(auth.create_pair_code())
+        cookie = {"Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}"}
+        approved = {"decision": "approved", "decided_by": "someone-else"}
+        assert _request(srv.port, "POST", decide, body=approved, headers=cookie)[0] == 403
+        st_ok, _, b_ok = _request(
+            srv.port,
+            "POST",
+            decide,
+            body=approved,
+            headers={**cookie, "X-AgentPlane-CSRF": session.csrf_token},
+        )
+        assert st_ok == 200
+        assert b_ok["gate"]["decided_by"] == "human"
         assert (
             _request(
                 srv.port,
