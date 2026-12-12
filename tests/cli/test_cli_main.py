@@ -649,3 +649,193 @@ def test_sync_as_before_or_after_subcommand(
 
 def test_unknown_flag_after_subcommand_is_usage_error() -> None:
     assert main(["sync", "--nope"]) == 64
+
+
+def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"other": {"command": "echo"}}}) + "\n", encoding="utf-8"
+    )
+    (repo / "AGENTS.md").write_text("# Notes\n\nKeep this.\n", encoding="utf-8")
+    rc, body = _run_json(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    assert body["result"]["client"]["applied"] == [
+        ".mcp.json",
+        ".claude/settings.json",
+        "AGENTS.md",
+    ]
+    mcp = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
+    assert mcp["mcpServers"]["other"]["command"] == "echo"
+    http = mcp["mcpServers"]["agentplane"]
+    assert http["type"] == "http"
+    assert http["url"] == "http://127.0.0.1:8766/mcp/demo"
+    assert http["headers"]["Authorization"].startswith("Bearer ")
+    stdio = mcp["mcpServers"]["agentplane-stdio"]
+    assert stdio["command"] == "agentplane"
+    assert stdio["args"] == ["mcp", "--project", "demo"]
+    hooks = json.loads((repo / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    from agentplane.runtimes.hook_events import EVENT_MAP
+
+    for event in EVENT_MAP["claude"]:
+        groups = hooks["hooks"][event]
+        commands = [entry["command"] for group in groups for entry in group["hooks"]]
+        assert f"agentplane hook claude {event}" in commands
+    agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert "Keep this." in agents
+    assert "<!-- agentplane:start -->" in agents
+    assert "agentplane listen" in agents
+    assert (repo / ".agentplane" / "backups").is_dir()
+
+    rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+    assert rc_un == 0
+    assert ".mcp.json" in removed["result"]["edited"]
+    restored = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
+    assert "agentplane" not in restored["mcpServers"]
+    assert restored["mcpServers"]["other"]["command"] == "echo"
+    assert "<!-- agentplane:start -->" not in (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert "Keep this." in (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert not (repo / ".claude" / "settings.json").exists()
+
+
+def test_init_prompt_decline_names_next_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    rc, body = _run_json(
+        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    assert body["result"]["client"]["skipped"] is True
+    assert body["result"]["client"]["next"] == "agentplane init --yes"
+    assert not (repo / ".mcp.json").exists()
+
+
+def test_init_without_yes_on_non_tty_names_next_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    rc, body = _run_json(
+        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    assert body["result"]["client"]["skipped"] is True
+    assert body["result"]["client"]["next"] == "agentplane init --yes"
+    assert not (repo / ".mcp.json").exists()
+
+
+def test_init_yes_twice_does_not_duplicate_hooks_or_agents_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    argv = ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"]
+    first, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
+    second, _ = _run_json(argv, env={}, cwd=repo, capsys=capsys)
+    assert first == 0
+    assert second == 0
+    hooks = json.loads((repo / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    from agentplane.runtimes.hook_events import EVENT_MAP
+
+    for event in EVENT_MAP["claude"]:
+        commands = [entry["command"] for group in hooks["hooks"][event] for entry in group["hooks"]]
+        assert commands.count(f"agentplane hook claude {event}") == 1
+    agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents.count("<!-- agentplane:start -->") == 1
+    assert agents.count("<!-- agentplane:end -->") == 1
+
+
+def test_init_refuses_invalid_json_before_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".mcp.json").write_text("{", encoding="utf-8")
+    rc, body = _run_json(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 1
+    assert body["ok"] is False
+    assert "not valid JSON" in body["error"]["message"]
+    assert "agentplane init --yes" in body["error"]["message"]
+    assert not (repo / ".claude" / "settings.json").exists()
+    assert (repo / ".mcp.json").read_text(encoding="utf-8") == "{"
+
+
+def test_init_skips_client_files_when_claude_is_absent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr("agentplane.runtimes.client_config.shutil.which", lambda _name: None)
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    rc, body = _run_json(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    assert body["result"]["client"]["detected"] is False
+    assert not (repo / ".mcp.json").exists()
+
+
+def test_partial_client_write_names_uninstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.runtimes.client_config import (
+        ClaudeCodeWriter,
+        ClientConfigError,
+        apply_planned,
+    )
+
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    bearer = "mcp-test-value"
+    planned = ClaudeCodeWriter().plan(repo, project_id="demo", port=8766, token=bearer)
+    original = Path.write_text
+
+    def fail_settings(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.name == "settings.json":
+            raise OSError("disk full")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_settings)
+    with pytest.raises(ClientConfigError, match="agentplane uninstall") as raised:
+        apply_planned(
+            repo,
+            planned,
+            state_dir=repo / ".agentplane",
+            project_id="demo",
+            clock=lambda: START,
+        )
+    assert ".mcp.json" in raised.value.written
+    assert (repo / ".mcp.json").is_file()
