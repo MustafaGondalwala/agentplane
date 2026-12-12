@@ -160,7 +160,7 @@ Automated in `tests/e2e/test_five_minute_journey.py`:
 4. Two chat identities register, ask, acknowledge with ETA, answer, and close.
 5. Every step's CLI envelope asserts the project **name** (K14). Soft wall-clock budget: 300 s.
 
-CI job: `e2e five-minute (macos)` runs `uv run pytest tests/e2e -q` on `macos-latest` / Python 3.12. The main matrix also collects `tests/e2e/` under the usual `pytest --cov` job.
+CI: the `test` matrix collects `tests/e2e/` under its `pytest --cov` run, so the journey runs on every OS and Python version. It has no separate job.
 
 ## 10. Architecture tests
 
