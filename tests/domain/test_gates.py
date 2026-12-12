@@ -83,6 +83,127 @@ def test_scope_check_passes_inside_allowed_glob() -> None:
     assert result["checks_passed"] == 8
 
 
+def _spec_step(**overrides: Any) -> dict[str, Any]:
+    step: dict[str, Any] = {
+        "file": "src/agentplane/domain/talk.py",
+        "action": "modify",
+        "where": "after TalkService.ask",
+        "what": "Record the order.",
+        "how": "src/agentplane/services/talk.py:70-143",
+        "check": "uv run pytest tests/domain/test_gates.py -q",
+        "standards": ["docs/standards/python-style.md#1-runtime-and-typing"],
+        "depends_on": [],
+    }
+    step.update(overrides)
+    return step
+
+
+def _spec_plan(**overrides: Any) -> dict[str, Any]:
+    steps = [
+        _spec_step(),
+        _spec_step(
+            file="tests/domain/test_gates.py",
+            action="test",
+            what="Cover the new refusal.",
+            depends_on=[1],
+        ),
+    ]
+    plan = _plan(
+        steps=steps,
+        files_to_touch=["src/agentplane/domain/talk.py", "tests/domain/test_gates.py"],
+    )
+    plan.update(overrides)
+    return plan
+
+
+def test_a_stored_require_spec_flag_is_what_the_check_reads() -> None:
+    plan = _plan()
+    plan["require_spec"] = True
+    refused = validate_plan(plan)
+    assert refused["valid"] is False
+    plan["require_spec"] = False
+    assert validate_plan(plan)["valid"] is True
+
+
+def test_free_text_plan_stays_valid_when_require_spec_is_off() -> None:
+    result = validate_plan(_plan())
+    assert result["valid"] is True
+    assert result["checks_passed"] == 7
+    assert result["checks_total"] == 7
+
+
+def test_require_spec_accepts_a_structured_plan() -> None:
+    result = validate_plan(
+        _spec_plan(),
+        require_spec=True,
+        executor_paths=["src/agentplane/**", "tests/**"],
+    )
+    assert result["valid"] is True
+    assert result["errors"] == []
+    assert result["checks_passed"] == 8
+    assert result["checks_total"] == 8
+
+
+def test_require_spec_refuses_free_text_steps() -> None:
+    result = validate_plan(_plan(), require_spec=True)
+    assert result["valid"] is False
+    assert any("step must be an object" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_file_outside_files_to_touch() -> None:
+    plan = _spec_plan(files_to_touch=["src/agentplane/domain/talk.py"])
+    result = validate_plan(plan, require_spec=True)
+    assert result["valid"] is False
+    assert any("outside files_to_touch" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_file_outside_executor_paths() -> None:
+    result = validate_plan(_spec_plan(), require_spec=True, executor_paths=["docs/**"])
+    assert result["valid"] is False
+    assert any("outside the executor's owned paths" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_missing_check() -> None:
+    plan = _spec_plan(steps=[_spec_step(check="  "), _spec_step(action="test", file="tests/t.py")])
+    plan["files_to_touch"] = ["src/agentplane/domain/talk.py", "tests/t.py"]
+    result = validate_plan(plan, require_spec=True)
+    assert result["valid"] is False
+    assert any("check" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_plan_with_no_test_step() -> None:
+    plan = _spec_plan(steps=[_spec_step(), _spec_step(file="src/agentplane/domain/gates.py")])
+    plan["files_to_touch"] = ["src/agentplane/domain/talk.py", "src/agentplane/domain/gates.py"]
+    result = validate_plan(plan, require_spec=True)
+    assert result["valid"] is False
+    assert any("action test" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_step_over_the_line_budget() -> None:
+    sketch = "\n".join(f"line {number}" for number in range(81))
+    plan = _spec_plan(
+        steps=[
+            _spec_step(sketch=sketch),
+            _spec_step(file="tests/domain/test_gates.py", action="test", depends_on=[1]),
+        ]
+    )
+    result = validate_plan(plan, require_spec=True)
+    assert result["valid"] is False
+    assert any("exceeds the limit of 80" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_diff_over_the_line_budget() -> None:
+    result = validate_plan(
+        _spec_plan(),
+        require_spec=True,
+        diff_lines={"src/agentplane/domain/talk.py": 81},
+    )
+    assert result["valid"] is False
+    assert any(
+        "diff for src/agentplane/domain/talk.py is 81 lines" in error for error in result["errors"]
+    )
+
+
 @pytest.mark.parametrize(
     ("a", "b", "expected"),
     [

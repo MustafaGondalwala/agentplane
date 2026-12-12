@@ -17,7 +17,9 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 def test_fresh_database_is_at_latest_version(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == LATEST_VERSION == 3
+        assert schema_version(conn) == LATEST_VERSION
+        assert {"module", "owner", "order_thread_id"} <= _columns(conn, "work_items")
+        assert "require_spec" in _columns(conn, "plans")
 
 
 def test_migrate_is_idempotent(tmp_path: Path) -> None:

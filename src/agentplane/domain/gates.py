@@ -10,6 +10,8 @@ import fnmatch
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
+
 __all__ = [
     "render_plan_markdown",
     "render_review_markdown",
@@ -70,14 +72,83 @@ def _as_nonempty_items(val: Any) -> list[Any]:
     return out
 
 
+def _spec_step_file(raw: Mapping[str, Any]) -> str | None:
+    file_name = raw.get("file")
+    if not isinstance(file_name, str) or not file_name.strip():
+        return None
+    return file_name.strip()
+
+
+def _spec_line_count(raw: Mapping[str, Any]) -> int | None:
+    """Lines of ``sketch`` when it is set, otherwise lines of ``what`` (ADR-0007)."""
+    sketch = raw.get("sketch")
+    if isinstance(sketch, str) and sketch.strip():
+        return len(sketch.splitlines())
+    what = raw.get("what")
+    if isinstance(what, str) and what.strip():
+        return len(what.splitlines())
+    return None
+
+
+def _spec_errors(
+    plan: Mapping[str, Any],
+    *,
+    executor_paths: Sequence[str] | None,
+    diff_lines: Mapping[str, int] | None,
+) -> list[str]:
+    """Refusals for a plan that set ``require_spec``. Shape comes from ``validate_steps``."""
+    errors: list[str] = []
+    raw_steps = plan.get("steps")
+    steps = raw_steps if isinstance(raw_steps, list) else []
+    shape = validate_steps(steps)
+    errors.extend(shape.errors)
+
+    allowed = {_norm_path(str(path)) for path in _as_nonempty_items(plan.get("files_to_touch"))}
+    for index, raw in enumerate(steps, start=1):
+        if not isinstance(raw, Mapping):
+            continue
+        file_name = _spec_step_file(raw)
+        if file_name is not None and _norm_path(file_name) not in allowed:
+            errors.append(f"step {index}: file {file_name} is outside files_to_touch")
+        if (
+            file_name is not None
+            and executor_paths is not None
+            and not _matches_any_glob(file_name, executor_paths)
+        ):
+            errors.append(f"step {index}: file {file_name} is outside the executor's owned paths")
+        line_count = _spec_line_count(raw)
+        if line_count is not None and line_count > MAX_CHANGED_LINES:
+            errors.append(
+                f"step {index}: {line_count} lines exceeds the limit of {MAX_CHANGED_LINES}"
+            )
+    if shape.ok and not any(step.action == "test" for step in shape.steps):
+        errors.append("require_spec plans need a step with action test")
+
+    for path, count in (diff_lines or {}).items():
+        if count > MAX_CHANGED_LINES:
+            errors.append(
+                f"diff for {path} is {count} lines, over the limit of {MAX_CHANGED_LINES}"
+            )
+    return errors
+
+
 def validate_plan(
     plan: Mapping[str, Any],
     *,
     locked_paths: Sequence[str] | None = None,
     allowed_paths: Sequence[str] | None = None,
     strict_scope: bool = False,
+    require_spec: bool = False,
+    executor_paths: Sequence[str] | None = None,
+    diff_lines: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths."""
+    """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
+
+    When ``require_spec`` is false, free-text steps stay valid. When it is true, steps
+    must pass ``validate_steps`` and the work-spec rules in ADR-0007. A plan that
+    already carries ``require_spec`` is checked from that field, so a later read cannot
+    drop the flag. Anchor, ``how`` range and standards-heading checks are not done here.
+    """
     errors: list[str] = []
     warnings: list[str] = []
     scope_violations: list[str] = []
@@ -145,6 +216,15 @@ def validate_plan(
                 errors.append(msg)
             else:
                 warnings.append(msg)
+        else:
+            checks_passed += 1
+
+    spec_required = bool(plan["require_spec"]) if "require_spec" in plan else require_spec
+    if spec_required:
+        checks_total += 1
+        spec_errors = _spec_errors(plan, executor_paths=executor_paths, diff_lines=diff_lines)
+        if spec_errors:
+            errors.extend(spec_errors)
         else:
             checks_passed += 1
 
