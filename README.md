@@ -92,6 +92,16 @@ Two things keep a restarted listener from returning at once. After each wake, th
 answered, open thread stays in its inbox. The join prompt does not say either yet, so tell the chat if you see it
 restart its listener again and again.
 
+### Open the dashboard
+
+The one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
+The daemon that the login item starts prints none. To get a link, stop the daemon and start it again:
+
+```sh
+kill "$(cat ~/.config/agentplane/daemon.pid)"
+agentplane serve --detach            # add --port if you do not use 8766
+```
+
 ### If port 8766 is taken
 
 `init` has no port option. Start the daemon on another port first, then run `init`, which reuses it:

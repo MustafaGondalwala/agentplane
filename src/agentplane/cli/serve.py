@@ -7,6 +7,7 @@ import contextlib
 import fcntl
 import os
 import secrets
+import shlex
 import signal
 import socket
 import sys
@@ -15,7 +16,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from agentplane.cli.project import DEFAULT_PORT, default_config_path, ensure_bearer_token
+from agentplane.cli.project import (
+    DEFAULT_PORT,
+    default_config_path,
+    ensure_bearer_token,
+    load_user_config,
+)
 
 __all__ = [
     "build_parser",
@@ -48,6 +54,20 @@ def daemon_pid_path(config_path: Path | None) -> Path:
 def daemon_log_path(config_path: Path | None) -> Path:
     """Log file the detached daemon writes."""
     return daemon_runtime_dir(config_path) / "daemon.log"
+
+
+def _new_link_hint(pid: int, port: int, config_path: Path | None) -> str:
+    """How to get a dashboard link from a running daemon: restart it from a terminal.
+
+    No request can ask the daemon for a code, so an agent with the bearer token
+    cannot sign in as the human (ADR-0002 §8).
+    """
+    command = _NEXT_DETACH
+    if port != DEFAULT_PORT:
+        command = f"{command} --port {port}"
+    if config_path is not None:
+        command = f"{command} --config {shlex.quote(str(config_path))}"
+    return f"for a new dashboard link: kill {pid}, then run in a terminal: {command}"
 
 
 def port_open(port: int) -> bool:
@@ -137,11 +157,14 @@ def start_detached(
     """
     existing = read_daemon_pid(config_path)
     if existing is not None:
+        # The running daemon records its port, which may not be the one asked for.
+        running = int(load_user_config(config_path)["daemon"].get("port") or port)
+        hint = _new_link_hint(existing, running, config_path)
         return {
             "ok": True,
             "already": True,
             "pid": existing,
-            "detail": f"daemon already running (pid {existing})",
+            "detail": f"daemon already running (pid {existing}); {hint}",
             "next": None,
         }
     if port_open(port):
@@ -226,6 +249,9 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
         sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
     else:
         sys.stdout.write("Dashboard link not written: stdout is not a terminal.\n")
+        if not pair_code:
+            hint = _new_link_hint(os.getpid(), runtime.port, args.config)
+            sys.stdout.write(f"{hint}\n")
     sys.stdout.flush()
 
     def _handle_signal(_signum: int, _frame: object) -> None:

@@ -73,6 +73,24 @@ def test_a_detached_daemon_prints_the_link_to_the_terminal_only(tmp_path: Path) 
         _stop(started["pid"])
 
 
+def test_a_running_daemon_says_how_to_get_a_new_link(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+
+    # No terminal, as under the login item.
+    started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
+    try:
+        assert started["ok"] is True, started
+        steps = f"kill {started['pid']}, then run in a terminal: agentplane serve --detach"
+        # Asked on the default port, as init and a bare ``serve --detach`` may be.
+        again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
+        assert again["already"] is True
+        assert f"{steps} --port {port} --config {cfg}" in again["detail"]
+        assert steps in (tmp_path / "daemon.log").read_text(encoding="utf-8")
+    finally:
+        _stop(started["pid"])
+
+
 def test_a_redirected_foreground_daemon_writes_no_link(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     port = _free_port()
