@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli import task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -25,6 +26,7 @@ from agentplane.cli.project import (
     add_project,
     default_config_path,
     ensure_bearer_token,
+    ensure_state_gitignore,
     format_project_banner,
     knowledge_store,
     list_projects,
@@ -37,7 +39,6 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
-from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
@@ -502,18 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
-    sp_link = add(ts_sub, "link-pr", help="Link a pull request to a task, or update it")
-    sp_link.add_argument("--id", required=True)
-    sp_link.add_argument("--number", type=int, required=True)
-    sp_link.add_argument("--title", default=None)
-    sp_link.add_argument("--head", default=None, help="Head commit SHA")
-    sp_link.add_argument("--state", choices=PR_STATES, default=None)
-    sp_link.add_argument("--ci", choices=CI_STATUSES, default=None)
-    sp_verdict = add(ts_sub, "pr-verdict", help="QA agent: verdict on a linked PR's head")
-    sp_verdict.add_argument("--id", required=True)
-    sp_verdict.add_argument("--number", type=int, required=True)
-    sp_verdict.add_argument("--verdict", choices=QA_VERDICTS, required=True)
-    sp_verdict.add_argument("--head", required=True)
+    task_verbs.add_parsers(add, ts_sub)
 
     # bus
     sp_bus = add(sub, "bus", help="Event bus commands")
@@ -557,6 +547,8 @@ def _run_command(
         repo = Path(args.path).expanduser().resolve()
         sdir = repo / ".agentplane"
         sdir.mkdir(parents=True, exist_ok=True)
+        # Before the database exists, so it is never visible to ``git add``.
+        ensure_state_gitignore(sdir)
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
@@ -1016,26 +1008,8 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
-        if args.ts_cmd == "link-pr":
-            linked = PullService(sdir, clock=clock).link(
-                args.id,
-                args.number,
-                by=_identity(args, env),
-                title=args.title,
-                head_sha=args.head,
-                state=args.state,
-                ci=args.ci,
-            )
-            return 0, linked, resolved
-        if args.ts_cmd == "pr-verdict":
-            recorded = PullService(sdir, clock=clock).verdict(
-                args.id,
-                args.number,
-                verdict=args.verdict,
-                head_sha=args.head,
-                by=_identity(args, env),
-            )
-            return 0, recorded, resolved
+        pulls = PullService(sdir, clock=clock)
+        return 0, task_verbs.run(args, wf, pulls, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)

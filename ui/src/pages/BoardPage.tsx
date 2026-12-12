@@ -112,11 +112,11 @@ export function BoardView({
                             </StatusPill>
                           ) : null}
                         </th>
-                        <td>{column && column !== "cancelled" ? COLUMN_LABEL[column] : card.state}</td>
-                        <td>{card.assignee || "—"}</td>
-                        <td>{card.reviewer || "—"}</td>
-                        <td>{card.qa_agent || "—"}</td>
-                        <td>{card.next_action || "—"}</td>
+                        <td data-label="Stage">{column && column !== "cancelled" ? COLUMN_LABEL[column] : card.state}</td>
+                        <td data-label="Assignee">{card.assignee || "—"}</td>
+                        <td data-label="Reviewer">{card.reviewer || "—"}</td>
+                        <td data-label="QA">{card.qa_agent || "—"}</td>
+                        <td data-label="Next action">{card.next_action || "—"}</td>
                       </tr>
                     );
                   })}
