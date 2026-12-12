@@ -200,7 +200,7 @@ export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
   const tickets = normalizeTickets(
     await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
   );
-  // Live list always; overlay only fills lane-E fields the API does not return yet.
+  // Live list always (including module). Overlay fills short_id/stale/links only when USE_READ_MOCKS.
   return USE_READ_MOCKS ? enrichTicketsWithMockFields(tickets) : tickets;
 }
 
