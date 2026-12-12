@@ -7,6 +7,8 @@ import json
 import os
 import signal
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -16,7 +18,7 @@ from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import listener_pid_path
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
-from agentplane.cli.serve import build_parser, read_daemon_pid, start_detached
+from agentplane.cli.serve import build_parser, port_open, read_daemon_pid, start_detached
 from agentplane.services.clock import utc_now
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -187,3 +189,44 @@ def test_init_doctor_reports_a_live_daemon(
         assert body["result"]["ok"] is True
     finally:
         _stop(pid)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
+def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None:
+    port = _free_port()
+    argv = ["-m", "agentplane.cli.serve", "--port", str(port), "--config"]
+    proc = subprocess.Popen(  # noqa: S603
+        [sys.executable, *argv, str(tmp_path / "config.toml")],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 30.0
+        while not port_open(port) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert port_open(port)
+        proc.send_signal(signum)
+        assert proc.wait(timeout=8.0) == 0
+        assert not port_open(port)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_detach_spawn_works_when_the_log_lands_on_fd_3(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from agentplane.cli.serve import _spawn_detached\n"
+        "os.closerange(3, 256)\n"
+        "child = [sys.executable, '-c', 'print(\"from the child\")']\n"
+        f"pid = _spawn_detached(child, Path({str(log)!r}), dict(os.environ))\n"
+        "sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert "from the child" in log.read_text(encoding="utf-8")
