@@ -625,7 +625,7 @@ describe("dashboard pages", () => {
     expect(ready.querySelectorAll("[style]").length).toBe(0);
   });
 
-  it("keeps live module and only overlays short_id/stale/links", () => {
+  it("keeps live module and short_id; overlays only stale/links", () => {
     const live = [
       {
         ticket_id: "ticket_ui_health",
@@ -636,7 +636,7 @@ describe("dashboard pages", () => {
         qa_agent: "ap-qa",
         updated_at: "2026-12-12T04:00:00.000Z",
         module: "live-module",
-        short_id: null,
+        short_id: "T-99",
         eta_at: null,
         stale: false,
         task_id: null,
@@ -662,7 +662,7 @@ describe("dashboard pages", () => {
     ];
     const enriched = enrichTicketsWithMockFields(live);
     expect(enriched[0]?.module).toBe("live-module");
-    expect(enriched[0]?.short_id).toBe("T-12");
+    expect(enriched[0]?.short_id).toBe("T-99");
     expect(enriched[0]?.pr_numbers).toEqual([42]);
     expect(enriched[1]?.module).toBeNull();
     expect(enriched[1]?.short_id).toBeNull();
