@@ -476,7 +476,7 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
     state = cfg.parent / "demo" / ".agentplane"
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
-    wf.assign_task(task, "planner")
+    wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/a.py",
         "action": "modify",
