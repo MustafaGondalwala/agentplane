@@ -33,7 +33,7 @@ The plane database (`.agentplane/plane.db`) is local to one machine and is not i
 
 Rules:
 
-- `init` writes a `.agentplane/.gitignore` that ignores `plane.db*`, `index.db*` and `local/`. Everything else under `.agentplane/` is meant to be committed.
+- `init` writes a `.agentplane/.gitignore` that ignores what is local to one machine: `plane.db*`, `index.db*`, `local/`, `backups/`, `activity/`, `listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md` and `knowledge/.lock`. `backups/` matters most: it holds copies of client config files, which can contain secrets. Everything else under `.agentplane/` is meant to be committed.
 - The database holds an index of entries and checkpoints (ids, scopes, evidence paths, status, content hash) for fast queries and for the dashboard. It is rebuilt from the files when the hash differs, so the files win in any conflict.
 - Entries are **never edited in place**. A change appends a new entry that supersedes the old one. Superseded entries stay in the file and are excluded from packs and search.
 - Every entry has at least one evidence reference (`path` or `path:start-end`) with a hash of the cited lines taken when the entry was verified, and a `verified_at` time. The freshness check compares those hashes after every commit.

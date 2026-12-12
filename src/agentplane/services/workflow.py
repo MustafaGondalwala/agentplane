@@ -14,7 +14,12 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.gates import render_plan_markdown, render_review_markdown, validate_plan
+from agentplane.domain.gates import (
+    heading_slugs,
+    render_plan_markdown,
+    render_review_markdown,
+    validate_plan,
+)
 from agentplane.domain.knowledge import closing_report
 from agentplane.domain.pulls import gate2_blockers
 from agentplane.domain.workflow import (
@@ -94,6 +99,14 @@ def _write_artifact(directory: Path, filename: str, content: str) -> Path:
     path = directory / filename
     path.write_text(content, encoding="utf-8")
     return path
+
+
+def _standards_catalog(root: Path) -> dict[str, list[str]]:
+    """Heading anchors of each ``docs/standards/*.md`` file under ``root``."""
+    return {
+        f"docs/standards/{path.name}": heading_slugs(path.read_text(encoding="utf-8"))
+        for path in (root / "docs" / "standards").glob("*.md")
+    }
 
 
 def _dumps(value: Any) -> str:
@@ -504,7 +517,14 @@ class WorkflowEngine:
         no_code_changes: bool = False,
         require_spec: bool = False,
         executor_paths: list[str] | None = None,
+        standards_root: Path | None = None,
     ) -> dict[str, Any]:
+        """Validate and store a plan, and open Gate 1 when it is valid.
+
+        With ``require_spec``, standards refs must resolve under
+        ``standards_root/docs/standards``. The root defaults to the repository
+        that holds the state directory.
+        """
         plan_input = {
             "summary": summary,
             "steps": steps,
@@ -519,6 +539,11 @@ class WorkflowEngine:
         paths = executor_paths
         if require_spec and paths is None:
             paths = self._owned_paths(task_id)
+        standards_sections = (
+            _standards_catalog(standards_root or self.state_dir.resolve().parent)
+            if require_spec
+            else None
+        )
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -526,6 +551,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
+            standards_sections=standards_sections,
         )
         now = self._now()
         pid = new_id("plan")

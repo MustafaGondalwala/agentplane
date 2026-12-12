@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -32,25 +33,38 @@ def sync_index(
     scan = run_scan(repo)
     chunks = chunk_from_scan(scan, root=repo)
     with IndexStore(sdir) as store:
-        existing = {} if force else store.get_hashes()
+        existing = store.stored_chunks()
         wanted_ids: set[str] = set()
-        to_embed: list[Chunk] = []
+        to_embed: list[tuple[str, Chunk]] = []
         reused = 0
+        seen: Counter[tuple[str, str]] = Counter()
         for chunk in chunks:
-            cid = _chunk_id(chunk)
+            key = (chunk.path, chunk.content_hash)
+            cid = _chunk_id(chunk, seen[key])
+            seen[key] += 1
             wanted_ids.add(cid)
-            if not force and existing.get(cid) == chunk.content_hash:
+            stored = existing.get(cid)
+            # ``none`` has no vectors to add, so it keeps whatever another provider stored.
+            if not force and stored is not None and provider.name in (stored, "none"):
+                store.move_chunk(
+                    chunk_id=cid,
+                    start_line=chunk.start_line,
+                    end_line=chunk.end_line,
+                    symbol=chunk.symbol,
+                    module=chunk.module,
+                    file_hash=chunk.file_hash,
+                )
                 reused += 1
                 continue
-            to_embed.append(chunk)
+            to_embed.append((cid, chunk))
         embedded = 0
         if to_embed:
-            vectors = provider.embed([c.text for c in to_embed])
+            vectors = provider.embed([c.text for _, c in to_embed])
             if len(vectors) != len(to_embed):
                 raise RuntimeError("embedding provider returned wrong batch size")
-            for chunk, vec in zip(to_embed, vectors, strict=True):
+            for (cid, chunk), vec in zip(to_embed, vectors, strict=True):
                 store.upsert_chunk(
-                    chunk_id=_chunk_id(chunk),
+                    chunk_id=cid,
                     path=chunk.path,
                     start_line=chunk.start_line,
                     end_line=chunk.end_line,
@@ -91,6 +105,10 @@ def keyword_search(
         return store.keyword_search(query, limit=limit)
 
 
-def _chunk_id(chunk: Chunk) -> str:
-    raw = f"{chunk.path}:{chunk.start_line}:{chunk.end_line}:{chunk.symbol}"
+def _chunk_id(chunk: Chunk, occurrence: int) -> str:
+    """Identity by path and content, so a chunk that only moved keeps its vector.
+
+    ``occurrence`` tells apart identical chunks within one file.
+    """
+    raw = f"{chunk.path}:{chunk.content_hash}:{occurrence}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]

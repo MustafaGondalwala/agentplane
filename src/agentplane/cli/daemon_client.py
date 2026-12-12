@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agentplane.api.errors import ApiError, DaemonUnreachableError
-from agentplane.cli.project import ResolvedProject, load_user_config
+from agentplane.cli.project import ResolvedProject, is_registered, load_user_config
 
 __all__ = ["execute_over_http"]
 
@@ -236,6 +236,14 @@ def execute_over_http(
         if getattr(args, "no_fallback", False):
             raise DaemonUnreachableError(
                 "daemon unreachable and --no-fallback forbids the direct database path"
+            )
+        return None
+    # The daemon addresses projects by registry id, so only send one it maps to this path.
+    if not is_registered(resolved, config_path):
+        if getattr(args, "no_fallback", False):
+            raise DaemonUnreachableError(
+                f"{resolved.repo_path} is not registered with the daemon; "
+                f"run: agentplane project add {resolved.repo_path}"
             )
         return None
     try:
