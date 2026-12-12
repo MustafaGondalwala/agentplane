@@ -87,10 +87,34 @@ class IndexStore:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def get_hashes(self) -> dict[str, str]:
-        """Map chunk_id → content_hash."""
-        rows = self._conn.execute("SELECT chunk_id, content_hash FROM chunks").fetchall()
-        return {str(r["chunk_id"]): str(r["content_hash"]) for r in rows}
+    def stored_chunks(self) -> dict[str, str]:
+        """Map chunk_id to the provider that produced its stored vector."""
+        rows = self._conn.execute("SELECT chunk_id, provider FROM chunks").fetchall()
+        return {str(r["chunk_id"]): str(r["provider"]) for r in rows}
+
+    def move_chunk(
+        self,
+        *,
+        chunk_id: str,
+        start_line: int,
+        end_line: int,
+        symbol: str,
+        module: str,
+        file_hash: str,
+    ) -> None:
+        """Refresh the position and labels of an unchanged chunk, keeping its vector."""
+        self._conn.execute(
+            """
+            UPDATE chunks
+            SET start_line = ?, end_line = ?, symbol = ?, module = ?, file_hash = ?
+            WHERE chunk_id = ?
+            """,
+            (start_line, end_line, symbol, module, file_hash, chunk_id),
+        )
+        self._conn.execute(
+            "UPDATE chunks_fts SET symbol = ?, module = ? WHERE chunk_id = ?",
+            (symbol, module, chunk_id),
+        )
 
     def upsert_chunk(
         self,
