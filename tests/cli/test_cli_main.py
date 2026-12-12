@@ -21,7 +21,7 @@ import pytest
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
@@ -1204,7 +1204,20 @@ def test_init_keeps_the_database_out_of_git_and_is_idempotent(
     rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
     assert rc == 0
     first = (state / ".gitignore").read_text(encoding="utf-8")
-    assert first == "mine.txt\nplane.db*\nindex.db*\nlocal/\n"
+    assert first.splitlines() == [
+        "mine.txt",
+        "plane.db*",
+        "index.db*",
+        "local/",
+        "backups/",
+        "activity/",
+        "listeners/",
+        "artifacts/",
+        "client.json",
+        "scan.json",
+        "scan.md",
+        "knowledge/.lock",
+    ]
     rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
     assert rc == 0
     assert (state / ".gitignore").read_text(encoding="utf-8") == first
@@ -1302,3 +1315,41 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         assert blocked["result"]["planner"] == "planner"
     finally:
         runtime.stop()
+
+
+def test_nothing_init_backs_up_lets_the_token_into_git(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
+    init = ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"]
+
+    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+    # A second write over a changed file copies the token-bearing original to backups/.
+    mcp = repo / ".mcp.json"
+    edited = json.loads(mcp.read_text(encoding="utf-8"))
+    edited["mcpServers"]["agentplane"]["url"] = "http://127.0.0.1:1/mcp/demo"
+    mcp.write_text(json.dumps(edited), encoding="utf-8")
+    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+
+    token = read_bearer_token(cfg)
+    assert token is not None
+    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
+    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+    listed = subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "ls-files", "--others", "--exclude-standard"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert ".mcp.json" in listed
+    leaks = [
+        name
+        for name in listed
+        if name != ".mcp.json" and token in (repo / name).read_text("utf-8", errors="replace")
+    ]
+    assert leaks == []

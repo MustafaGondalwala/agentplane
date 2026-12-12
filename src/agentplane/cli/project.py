@@ -349,11 +349,25 @@ def format_project_banner(resolved: ResolvedProject) -> str:
     return f"project: {resolved.name} (source: {resolved.source})"
 
 
-_STATE_IGNORES = ("plane.db*", "index.db*", "local/")
+# What is local to one machine (ADR-0005). ``backups/`` holds copies of client
+# config files, which can contain the daemon token.
+_STATE_IGNORES = (
+    "plane.db*",
+    "index.db*",
+    "local/",
+    "backups/",
+    "activity/",
+    "listeners/",
+    "artifacts/",
+    "client.json",
+    "scan.json",
+    "scan.md",
+    "knowledge/.lock",
+)
 
 
 def ensure_state_gitignore(state_dir: Path) -> Path:
-    """Make ``<state_dir>/.gitignore`` ignore the databases and ``local/`` (ADR-0005).
+    """Make ``<state_dir>/.gitignore`` ignore the machine-local files (ADR-0005).
 
     Missing patterns are appended; lines already in the file are kept. A second
     call changes nothing.
