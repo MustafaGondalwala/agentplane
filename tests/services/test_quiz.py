@@ -82,6 +82,9 @@ def test_sources_are_cited_lines_inside_the_repo(tmp_path: Path) -> None:
     for source, ok in (("AGENTS.md:1-10", True), ("AGENTS.md:1", False)):
         path.write_text(_quiz(_FACTS, source=source), encoding="utf-8")
         assert (stale_keys(load_quiz(path), root) == []) is ok
+    named = _quiz(_FACTS).replace('["fact number 0"]', '["agents.md"]')
+    path.write_text(named, encoding="utf-8")
+    assert stale_keys(load_quiz(path), root) == []
     for source in ("../outside.md", "missing.md", "AGENTS.md:x"):
         path.write_text(_quiz(_FACTS, source=source), encoding="utf-8")
         assert "cannot be read" in stale_keys(load_quiz(path), root)[0]

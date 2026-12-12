@@ -91,6 +91,7 @@ def stale_keys(quiz: Mapping[str, tuple[Question, ...]], root: Path) -> list[str
     """Name every expected string that is no longer at its cited source.
 
     ``source`` is ``path``, ``path:line`` or ``path:start-end`` inside ``root``.
+    The path itself counts, so an existing file grounds an answer that names it.
     """
     problems: list[str] = []
     for module, questions in quiz.items():
@@ -230,7 +231,7 @@ def _cited_text(root: Path, source: str) -> str | None:
             lines = lines[int(first) - 1 : int(last or first)]
     except (OSError, UnicodeError, ValueError):
         return None
-    return _norm(" ".join(lines))
+    return _norm(" ".join([name, *lines]))
 
 
 def _answered(question: Question, text: str) -> bool:
