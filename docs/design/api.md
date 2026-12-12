@@ -136,3 +136,21 @@ Routes (also `agentplane work …`):
 ```
 
 `action` is `create`, `modify`, `delete`, or `test`. `sketch` is optional. `context_pack` is null or an object; the context lane defines its fields. `step.file` is one of `files`.
+
+## 9. Search hit
+
+Lane D returns hits from hybrid search. The same shape is what a context pack cites. The shape is `domain/search.py` (ADR-0006 §5). No route serves it yet.
+
+```json
+{
+  "path": "src/agentplane/domain/search.py",
+  "start_line": 1,
+  "end_line": 12,
+  "symbol": "validate_hit",
+  "module": "domain",
+  "score": 0.83,
+  "source": "both"
+}
+```
+
+`source` is `vector`, `keyword`, or `both`. `start_line` is at least 1. `end_line` is at least `start_line`. `score` is a finite number; a higher score ranks first. `symbol` and `module` are strings or null.

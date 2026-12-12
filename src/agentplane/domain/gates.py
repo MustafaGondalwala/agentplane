@@ -14,6 +14,7 @@ from typing import Any
 from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
 
 __all__ = [
+    "heading_slugs",
     "render_plan_markdown",
     "render_review_markdown",
     "validate_plan",
@@ -23,6 +24,28 @@ _MIN_SUMMARY_CHARS = 10
 _BASE_CHECKS = 7
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
 _WHERE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(?P<title>.+?)(?:[ \t]+#+)?[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(?P<mark>```|~~~)")
+_SLUG_DROP = re.compile(r"[^\w\- ]")
+
+
+def heading_slugs(markdown: str) -> list[str]:
+    """GitHub-style anchors of the ``#`` headings in ``markdown``, outside code fences."""
+    slugs: list[str] = []
+    fence: str | None = None
+    for line in markdown.splitlines():
+        marker = _FENCE.match(line)
+        if marker is not None:
+            if fence is None:
+                fence = marker.group("mark")
+            elif marker.group("mark") == fence:
+                fence = None
+            continue
+        heading = None if fence is not None else _HEADING.match(line)
+        if heading is not None:
+            title = heading.group("title").lower()
+            slugs.append(_SLUG_DROP.sub("", title).replace(" ", "-"))
+    return slugs
 
 
 def _norm_path(p: str) -> str:
