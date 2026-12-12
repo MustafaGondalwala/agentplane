@@ -1,35 +1,555 @@
-"""Knowledge-capture vocabulary and the pure contract-path helpers.
+"""Knowledge vocabulary, entry and report validators, and contract-path helpers.
 
-Ported from the origin plane (provenance in docs/migration.md). Database reads and the sweep
-stay in ``services/knowledge.py``.
+Ported constants and path helpers come from the origin plane (provenance in
+docs/migration.md). Validators check the ADR-0005 shapes. They do not read
+files or store entries. Database reads and the sweep stay in
+``services/knowledge.py``.
 """
 
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Sequence
-from typing import Final
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Final, TypeGuard
 
 CHANNEL: Final = "knowledge"
 SUMMARY_MAX: Final = 600
+KINDS: Final[tuple[str, ...]] = ("gotcha", "invariant", "decision", "contract", "benchmark")
+STATUSES: Final[tuple[str, ...]] = ("proposed", "active", "needs_review", "superseded")
+VERDICTS: Final[tuple[str, ...]] = ("held", "wrong", "outdated")
+MAX_CANDIDATES: Final = 3
 
-__all__ = ["CHANNEL", "SUMMARY_MAX", "match_contract", "rel_path"]
+__all__ = [
+    "CHANNEL",
+    "KINDS",
+    "MAX_CANDIDATES",
+    "STATUSES",
+    "SUMMARY_MAX",
+    "VERDICTS",
+    "EntryValidation",
+    "Evidence",
+    "KnowledgeCandidate",
+    "KnowledgeEntry",
+    "KnowledgeReport",
+    "ReportValidation",
+    "UsedEntry",
+    "match_contract",
+    "rel_path",
+    "validate_entry",
+    "validate_report",
+]
+
+_HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SUBJECT_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_REF_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)-(?P<end>\d+)$")
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """A cited path, optional line range, and the hash of those lines when verified."""
+
+    path: str
+    start_line: int | None = None
+    end_line: int | None = None
+    line_hash: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON shape. Line range and hash are omitted until they are known."""
+        body: dict[str, Any] = {"path": self.path}
+        if self.start_line is not None and self.end_line is not None:
+            body["start_line"] = self.start_line
+            body["end_line"] = self.end_line
+        if self.line_hash is not None:
+            body["line_hash"] = self.line_hash
+        return body
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeEntry:
+    """One knowledge entry. A change appends a new entry; this object is never edited."""
+
+    kind: str
+    scopes: tuple[str, ...]
+    title: str
+    summary: str
+    evidence: tuple[Evidence, ...]
+    author: str
+    status: str
+    verified_at: str | None = None
+    subject: str | None = None
+    id: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON shape. Optional fields are omitted when they are unset."""
+        body: dict[str, Any] = {
+            "kind": self.kind,
+            "scopes": list(self.scopes),
+            "title": self.title,
+            "summary": self.summary,
+            "evidence": [item.as_dict() for item in self.evidence],
+            "author": self.author,
+            "status": self.status,
+        }
+        if self.verified_at is not None:
+            body["verified_at"] = self.verified_at
+        if self.subject is not None:
+            body["subject"] = self.subject
+        if self.id is not None:
+            body["id"] = self.id
+        return body
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeCandidate:
+    """A proposed entry inside a knowledge report. The line hash may still be absent."""
+
+    kind: str
+    scopes: tuple[str, ...]
+    title: str
+    summary: str
+    evidence: tuple[Evidence, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON shape of one candidate."""
+        return {
+            "kind": self.kind,
+            "scopes": list(self.scopes),
+            "title": self.title,
+            "summary": self.summary,
+            "evidence": [item.as_dict() for item in self.evidence],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class UsedEntry:
+    """An entry the agent relied on, and whether it held."""
+
+    id: str
+    verdict: str
+
+    def as_dict(self) -> dict[str, str]:
+        """JSON shape ``{id, verdict}``."""
+        return {"id": self.id, "verdict": self.verdict}
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeReport:
+    """What a chat sends when work closes. At most three candidates."""
+
+    candidates: tuple[KnowledgeCandidate, ...]
+    none_reason: str | None
+    used: tuple[UsedEntry, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON shape from ADR-0005. ``none_reason`` is null when candidates were sent."""
+        return {
+            "candidates": [item.as_dict() for item in self.candidates],
+            "none_reason": self.none_reason,
+            "used": [item.as_dict() for item in self.used],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class EntryValidation:
+    """``entry`` is set only when ``errors`` is empty."""
+
+    entry: KnowledgeEntry | None
+    errors: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """True when the entry matches the schema."""
+        return not self.errors and self.entry is not None
+
+
+@dataclass(frozen=True, slots=True)
+class ReportValidation:
+    """``report`` is set only when ``errors`` is empty."""
+
+    report: KnowledgeReport | None
+    errors: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """True when the report matches the schema."""
+        return not self.errors and self.report is not None
+
+
+def validate_entry(raw: Mapping[str, Any]) -> EntryValidation:
+    """Check one knowledge entry. Bad input returns errors and does not raise.
+
+    ``summary`` is at most 600 characters. Evidence is at least one path, or
+    ``path:start-end``, plus a sha256 of those lines. ``verified_at`` is
+    required when ``status`` is ``active``. ``subject`` is a dotted key and is
+    required when ``kind`` is ``contract``.
+    """
+    if not isinstance(raw, Mapping):
+        return EntryValidation(None, ("entry must be an object",))
+    errors: list[str] = []
+    kind = _choice(raw.get("kind"), KINDS, "kind", errors)
+    scopes = _scopes(raw.get("scopes"), errors)
+    title = _line(raw.get("title"), "title", errors)
+    summary = _summary(raw.get("summary"), errors)
+    evidence = _evidence_list(raw.get("evidence"), errors, require_hash=True, label="evidence")
+    author = _line(raw.get("author"), "author", errors)
+    status = _choice(raw.get("status"), STATUSES, "status", errors)
+    verified_at = _optional_time(raw, "verified_at", errors)
+    subject = _optional_subject(raw, errors)
+    entry_id = _optional_id(raw, errors)
+    if status == "active" and verified_at is None:
+        errors.append("verified_at is required when status is active")
+    if kind == "contract" and subject is None:
+        errors.append("subject is required when kind is contract")
+    if (
+        errors
+        or kind is None
+        or status is None
+        or title is None
+        or summary is None
+        or author is None
+    ):
+        return EntryValidation(None, tuple(errors))
+    return EntryValidation(
+        KnowledgeEntry(
+            kind=kind,
+            scopes=scopes,
+            title=title,
+            summary=summary,
+            evidence=evidence,
+            author=author,
+            status=status,
+            verified_at=verified_at,
+            subject=subject,
+            id=entry_id,
+        ),
+        (),
+    )
+
+
+def validate_report(raw: Mapping[str, Any]) -> ReportValidation:
+    """Check a knowledge report. Bad input returns errors and does not raise.
+
+    ``candidates`` holds at most three entries. When it is empty, ``none_reason``
+    is a required one-line reason. ``used`` lists entries the agent relied on,
+    each ``held``, ``wrong`` or ``outdated``. Candidate evidence may omit the
+    line hash; verification fills it later.
+    """
+    if not isinstance(raw, Mapping):
+        return ReportValidation(None, ("report must be an object",))
+    errors: list[str] = []
+    candidates = _candidates(raw.get("candidates"), errors)
+    none_reason = _none_reason(raw, candidates, errors)
+    used = _used(raw.get("used", []), errors)
+    if errors:
+        return ReportValidation(None, tuple(errors))
+    return ReportValidation(
+        KnowledgeReport(candidates=candidates, none_reason=none_reason, used=used),
+        (),
+    )
 
 
 def rel_path(path: str, roots: Sequence[str] | None = None) -> str:
     """Strip the first matching root prefix (or a leading ``./``) from ``path``."""
-    p = str(path or "").strip()
+    text = str(path or "").strip()
     for root in roots or []:
         prefix = str(root).rstrip("/") + "/"
-        if p.startswith(prefix):
-            return p[len(prefix) :]
-    return p[2:] if p.startswith("./") else p
+        if text.startswith(prefix):
+            return text[len(prefix) :]
+    return text[2:] if text.startswith("./") else text
 
 
 def match_contract(files: Sequence[str], patterns: Sequence[str]) -> list[str]:
     """Return the files that match any contract glob, in input order, without duplicates."""
     out: list[str] = []
-    for f in files:
-        if any(fnmatch.fnmatch(f, pat) for pat in patterns) and f not in out:
-            out.append(f)
+    for file_name in files:
+        if any(fnmatch.fnmatch(file_name, pat) for pat in patterns) and file_name not in out:
+            out.append(file_name)
     return out
+
+
+def _choice(value: object, allowed: tuple[str, ...], field: str, errors: list[str]) -> str | None:
+    if not isinstance(value, str) or value not in allowed:
+        errors.append(f"{field} must be one of {', '.join(allowed)}")
+        return None
+    return value
+
+
+def _line(value: object, field: str, errors: list[str]) -> str | None:
+    if not isinstance(value, str) or not value.strip() or "\n" in value:
+        errors.append(f"{field} must be a non-empty single line")
+        return None
+    return value.strip()
+
+
+def _summary(value: object, errors: list[str]) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        errors.append("summary must be a non-empty string")
+        return None
+    text = value.strip()
+    if len(text) > SUMMARY_MAX:
+        errors.append(f"summary must be at most {SUMMARY_MAX} characters")
+        return None
+    return text
+
+
+def _scopes(value: object, errors: list[str]) -> tuple[str, ...]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, str) and item.strip() for item in value)
+    ):
+        errors.append("scopes must be a non-empty array of strings")
+        return ()
+    return tuple(item.strip() for item in value)
+
+
+def _evidence_list(
+    value: object,
+    errors: list[str],
+    *,
+    require_hash: bool,
+    label: str,
+) -> tuple[Evidence, ...]:
+    if not isinstance(value, list) or not value:
+        errors.append(f"{label} must be a non-empty array")
+        return ()
+    found: list[Evidence] = []
+    for index, item in enumerate(value, start=1):
+        parsed, item_errors = _evidence_item(
+            item, require_hash=require_hash, label=f"{label}[{index}]"
+        )
+        errors.extend(item_errors)
+        if parsed is not None:
+            found.append(parsed)
+    return tuple(found)
+
+
+def _evidence_item(
+    item: object, *, require_hash: bool, label: str
+) -> tuple[Evidence | None, list[str]]:
+    if isinstance(item, str):
+        return _evidence_from_ref(item, None, require_hash=require_hash, label=label)
+    if not isinstance(item, Mapping):
+        return None, [f"{label} must be a path string or an object"]
+    ref = item.get("ref")
+    path = item.get("path")
+    if ref is not None and path is not None:
+        return None, [f"{label} must use path or ref, not both"]
+    line_hash = _hash(item.get("line_hash"))
+    errors: list[str] = []
+    if line_hash is None and (
+        require_hash or ("line_hash" in item and item.get("line_hash") is not None)
+    ):
+        errors.append(f"{label}.line_hash must be a sha256 hex digest")
+    if isinstance(ref, str):
+        parsed, ref_errors = _evidence_from_ref(ref, line_hash, require_hash=False, label=label)
+        return parsed, [*errors, *ref_errors]
+    if not isinstance(path, str):
+        errors.append(f"{label}.path must be a string")
+        return None, errors
+    start, end, line_errors = _line_range(item, label)
+    errors.extend(line_errors)
+    norm, path_error = _repo_path(path, f"{label}.path")
+    if path_error:
+        errors.append(path_error)
+    if errors or norm is None or (line_hash is None and require_hash):
+        return None, errors
+    return Evidence(path=norm, start_line=start, end_line=end, line_hash=line_hash), errors
+
+
+def _evidence_from_ref(
+    ref: str,
+    line_hash: str | None,
+    *,
+    require_hash: bool,
+    label: str,
+) -> tuple[Evidence | None, list[str]]:
+    errors: list[str] = []
+    if require_hash and line_hash is None:
+        errors.append(f"{label}.line_hash must be a sha256 hex digest")
+    match = _REF_RE.fullmatch(ref.strip())
+    if match:
+        path = match.group("path")
+        start = int(match.group("start"))
+        end = int(match.group("end"))
+        if start < 1 or end < start:
+            errors.append(f"{label} line range must satisfy 1 <= start <= end")
+    else:
+        path = ref.strip()
+        start = None
+        end = None
+    norm, path_error = _repo_path(path, label)
+    if path_error:
+        errors.append(path_error)
+    if errors or norm is None:
+        return None, errors
+    return Evidence(path=norm, start_line=start, end_line=end, line_hash=line_hash), []
+
+
+def _line_range(item: Mapping[str, Any], label: str) -> tuple[int | None, int | None, list[str]]:
+    start = item.get("start_line")
+    end = item.get("end_line")
+    if start is None and end is None:
+        return None, None, []
+    message = f"{label} line range must satisfy 1 <= start_line <= end_line"
+    if _is_int(start) and _is_int(end) and 1 <= start <= end:
+        return start, end, []
+    return None, None, [message]
+
+
+def _hash(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and _HASH_RE.fullmatch(value):
+        return value.lower()
+    return None
+
+
+def _optional_time(raw: Mapping[str, Any], field: str, errors: list[str]) -> str | None:
+    if field not in raw or raw[field] is None:
+        return None
+    value = raw[field]
+    if not isinstance(value, str) or not _is_iso(value.strip()):
+        errors.append(f"{field} must be an ISO-8601 time")
+        return None
+    return value.strip()
+
+
+def _optional_subject(raw: Mapping[str, Any], errors: list[str]) -> str | None:
+    if "subject" not in raw or raw["subject"] is None:
+        return None
+    value = raw["subject"]
+    if not isinstance(value, str) or _SUBJECT_RE.fullmatch(value) is None:
+        errors.append("subject must be a dotted key")
+        return None
+    return value
+
+
+def _optional_id(raw: Mapping[str, Any], errors: list[str]) -> str | None:
+    if "id" not in raw or raw["id"] is None:
+        return None
+    value = raw["id"]
+    if not isinstance(value, str) or _ID_RE.fullmatch(value) is None:
+        errors.append("id must be a token of letters, digits, '.', '_' or '-'")
+        return None
+    return value
+
+
+def _is_iso(value: str) -> bool:
+    text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _candidates(value: object, errors: list[str]) -> tuple[KnowledgeCandidate, ...]:
+    if not isinstance(value, list):
+        errors.append("candidates must be an array")
+        return ()
+    if len(value) > MAX_CANDIDATES:
+        errors.append(f"candidates must hold at most {MAX_CANDIDATES} entries")
+    found: list[KnowledgeCandidate] = []
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, Mapping):
+            errors.append(f"candidates[{index}] must be an object")
+            continue
+        item_errors: list[str] = []
+        kind = _choice(item.get("kind"), KINDS, f"candidates[{index}].kind", item_errors)
+        scopes = _scopes(item.get("scopes"), item_errors)
+        if item_errors and item_errors[-1] == "scopes must be a non-empty array of strings":
+            item_errors[-1] = f"candidates[{index}].scopes must be a non-empty array of strings"
+        title = _line(item.get("title"), f"candidates[{index}].title", item_errors)
+        summary = _summary(item.get("summary"), item_errors)
+        if item_errors and "summary" in item_errors[-1]:
+            item_errors[-1] = f"candidates[{index}].{item_errors[-1]}"
+        evidence = _evidence_list(
+            item.get("evidence"),
+            item_errors,
+            require_hash=False,
+            label=f"candidates[{index}].evidence",
+        )
+        errors.extend(item_errors)
+        if item_errors or kind is None or title is None or summary is None:
+            continue
+        found.append(
+            KnowledgeCandidate(
+                kind=kind, scopes=scopes, title=title, summary=summary, evidence=evidence
+            )
+        )
+    return tuple(found)
+
+
+def _none_reason(
+    raw: Mapping[str, Any],
+    candidates: tuple[KnowledgeCandidate, ...],
+    errors: list[str],
+) -> str | None:
+    present = "none_reason" in raw and raw["none_reason"] is not None
+    if candidates:
+        if present:
+            errors.append("none_reason must be null when candidates is not empty")
+        return None
+    if not present:
+        errors.append("none_reason is required when candidates is empty")
+        return None
+    reason = raw["none_reason"]
+    if not isinstance(reason, str) or not reason.strip() or "\n" in reason:
+        errors.append("none_reason must be a non-empty single line")
+        return None
+    text = reason.strip()
+    if len(text) > SUMMARY_MAX:
+        errors.append(f"none_reason must be at most {SUMMARY_MAX} characters")
+        return None
+    return text
+
+
+def _used(value: object, errors: list[str]) -> tuple[UsedEntry, ...]:
+    if not isinstance(value, list):
+        errors.append("used must be an array")
+        return ()
+    found: list[UsedEntry] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value, start=1):
+        if not isinstance(item, Mapping):
+            errors.append(f"used[{index}] must be an object")
+            continue
+        entry_id = item.get("id")
+        verdict = item.get("verdict")
+        if not isinstance(entry_id, str) or _ID_RE.fullmatch(entry_id) is None:
+            errors.append(f"used[{index}].id must be an entry id")
+            continue
+        if entry_id in seen:
+            errors.append(f"used[{index}].id repeats {entry_id}")
+        seen.add(entry_id)
+        if not isinstance(verdict, str) or verdict not in VERDICTS:
+            errors.append(f"used[{index}].verdict must be one of {', '.join(VERDICTS)}")
+            continue
+        found.append(UsedEntry(id=entry_id, verdict=verdict))
+    return tuple(found)
+
+
+def _repo_path(path: str, label: str) -> tuple[str | None, str | None]:
+    text = path.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    if (
+        not text
+        or text.startswith("/")
+        or text == ".."
+        or text.startswith("../")
+        or "/../" in text
+        or text.endswith("/")
+        or any(char in text for char in "*?[")
+    ):
+        return None, f"{label} must be a relative file path"
+    return text, None
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
