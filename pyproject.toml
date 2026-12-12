@@ -69,6 +69,8 @@ check-typed-exception = true
 # assert is the pytest idiom. Subprocess calls (S603, S607) are only used by the lint probe test.
 "tests/**" = ["S101"]
 "tests/test_lint_rules.py" = ["S603", "S607"]
+# Scan tests shell out to git to build and assert against fixture inventories.
+"tests/services/test_scan.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -77,6 +79,8 @@ files = ["src/agentplane"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Fixture trees under tests/fixtures/** are sample repos, not pytest suites (PR #45 QA).
+norecursedirs = [".*", "build", "dist", "fixtures"]
 addopts = ["--strict-markers", "--strict-config"]
 
 [tool.coverage.run]

@@ -1,0 +1,139 @@
+"""Tests for repository scan (lane D1 / SC-1..SC-11)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agentplane.cli.main import main
+from agentplane.domain.scan import ScanError, is_excluded_path, language_for_path
+from agentplane.services.scan import (
+    render_scan_json,
+    run_scan,
+    write_scan_outputs,
+)
+
+TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "repos" / "mini_py"
+
+
+def _git_repo_from_template(tmp_path: Path) -> Path:
+    """Copy the fixture template and make it a real git repository."""
+    repo = tmp_path / "mini_py"
+    shutil.copytree(
+        TEMPLATE,
+        repo,
+        ignore=shutil.ignore_patterns("FIXTURE.md", ".git"),
+    )
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "scan@test.local"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "scan-test"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repo, check=True)
+    return repo
+
+
+@pytest.fixture()
+def mini_repo(tmp_path: Path) -> Path:
+    """Fresh git clone of the mini_py fixture template."""
+    return _git_repo_from_template(tmp_path)
+
+
+def test_is_excluded_path_matches_dir_segments() -> None:
+    assert is_excluded_path("vendor/pkg/junk.py") is True
+    assert is_excluded_path(".venv/lib/x.py") is True
+    assert is_excluded_path("src/mini_py/util.py") is False
+    assert is_excluded_path("pkg.egg-info/PKG-INFO") is True
+
+
+def test_language_for_path() -> None:
+    assert language_for_path("a/b.py") == "python"
+    assert language_for_path("docs/x.md") == "markdown"
+    assert language_for_path("Dockerfile") == "dockerfile"
+    assert language_for_path("weird") == "other"
+
+
+def test_scan_requires_git(tmp_path: Path) -> None:
+    with pytest.raises(ScanError, match="not a git repository"):
+        run_scan(tmp_path)
+
+
+def test_fixture_inventory_matches_git_ls_files(mini_repo: Path) -> None:
+    result = run_scan(mini_repo)
+    listed = subprocess.run(
+        ["git", "-C", str(mini_repo), "ls-files"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert sorted(f.path for f in result.files) == sorted(listed)
+
+
+def test_fixture_excludes_vendor_and_venv_from_loc(mini_repo: Path) -> None:
+    result = run_scan(mini_repo)
+    by_path = {f.path: f for f in result.files}
+    assert by_path["vendor/pkg/junk.py"].excluded is True
+    assert by_path["vendor/pkg/junk.py"].lines == 0
+    assert by_path[".venv/lib/x.py"].excluded is True
+    assert by_path["src/mini_py/util.py"].excluded is False
+    assert by_path["src/mini_py/util.py"].lines > 0
+
+
+def test_fixture_python_symbols_and_argparse(mini_repo: Path) -> None:
+    result = run_scan(mini_repo)
+    names = {(s.path, s.name, s.kind) for s in result.symbols}
+    assert ("src/mini_py/util.py", "add", "function") in names
+    assert ("src/mini_py/cli.py", "Greeter", "class") in names
+    assert ("src/mini_py/cli.py", "greet", "method") in names
+    assert ("src/mini_py/cli.py", "hello", "argparse_command") in names
+    assert ("src/mini_py/cli.py", "bye", "argparse_command") in names
+    assert not any(s.path.startswith("vendor/") for s in result.symbols)
+
+
+def test_fixture_docs_and_test_map(mini_repo: Path) -> None:
+    result = run_scan(mini_repo)
+    docs = {d.path: d for d in result.docs}
+    assert "docs/guide.md" in docs
+    assert docs["docs/guide.md"].title == "Mini guide"
+    assert "./nope.md" in docs["docs/guide.md"].broken_links
+    tests = {t.test_path: t for t in result.tests}
+    assert "tests/test_util.py" in tests
+    assert any(c.endswith("util.py") for c in tests["tests/test_util.py"].source_candidates)
+
+
+def test_fixture_modules_proposed(mini_repo: Path) -> None:
+    result = run_scan(mini_repo)
+    names = [m.name for m in result.modules]
+    assert "mini_py" in names
+    assert "docs" in names
+    assert "tests" in names
+
+
+def test_determinism_two_runs_identical(mini_repo: Path) -> None:
+    assert render_scan_json(run_scan(mini_repo)) == render_scan_json(run_scan(mini_repo))
+
+
+def test_write_outputs_stay_under_agentplane(mini_repo: Path, tmp_path: Path) -> None:
+    result = run_scan(mini_repo)
+    state = tmp_path / "out" / ".agentplane"
+    written = write_scan_outputs(result, state)
+    for path in written.values():
+        assert Path(path).is_relative_to(state)
+        assert Path(path).is_file()
+    payload = json.loads(Path(written["scan_json"]).read_text(encoding="utf-8"))
+    assert "scanned_at" not in payload
+    assert "timestamp" not in payload
+    assert "files" in payload
+
+
+def test_cli_scan_on_fixture(mini_repo: Path, tmp_path: Path) -> None:
+    rc = main(["--json", "scan", str(mini_repo)], env={}, cwd=tmp_path)
+    assert rc == 0
+    out = mini_repo / ".agentplane" / "scan.json"
+    assert out.is_file()
+    first = out.read_text(encoding="utf-8")
+    assert main(["--json", "scan", str(mini_repo)], env={}, cwd=tmp_path) == 0
+    assert out.read_text(encoding="utf-8") == first
