@@ -103,7 +103,15 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 
 ## 8. Dispatch packet
 
-Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side; CLI and REST wiring is owned by ap-core and is not on this surface yet.
+Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side.
+
+Routes (also `agentplane work …`):
+
+- `POST /v1/projects/{id}/work` — body `{task_id}`: create the items of the approved plan (idempotent; `work materialize`)
+- `GET /v1/projects/{id}/work/ready?module=` — ready work items
+- `POST /v1/projects/{id}/work/{item_id}/assign` — body `{}` returns a proposal; `{owner, actor}` confirms it and sends one order
+- `POST /v1/projects/{id}/work/{item_id}/packet` — body `{plane_id, objective?, context_pack?}`
+- `POST /v1/projects/{id}/work/{item_id}/block` — body `{actor, reason, planner?}` asks the planner; does not launch
 
 ```json
 {

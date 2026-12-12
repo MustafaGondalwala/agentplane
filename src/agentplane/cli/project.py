@@ -29,6 +29,7 @@ __all__ = [
     "get_project",
     "list_projects",
     "load_user_config",
+    "modules_toml_text",
     "read_bearer_token",
     "remove_project",
     "resolve_project",
@@ -365,3 +366,14 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
         separator = "\n" if text and not text.endswith("\n") else ""
         path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
     return path
+
+
+def modules_toml_text(resolved: ResolvedProject) -> str | None:
+    """Return the project's ``modules.toml`` text, or ``None`` when it has no module map."""
+    for path in (
+        resolved.repo_path / ".agentplane" / "modules.toml",
+        resolved.state_dir / "modules.toml",
+    ):
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return None

@@ -13,9 +13,13 @@ from pathlib import Path
 import pytest
 
 from agentplane.cli.compose import build_daemon
+from agentplane.cli.listen import listener_pid_path
 from agentplane.cli.main import main
-from agentplane.cli.project import ensure_bearer_token, read_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
 from agentplane.cli.serve import build_parser, read_daemon_pid, start_detached
+from agentplane.services.clock import utc_now
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents as agents_repo
 
 
 def test_build_daemon_starts_stops_and_rotates_token(tmp_path: Path) -> None:
@@ -41,6 +45,54 @@ def test_build_daemon_starts_stops_and_rotates_token(tmp_path: Path) -> None:
     tok2 = read_bearer_token(cfg)
     assert tok2 is not None and tok2 != tok1
     rt2.stop()
+
+
+def test_daemon_reads_each_projects_listener_pidfiles(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    for name, listening in (("one", True), ("two", False)):
+        state = tmp_path / name / ".agentplane"
+        state.mkdir(parents=True)
+        with write_connection(state) as conn:
+            agents_repo.upsert_agent(
+                conn,
+                agent_id="backend-1",
+                role="coding",
+                tier="worker",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=utc_now().isoformat(),
+            )
+        add_project(tmp_path / name, project_id=name, name=name, config_path=cfg)
+        if listening:
+            pidfile = listener_pid_path(state, "backend-1")
+            pidfile.parent.mkdir(parents=True)
+            pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    rt = build_daemon(port=0, config_path=cfg, interval_s=60.0)
+    token = read_bearer_token(cfg)
+    rt.server.start_background()
+    try:
+        seen = {}
+        for name in ("one", "two"):
+            conn = http.client.HTTPConnection("127.0.0.1", rt.port, timeout=5)
+            conn.request(
+                "GET",
+                f"/v1/projects/{name}/health",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            health = json.loads(conn.getresponse().read())["health"]
+            seen[name] = health["agents"][0]["listener"]
+            conn.close()
+    finally:
+        rt.stop()
+    assert seen == {"one": "up", "two": "down"}
+
+    ticked = rt.scheduler.tick_once()["projects"]
+    assert "error" not in ticked["one"]
 
 
 def test_serve_parser_defaults() -> None:

@@ -244,3 +244,31 @@ def test_two_threads_append_two_lines(tmp_path: Path) -> None:
     assert errors == []
     ids = {item["id"] for item in _objects(store.entries_path)}
     assert ids == {"gotcha-1", "gotcha-2"}
+
+
+def test_reads_follow_the_file_when_the_index_is_stale(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.import_lines(_origin_file(tmp_path))
+    fresh = KnowledgeStore(store.knowledge_dir, tmp_path / "clone-state")
+    assert len(fresh.active()) == 3
+    event = {
+        "type": "status",
+        "id": "bench-v1",
+        "status": "needs_review",
+        "at": "2026-12-12T06:00:00Z",
+        "by": "ada",
+        "reason": "arrived with a git pull",
+    }
+    with store.entries_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event) + "\n")
+    assert [item["record_id"] for item in fresh.needs_review_queue()] == ["bench-v1"]
+    assert len(fresh.active()) == 2
+
+
+def test_sweep_flags_entries_on_a_database_that_never_indexed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    fresh = KnowledgeStore(store.knowledge_dir, tmp_path / "clone-state")
+    root = tmp_path / "empty-repo"
+    root.mkdir()
+    assert len(fresh.sweep_evidence(root)) == 1

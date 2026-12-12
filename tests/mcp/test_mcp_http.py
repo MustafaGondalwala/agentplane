@@ -221,13 +221,13 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         router=ApiRouter(
             config_path=cfg,
             clock=lambda: START,
-            listener_health=listeners,
+            listeners=lambda _state: listeners,
             background_jobs=jobs,
         ),
         mcp_handler=McpHttpHandler(
             config_path=cfg,
             clock=lambda: START,
-            listener_health=listeners,
+            listeners=lambda _state: listeners,
             background_jobs=jobs,
         ),
     )

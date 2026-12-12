@@ -19,6 +19,8 @@ Standard output is the protocol channel for the stdio shim. Nothing else may be 
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
 
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`; `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
+
 | Tool | Purpose | Origin tool |
 |---|---|---|
 | `plane_ask` | Ask, reply, wait, inbox, status, close, extend | `demon_plane_ask` |
@@ -28,6 +30,7 @@ Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*`
 | `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
 | `plane_health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
 | `plane_knowledge` | Publish and propose entries; events only (F22) | `demon_plane_knowledge` |
+| `plane_context` | Context pack for one `module`, `role` or `task` inside a token `budget` ([ADR-0005](../adr/0005-context-and-knowledge-store.md)) | — |
 
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).
 
