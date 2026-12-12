@@ -10,8 +10,7 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
-The `master` tier may assign tasks, and triage and assign tickets. Ids are not checked when you send a message, so type
-them exactly.
+The `master` tier may assign tasks, and triage and assign tickets. `ask` refuses an id that is not registered.
 
 ## Start the second chat
 
