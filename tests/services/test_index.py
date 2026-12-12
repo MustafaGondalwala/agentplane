@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from agentplane.cli.main import main
 from agentplane.embeddings import StubEmbeddingProvider, get_provider
 from agentplane.services.index import keyword_search, sync_index
+from agentplane.storage.index_db import IndexStore
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "repos" / "mini_py"
 
@@ -106,6 +109,74 @@ def test_sync_index_stub_and_incremental(tmp_path: Path) -> None:
     third = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
     assert third["embedded"] >= 1
     assert third["embedded"] < first["chunks_total"]
+
+
+class _Recording(StubEmbeddingProvider):
+    """Stub that remembers every text it was asked to embed."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        self.texts.extend(texts)
+        return super().embed(texts)
+
+
+def _rows(state: Path) -> list[dict[str, Any]]:
+    with IndexStore(state) as store:
+        return store.all_chunks()
+
+
+def test_switching_provider_embeds_again(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    second = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    assert second["embedded"] == first["chunks_total"]
+    assert second["reused"] == 0
+    assert all(row["dim"] == StubEmbeddingProvider().dim for row in _rows(state))
+
+
+def test_none_provider_keeps_stored_vectors(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+    assert all(row["dim"] == StubEmbeddingProvider().dim for row in _rows(state))
+    back = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    assert back["embedded"] == 0
+    assert back["reused"] == first["chunks_total"]
+
+
+def test_added_line_embeds_only_the_changed_chunk(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    util = repo / "src" / "mini_py" / "util.py"
+    before = next(row for row in _rows(state) if row["symbol"] == "add")
+    util.write_text("# one more line\n" + util.read_text(encoding="utf-8"), encoding="utf-8")
+
+    provider = _Recording()
+    result = sync_index(repo, state_dir=state, provider=provider)
+
+    assert result["embedded"] == 1
+    assert "# one more line" in provider.texts[0]
+    after = next(row for row in _rows(state) if row["symbol"] == "add")
+    assert after["chunk_id"] == before["chunk_id"]
+    assert after["start_line"] == before["start_line"] + 1
+
+
+def test_force_also_deletes_removed_chunks(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    (repo / "src" / "mini_py" / "util.py").unlink()
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+
+    result = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider(), force=True)
+
+    assert result["deleted"] >= 1
+    assert not [row for row in _rows(state) if row["path"].endswith("mini_py/util.py")]
 
 
 def test_keyword_search_with_none_provider(tmp_path: Path) -> None:
