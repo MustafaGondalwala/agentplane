@@ -16,11 +16,20 @@ from typing import Any
 
 from agentplane.domain.modules import Module, ModuleMap, ModuleMapError, parse_modules
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
+from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import sessions as session_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
-__all__ = ["ContextError", "Pack", "est_tokens", "pack"]
+__all__ = [
+    "ContextError",
+    "Pack",
+    "est_tokens",
+    "for_registration",
+    "for_session_start",
+    "pack",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -78,6 +87,58 @@ def pack(
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
     }
     return _fit(bodies, budget)
+
+
+def for_registration(
+    agent: str,
+    *,
+    role: str | None = None,
+    module: str | None = None,
+    root: Path,
+    state_dir: Path,
+    budget: int = _DEFAULT_BUDGET,
+) -> Pack:
+    """Pack for ``agent register`` and ``bind``.
+
+    ``module`` wins when it is set. Otherwise the pack uses ``role``, or
+    ``coding`` when no role is given. The caller puts ``text``, ``tokens``,
+    and ``omitted`` on the command result.
+    """
+    if isinstance(module, str) and module.strip():
+        return pack(agent, module=module.strip(), budget=budget, root=root, state_dir=state_dir)
+    chosen = role.strip() if isinstance(role, str) and role.strip() else "coding"
+    return pack(agent, role=chosen, budget=budget, root=root, state_dir=state_dir)
+
+
+def for_session_start(
+    session_id: str,
+    *,
+    root: Path,
+    state_dir: Path,
+    budget: int = _DEFAULT_BUDGET,
+) -> Pack | None:
+    """Pack for a session-start hook, or ``None`` when the session is unbound.
+
+    The agent id comes from the session binding. The role comes from the agent
+    row, or ``coding`` when the row has none.
+    """
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    root = _require_path(root, "root")
+    state_dir = _require_path(state_dir, "state_dir")
+    try:
+        with read_connection(state_dir) as conn:
+            agent = session_repo.resolve_session(conn, session_id.strip())
+            row = agent_repo.get_agent(conn, agent) if agent else None
+    except DatabaseNotFoundError:
+        _log.info("plane database is missing in %s", state_dir)
+        return None
+    if not agent:
+        return None
+    role = "coding"
+    if row is not None and isinstance(row.get("role"), str) and row["role"].strip():
+        role = row["role"].strip()
+    return pack(agent, role=role, budget=budget, root=root, state_dir=state_dir)
 
 
 def _require_path(value: object, label: str) -> Path:

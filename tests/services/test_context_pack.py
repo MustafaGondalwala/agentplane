@@ -6,9 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from agentplane.services.context import ContextError, est_tokens, pack
+from agentplane.services.context import (
+    ContextError,
+    est_tokens,
+    for_registration,
+    for_session_start,
+    pack,
+)
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import talk, tickets, workflow
+from agentplane.storage.repositories import agents, sessions, talk, tickets, workflow
 
 _REPO = Path(__file__).resolve().parents[2]
 _NOW = "2026-12-12T06:00:00Z"
@@ -244,6 +250,40 @@ def test_unknown_names_bad_map_and_zero_budget(tmp_path: Path) -> None:
     assert zero.tokens == 0
     with pytest.raises(ContextError):
         pack("worker-1", module=1, root=root, state_dir=state)  # type: ignore[arg-type]
+
+
+def test_registration_and_session_start_packs(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="worker-1",
+            role="qa",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=_NOW,
+        )
+        sessions.bind_session(conn, "sess-1", "worker-1", runtime="cli", now=_NOW)
+    by_module = for_registration("worker-1", module="cards", role="qa", root=root, state_dir=state)
+    by_role = for_registration("worker-1", role="qa", root=root, state_dir=state)
+    started = for_session_start("sess-1", root=root, state_dir=state)
+    missing = for_session_start("sess-missing", root=root, state_dir=state)
+    assert started is not None
+    assert "lead: ada" in by_module.text
+    assert "docs: docs/cards.md" in by_module.text
+    assert "lead: bea" in by_role.text
+    assert "lead: bea" in started.text
+    assert started.tokens <= 4000
+    assert missing is None
+    assert for_session_start("sess-1", root=root, state_dir=tmp_path / "empty") is None
 
 
 def test_selectors_and_paths_are_checked(tmp_path: Path) -> None:
