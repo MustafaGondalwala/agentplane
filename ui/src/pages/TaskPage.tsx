@@ -74,13 +74,15 @@ export function TaskView({
           <p>
             {task.task_id} · {task.module || "no module"} · {task.assignee || "unassigned"}
           </p>
-          <p class="stepper" aria-hidden="true">
-            {STEPS.map((step, index) => (
-              <span key={step} class={index < current ? "is-done" : index === current ? "is-current" : ""}>
-                {index <= current ? "●" : "○"} {COLUMN_LABEL[step]}
-              </span>
-            ))}
-          </p>
+          {task.state !== "cancelled" ? (
+            <p class="stepper" aria-hidden="true">
+              {STEPS.map((step, index) => (
+                <span key={step} class={index < current ? "is-done" : index === current ? "is-current" : ""}>
+                  {index <= current ? "●" : "○"} {COLUMN_LABEL[step]}
+                </span>
+              ))}
+            </p>
+          ) : null}
           <p>Current stage: {stageName(task.state)}{task.state === "blocked" && task.blocked_reason ? ` — ${task.blocked_reason}` : ""}</p>
           {task.state === "blocked" ? <StatusPill tone="warn">Blocked</StatusPill> : null}
           {gate ? (
@@ -92,9 +94,9 @@ export function TaskView({
               recordsPhase={gate === 2 ? pullsPhase : "unused"}
               onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
             />
-          ) : (
+          ) : task.state !== "done" && task.state !== "cancelled" ? (
             <p>Gate 2 opens after QA verdict.</p>
-          )}
+          ) : null}
           <section aria-labelledby="plans-heading">
             <h2 id="plans-heading">Plans</h2>
             {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}
@@ -127,7 +129,7 @@ export function TaskView({
             <ul>
               {detail?.decisions.map((decision) => (
                 <li key={`${decision.gate}-${decision.at}`}>
-                  Gate {decision.gate} {decision.decision} by {decision.decided_by} at {formatTime(decision.at)}
+                  Gate {decision.gate} {decision.decision.replaceAll("_", " ")} by {decision.decided_by} at {formatTime(decision.at)}
                   {decision.note ? ` — ${decision.note}` : ""}
                 </li>
               ))}

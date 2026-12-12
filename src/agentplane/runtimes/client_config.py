@@ -2,8 +2,11 @@
 
 HTTP MCP shape pinned here (Claude Code project ``.mcp.json``)::
 
-    mcpServers.agentplane = {type: http, url, headers.Authorization}
+    mcpServers.agentplane = {type: http, url, headersHelper}
     mcpServers.agentplane-stdio = {type: stdio, command, args}  # fallback only
+
+``.mcp.json`` is committed, so it never holds the bearer token: Claude Code runs
+``agentplane mcp-headers`` to get it on each connection.
 
 Hook commands are ``agentplane hook claude <Event>`` for every key in
 ``EVENT_MAP["claude"]``.
@@ -21,10 +24,12 @@ from typing import Any, Protocol
 
 from agentplane.runtimes.hook_events import EVENT_MAP
 from agentplane.services.clock import Clock, iso
+from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "AGENTS_BLOCK",
     "CLIENT_MANIFEST",
+    "HEADERS_HELPER",
     "MARKER_END",
     "MARKER_START",
     "ClaudeCodeWriter",
@@ -32,6 +37,7 @@ __all__ = [
     "ClientWriter",
     "PlannedFile",
     "fallback_paths",
+    "has_static_token",
     "render_diff",
     "uninstall_client",
 ]
@@ -39,6 +45,7 @@ __all__ = [
 MARKER_START = "<!-- agentplane:start -->"
 MARKER_END = "<!-- agentplane:end -->"
 CLIENT_MANIFEST = "client.json"
+HEADERS_HELPER = "agentplane mcp-headers"
 _HTTP_SERVER = "agentplane"
 _STDIO_SERVER = "agentplane-stdio"
 _MCP_SERVERS = (_HTTP_SERVER, _STDIO_SERVER)
@@ -75,7 +82,7 @@ class ClientWriter(Protocol):
 
     def detect(self, repo: Path) -> bool: ...
 
-    def plan(self, repo: Path, *, project_id: str, port: int, token: str) -> list[PlannedFile]: ...
+    def plan(self, repo: Path, *, project_id: str, port: int) -> list[PlannedFile]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +94,18 @@ class PlannedFile:
     after: str
     kind: str
     created: bool
+
+
+def has_static_token(mcp_text: str | None) -> bool:
+    """True when the ``agentplane`` entry of an ``.mcp.json`` carries an Authorization header."""
+    try:
+        data = json.loads(mcp_text or "")
+    except ValueError:
+        return False
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    entry = servers.get(_HTTP_SERVER) if isinstance(servers, dict) else None
+    headers = entry.get("headers") if isinstance(entry, dict) else None
+    return isinstance(headers, dict) and "Authorization" in headers
 
 
 def hook_command(event: str) -> str:
@@ -138,7 +157,7 @@ class ClaudeCodeWriter:
             return on_path
         return shutil.which("claude") is not None
 
-    def plan(self, repo: Path, *, project_id: str, port: int, token: str) -> list[PlannedFile]:
+    def plan(self, repo: Path, *, project_id: str, port: int) -> list[PlannedFile]:
         """Build the three Claude Code edits. Invalid JSON is refused before any write."""
         mcp_rel = ".mcp.json"
         hooks_rel = ".claude/settings.json"
@@ -148,7 +167,7 @@ class ClaudeCodeWriter:
                 repo,
                 mcp_rel,
                 "mcp",
-                lambda data: _merge_mcp(data, project_id=project_id, port=port, token=token),
+                lambda data: _merge_mcp(data, project_id=project_id, port=port),
             ),
             _plan_json(repo, hooks_rel, "hooks", _merge_hooks),
             _plan_agents(repo, agents_rel),
@@ -171,6 +190,11 @@ def apply_planned(
     stamp = iso(clock()).replace(":", "-")
     backup_root = state_dir / "backups" / stamp
     try:
+        # Every destination is checked before the first write.
+        require_inside(state_dir, state_dir / CLIENT_MANIFEST)
+        for item in planned:
+            require_inside(repo, repo / item.relative)
+            require_inside(state_dir, backup_root / item.relative)
         for item in planned:
             path = repo / item.relative
             if item.before is not None and path.is_file():
@@ -269,7 +293,7 @@ def _plan_json(
     kind: str,
     merge: Any,
 ) -> PlannedFile:
-    path = repo / relative
+    path = _client_file(repo, relative)
     before: str | None = None
     data: dict[str, Any] = {}
     if path.is_file():
@@ -294,6 +318,18 @@ def _plan_json(
     )
 
 
+def _client_file(repo: Path, relative: str) -> Path:
+    """``repo / relative``, refused before any write when it leads outside ``repo``."""
+    path = repo / relative
+    if not is_inside(repo, path):
+        raise ClientConfigError(
+            f"{relative} is a link that leads outside the repository. "
+            "next: replace it with a regular file, then agentplane init --yes",
+            written=[],
+        )
+    return path
+
+
 def _kind_for(relative: str) -> str:
     name = Path(relative).name
     if name == "AGENTS.md":
@@ -304,7 +340,7 @@ def _kind_for(relative: str) -> str:
 
 
 def _plan_agents(repo: Path, relative: str) -> PlannedFile:
-    path = repo / relative
+    path = _client_file(repo, relative)
     before = path.read_text(encoding="utf-8") if path.is_file() else None
     if before is None:
         after = AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n"
@@ -319,14 +355,14 @@ def _plan_agents(repo: Path, relative: str) -> PlannedFile:
     )
 
 
-def _merge_mcp(data: dict[str, Any], *, project_id: str, port: int, token: str) -> None:
+def _merge_mcp(data: dict[str, Any], *, project_id: str, port: int) -> None:
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         servers = {}
     servers[_HTTP_SERVER] = {
         "type": "http",
         "url": f"http://127.0.0.1:{port}/mcp/{project_id}",
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headersHelper": HEADERS_HELPER,
     }
     servers[_STDIO_SERVER] = {
         "type": "stdio",

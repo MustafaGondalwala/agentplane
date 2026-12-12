@@ -13,6 +13,7 @@ from typing import Any
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
@@ -71,7 +72,7 @@ def run_listener(
     Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
     0 = wake arrived, 2 = timeout, 3 = superseded.
     """
-    pidfile = listener_pid_path(state_dir, agent_id)
+    pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
     pidfile.parent.mkdir(parents=True, exist_ok=True)
     my_pid = os.getpid()
     pidfile.write_text(f"{my_pid}\n", encoding="utf-8")

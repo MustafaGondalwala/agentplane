@@ -16,12 +16,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentplane.api.errors import NotFoundError, ProjectMismatchError, ProjectRequiredError
+from agentplane.api.errors import (
+    ForbiddenError,
+    NotFoundError,
+    ProjectMismatchError,
+    ProjectRequiredError,
+)
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "DEFAULT_PORT",
+    "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
@@ -36,6 +43,7 @@ __all__ = [
     "load_user_config",
     "modules_toml_text",
     "read_bearer_token",
+    "refuse_symlinked_state_dir",
     "remove_project",
     "resolve_project",
     "set_daemon_autostart",
@@ -43,6 +51,8 @@ __all__ = [
 
 DEFAULT_PORT = 8766
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# TOML basic strings may not hold these raw.
+_TOML_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +97,7 @@ def default_config_path() -> Path:
 
 def _toml_quote(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = _TOML_CONTROL_RE.sub(lambda match: f"\\u{ord(match.group()):04x}", escaped)
     return f'"{escaped}"'
 
 
@@ -176,6 +187,20 @@ def ensure_bearer_token(
     return token
 
 
+def refuse_symlinked_state_dir(path: Path) -> None:
+    """Raise ``ForbiddenError`` when ``path`` or ``path/.agentplane`` is a symlinked state dir.
+
+    ``path`` is a repository or its ``.agentplane``. A repository can ship that name
+    as a link, which would send database writes and ``uninstall --purge`` elsewhere.
+    """
+    for candidate in (path, path / ".agentplane"):
+        if candidate.name == ".agentplane" and candidate.is_symlink():
+            raise ForbiddenError(
+                f"{candidate} is a symlink; .agentplane must be a real directory",
+                details={"path": str(candidate)},
+            )
+
+
 def _record_from_entry(pid: str, entry: Mapping[str, Any]) -> ProjectRecord:
     repo = Path(str(entry["repo_path"])).expanduser().resolve()
     state_dir = Path(str(entry.get("state_dir") or (repo / ".agentplane"))).expanduser().resolve()
@@ -241,6 +266,10 @@ def is_registered(resolved: ResolvedProject, config_path: Path | None = None) ->
     return _record_from_entry(resolved.id, entry).state_dir == resolved.state_dir
 
 
+class ProjectIdInUseError(ValueError):
+    """The requested project id belongs to another repository."""
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -254,6 +283,7 @@ def add_project(
     an id that no other project uses. An explicit ``project_id`` that belongs to
     another existing repository raises ``ValueError``.
     """
+    refuse_symlinked_state_dir(Path(repo_path).expanduser())
     repo = Path(repo_path).expanduser().resolve()
     if repo.name == ".agentplane":
         state_dir = repo
@@ -269,7 +299,7 @@ def add_project(
         if isinstance(other, Mapping):
             holder = _record_from_entry(pid, other)
             if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                raise ValueError(
+                raise ProjectIdInUseError(
                     f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
                     f"or run: agentplane project remove {pid}"
                 )
@@ -304,9 +334,23 @@ def remove_project(project_id: str, config_path: Path | None = None) -> bool:
     return True
 
 
+def _resolved_from_record(record: ProjectRecord, source: str) -> ResolvedProject:
+    """Resolve a registered project, refusing one whose ``.agentplane`` became a symlink."""
+    refuse_symlinked_state_dir(record.repo_path / ".agentplane")
+    return ResolvedProject(
+        id=record.id,
+        name=record.name,
+        repo_path=record.repo_path,
+        state_dir=record.state_dir,
+        db_path=record.db_path,
+        source=source,
+    )
+
+
 def _resolve_path_candidate(
     raw: Path | str, *, source: str, config_path: Path | None
 ) -> ResolvedProject:
+    refuse_symlinked_state_dir(Path(raw).expanduser())
     candidate = Path(raw).expanduser().resolve()
     if candidate.name == ".agentplane":
         state_dir = candidate
@@ -318,14 +362,7 @@ def _resolve_path_candidate(
     # AGENT_PLANE_DIR may name a registered state directory with any folder name.
     record = _state_dir_record(candidate, projects) or _state_dir_record(state_dir, projects)
     if record:
-        return ResolvedProject(
-            id=record.id,
-            name=record.name,
-            repo_path=record.repo_path,
-            state_dir=record.state_dir,
-            db_path=record.db_path,
-            source=source,
-        )
+        return _resolved_from_record(record, source)
     return ResolvedProject(
         id=_unused_id(repo, projects),
         name=repo.name or "project",
@@ -397,14 +434,8 @@ def resolve_project(
             doc = load_user_config(config_path)
             entry = (doc.get("projects") or {}).get(raw_arg)
             if isinstance(entry, Mapping):
-                rec = _record_from_entry(raw_arg, entry)
-                flag_resolved = ResolvedProject(
-                    id=rec.id,
-                    name=rec.name,
-                    repo_path=rec.repo_path,
-                    state_dir=rec.state_dir,
-                    db_path=rec.db_path,
-                    source=f"--project {raw_arg}",
+                flag_resolved = _resolved_from_record(
+                    _record_from_entry(raw_arg, entry), f"--project {raw_arg}"
                 )
             else:
                 flag_resolved = _resolve_path_candidate(
@@ -475,7 +506,7 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
     Missing patterns are appended; lines already in the file are kept. A second
     call changes nothing.
     """
-    path = state_dir / ".gitignore"
+    path = require_inside(state_dir, state_dir / ".gitignore")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     present = {line.strip() for line in text.splitlines()}
     missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
@@ -492,10 +523,10 @@ def knowledge_store(repo_path: Path, state_dir: Path, *, clock: Clock = utc_now)
 
 def modules_toml_text(resolved: ResolvedProject) -> str | None:
     """Return the project's ``modules.toml`` text, or ``None`` when it has no module map."""
-    for path in (
-        resolved.repo_path / ".agentplane" / "modules.toml",
-        resolved.state_dir / "modules.toml",
+    for base, path in (
+        (resolved.repo_path, resolved.repo_path / ".agentplane" / "modules.toml"),
+        (resolved.state_dir, resolved.state_dir / "modules.toml"),
     ):
-        if path.is_file():
+        if path.is_file() and is_inside(base, path):
             return path.read_text(encoding="utf-8")
     return None

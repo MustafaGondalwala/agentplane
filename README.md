@@ -24,10 +24,8 @@ terminal.
 
 ```sh
 cd path/to/your-repo
-agentplane init 3</dev/null
+agentplane init
 ```
-
-`3</dev/null` works around a known bug: without it, `init` stops with `OSError: [Errno 9] Bad file descriptor`.
 
 `init` shows a diff and asks two questions:
 
@@ -37,11 +35,13 @@ agentplane init 3</dev/null
 It creates `.agentplane/` and `.mcp.json`, adds hooks to `.claude/settings.json` and a short block to `AGENTS.md`,
 and starts a daemon on `127.0.0.1:8766`.
 
-**`.mcp.json` now holds the daemon's access token. Do not commit it, or `.agentplane/`.** `git status` must not
-show either one before you commit:
+**`.mcp.json` now holds the daemon's access token. Do not commit it.** Git ignores only that file and the state files
+under `.agentplane/` that stay on one machine (`plane.db*`, `index.db*`, `local/`, `backups/`, `activity/`,
+`listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md`, `knowledge/.lock`). `modules.toml` and
+`knowledge/` are meant to be committed. `git status` must not show `.mcp.json` or those state files before you commit:
 
 ```sh
-printf '.agentplane/\n.mcp.json\n' >> .gitignore
+printf '.mcp.json\n.agentplane/plane.db*\n.agentplane/index.db*\n.agentplane/local/\n.agentplane/backups/\n.agentplane/activity/\n.agentplane/listeners/\n.agentplane/artifacts/\n.agentplane/client.json\n.agentplane/scan.json\n.agentplane/scan.md\n.agentplane/knowledge/.lock\n' >> .gitignore
 ```
 
 A `.mcp.json` that git already tracks stays tracked: move the token out before you commit that file.
@@ -87,30 +87,28 @@ Then alice closes the thread:
 agentplane --as alice thread close --id <id>
 ```
 
-Two things keep a restarted listener from returning at once. After each wake, the chat runs
-`agentplane --as <id> sync --advance` first. And the chat that asked closes the thread once it has the answer: an
-answered, open thread stays in its inbox. The join prompt does not say either yet, so tell the chat if you see it
-restart its listener again and again.
+The join prompt tells each chat the loop: after a wake, `agentplane --as <id> sync --advance` before restarting
+the listener, and the chat that asked closes the thread once it has the answer.
 
 ### If port 8766 is taken
 
 `init` has no port option. Start the daemon on another port first, then run `init`, which reuses it:
 
 ```sh
-agentplane serve --detach --port 8800 3</dev/null
-agentplane init 3</dev/null
+agentplane serve --detach --port 8800
+agentplane init
 ```
 
 ### Stop and remove
 
 ```sh
-agentplane uninstall                                 # removes the client config init wrote, and the login item
-kill -9 "$(cat ~/.config/agentplane/daemon.pid)"     # plain kill does not stop the daemon yet (known bug)
+agentplane uninstall                                 # removes the client config init wrote, and an unshared login item
+kill "$(cat ~/.config/agentplane/daemon.pid)"
 ```
 
-The daemon and the login item are shared by all your repositories: if another repository still uses agentplane,
-do not stop the daemon, and run `agentplane init --autostart` there to put the login item back. `.agentplane/`
-with the database stays in place.
+The daemon and the login item are shared by all your repositories. `uninstall` keeps the login item while
+another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
+daemon. `.agentplane/` with the database stays in place.
 
 A git install does not include the web dashboard. The commands above do not need it.
 

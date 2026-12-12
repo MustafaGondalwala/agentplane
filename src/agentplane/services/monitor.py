@@ -29,6 +29,7 @@ from agentplane.services.clock import Clock, parse_iso, utc_now
 from agentplane.services.ports import BackgroundJobs, ListenerHealth
 from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import monitor as repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -125,8 +126,9 @@ def record(
         }
         line = {k: v for k, v in raw_line.items() if v is not None and v != ""}
         adir = activity_dir(state_dir)
+        target = require_inside(Path(state_dir), adir / f"{when:%Y%m%d}.jsonl")
         adir.mkdir(parents=True, exist_ok=True)
-        with (adir / f"{when:%Y%m%d}.jsonl").open("a", encoding="utf-8") as fh:
+        with target.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
         return True
     except (OSError, ValueError, TypeError) as exc:
@@ -179,6 +181,8 @@ def record_hook(
 def _read_new(conn: sqlite3.Connection, adir: Path) -> list[dict[str, Any]]:
     collected: list[dict[str, Any]] = []
     for f in sorted(adir.glob("*.jsonl")):
+        if not is_inside(adir.parent, f):
+            continue
         off = repo.get_offset(conn, f.name)
         size = f.stat().st_size
         if size <= off:

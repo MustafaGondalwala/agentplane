@@ -8,6 +8,7 @@ from pathlib import Path
 from agentplane.domain.chunk import Chunk, content_hash, file_hash
 from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
 from agentplane.domain.scan import ScanResult, SymbolRecord
+from agentplane.storage.repo_paths import is_inside
 
 __all__ = ["chunk_from_scan"]
 
@@ -56,7 +57,7 @@ def chunk_from_scan(
 def _load_modules(repo: Path) -> ModuleMap | None:
     for name in ("modules.toml", "modules.proposed.toml"):
         path = repo / ".agentplane" / name
-        if not path.is_file():
+        if not path.is_file() or not is_inside(repo, path):
             continue
         parsed = _parse_modules_file(path)
         if parsed is not None:

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
+import urllib.error
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -11,8 +13,8 @@ from typing import Any
 import pytest
 
 from agentplane.cli.main import main
-from agentplane.embeddings import StubEmbeddingProvider, get_provider
-from agentplane.services.index import keyword_search, sync_index
+from agentplane.embeddings import StubEmbeddingProvider, get_provider, providers
+from agentplane.services.index import search, sync_index
 from agentplane.storage import index_db
 from agentplane.storage.index_db import IndexStore
 
@@ -33,6 +35,43 @@ def _mini_repo(tmp_path: Path) -> Path:
 def test_get_provider_stub_and_none() -> None:
     assert get_provider("stub").name == "stub"
     assert get_provider("none").dim == 0
+
+
+def _fake_tags(monkeypatch: pytest.MonkeyPatch, body: bytes | None) -> None:
+    """Answer Ollama's model list with ``body``; ``None`` means nothing is listening."""
+
+    def fake_open(url: str, *, timeout_s: float) -> io.BytesIO:
+        assert url == "http://127.0.0.1:11434/api/tags"
+        if body is None:
+            raise urllib.error.URLError("refused")
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(providers, "_open", fake_open)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"models": [{"name": "nomic-embed-text:latest"}]}', "ollama"),
+        (b'{"models": [{"name": "llama3:latest"}]}', "none"),
+        (b"[]", "none"),
+        (None, "none"),
+    ],
+)
+def test_auto_provider_needs_a_ready_ollama(
+    monkeypatch: pytest.MonkeyPatch, body: bytes | None, expected: str
+) -> None:
+    _fake_tags(monkeypatch, body)
+    assert get_provider("auto").name == expected
+
+
+def test_index_without_provider_never_uses_the_stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _mini_repo(tmp_path)
+    _fake_tags(monkeypatch, None)
+    assert main(["--json", "index", str(repo)], env={}, cwd=tmp_path) == 0
+    assert '"none"' in capsys.readouterr().out
 
 
 def test_openai_compatible_requires_allow_remote() -> None:
@@ -184,9 +223,9 @@ def test_keyword_search_with_none_provider(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
     sync_index(repo, state_dir=state, provider=get_provider("none"))
-    add_paths = {h["path"] for h in keyword_search(state, "add", limit=10)}
+    add_paths = {h.path for h in search(state, "add", limit=10)}
     assert "src/mini_py/util.py" in add_paths
-    greet_paths = {h["path"] for h in keyword_search(state, "greeting", limit=10)}
+    greet_paths = {h.path for h in search(state, "greeting", limit=10)}
     assert "src/mini_py/cli.py" in greet_paths
 
 
@@ -203,17 +242,18 @@ def test_keyword_search_without_fts5(tmp_path: Path, monkeypatch: pytest.MonkeyP
     state = repo / ".agentplane"
     sync_index(repo, state_dir=state, provider=get_provider("none"))
 
-    hits = keyword_search(state, "add integers", limit=10)
+    hits = search(state, "add integers", limit=10)
 
-    assert [h["symbol"] for h in hits] == ["add"]
-    assert hits[0]["score"] > 0
-    assert keyword_search(state, "integers zebra", limit=10) == []
-    assert keyword_search(state, "::", limit=10) == []
+    assert hits[0].symbol == "add"
+    assert hits[0].score > 0
+    assert search(state, "integers zebra", limit=10)[0].symbol == "add"
+    assert search(state, "zebra", limit=10) == []
+    assert search(state, "::", limit=10) == []
 
     (repo / "src" / "mini_py" / "util.py").unlink()
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     sync_index(repo, state_dir=state, provider=get_provider("none"))
-    assert keyword_search(state, "add integers", limit=10) == []
+    assert search(state, "integers", limit=10) == []
 
 
 def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,4 +265,4 @@ def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.Mo
     second = sync_index(repo, state_dir=state, provider=get_provider("none"))
 
     assert second["embedded"] == first["chunks_total"]
-    assert keyword_search(state, "add integers", limit=10)
+    assert search(state, "add integers", limit=10)

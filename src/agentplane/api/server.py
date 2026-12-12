@@ -13,7 +13,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from agentplane.api.auth import AuthManager
-from agentplane.api.errors import ApiError, InternalError, NotFoundError, error_envelope
+from agentplane.api.errors import (
+    ApiError,
+    ForbiddenError,
+    InternalError,
+    NotFoundError,
+    error_envelope,
+)
 from agentplane.api.events import iter_sse_frames
 from agentplane.api.routes import ApiRouter
 from agentplane.mcp.http import McpHttpHandler
@@ -21,6 +27,10 @@ from agentplane.mcp.http import McpHttpHandler
 __all__ = ["DaemonServer"]
 
 log = logging.getLogger(__name__)
+
+_MAX_BODY_BYTES = 4 * 1024 * 1024
+# The pair exchange needs no credentials and carries one short code.
+_MAX_PAIR_BODY_BYTES = 4 * 1024
 
 _PAIR_HTML = """<!doctype html>
 <html lang="en">
@@ -85,6 +95,8 @@ class _DaemonHTTPServer(ThreadingHTTPServer):
 
 class _RequestHandler(BaseHTTPRequestHandler):
     server: _DaemonHTTPServer
+    # Socket timeout, so a client that stops sending does not hold a thread.
+    timeout = 30.0
 
     def log_message(self, format: str, *args: Any) -> None:
         log.debug(format, *args)
@@ -117,7 +129,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _read_json_body(self, limit: int = _MAX_BODY_BYTES) -> dict[str, Any]:
         length_raw = self.headers.get("Content-Length") or "0"
         try:
             length = max(0, int(length_raw))
@@ -125,7 +137,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
             length = 0
         if length == 0:
             return {}
-        raw = self.rfile.read(length)
+        if length > limit:
+            raise ForbiddenError("request body is too large", details={"limit_bytes": limit})
+        try:
+            raw = self.rfile.read(length)
+        except TimeoutError as err:
+            raise ForbiddenError("request body did not arrive in time") from err
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -152,7 +169,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if path == "/v1/auth/pair" and method == "POST":
                 self.server.auth.check_host(headers.get("Host"), port=port)
                 self.server.auth.check_origin(headers.get("Origin"), port=port)
-                body = self._read_json_body()
+                body = self._read_json_body(_MAX_PAIR_BODY_BYTES)
                 session = self.server.auth.exchange_pair_code(str(body.get("code") or ""))
                 self._send_json(
                     200,
@@ -167,7 +184,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path.startswith("/v1/"):
-                self.server.auth.authenticate(headers, method=method, port=port)
+                auth = self.server.auth.authenticate(headers, method=method, port=port)
                 parts = [p for p in path.split("/") if p]
                 if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "projects":
                     resolved = self.server.router.resolve_project_for_route(parts[2])
@@ -181,7 +198,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                         self._send_sse(resolved.state_dir, since_seq=since_seq)
                         return
                 body = self._read_json_body() if method in ("POST", "PUT", "PATCH") else {}
-                resp = self.server.router.handle(method, path, query=query, body=body)
+                resp = self.server.router.handle(method, path, query=query, body=body, auth=auth)
                 self._send_json(resp.status, resp.body, extra_headers=resp.headers)
                 return
 
