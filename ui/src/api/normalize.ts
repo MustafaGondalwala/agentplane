@@ -712,11 +712,20 @@ export function normalizeTaskCards(body: unknown): TaskCard[] {
 function mapValidation(value: unknown): PlanValidation {
   const row = isRecord(value) ? value : {};
   return {
-    passed: numOrNull(row.passed) ?? 0,
-    total: numOrNull(row.total) ?? 0,
+    passed: numOrNull(row.passed) ?? numOrNull(row.checks_passed) ?? 0,
+    total: numOrNull(row.total) ?? numOrNull(row.checks_total) ?? 0,
     scope_violations: arr(row.scope_violations).map((item) => str(item)).filter(Boolean),
     lock_conflicts: arr(row.lock_conflicts).map((item) => str(item)).filter(Boolean),
   };
+}
+
+/** A plan step is plain text, `{text|summary}`, or a lane G `{file, what}` object. */
+function stepText(step: unknown): string {
+  if (typeof step === "string") return step;
+  if (!isRecord(step)) return "";
+  const text = str(step.text, str(step.summary));
+  if (text) return text;
+  return [str(step.file), str(step.what, str(step.action))].filter(Boolean).join(": ");
 }
 
 function mapPlan(row: Record<string, unknown>): TaskPlan | null {
@@ -729,7 +738,7 @@ function mapPlan(row: Record<string, unknown>): TaskPlan | null {
     id,
     version: str(row.version),
     summary: str(row.summary),
-    steps: arr(row.steps).map((step) => (typeof step === "string" ? step : isRecord(step) ? str(step.text, str(step.summary)) : "")).filter(Boolean),
+    steps: arr(row.steps).map(stepText).filter(Boolean),
     test_plan: testPlan,
     validation: mapValidation(row.validation),
   };

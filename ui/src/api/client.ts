@@ -159,7 +159,15 @@ export async function loadHealth(): Promise<DaemonStatus> {
 }
 
 export async function loadGates(projectId: string): Promise<GateItem[]> {
-  return normalizeGates(await requestJson(projectPath(projectId, "gates"), { projectId }));
+  const gates = normalizeGates(await requestJson(projectPath(projectId, "gates"), { projectId }));
+  if (gates.every((gate) => gate.title !== gate.task_id)) return gates;
+  // GET /gates returns no task title, so take it from the task list. A failed lookup keeps the id.
+  const titles = await requestJson(`${projectPath(projectId, "tasks")}?limit=200`, { projectId })
+    .then((body) => new Map(normalizeTaskCards(body).map((task) => [task.task_id, task.title])))
+    .catch(() => new Map<string, string>());
+  return gates.map((gate) =>
+    gate.title === gate.task_id ? { ...gate, title: titles.get(gate.task_id) ?? gate.title } : gate,
+  );
 }
 
 export async function loadTasks(projectId: string): Promise<TaskCard[]> {
