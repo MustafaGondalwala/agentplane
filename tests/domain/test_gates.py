@@ -289,6 +289,84 @@ def test_require_spec_refuses_a_missing_standards_heading() -> None:
     assert any("standards heading not found" in error for error in result["errors"])
 
 
+def _anchor_errors(where: str, **kwargs: Any) -> list[str]:
+    plan = _spec_plan(
+        steps=[
+            _spec_step(where=where),
+            _spec_step(
+                file="tests/domain/test_gates.py", action="test", where="new tests", depends_on=[1]
+            ),
+        ]
+    )
+    return list(validate_plan(plan, require_spec=True, **kwargs)["errors"])
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "After the imports",
+        "top of file, e.g. near the docstring",
+        "i.e. README.md and docs/design/cli.md",
+        "`pyproject.toml` under src/my_pkg/thing",
+        "the `task submit-plan` subcommand of the CLI",
+    ],
+)
+def test_plain_words_and_file_names_name_no_symbol(where: str) -> None:
+    assert _anchor_errors(where, symbols=[]) == []
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [
+        ("after `main`", "main"),
+        ("after `main()`", "main"),
+        ("inside _handle_tasks", "_handle_tasks"),
+        ("on WorkflowEngine", "WorkflowEngine"),
+        ("after APIError", "APIError"),
+        ("after Talk.reply.", "Talk.reply"),
+        ("the `call of submit_plan` here", "submit_plan"),
+    ],
+)
+def test_identifiers_are_checked_against_the_symbol_map(where: str, name: str) -> None:
+    assert _anchor_errors(where, symbols=[]) == [
+        f"step 1: where anchor not in the symbol map: {name}"
+    ]
+
+
+def test_the_symbol_check_skips_a_file_the_caller_did_not_map() -> None:
+    assert _anchor_errors("after `main`", symbols=[], mapped_files=[]) == []
+    assert _anchor_errors(
+        "after `main`", symbols=[], mapped_files=["./src/agentplane/domain/talk.py"]
+    )
+
+
+def test_a_change_to_a_missing_file_is_refused() -> None:
+    assert _anchor_errors("top of file", existing_files=[]) == [
+        "step 1: modify needs an existing file: src/agentplane/domain/talk.py"
+    ]
+    # The test step of the same plan may create its file, unless it names a symbol.
+    plan = _spec_plan(
+        steps=[_spec_step(action="test", where="after `main`", file="tests/domain/test_gates.py")]
+    )
+    errors = validate_plan(plan, require_spec=True, existing_files=[])["errors"]
+    assert errors == ["step 1: test needs an existing file: tests/domain/test_gates.py"]
+
+
+def test_a_path_outside_the_repository_is_refused_once() -> None:
+    errors = _anchor_errors(
+        "after `main`",
+        symbols=[],
+        mapped_files=[],
+        file_lines={},
+        existing_files=["tests/domain/test_gates.py"],
+        outside_root=["src/agentplane/domain/talk.py", "src/agentplane/services/talk.py"],
+    )
+    assert [error for error in errors if error.startswith("step 1:")] == [
+        "step 1: src/agentplane/domain/talk.py resolves outside the repository",
+        "step 1: src/agentplane/services/talk.py resolves outside the repository",
+    ]
+
+
 @pytest.mark.parametrize(
     ("a", "b", "expected"),
     [
