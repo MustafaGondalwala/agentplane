@@ -13,7 +13,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -255,3 +255,55 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         assert master["heavy_job"] is True
     finally:
         srv.stop()
+
+
+def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coding",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def call(**arguments: object) -> dict[str, object]:
+        status, body = handler.handle_http(
+            "demo",
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "plane_task", "arguments": arguments},
+            },
+            agent_id="master",
+        )
+        assert status == 200
+        return body
+
+    made = json.loads(
+        call(action="create_goal", title="Ship it", created_by="human")["result"]["content"][0][
+            "text"
+        ]
+    )
+    listed = json.loads(call(action="list_goals", status="todo")["result"]["content"][0]["text"])
+
+    assert [g["goal_id"] for g in listed["result"]] == [made["result"]["goal_id"]]
+    with read_connection(repo / ".agentplane") as conn:
+        creators = [
+            row["from_agent"]
+            for row in conn.execute("SELECT from_agent FROM events WHERE kind = 'goal.created'")
+        ]
+    assert creators == ["master"]
+    assert "goal title is required" in call(action="create_goal", title=" ")["error"]["message"]

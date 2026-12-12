@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
-from agentplane.cli import task_verbs
+from agentplane.cli import goal_verbs, task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -522,6 +522,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp_work_block.add_argument("--item", required=True)
     sp_work_block.add_argument("--reason", required=True)
     sp_work_block.add_argument("--planner", default=None)
+
+    # goal
+    sp_goal = add(sub, "goal", help="Goal commands")
+    goal_verbs.add_parsers(add, sp_goal.add_subparsers(dest="goal_cmd", required=True))
 
     # task
     sp_ts = add(sub, "task", help="Task & gate commands")
@@ -1059,6 +1063,12 @@ def _run_command(
                 ),
                 resolved,
             )
+
+    if cmd == "goal":
+        wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
+        if args.goal_cmd == "list":
+            return 0, wf.list_goals(status=args.status), resolved
+        return 0, goal_verbs.create(args, wf, actor=_identity(args, env)), resolved
 
     if cmd == "task":
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)

@@ -10,7 +10,7 @@ from typing import Any
 
 from agentplane.domain.talk import REPLY_STATUSES
 from agentplane.domain.tickets import TICKET_STATES
-from agentplane.domain.workflow import TASK_STATES
+from agentplane.domain.workflow import GOAL_STATUSES, TASK_STATES
 
 __all__ = ["MCP_TOOLS"]
 
@@ -93,9 +93,18 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "plane_task",
-        "Read tasks. Actions: list (optional state, assignee); board.",
-        actions=("list", "board"),
+        "Read tasks; create and list goals. Actions: list (optional state, assignee); board; "
+        "create_goal (title; optional description, priority, acceptance, parent_id, owner); "
+        "list_goals (optional status).",
+        actions=("list", "board", "create_goal", "list_goals"),
         properties={
+            "title": _string("create_goal: the goal, one line."),
+            "description": _string("create_goal: the detail."),
+            "priority": {"type": "integer", "description": "create_goal: default 2."},
+            "acceptance": _strings("create_goal: acceptance criteria."),
+            "parent_id": _string("create_goal: id of the parent goal."),
+            "owner": _string("create_goal: who owns the goal. Default: human."),
+            "status": _string("list_goals: only this status.", enum=GOAL_STATUSES),
             "state": _string("list: only this state.", enum=TASK_STATES),
             "assignee": _string("list: only this agent's tasks."),
         },

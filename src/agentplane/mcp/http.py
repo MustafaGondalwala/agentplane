@@ -238,6 +238,18 @@ class McpHttpHandler:
                 )
 
         if name == "plane_task":
+            if action == "create_goal":
+                return wf_svc.create_goal(
+                    str(args.get("title") or ""),
+                    description=str(args.get("description") or ""),
+                    parent_id=args.get("parent_id"),
+                    owner=str(args.get("owner") or "human"),
+                    priority=int(args.get("priority") or 2),
+                    acceptance=list(args.get("acceptance") or []),
+                    created_by=actor,
+                )
+            if action == "list_goals":
+                return wf_svc.list_goals(status=args.get("status"))
             if action == "list":
                 return wf_svc.list_tasks(state=args.get("state"), assignee=args.get("assignee"))
             if action == "board":

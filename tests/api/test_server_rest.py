@@ -416,6 +416,43 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         srv.stop()
 
 
+def test_goals_are_created_and_listed_over_rest(daemon: Any) -> None:
+    srv, _, _ = daemon
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+    goals = "/v1/projects/demo/goals"
+
+    status, _, made = _request(
+        srv.port,
+        "POST",
+        goals,
+        body={"title": "Ship it", "acceptance": ["tests pass"], "created_by": "ap-master"},
+        headers=auth_hdr,
+    )
+    assert status == 200
+    goal_id = made["goal"]["goal_id"]
+    status, _, task = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/tasks",
+        body={"title": "First step", "goal_id": goal_id},
+        headers=auth_hdr,
+    )
+    assert (status, task["task"]["goal_id"]) == (200, goal_id)
+
+    status, _, listed = _request(srv.port, "GET", f"{goals}?status=doing", headers=auth_hdr)
+    assert status == 200
+    (goal,) = listed["goals"]
+    assert (goal["goal_id"], goal["tasks_total"], goal["acceptance"]) == (
+        goal_id,
+        1,
+        ["tests pass"],
+    )
+
+    assert _request(srv.port, "POST", goals, body={"title": " "}, headers=auth_hdr)[0] == 409
+    assert _request(srv.port, "GET", f"{goals}?status=nope", headers=auth_hdr)[0] == 422
+    assert _request(srv.port, "DELETE", goals, headers=auth_hdr)[0] in {404, 405, 501}
+
+
 def test_controller_status_and_quarantine(daemon: Any) -> None:
     srv, _, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}

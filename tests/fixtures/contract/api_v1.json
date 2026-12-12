@@ -166,6 +166,14 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project}/goals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/goals"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project}/tasks"
     },
     {

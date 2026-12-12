@@ -15,6 +15,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
+| Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`. A task joins a goal through its `goal_id` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
 | Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |

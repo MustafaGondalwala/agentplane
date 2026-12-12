@@ -29,6 +29,7 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.domain.talk import HUMAN
+from agentplane.domain.workflow import GOAL_STATUSES
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
@@ -327,6 +328,8 @@ class ApiRouter:
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
+        if tail == ["goals"]:
+            return self._handle_goals(wf_svc, method, qs, body)
         if tail[0] == "tasks":
             return self._handle_tasks(wf_svc, method, tail, qs, body)
         if tail[0] == "gates":
@@ -580,6 +583,35 @@ class ApiRouter:
             if action == "reject":
                 return {"ticket": svc.reject(tid, actor, reason=str(body.get("reason") or ""))}
         raise NotFoundError(f"unknown tickets route: {method} /{'/'.join(tail)}")
+
+    def _handle_goals(
+        self,
+        svc: WorkflowEngine,
+        method: str,
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        if method == "GET":
+            status = _first_qs(qs, "status")
+            if status is not None and status not in GOAL_STATUSES:
+                raise InvalidStatusError(
+                    f"goal status must be one of {GOAL_STATUSES}",
+                    details={"allowed": list(GOAL_STATUSES)},
+                )
+            return {"goals": svc.list_goals(status=status), "next": None}
+        if method == "POST":
+            return {
+                "goal": svc.create_goal(
+                    str(body.get("title") or ""),
+                    description=str(body.get("description") or ""),
+                    parent_id=body.get("parent_id"),
+                    owner=str(body.get("owner") or "human"),
+                    priority=int(body.get("priority") or 2),
+                    acceptance=list(body.get("acceptance") or []),
+                    created_by=str(body.get("created_by") or "human"),
+                )
+            }
+        raise NotFoundError(f"unknown goals route: {method} /goals")
 
     def _handle_tasks(
         self,
