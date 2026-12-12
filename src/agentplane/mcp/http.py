@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,12 @@ from agentplane.api.errors import (
     ProjectRequiredError,
     UnauthorizedError,
 )
-from agentplane.cli.project import ResolvedProject, get_project, resolve_project
+from agentplane.cli.project import (
+    ResolvedProject,
+    get_project,
+    knowledge_store,
+    resolve_project,
+)
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -111,48 +115,6 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
-    def accept_report(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
-
-
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
@@ -181,13 +143,18 @@ class McpHttpHandler:
     ) -> None:
         self._config_path = config_path
         self._clock = clock or utc_now
-        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._knowledge = knowledge
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
 
     def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
         return None if self._listeners is None else self._listeners(state_dir)
+
+    def _sink(self, resolved: ResolvedProject) -> KnowledgeSink:
+        if self._knowledge is not None:
+            return self._knowledge
+        return knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
 
     def handle_http(
         self,
@@ -265,7 +232,7 @@ class McpHttpHandler:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
 
         delta = WorkflowEngine(
-            resolved.state_dir, clock=self._clock, knowledge=self._knowledge
+            resolved.state_dir, clock=self._clock, knowledge=self._sink(resolved)
         ).sync_agent(actor, advance_cursor=False, limit=10)
 
         envelope = {
@@ -293,14 +260,15 @@ class McpHttpHandler:
     ) -> Any:
         sdir = resolved.state_dir
         action = str(args.get("action") or "")
-        talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
+        sink = self._sink(resolved)
+        talk_svc = Talk(sdir, knowledge=sink, clock=self._clock)
         ticket_svc = TicketDesk(
             sdir,
-            knowledge=self._knowledge,
+            knowledge=sink,
             clock=self._clock,
             repo_path=resolved.repo_path,
         )
-        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
+        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=sink)
 
         if name == "plane_ask":
             if action == "ask":
