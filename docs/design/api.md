@@ -107,6 +107,7 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 ## Dashboard actions
 
 - `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
+- `POST /v1/projects/{id}/tickets/concerns` adds `notified` (the QA agent told, or null) and `notice` to the concern it returns, as the CLI and MCP do.
 - `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human`. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
 
 ## 8. Dispatch packet
