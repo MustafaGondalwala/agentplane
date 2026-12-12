@@ -54,7 +54,7 @@ from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.context import Pack, for_registration, for_session_start
+from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -413,6 +413,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp_resume.add_argument("--agent", default=None)
     sp_resume.add_argument("--limit", type=int, default=3)
 
+    sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
+    sp_ctx.add_argument("--module", default=None)
+    sp_ctx.add_argument("--role", default=None)
+    sp_ctx.add_argument("--task", default=None)
+    sp_ctx.add_argument("--budget", type=int, default=4000)
+
+    sp_know = add(sub, "knowledge", help="Knowledge queue and evidence sweep")
+    know_sub = sp_know.add_subparsers(dest="know_cmd", required=True)
+    add(know_sub, "needs-review", help="List entries in needs_review (curator queue)")
+    add(know_sub, "sweep-evidence", help="Flag active entries whose evidence hash drifted")
+
     # sync & listen & status
     sp_sync = add(sub, "sync", help="Sync unread events, tasks, gates, and inbox")
     sp_sync.add_argument("--advance", action="store_true")
@@ -711,8 +722,12 @@ def _run_command(
             )
             if start_pack is not None:
                 hook_out["pack"] = _pack_dict(start_pack)
+                # Cursor (and clients that honor it) inject this into the first turn.
+                hook_out["additional_context"] = start_pack.text
         if mapped == "stop":
             hook_out["reminder"] = _STOP_REMINDER
+            if args.runtime == "cursor":
+                hook_out["followup_message"] = _STOP_REMINDER
         return 0, hook_out, resolved
 
     if cmd == "bind":
@@ -791,6 +806,26 @@ def _run_command(
             ],
             resolved,
         )
+
+    if cmd == "context":
+        actor = _identity(args, env)
+        ctx_pack = pack(
+            actor or "unknown",
+            module=args.module,
+            role=args.role,
+            task=args.task,
+            budget=args.budget,
+            root=resolved.repo_path,
+            state_dir=sdir,
+        )
+        return 0, _pack_dict(ctx_pack), resolved
+
+    if cmd == "knowledge":
+        store = _knowledge(resolved, clock=clock)
+        if args.know_cmd == "needs-review":
+            return 0, store.needs_review_queue(), resolved
+        if args.know_cmd == "sweep-evidence":
+            return 0, store.sweep_evidence(resolved.repo_path), resolved
 
     if cmd == "agent":
         if args.ag_cmd == "register":
@@ -1370,6 +1405,16 @@ def main(
             # Paste prompt only — no project banner (humans copy the whole stdout).
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
+        if args.cmd == "hook" and not as_json and isinstance(result, dict):
+            # Cursor hooks read a small JSON object from stdout (no project banner).
+            native: dict[str, Any] = {}
+            if isinstance(result.get("additional_context"), str) and result["additional_context"]:
+                native["additional_context"] = result["additional_context"]
+            if isinstance(result.get("followup_message"), str) and result["followup_message"]:
+                native["followup_message"] = result["followup_message"]
+            if native and args.runtime == "cursor":
+                sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
+                return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc

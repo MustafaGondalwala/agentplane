@@ -374,6 +374,15 @@ def test_register_pack_session_start_and_checkpoint(
     assert rc_start == 0
     assert start["result"]["recorded"] is True
     assert "text" in start["result"]["pack"]
+    assert start["result"]["additional_context"] == start["result"]["pack"]["text"]
+    rc_ctx, ctx = _run_json(
+        ["--config", str(cfg), "--as", "worker-1", "context", "--module", "cards"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_ctx == 0
+    assert "lead: ada" in ctx["result"]["text"]
     rc_cp, cp = _run_json(
         [
             "--config",
@@ -681,6 +690,9 @@ _SUBCOMMANDS: list[list[str]] = [
     ["agent", "heartbeat", "--status", "idle"],
     ["checkpoint", "--module", "cards", "--done", "x"],
     ["resume", "--module", "cards"],
+    ["context", "--module", "cards"],
+    ["knowledge", "needs-review"],
+    ["knowledge", "sweep-evidence"],
     ["sync"],
     ["listen"],
     ["status"],
