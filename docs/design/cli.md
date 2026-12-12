@@ -49,6 +49,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane settings show \| set` | Project and user settings | F26 |
 | `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |
 | `agentplane mcp --project <id>` | Stdio MCP shim (K4). `init` passes the project id, not a filesystem path | F28 |
+| `agentplane mcp-headers` | Print the daemon `Authorization` header for Claude Code, only when `CLAUDE_CODE_MCP_SERVER_URL` is this machine's daemon | K4 |
 | `agentplane self-test` | Isolated smoke run on a temporary database | F26 |
 | `agentplane scan [path]` | Structural scan into `.agentplane/scan.json`, `scan.md`, and `modules.proposed.toml` (stdlib; no daemon) | M7, lane D |
 | `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider auto\|none\|ollama\|openai-compatible\|stub` (default `auto`: `ollama` when it answers on `127.0.0.1:11434` and has `nomic-embed-text`, else `none`; `stub` is for tests); `--force` re-embeds; a local model runs one job per user (`local-ml.lock` beside the user config) and pauses under memory pressure; the daemon refreshes an existing index every five minutes when files changed; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
@@ -56,7 +57,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 
 **Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
-**Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
+**Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with `headersHelper: agentplane mcp-headers` (never the token), a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
 **Hook output.** `agentplane hook` prints no project banner. For `claude` it prints the context pack as plain text on `SessionStart` of a bound session and nothing else, because Claude Code adds that stdout to the model context. `cursor` and `antigravity` get one JSON object with `additional_context` or `followup_message`, or `{}`. `--json` prints the full result.
 
