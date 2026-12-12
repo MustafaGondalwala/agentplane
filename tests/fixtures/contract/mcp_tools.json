@@ -76,7 +76,7 @@
       }
     },
     {
-      "name": "health",
+      "name": "plane_health",
       "description": "Project health: the same object as the controller status.",
       "inputSchema": {
         "type": "object",

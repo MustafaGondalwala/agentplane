@@ -74,7 +74,7 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
         },
     },
     {
-        "name": "health",
+        "name": "plane_health",
         "description": "Project health: the same object as the controller status.",
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -330,7 +330,7 @@ class McpHttpHandler:
                         now=now,
                     )
 
-        if name == "health":
+        if name == "plane_health":
             return controller.status(
                 sdir,
                 clock=self._clock,

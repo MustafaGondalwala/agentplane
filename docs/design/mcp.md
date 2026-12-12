@@ -26,7 +26,7 @@ Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*`
 | `plane_task` | Goals, tasks, plans, work, reviews, QA verdicts, gates | `demon_plane_task` |
 | `plane_bus` | Publish, poll, ack, recent, sync, stats | `demon_plane_bus` |
 | `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
-| `health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
+| `plane_health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
 | `plane_knowledge` | Publish and propose entries; events only (F22) | `demon_plane_knowledge` |
 
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).

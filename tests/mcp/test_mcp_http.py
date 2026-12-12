@@ -88,12 +88,12 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
             "plane_bus",
             "plane_master",
             "plane_knowledge",
-            "health",
+            "plane_health",
         }
         st_health, b_health = _post_mcp(
             srv.port,
             "/mcp/demo",
-            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "health"}},
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "plane_health"}},
             agent="master",
         )
         assert st_health == 200
@@ -243,7 +243,7 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         st_health, b_health = _post_mcp(
             srv.port,
             "/mcp/demo",
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "health"}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "plane_health"}},
             agent="master",
         )
         assert st_health == 200
