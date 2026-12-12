@@ -87,16 +87,16 @@ export function HomeView({
                         <th scope="row">
                           <a href={projectHref(project.id, "gates")}>{project.name}</a>
                         </th>
-                        <td class="mono">{project.id}</td>
-                        <td>{count(project.open_tasks)}</td>
-                        <td>{count(project.pending_gates)}</td>
-                        <td>
+                        <td data-label="Id" class="mono">{project.id}</td>
+                        <td data-label="Open tasks">{count(project.open_tasks)}</td>
+                        <td data-label="Gates">{count(project.pending_gates)}</td>
+                        <td data-label="Agents">
                           {project.agents_active === null || project.agents_total === null
                             ? "—"
                             : `${project.agents_active}/${project.agents_total}`}
                         </td>
-                        <td>{listenerCell(project)}</td>
-                        <td>{formatTime(project.last_activity_at)}</td>
+                        <td data-label="Listeners">{listenerCell(project)}</td>
+                        <td data-label="Last activity">{formatTime(project.last_activity_at)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -124,7 +124,7 @@ export function HomeView({
                 {model.daemon.schema_version === null ? "" : ` · schema ${model.daemon.schema_version}`}
                 {model.daemon.doctor.length === 0
                   ? ""
-                  : ` · doctor: ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
+                  : ` · ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
               </p>
             ) : (
               <p>Daemon status was not returned.</p>

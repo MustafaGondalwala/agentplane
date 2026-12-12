@@ -146,7 +146,7 @@ def test_complete_never_drops_a_report_when_there_is_no_sink(tmp_path: Path) -> 
 def _approve(tmp_path: Path, steps: list[Any]) -> str:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
     task = wf.create_task("Split the goal", "Four steps, two modules")
-    wf.assign_task(task["task_id"], "ap-core")
+    wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
     submitted = wf.submit_plan(
         task["task_id"],
         "ap-core",

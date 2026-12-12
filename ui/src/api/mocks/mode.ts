@@ -4,8 +4,8 @@
  * never module or short_id (both live after E1).
  */
 
-/** Flip false for U1b: GET /v1/projects/{p}/health shipped in E1 (#67). */
-export const USE_HEALTH_MOCKS = true;
+/** Off since U1b: the Health page reads GET /v1/projects/{p}/health. */
+export const USE_HEALTH_MOCKS = false;
 
 /** Flip false when GET /v1/projects/{p}/knowledge ships. Independent of Health. */
 export const USE_KNOWLEDGE_MOCKS = true;

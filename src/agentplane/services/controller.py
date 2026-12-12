@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, monitor
 from agentplane.services.clock import Clock, parse_iso, utc_now
 from agentplane.services.ports import BackgroundJobs, ListenerHealth
@@ -24,13 +25,20 @@ from agentplane.storage.repositories import controller as repo
 from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = [
+    "RateLimitedError",
     "acquire_lease",
+    "alert_agent",
     "current_lease",
+    "escalate_agent",
     "format_status",
+    "nudge_agent",
     "quarantine_agent",
     "reconcile",
+    "release_agent",
     "status",
 ]
+
+_NUDGE_MINUTES = 10
 
 
 def _setting_float(conn: sqlite3.Connection, key: str, default: float) -> float:
@@ -563,6 +571,150 @@ def quarantine_agent(
     return {"agent_id": agent_id, "status": "quarantined", "tasks": task_ids, "tickets": ticket_ids}
 
 
+class RateLimitedError(ValueError):
+    """A nudge was sent to this agent too recently."""
+
+
+def nudge_agent(
+    state_dir: Path | str, agent_id: str, *, actor: str = HUMAN, clock: Clock | None = None
+) -> dict[str, Any]:
+    """Wake ``agent_id`` with one reminder, at most once per ten minutes."""
+    now = (clock or utc_now)()
+    key = f"manual:{agent_id}"
+    with write_connection(Path(state_dir)) as conn:
+        _require_moderator_and_agent(conn, actor, agent_id, "nudge")
+        previous = repo.get_nudge(conn, key)
+        allowed_at = _next_nudge(previous)
+        if allowed_at is not None and now < allowed_at:
+            raise RateLimitedError(
+                f"{agent_id} was nudged less than {_NUDGE_MINUTES} min ago; "
+                f"try after {allowed_at.isoformat()}"
+            )
+        repo.record_nudge(
+            conn, nudge_key=key, item_id=key, target_agent=agent_id, now_iso=now.isoformat()
+        )
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=actor,
+            to_agent=agent_id,
+            kind="controller.nudge",
+            summary=f"Nudge from {actor}: check your inbox",
+            now=now.isoformat(),
+            payload={"agent_id": agent_id},
+        )
+    return {"agent_id": agent_id, "action": "nudge", "at": now.isoformat()}
+
+
+def alert_agent(
+    state_dir: Path | str,
+    agent_id: str,
+    *,
+    actor: str = HUMAN,
+    note: str = "",
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Raise an alert about ``agent_id`` to the human."""
+    now_iso = (clock or utc_now)().isoformat()
+    with write_connection(Path(state_dir)) as conn:
+        _require_moderator_and_agent(conn, actor, agent_id, "raise an alert about")
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=actor,
+            to_agent=HUMAN,
+            kind="alert.raised",
+            summary=f"Alert on {agent_id}" + (f": {note}" if note else ""),
+            now=now_iso,
+            payload={"agent_id": agent_id, "note": note},
+        )
+    return {"agent_id": agent_id, "action": "alert", "at": now_iso}
+
+
+def escalate_agent(
+    state_dir: Path | str,
+    agent_id: str,
+    *,
+    to: str,
+    note: str,
+    actor: str = HUMAN,
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Send ``agent_id``'s problem to the master or the human, with the reason."""
+    if to not in ("master", HUMAN):
+        raise ValueError("escalate to 'master' or 'human'")
+    if not note:
+        raise ValueError("a note is required to escalate")
+    now_iso = (clock or utc_now)().isoformat()
+    with write_connection(Path(state_dir)) as conn:
+        _require_moderator_and_agent(conn, actor, agent_id, "escalate")
+        target = master_address(conn) if to == "master" else HUMAN
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=actor,
+            to_agent=target,
+            kind="escalation.sent",
+            summary=f"Escalated {agent_id}: {note}",
+            now=now_iso,
+            payload={"agent_id": agent_id, "note": note},
+        )
+    return {"agent_id": agent_id, "action": "escalate", "to": target, "at": now_iso}
+
+
+def release_agent(
+    state_dir: Path | str, agent_id: str, *, actor: str = HUMAN, clock: Clock | None = None
+) -> dict[str, Any]:
+    """Lift a quarantine. Tasks and tickets taken away stay unassigned."""
+    now_iso = (clock or utc_now)().isoformat()
+    with write_connection(Path(state_dir)) as conn:
+        _require_moderator_and_agent(conn, actor, agent_id, "release")
+        if not repo.release_agent_row(conn, agent_id, now_iso=now_iso):
+            raise ValueError(f"{agent_id} is not quarantined")
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=actor,
+            to_agent=agent_id,
+            kind="quarantine.released",
+            summary=f"Quarantine lifted for {agent_id}",
+            now=now_iso,
+            payload={"agent_id": agent_id},
+        )
+    return {"agent_id": agent_id, "action": "release", "at": now_iso}
+
+
+def _require_moderator_and_agent(
+    conn: sqlite3.Connection, actor: str, agent_id: str, verb: str
+) -> None:
+    if not is_moderator(conn, actor):
+        raise PermissionError(f"only a moderator or human can {verb} an agent")
+    if agents_repo.get_agent(conn, agent_id) is None:
+        raise KeyError(f"unknown agent: {agent_id}")
+
+
+def _next_nudge(previous: dict[str, Any] | None) -> datetime | None:
+    if previous is None:
+        return None
+    last = parse_iso(previous["last_nudged_at"])
+    return None if last is None else last + timedelta(minutes=_NUDGE_MINUTES)
+
+
+def _action_fields(conn: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+    """Add what the action buttons need: quarantine state and the last manual nudge."""
+    agent_id = str(row["agent_id"])
+    agent = agents_repo.get_agent(conn, agent_id) or {}
+    previous = repo.get_nudge(conn, f"manual:{agent_id}")
+    allowed_at = _next_nudge(previous)
+    nudge = None
+    if previous is not None:
+        nudge = {
+            "last_sent_at": previous["last_nudged_at"],
+            "next_allowed_at": None if allowed_at is None else allowed_at.isoformat(),
+        }
+    return {**row, "quarantined": agent.get("status") == "quarantined", "nudge": nudge}
+
+
 def status(
     state_dir: Path | str,
     *,
@@ -584,10 +736,11 @@ def status(
     with read_connection(sdir) as conn:
         items = repo.list_plan(conn)
         lease = repo.current_lease(conn)
+        agent_rows = [_action_fields(conn, row) for row in mon["agents"]]
     return {
         "items": items,
         "lease": lease,
-        "agents": mon["agents"],
+        "agents": agent_rows,
         "alerts": mon["alerts"],
         "generated_at": now_iso,
     }

@@ -2,12 +2,77 @@
   "tools": [
     {
       "name": "plane_ask",
-      "description": "Ask or order an agent, reply with status+ETA, list/show/close threads.",
+      "description": "Ask or order an agent, and answer. Actions: ask (to_agent, question; optional options, order); reply (thread_id, status, body; eta_minutes when status is working; optional choice); list (optional target_agent); close (thread_id; optional note). Acknowledge anything addressed to you at once with reply.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "ask",
+              "reply",
+              "list",
+              "close"
+            ]
+          },
+          "to_agent": {
+            "type": "string",
+            "description": "ask: the agent to ask."
+          },
+          "question": {
+            "type": "string",
+            "description": "ask: the question or order."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ask: choices the answer must be one of."
+          },
+          "order": {
+            "type": "boolean",
+            "description": "ask: true sends an order (parent, master or human only)."
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "reply, close: the thread."
+          },
+          "status": {
+            "type": "string",
+            "description": "reply: where you are.",
+            "enum": [
+              "working",
+              "blocked",
+              "done",
+              "answered",
+              "declined"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "reply: the answer, or what you will do."
+          },
+          "eta_minutes": {
+            "type": "number",
+            "description": "reply: minutes until done. Required when status is working."
+          },
+          "choice": {
+            "type": "string",
+            "description": "reply: one of the thread's options."
+          },
+          "target_agent": {
+            "type": "string",
+            "description": "list: threads of this agent. Default: you."
+          },
+          "note": {
+            "type": "string",
+            "description": "close: the decision."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -17,12 +82,59 @@
     },
     {
       "name": "plane_ticket",
-      "description": "Raise concerns and manage QA-gated tickets.",
+      "description": "List tickets or raise a concern to QA. Actions: list (optional state, owner); raise_concern (title; optional body, module, evidence).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "list",
+              "raise_concern"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "list: only this state.",
+            "enum": [
+              "reported",
+              "triaged",
+              "assigned",
+              "fixing",
+              "fixed",
+              "verified",
+              "closed",
+              "rejected",
+              "duplicate"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "description": "list: only this owner's tickets."
+          },
+          "title": {
+            "type": "string",
+            "description": "raise_concern: one-line summary."
+          },
+          "body": {
+            "type": "string",
+            "description": "raise_concern: what is wrong."
+          },
+          "module": {
+            "type": "string",
+            "description": "raise_concern: the affected module."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "raise_concern: path:line references."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -32,12 +144,41 @@
     },
     {
       "name": "plane_task",
-      "description": "Manage goals, 9-stage SDLC tasks, plans, reviews, and HITL gates.",
+      "description": "Read tasks. Actions: list (optional state, assignee); board.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "list",
+              "board"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "list: only this state.",
+            "enum": [
+              "intake",
+              "assigned",
+              "planning",
+              "plan_review",
+              "in_progress",
+              "in_review",
+              "final_gate",
+              "done",
+              "blocked",
+              "cancelled"
+            ]
+          },
+          "assignee": {
+            "type": "string",
+            "description": "list: only this agent's tasks."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -47,12 +188,41 @@
     },
     {
       "name": "plane_bus",
-      "description": "Publish, poll, and sync events on the project event bus.",
+      "description": "The project event bus. Actions: sync (your new events, tasks and gates; advance marks them read); publish (summary; optional to_agent, channel, kind).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "sync",
+              "publish"
+            ]
+          },
+          "advance": {
+            "type": "boolean",
+            "description": "sync: mark the events as read."
+          },
+          "summary": {
+            "type": "string",
+            "description": "publish: the message."
+          },
+          "to_agent": {
+            "type": "string",
+            "description": "publish: recipient. Default: all."
+          },
+          "channel": {
+            "type": "string",
+            "description": "publish: default chat."
+          },
+          "kind": {
+            "type": "string",
+            "description": "publish: event kind. Default chat.note."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -62,12 +232,20 @@
     },
     {
       "name": "plane_master",
-      "description": "Master status and monitor views.",
+      "description": "Monitor view of the agents. Action: status.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "status"
+            ]
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -80,17 +258,38 @@
       "description": "Project health: the same object as the controller status.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
+          }
+        }
       }
     },
     {
       "name": "plane_knowledge",
-      "description": "Publish and propose knowledge events.",
+      "description": "Propose a knowledge entry. Action: propose (title; optional summary).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "What to do.",
+            "enum": [
+              "propose"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "propose: what was learned, one line."
+          },
+          "summary": {
+            "type": "string",
+            "description": "propose: the detail."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         },
         "required": [
@@ -105,22 +304,28 @@
         "type": "object",
         "properties": {
           "module": {
-            "type": "string"
+            "type": "string",
+            "description": "Module to build the pack for."
           },
           "role": {
-            "type": "string"
+            "type": "string",
+            "description": "Role to build the pack for."
           },
           "task": {
-            "type": "string"
+            "type": "string",
+            "description": "Task id to build the pack for."
           },
           "budget": {
-            "type": "integer"
-          },
-          "agent_id": {
-            "type": "string"
+            "type": "integer",
+            "description": "Token budget. Default 4000."
           },
           "project_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Must match the bound project."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
           }
         }
       }

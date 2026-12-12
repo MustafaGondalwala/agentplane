@@ -11,7 +11,14 @@ describe("ThreadView options", () => {
 
   it("offers the ask options and sends the picked one with the reply", async () => {
     const detail = normalizeThreadDetail({
-      thread: { thread_id: "ask_1", status: "open", options: ["blue", "green"], messages: [] },
+      thread: {
+        thread_id: "ask_1",
+        from_agent: "ap-ux",
+        to_agent: "human",
+        status: "open",
+        options: ["blue", "green"],
+        messages: [],
+      },
     });
     const onReply = vi.fn(() => Promise.resolve());
     const container = document.body.appendChild(document.createElement("div"));
