@@ -176,7 +176,7 @@ def test_budget_drops_rules_before_later_sections(tmp_path: Path) -> None:
     assert "RULE-MARKER" in wide.text
     assert "RULE-MARKER" not in tight.text
     assert "rules" in tight.omitted
-    assert "context --section rules" in tight.text
+    assert "context --module cards --section rules" in tight.text
 
 
 def test_role_and_task_selectors(tmp_path: Path) -> None:
@@ -217,7 +217,7 @@ def test_this_repo_and_an_outside_repo_stay_within_budget(tmp_path: Path) -> Non
         _within(here.text, here.tokens, budget)
         _within(there.text, there.tokens, budget)
     wide = pack("worker-1", module="context", budget=4000, root=outside, state_dir=state)
-    tight = pack("worker-1", module="context", budget=50, root=outside, state_dir=state)
+    tight = pack("worker-1", module="context", budget=60, root=outside, state_dir=state)
     assert "OUTSIDE-MARKER" in wide.text
     assert "OUTSIDE-MARKER" in tight.text
     assert "rules" in tight.omitted

@@ -846,7 +846,7 @@ def _run_command(
         actor = _identity(args, env)
         role = args.role
         if args.section and not (args.module or role or args.task):
-            # The pack's "Omitted" line names only the section, so pick the agent's role.
+            # A hand-typed --section names no selector, so pick the agent's role.
             role = _agent_role(sdir, actor)
         ctx_pack = pack(
             actor or "unknown",
