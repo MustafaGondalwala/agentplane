@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
 from agentplane.cli.daemon_client import execute_over_http
+from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
     DEFAULT_PORT,
@@ -327,6 +328,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     add(sub, "whoami", help="Show resolved project, source, and identity")
 
+    sp_join = add(sub, "join", help="Print a paste prompt for a new chat")
+    sp_join.add_argument("--role", required=True, help="Role the chat will take")
+    sp_join.add_argument("--module", default=None, help="Optional module the chat owns")
+    sp_join.add_argument(
+        "--id",
+        dest="join_agent_id",
+        default=None,
+        help="Agent id (default: <role>-1)",
+    )
+
     sp_serve = add(sub, "serve", help="Run the local daemon")
     sp_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sp_serve.add_argument("--rotate", action="store_true")
@@ -614,6 +625,21 @@ def _run_command(
     if cmd == "whoami":
         actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or None
         return 0, {"project": resolved.to_meta(), "agent_id": actor}, resolved
+
+    if cmd == "join":
+        role = str(args.role).strip()
+        if not role:
+            raise ValueError("--role is required")
+        return (
+            0,
+            join_payload(
+                project_id=resolved.id,
+                role=role,
+                agent_id=args.join_agent_id,
+                module=args.module,
+            ),
+            resolved,
+        )
 
     if cmd == "doctor":
         report = _doctor_report(resolved, config_path=cfg)
@@ -1125,6 +1151,10 @@ def main(
                 resolved=resolved,
                 as_json=as_json,
             )
+            return rc
+        if args.cmd == "join" and not as_json and isinstance(result, dict):
+            # Paste prompt only — no project banner (humans copy the whole stdout).
+            sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
