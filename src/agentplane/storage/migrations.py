@@ -99,6 +99,11 @@ def _apply_v5(conn: sqlite3.Connection) -> None:
     )
 
 
+def _apply_v6(conn: sqlite3.Connection) -> None:
+    """Remember whether a plan required a work spec. Older plans stay free-text."""
+    _ensure_columns(conn, "plans", {"require_spec": "INTEGER NOT NULL DEFAULT 0"})
+
+
 
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
@@ -107,6 +112,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=3, apply=_apply_v3),
     Migration(version=4, apply=_apply_v4),
     Migration(version=5, apply=_apply_v5),
+    Migration(version=6, apply=_apply_v6),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 

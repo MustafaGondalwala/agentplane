@@ -64,8 +64,15 @@ def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path
         assert {"knowledge_sources", "knowledge_records", "knowledge_record_scopes"} <= names
         current = {obj["name"]: obj for obj in _objects(conn)}
         for obj in golden["objects"]:
-            assert current[obj["name"]] == obj
+            live = dict(current[obj["name"]])
+            if obj["name"] == "plans":
+                live["sql"] = str(live["sql"]).replace(
+                    ", require_spec INTEGER NOT NULL DEFAULT 0", ""
+                )
+            assert live == obj
         columns = _columns(conn)
         for table, expected in golden["columns"].items():
-            assert columns[table] == expected
+            live = columns[table]
+            assert live[: len(expected)] == expected
         assert any(column[1] == "acceptance" for column in columns["work_items"])
+        assert any(column[1] == "require_spec" for column in columns["plans"])

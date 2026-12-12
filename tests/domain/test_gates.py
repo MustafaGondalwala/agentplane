@@ -116,6 +116,15 @@ def _spec_plan(**overrides: Any) -> dict[str, Any]:
     return plan
 
 
+def test_a_stored_require_spec_flag_is_what_the_check_reads() -> None:
+    plan = _plan()
+    plan["require_spec"] = True
+    refused = validate_plan(plan)
+    assert refused["valid"] is False
+    plan["require_spec"] = False
+    assert validate_plan(plan)["valid"] is True
+
+
 def test_free_text_plan_stays_valid_when_require_spec_is_off() -> None:
     result = validate_plan(_plan())
     assert result["valid"] is True

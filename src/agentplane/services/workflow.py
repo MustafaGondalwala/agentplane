@@ -497,6 +497,7 @@ class WorkflowEngine:
             "files_to_touch": files_to_touch,
             "risks": risks or [],
             "no_code_changes": no_code_changes,
+            "require_spec": require_spec,
         }
         paths = executor_paths
         if require_spec and paths is None:
@@ -536,6 +537,7 @@ class WorkflowEngine:
                 validation_json=_dumps(validation),
                 status=plan_status,
                 now=now,
+                require_spec=require_spec,
             )
             plan_dict = repo.get_plan(conn, pid)
             if plan_dict is None:

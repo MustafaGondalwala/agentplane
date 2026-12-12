@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.domain.gates import validate_plan
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
@@ -324,4 +325,9 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     )
     assert structured["validation"]["valid"] is True
     assert structured["plan"]["status"] == "pending_approval"
+    assert structured["plan"]["require_spec"] is True
     assert structured["task"]["state"] == "plan_review"
+    # A later read of the stored plan still enforces the flag, with no extra argument.
+    assert validate_plan(structured["plan"])["valid"] is True
+    assert free_text["plan"]["require_spec"] is True
+    assert validate_plan(free_text["plan"])["valid"] is False

@@ -145,8 +145,9 @@ def validate_plan(
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
     When ``require_spec`` is false, free-text steps stay valid. When it is true, steps
-    must pass ``validate_steps`` and the work-spec rules in ADR-0007. Anchor, ``how``
-    range and standards-heading checks are not done here.
+    must pass ``validate_steps`` and the work-spec rules in ADR-0007. A plan that
+    already carries ``require_spec`` is checked from that field, so a later read cannot
+    drop the flag. Anchor, ``how`` range and standards-heading checks are not done here.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -218,7 +219,8 @@ def validate_plan(
         else:
             checks_passed += 1
 
-    if require_spec:
+    spec_required = bool(plan["require_spec"]) if "require_spec" in plan else require_spec
+    if spec_required:
         checks_total += 1
         spec_errors = _spec_errors(plan, executor_paths=executor_paths, diff_lines=diff_lines)
         if spec_errors:
