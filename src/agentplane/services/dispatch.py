@@ -1,7 +1,7 @@
 """Turn an approved plan into work items and list the ones that are ready.
 
-This service stores and lists. It does not assign an owner and it does not
-start a process (N1). Assignment is an order through the talk service.
+This service stores and lists. A proposal is not an assignment. Only
+``confirm`` sends one talk order, and nothing here starts a process (N1).
 """
 
 from __future__ import annotations
@@ -11,10 +11,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.modules import parse_modules
+from agentplane.domain.assignment import Candidate, propose_owner
+from agentplane.domain.modules import ModuleMap, parse_modules
+from agentplane.domain.talk import HUMAN
 from agentplane.domain.work_items import WorkItem, items_from_steps, statuses_after
 from agentplane.services.clock import Clock, iso, new_id, utc_now
+from agentplane.services.monitor import status as monitor_status
+from agentplane.services.ports import ListenerHealth
+from agentplane.services.roles import is_moderator
+from agentplane.services.talk import Talk
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import work_items as items_repo
 from agentplane.storage.repositories import workflow as plans_repo
 
@@ -36,10 +43,12 @@ class DispatchService:
         *,
         clock: Clock | None = None,
         modules_toml: str | None = None,
+        listener_health: ListenerHealth | None = None,
     ) -> None:
         self.state_dir = state_dir
         self._clock = clock or utc_now
         self._modules_toml = modules_toml
+        self._listener = listener_health
 
     def materialize(self, task_id: str) -> list[dict[str, Any]]:
         """Create one item per step of the approved plan. A second call returns the same rows.
@@ -76,6 +85,92 @@ class DispatchService:
         with read_connection(self.state_dir) as conn:
             return items_repo.list_by_status(conn, "ready", module=module)
 
+    def propose(self, item_id: str) -> dict[str, Any]:
+        """Name an owner for a ready item. Does not store the owner or send an order."""
+        report = monitor_status(
+            state_dir=self.state_dir,
+            clock=self._clock,
+            listener_health=self._listener,
+        )
+        listeners = {
+            str(row["agent_id"]): str(row.get("listener") or "down") for row in report["agents"]
+        }
+        with read_connection(self.state_dir) as conn:
+            item = _ready_item(conn, item_id)
+            if item["module"] is None:
+                return {"item_id": item_id, "owner": None, "reason": "work item has no module"}
+            module_map = self._map()
+            if module_map is None:
+                return {"item_id": item_id, "owner": None, "reason": "no module map"}
+            module = module_map.get(str(item["module"]))
+            if module is None:
+                return {
+                    "item_id": item_id,
+                    "owner": None,
+                    "reason": f"unknown module {item['module']}",
+                }
+            candidates = [
+                Candidate(
+                    agent_id=str(agent["agent_id"]),
+                    role=str(agent["role"]),
+                    tier=str(agent["tier"]),
+                    listener=listeners.get(str(agent["agent_id"]), "down"),
+                    load=_load(conn, str(agent["agent_id"])),
+                )
+                for agent in agent_repo.list_agents(conn)
+            ]
+        proposal = propose_owner(
+            module_lead=module.lead,
+            module_role=module.role,
+            candidates=candidates,
+        )
+        return {"item_id": item_id, "owner": proposal.owner, "reason": proposal.reason}
+
+    def confirm(self, item_id: str, owner: str, *, by: str) -> dict[str, Any]:
+        """Store ``owner`` and send one order. A second call does not send another.
+
+        ``by`` must be the assignee's parent, a master, or a human. ``owner`` may
+        differ from the proposal. This does not start a process.
+        """
+        owner = (owner or "").strip()
+        by = (by or "").strip()
+        if not owner or not by:
+            raise ValueError("owner and by are required")
+        with read_connection(self.state_dir) as conn:
+            item = _ready_item(conn, item_id)
+            _may_order(conn, by, str(item["owner"] or owner))
+            if item["order_thread_id"]:
+                return item
+        body = (
+            f"Work item {item_id}: edit {item['file']}. "
+            f"Acceptance: {item['acceptance']}. "
+            "Acknowledge with status working and an ETA."
+        )
+        thread = Talk(self.state_dir, knowledge=_NoKnowledge(), clock=self._clock).ask(
+            by,
+            owner,
+            body,
+            kind="order",
+            ref_id=item_id,
+        )
+        with write_connection(self.state_dir) as conn:
+            current = items_repo.get_item(conn, item_id)
+            if current is None:
+                raise KeyError(f"unknown work item: {item_id}")
+            if current["order_thread_id"]:
+                return current
+            items_repo.set_owner(
+                conn,
+                item_id,
+                owner=owner,
+                order_thread_id=str(thread["thread_id"]),
+            )
+            stored = items_repo.get_item(conn, item_id)
+        if stored is None:
+            raise KeyError(f"unknown work item: {item_id}")
+        log.debug("ordered %s to %s on %s", item_id, owner, thread["thread_id"])
+        return stored
+
     def complete(self, item_id: str) -> list[dict[str, Any]]:
         """Mark one item done and recompute the rest of its task."""
         with write_connection(self.state_dir) as conn:
@@ -92,9 +187,57 @@ class DispatchService:
             return items_repo.list_for_task(conn, str(target["task_id"]))
 
     def _module_of(self) -> Callable[[str], str | None] | None:
+        module_map = self._map()
+        if module_map is None:
+            return None
+        return module_map.primary
+
+    def _map(self) -> ModuleMap | None:
         if not self._modules_toml:
             return None
-        return parse_modules(self._modules_toml).primary
+        return parse_modules(self._modules_toml)
+
+
+class _NoKnowledge:
+    """Talk requires a knowledge sink. Assignment does not record one."""
+
+    def note_changed(self, conn: Any, **kwargs: Any) -> None:
+        """Ignore file-change notes."""
+
+    def propose(self, conn: Any, **kwargs: Any) -> None:
+        """Ignore knowledge proposals."""
+
+
+def _ready_item(conn: Any, item_id: str) -> dict[str, Any]:
+    item = items_repo.get_item(conn, item_id)
+    if item is None:
+        raise KeyError(f"unknown work item: {item_id}")
+    if item["status"] != "ready":
+        raise ValueError(f"work item {item_id} is {item['status']}, not ready")
+    return item
+
+
+def _load(conn: Any, agent_id: str) -> int:
+    tasks = plans_repo.list_tasks(
+        conn,
+        state="in_progress",
+        assignee=agent_id,
+        goal_id=None,
+        limit=1000,
+    )
+    return items_repo.open_load(conn, agent_id) + len(tasks)
+
+
+def _may_order(conn: Any, by: str, owner: str) -> None:
+    target = agent_repo.get_agent(conn, owner)
+    if target is None:
+        raise PermissionError(f"orders go only to registered agents; {owner!r} is not registered")
+    parent = target.get("parent_agent")
+    if by == HUMAN or (parent and by == parent) or is_moderator(conn, by):
+        return
+    raise PermissionError(
+        f"{by!r} may not order {owner!r}: only its parent, a master, or a human can"
+    )
 
 
 def _approved_plan(conn: Any, task_id: str) -> dict[str, Any]:

@@ -27,6 +27,13 @@ def test_work_item_round_trip(tmp_path: Path) -> None:
         assert stored is not None
         assert stored["depends_on"] == []
         assert stored["module"] == "alpha"
+        repo.set_owner(conn, "item_1", owner="alpha-lead", order_thread_id="order_1")
+        owned = repo.get_item(conn, "item_1")
+        assert owned is not None
+        assert owned["owner"] == "alpha-lead"
+        assert owned["order_thread_id"] == "order_1"
+        assert repo.open_load(conn, "alpha-lead") == 1
         repo.set_status(conn, "item_1", "done")
         assert repo.list_by_status(conn, "ready") == []
         assert repo.list_for_plan(conn, "plan_1")[0]["status"] == "done"
+        assert repo.open_load(conn, "alpha-lead") == 0

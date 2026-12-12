@@ -91,6 +91,14 @@ def _apply_v4(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _apply_v5(conn: sqlite3.Connection) -> None:
+    _ensure_columns(
+        conn,
+        "work_items",
+        {"owner": "TEXT", "order_thread_id": "TEXT"},
+    )
+
+
 
 
 MIGRATIONS: Final[tuple[Migration, ...]] = (
@@ -98,6 +106,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=2, apply=_apply_v2),
     Migration(version=3, apply=_apply_v3),
     Migration(version=4, apply=_apply_v4),
+    Migration(version=5, apply=_apply_v5),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 

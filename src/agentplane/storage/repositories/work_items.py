@@ -12,6 +12,8 @@ __all__ = [
     "list_by_status",
     "list_for_plan",
     "list_for_task",
+    "open_load",
+    "set_owner",
     "set_status",
 ]
 
@@ -26,6 +28,8 @@ def _loads(raw: str) -> list[int]:
 def row_to_item(row: sqlite3.Row) -> dict[str, Any]:
     """Map one ``work_items`` row to a dict."""
     module = row["module"]
+    owner = row["owner"]
+    thread_id = row["order_thread_id"]
     return {
         "item_id": row["item_id"],
         "task_id": row["task_id"],
@@ -37,6 +41,8 @@ def row_to_item(row: sqlite3.Row) -> dict[str, Any]:
         "depends_on": _loads(str(row["depends_on_json"])),
         "status": row["status"],
         "created_at": row["created_at"],
+        "owner": None if owner is None else str(owner),
+        "order_thread_id": None if thread_id is None else str(thread_id),
     }
 
 
@@ -130,3 +136,26 @@ def list_by_status(
 def set_status(conn: sqlite3.Connection, item_id: str, status: str) -> None:
     """Set one item's status. The service recomputes the rest of the task."""
     conn.execute("UPDATE work_items SET status = ? WHERE item_id = ?", (status, item_id))
+
+
+def set_owner(
+    conn: sqlite3.Connection,
+    item_id: str,
+    *,
+    owner: str,
+    order_thread_id: str,
+) -> None:
+    """Record who was ordered to do the item, and the order thread."""
+    conn.execute(
+        "UPDATE work_items SET owner = ?, order_thread_id = ? WHERE item_id = ?",
+        (owner, order_thread_id, item_id),
+    )
+
+
+def open_load(conn: sqlite3.Connection, owner: str) -> int:
+    """Count items this owner still has open."""
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM work_items WHERE owner = ? AND status != 'done'",
+        (owner,),
+    ).fetchone()
+    return int(row["n"]) if row else 0

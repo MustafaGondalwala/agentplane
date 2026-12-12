@@ -9,7 +9,10 @@ from typing import Any
 import pytest
 
 from agentplane.services.dispatch import DispatchService
+from agentplane.services.talk import Talk
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents as agent_repo
 
 START = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 
@@ -96,6 +99,88 @@ def test_complete_unknown_item_raises(tmp_path: Path) -> None:
     service = DispatchService(tmp_path, clock=lambda: START)
     with pytest.raises(KeyError, match="unknown work item"):
         service.complete("item_missing")
+
+
+class _Listeners:
+    """Listener health for assignment tests. Missing agents are down."""
+
+    def __init__(self, up: set[str]) -> None:
+        self.up = up
+
+    def state(self, agent_id: str) -> dict[str, str | None]:
+        health = "up" if agent_id in self.up else "down"
+        return {"health": health, "down_since": None}
+
+
+class _Sink:
+    def note_changed(self, conn: object, **kwargs: object) -> None:
+        return None
+
+    def propose(self, conn: object, **kwargs: object) -> None:
+        return None
+
+
+def _register(
+    state: Path,
+    agent_id: str,
+    *,
+    tier: str,
+    parent: str | None,
+    role: str = "coding",
+) -> None:
+    with write_connection(state) as conn:
+        agent_repo.upsert_agent(
+            conn,
+            agent_id=agent_id,
+            role=role,
+            tier=tier,
+            parent_agent=parent,
+            runtime="cursor",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+
+
+def test_assign_proposes_the_lead_and_confirm_sends_one_order(tmp_path: Path) -> None:
+    modules = """
+[modules.alpha]
+role = "coding"
+lead = "alpha-lead"
+paths = ["src/alpha/**"]
+
+[modules.beta]
+paths = ["src/beta/**"]
+tests = ["tests/beta/**"]
+"""
+    task_id = _approve(tmp_path, _steps())
+    _register(tmp_path, "master-1", tier="master", parent=None, role="coordination")
+    _register(tmp_path, "alpha-lead", tier="lead", parent="master-1")
+    _register(tmp_path, "worker-1", tier="worker", parent="master-1")
+    service = DispatchService(
+        tmp_path,
+        clock=lambda: START,
+        modules_toml=modules,
+        listener_health=_Listeners({"alpha-lead", "master-1"}),
+    )
+    item = next(row for row in service.materialize(task_id) if row["step_index"] == 1)
+    proposal = service.propose(str(item["item_id"]))
+    assert proposal["owner"] == "alpha-lead"
+    assert proposal["reason"] == "module lead"
+
+    with pytest.raises(PermissionError, match="may not order"):
+        service.confirm(str(item["item_id"]), "alpha-lead", by="worker-1")
+
+    assigned = service.confirm(str(item["item_id"]), "alpha-lead", by="master-1")
+    assert assigned["owner"] == "alpha-lead"
+    again = service.confirm(str(item["item_id"]), "alpha-lead", by="master-1")
+    assert again["order_thread_id"] == assigned["order_thread_id"]
+    talk = Talk(tmp_path, knowledge=_Sink(), clock=lambda: START)
+    orders = talk.list(kind="order")
+    assert len(orders) == 1
+    assert "Acknowledge with status working and an ETA" in str(orders[0]["subject"])
 
 
 def test_materialize_requires_an_approved_plan(tmp_path: Path) -> None:
