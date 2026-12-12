@@ -231,6 +231,15 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
         os.write(1, b"daemon: import compose\n")
     from agentplane.cli.compose import build_daemon
 
+    def _handle_signal(_signum: int, _frame: object) -> None:
+        # The handler runs on the serve_forever thread, so calling shutdown() here would
+        # wait for itself. Unwind instead; serve_forever stops the runtime on the way out.
+        raise SystemExit(0)
+
+    # Installed before the port opens, so a signal sent as soon as it does exits cleanly.
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+
     if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
         os.write(1, b"daemon: build\n")
     runtime = build_daemon(
@@ -254,13 +263,6 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
             sys.stdout.write(f"{hint}\n")
     sys.stdout.flush()
 
-    def _handle_signal(_signum: int, _frame: object) -> None:
-        # The handler runs on the serve_forever thread, so calling shutdown() here would
-        # wait for itself. Unwind instead; serve_forever stops the runtime on the way out.
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGINT, _handle_signal)
-    signal.signal(signal.SIGTERM, _handle_signal)
     runtime.serve_forever()
     return 0
 
