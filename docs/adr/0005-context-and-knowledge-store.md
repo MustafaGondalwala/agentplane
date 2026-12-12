@@ -73,7 +73,7 @@ Negative or accepted:
 - A required report adds one step to closing work. The `none` reason keeps it cheap when nothing was learned.
 - Freshness depends on a curator working the `needs_review` queue. The controller alerts when the queue is older than its limit, but a team without a curator role will accumulate flagged entries; packs then shrink rather than mislead.
 - Two branches can both append entries. JSONL with one entry per line merges cleanly in most cases; a conflict is resolved by keeping both lines.
-- This repository's own `.gitignore` ignores the whole `.agentplane/` folder because it holds the team's working instance. That rule changes to the narrower ignore list above when this ADR is accepted.
+- This repository's own `.gitignore` ignores `.agentplane/*` except `modules.toml`, because the folder also holds the team's working instance. Knowledge files are added to that allow-list when the team starts to share them.
 
 ## Alternatives rejected
 
