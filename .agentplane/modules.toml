@@ -1,0 +1,183 @@
+# Module map for this repository (ADR-0005). Tracked in git.
+# `lead` is the agent id that owns the module. Context packs print each block.
+
+[modules.architecture]
+title = "Shared interfaces and design"
+role = "coding"
+lead = "ap-architect"
+summary = "Domain models, ADRs, design docs and standards that every lane builds on. Rules: domain does no I/O and imports no other layer; agree a shared shape with its consumers before code depends on it. Test: uv run pytest tests/domain tests/test_layers.py"
+paths = ["src/agentplane/domain", "tests/test_layers.py"]
+docs = ["docs/architecture.md", "docs/adr", "docs/design", "docs/standards"]
+tests = ["tests/domain"]
+entry = ["src/agentplane/domain/modules.py:parse_modules", "docs/architecture.md"]
+scopes = ["architecture", "domain"]
+
+[modules.storage]
+title = "SQLite storage"
+role = "coding"
+lead = "ap-core"
+summary = "Connections, schema, migrations and repositories for the project database. Rules: all SQL lives here; never edit a shipped migration, add the next version. Test: uv run pytest tests/storage"
+paths = ["src/agentplane/storage"]
+tests = ["tests/storage"]
+entry = ["src/agentplane/storage/db.py:write_connection", "src/agentplane/storage/migrations.py:MIGRATIONS"]
+scopes = ["storage"]
+depends_on = ["architecture"]
+
+[modules.coordination]
+title = "Talk, tickets, tasks and controller"
+role = "coding"
+lead = "ap-core"
+summary = "Asks and orders, QA-gated tickets, SDLC tasks and gates, monitoring and the deterministic controller. Rules: only the human decides a gate; services import no interface layer. Test: uv run pytest tests/services"
+paths = [
+    "src/agentplane/services",
+    "src/agentplane/domain/talk.py",
+    "src/agentplane/domain/tickets.py",
+    "src/agentplane/domain/workflow.py",
+    "src/agentplane/domain/monitor.py",
+]
+tests = ["tests/services"]
+entry = [
+    "src/agentplane/services/talk.py:Talk",
+    "src/agentplane/services/tickets.py:TicketDesk",
+    "src/agentplane/services/workflow.py:WorkflowEngine",
+]
+scopes = ["coordination", "talk", "tickets", "workflow", "monitor", "services"]
+depends_on = ["architecture", "storage"]
+
+[modules.interfaces]
+title = "CLI, REST, MCP, scheduler and client setup"
+role = "coding"
+lead = "ap-core"
+summary = "The ways in: command line, daemon API, MCP server, scheduler and client configuration. Rules: the project is always explicit, never a default; a new route or command updates the contract fixture and docs/design. Test: uv run pytest tests/cli tests/api tests/mcp tests/scheduler"
+paths = [
+    "src/agentplane/cli",
+    "src/agentplane/api",
+    "src/agentplane/mcp",
+    "src/agentplane/scheduler",
+    "src/agentplane/runtimes",
+]
+docs = ["docs/design/api.md", "docs/design/cli.md", "docs/design/mcp.md"]
+tests = ["tests/cli", "tests/api", "tests/mcp", "tests/scheduler", "tests/fixtures/contract"]
+entry = [
+    "src/agentplane/cli/main.py:main",
+    "src/agentplane/api/routes.py:ApiRouter",
+    "src/agentplane/mcp/http.py:McpHttpHandler",
+]
+scopes = ["interfaces", "cli", "api", "mcp", "scheduler", "runtimes"]
+depends_on = ["coordination"]
+
+[modules.context]
+title = "Context packs and knowledge"
+role = "coding"
+lead = "ap-context"
+summary = "The pack a new chat receives, checkpoints and the knowledge store. Rules: a pack never exceeds its token budget; knowledge files are append-only and win over the database. Test: uv run pytest tests/services/test_context_pack.py tests/services/test_knowledge_store.py"
+paths = [
+    "src/agentplane/services/context.py",
+    "src/agentplane/services/checkpoints.py",
+    "src/agentplane/services/knowledge.py",
+    "src/agentplane/domain/knowledge.py",
+    "src/agentplane/storage/repositories/knowledge.py",
+]
+docs = ["docs/adr/0005-context-and-knowledge-store.md"]
+tests = [
+    "tests/services/test_context_pack.py",
+    "tests/services/test_checkpoints.py",
+    "tests/services/test_knowledge_store.py",
+    "tests/domain/test_knowledge.py",
+    "tests/storage/test_knowledge_repository.py",
+]
+entry = [
+    "src/agentplane/services/context.py:pack",
+    "src/agentplane/services/knowledge.py:KnowledgeStore",
+]
+outputs = [".agentplane/knowledge"]
+scopes = ["context", "knowledge"]
+depends_on = ["architecture", "storage"]
+
+[modules.index]
+title = "Repository scan and search"
+role = "coding"
+lead = "ap-index"
+summary = "Scan, chunking, embedding providers and the search index. Rules: repository content leaves the machine only when the human sets index.allow_remote; tests never call a real model. Test: uv run pytest tests/services/test_scan.py tests/services/test_index.py tests/services/test_chunk.py"
+paths = [
+    "src/agentplane/services/scan.py",
+    "src/agentplane/services/chunk.py",
+    "src/agentplane/services/index.py",
+    "src/agentplane/domain/scan.py",
+    "src/agentplane/domain/chunk.py",
+    "src/agentplane/domain/search.py",
+    "src/agentplane/storage/index_db.py",
+    "src/agentplane/embeddings",
+]
+docs = ["docs/adr/0006-semantic-repo-index.md"]
+tests = [
+    "tests/services/test_scan.py",
+    "tests/services/test_index.py",
+    "tests/services/test_chunk.py",
+    "tests/domain/test_search.py",
+    "tests/fixtures/repos",
+]
+entry = [
+    "src/agentplane/services/scan.py:run_scan",
+    "src/agentplane/services/index.py:sync_index",
+]
+scopes = ["index", "scan", "search"]
+depends_on = ["architecture"]
+
+[modules.dispatch]
+title = "Work items, work specs and dispatch"
+role = "coding"
+lead = "ap-dispatch"
+summary = "Plan steps become work items, owners are proposed, one-step packets are built. Rules: never start a process; an executor asks when a step does not match the code. Test: uv run pytest tests/services/test_dispatch.py tests/domain/test_gates.py tests/domain/test_work_spec.py"
+paths = [
+    "src/agentplane/services/dispatch.py",
+    "src/agentplane/domain/work_spec.py",
+    "src/agentplane/domain/work_items.py",
+    "src/agentplane/domain/assignment.py",
+    "src/agentplane/domain/gates.py",
+    "src/agentplane/storage/repositories/work_items.py",
+]
+docs = ["docs/adr/0007-work-spec-and-dispatch-packet.md"]
+tests = [
+    "tests/services/test_dispatch.py",
+    "tests/domain/test_work_spec.py",
+    "tests/domain/test_work_items.py",
+    "tests/domain/test_assignment.py",
+    "tests/domain/test_gates.py",
+]
+entry = ["src/agentplane/services/dispatch.py:DispatchService"]
+scopes = ["dispatch", "workspec"]
+depends_on = ["architecture", "coordination"]
+
+[modules.ui]
+title = "Dashboard"
+role = "coding"
+lead = "ap-ux"
+summary = "Static dashboard built into the wheel. Rules: class-only CSS with the design tokens; every page has empty, loading and error states and shows the project name. Test: cd ui && pnpm typecheck && pnpm test"
+paths = ["ui"]
+docs = ["docs/ux", "docs/adr/frontend-stack.md"]
+entry = ["ui/src/main.tsx", "ui/src/App.tsx"]
+outputs = ["src/agentplane/web"]
+scopes = ["ui"]
+depends_on = ["interfaces"]
+
+[modules.quality]
+title = "Tests, CI and releases"
+role = "qa"
+lead = "ap-qa"
+summary = "Test strategy, end-to-end journeys, CI and QA verdicts. Rules: only ap-qa files and verifies tickets; a PASS names the head commit and covers every changed file. Test: uv run pytest --cov"
+paths = ["tests", ".github", "pyproject.toml"]
+docs = ["docs/testing.md"]
+tests = ["tests/e2e"]
+entry = ["tests/e2e/test_five_minute_journey.py", ".github/workflows/ci.yml"]
+scopes = ["qa", "testing", "ci"]
+
+[modules.product]
+title = "Product and roadmap"
+role = "research"
+lead = "ap-product"
+summary = "Requirements, roadmap and competition notes. Rules: a Must is met only when a user can reach it through an interface; scope changes need the human. Check: links resolve."
+paths = ["README.md"]
+docs = ["docs/product"]
+entry = ["docs/product/prd.md", "docs/product/roadmap-v1.0.0.md"]
+scopes = ["product"]

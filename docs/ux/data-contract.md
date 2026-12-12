@@ -13,7 +13,7 @@ This file says **what the UI reads and writes**. It does not fix endpoint names 
 - **Freshness.** Every read returns `as_of` (server time) and `seq` (last event sequence applied to the response). The UI uses `seq` to resume the stream.
 - **Pagination.** Lists take `limit` (default 50, max 200) and `cursor` (opaque). Responses return `next_cursor` or null.
 - **Errors.** Typed: `{code, message, project, retryable}`. Codes the UI branches on: `project_mismatch`, `not_found`, `forbidden_human_only`, `stale_head` (M13), `rate_limited` (nudge), `daemon_unavailable`, `session_expired`.
-- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and the per-session CSRF token in `X-AgentPlane-CSRF`. The pair page stores it in `sessionStorage` under `ap_csrf`, so only the tab that paired can write; other tabs can read.
+- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and the per-session CSRF token in `X-AgentPlane-CSRF`. The pair page stores it in `sessionStorage` under `ap_csrf`. A tab without it gets it from `GET /v1/auth/session` before its first write.
 - **Idempotency.** Every write carries a client `request_id`; repeating it returns the first result. Needed so a double-click or a retry after a lost response does not send two nudges or two decisions.
 - **Times.** UTC ISO 8601 with offset. The UI formats them.
 
@@ -105,7 +105,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 **Read:** `GET /v1/projects/{project}/health` (E1; confirmed by ap-core). Daemon `GET /v1/health` stays liveness-only and is not this page.
 
-**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}`. `normalizeProjectHealth` accepts that envelope or a bare top-level / inner `health` object.
+**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}`. `normalizeProjectHealth` accepts that envelope or a bare top-level / inner `health` object. Since U1b the page reads this route (`USE_HEALTH_MOCKS = false`); the fixtures in `mocks/health.ts` are for tests only.
 
 **`health.agents[]`** (controller table rows):
 - `agent_id`, `role`, `tier`, `parent`, `runtime`
@@ -120,9 +120,11 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `alerts` (rule name strings for that agent)
 
 **`health.items[]`** (work items feeding overdue ETA and policy findings):
-- `item_id`, `kind` (`agent` | `thread` | `ticket` | `task`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- `item_id`, `kind` (`agent` | `thread` | `ticket` | `task` | `gate`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- The page lists every item whose `health` is not `ok`, with `next_step` and `details`
+- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
-- Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (paths in `details`)
+- Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (`details` is an object such as `{paths, rule}`; the UI prints every key except `rule`)
 
 **`health.alerts[]`:** open alerts only — `{id, agent_id, rule, detail, opened_at}`. Cleared alerts are not returned. **No alert-history field in E1.**
 
@@ -142,11 +144,11 @@ Refresh: `agent.*`, `listener.*`, `task.*` for that agent, `ask.*` addressed to 
 
 ### 3.5 Talk
 
-**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | escalated | closed`.
+**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | answered | escalated | closed`, one per thread status.
 
 Thread statuses are the code's `THREAD_STATUSES` (`talk.py`): `open`, `answered`, `escalated`, `closed`. Reply statuses are a different set and appear only on messages: `working`, `blocked`, `done`, `answered`, `declined` (`REPLY_STATUSES`). `working` and `done` are never a thread status.
 
-**`ThreadDetail`**: `{thread (as above), messages[]: {msg_id, author, role (question | reply), status_line, body, created_at, eta_at}}`.
+**`ThreadDetail`**: `{thread (as above), options[], messages[]: {msg_id, author, role (question | reply), status_line, body, created_at, eta_at, choice}}`. When `options` is not empty the reply form offers them, and the picked one is sent as `choice`.
 
 Writes: `send_ask(to, text, options?, order: bool, request_id)` (order only for human, or master); `reply(thread, status, body, eta_minutes?, choice?)`; `close_thread(thread, note)`; `extend_thread(thread)` (human/master).
 
@@ -178,7 +180,7 @@ Writes: `close(ticket, note)`, `reject(ticket, reason)`, `triage/assign` (master
 
 ### 3.6b Knowledge (v0.2 U3 / lane C)
 
-**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of `USE_HEALTH_MOCKS` / E1).
+**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of Health, which is live).
 
 **`KnowledgeModel`:** `{entries[], candidates[], as_of, seq, project_id, project_name}`
 

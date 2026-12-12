@@ -51,7 +51,7 @@ import type {
   TimelineEntry,
 } from "./types";
 
-const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task"];
+const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
 const KNOWLEDGE_STATUSES: readonly KnowledgeStatus[] = [
   "proposed",
   "active",
@@ -252,7 +252,7 @@ export function normalizeHealth(body: unknown): DaemonStatus {
           detail: str(check.detail),
         }))
       : asRows(row.projects).map((project) => ({
-          check: str(project.id, "project"),
+          check: `database of ${str(project.id, "project")}`,
           ok: project.db_exists !== false,
           detail: str(project.name, str(project.id)),
         }));
@@ -396,6 +396,19 @@ export function normalizeController(body: unknown, now = Date.now()): Controller
   };
 }
 
+/** The controller sends item details as an object such as `{paths, rule}`; show it as text. */
+function detailsText(value: unknown): string | null {
+  if (!isRecord(value)) return strOrNull(value);
+  const parts = Object.entries(value)
+    .filter(([key]) => key !== "rule")
+    .map(([key, entry]) => {
+      const text = Array.isArray(entry) ? entry.map((item) => str(item)).filter(Boolean).join(", ") : str(entry);
+      return text ? `${key.replaceAll("_", " ")}: ${text}` : "";
+    })
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join("; ") : null;
+}
+
 function mapHealthItem(row: Record<string, unknown>): HealthItem | null {
   const itemId = str(row.item_id);
   if (!itemId) return null;
@@ -411,7 +424,7 @@ function mapHealthItem(row: Record<string, unknown>): HealthItem | null {
     next_step: strOrNull(row.next_step),
     next_actor: strOrNull(row.next_actor),
     auto_action: strOrNull(row.auto_action),
-    details: strOrNull(row.details),
+    details: detailsText(row.details),
     updated_at: strOrNull(row.updated_at),
   };
 }
@@ -576,6 +589,7 @@ function mapMessage(row: Record<string, unknown>): ThreadMessage | null {
     body: str(row.body),
     created_at: str(row.created_at),
     eta_at: strOrNull(row.eta_at),
+    choice: strOrNull(row.choice),
   };
 }
 
@@ -589,7 +603,8 @@ export function normalizeThreadDetail(body: unknown): ThreadDetail {
   const messages = asRows(threadRow.messages ?? row.messages)
     .map(mapMessage)
     .filter((item): item is ThreadMessage => item !== null);
-  return { ...meta(row), thread, messages };
+  const options = arr(threadRow.options ?? row.options).map((item) => str(item)).filter(Boolean);
+  return { ...meta(row), thread, options, messages };
 }
 
 function mapTicket(row: Record<string, unknown>): TicketSummary | null {

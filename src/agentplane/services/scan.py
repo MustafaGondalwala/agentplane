@@ -26,8 +26,10 @@ from agentplane.domain.scan import (
     is_excluded_path,
     language_for_path,
 )
+from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
+    "file_symbols",
     "render_modules_toml",
     "render_scan_json",
     "render_scan_md",
@@ -57,8 +59,11 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
     tracked = _git_ls_files(repo)
     files: list[FileRecord] = []
     for rel in tracked:
-        excluded = is_excluded_path(rel, extra_dir_names=extra or None)
         abs_path = repo / rel
+        # A link is never read: its target may be outside the repository or ignored.
+        # A target that is tracked is listed, and scanned, under its own name.
+        linked = not _is_plain(abs_path)
+        excluded = linked or is_excluded_path(rel, extra_dir_names=extra or None)
         size = 0
         lines = 0
         if abs_path.is_file() and not excluded:
@@ -121,6 +126,8 @@ def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
         "scan_md": state_dir / "scan.md",
         "modules_toml": state_dir / "modules.proposed.toml",
     }
+    for path in paths.values():
+        require_inside(state_dir, path)
     paths["scan_json"].write_text(render_scan_json(result), encoding="utf-8")
     paths["scan_md"].write_text(render_scan_md(result), encoding="utf-8")
     paths["modules_toml"].write_text(render_modules_toml(result.modules), encoding="utf-8")
@@ -254,6 +261,14 @@ def _git_ls_files(repo: Path) -> list[str]:
     return paths
 
 
+def _is_plain(path: Path) -> bool:
+    """True when no part of ``path`` below its resolved repository is a link."""
+    try:
+        return path.resolve() == path
+    except (OSError, RuntimeError):  # a link loop
+        return False
+
+
 def _top_area(rel_path: str) -> str:
     parts = rel_path.replace("\\", "/").split("/")
     if len(parts) == 1:
@@ -320,6 +335,50 @@ def _python_symbols(repo: Path, files: Sequence[FileRecord]) -> list[SymbolRecor
         symbols.extend(_symbols_from_ast(f.path, tree, text))
     symbols.sort(key=lambda s: (s.path, s.start_line, s.name, s.kind))
     return symbols
+
+
+def file_symbols(repo: Path, path: str) -> list[SymbolRecord] | None:
+    """Symbols of one Python file, with names assigned at module or class level.
+
+    ``None`` when the file cannot be read or parsed, so a caller can tell that
+    apart from a file that defines nothing.
+    """
+    try:
+        text = (repo / path).read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(text, filename=path)
+    except (OSError, SyntaxError, ValueError):
+        return None
+    return _symbols_from_ast(path, tree, text) + _assigned_symbols(path, tree)
+
+
+def _assigned_symbols(path: str, tree: ast.Module) -> list[SymbolRecord]:
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    scopes: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
+    scopes.extend((node.name, node.body) for node in classes)
+    out: list[SymbolRecord] = []
+    for parent, body in scopes:
+        for node in body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            out.extend(
+                SymbolRecord(
+                    path=path,
+                    name=target.id,
+                    kind="variable",
+                    start_line=node.lineno,
+                    end_line=node.end_lineno or node.lineno,
+                    signature=target.id,
+                    docstring="",
+                    parent=parent,
+                )
+                for target in targets
+                if isinstance(target, ast.Name)
+            )
+    return out
 
 
 def _parse_python(text: str, path: str) -> ast.AST | None:

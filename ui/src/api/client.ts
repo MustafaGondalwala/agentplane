@@ -75,6 +75,20 @@ function csrfToken(): string | null {
   return sessionStorage.getItem("ap_csrf") || null;
 }
 
+/** A tab that did not pair has the session cookie but no token, so ask the daemon for it. */
+async function fetchCsrfToken(): Promise<string | null> {
+  try {
+    const response = await fetch("/v1/auth/session", { credentials: "same-origin" });
+    if (!response.ok) return null;
+    const body = await parseBody(response);
+    const token = isRecord(body) && typeof body.csrf_token === "string" ? body.csrf_token : "";
+    if (token && typeof sessionStorage !== "undefined") sessionStorage.setItem("ap_csrf", token);
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
 async function parseBody(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) return {};
@@ -103,19 +117,30 @@ export async function requestJson(
 ): Promise<unknown> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (init.body) headers["Content-Type"] = "application/json";
-  const csrf = csrfToken();
-  if (csrf && init.method && init.method !== "GET") headers["X-AgentPlane-CSRF"] = csrf;
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method: init.method ?? "GET",
-      credentials: "same-origin",
-      headers,
-      body: init.body ? JSON.stringify(init.body) : null,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Daemon not reachable";
-    throw new ApiClientError(message, "daemon_unavailable", 0, true);
+  const writes = Boolean(init.method) && init.method !== "GET";
+  const csrf = writes ? (csrfToken() ?? (await fetchCsrfToken())) : null;
+  if (csrf) headers["X-AgentPlane-CSRF"] = csrf;
+  const send = async (): Promise<Response> => {
+    try {
+      return await fetch(path, {
+        method: init.method ?? "GET",
+        credentials: "same-origin",
+        headers,
+        body: init.body ? JSON.stringify(init.body) : null,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Daemon not reachable";
+      throw new ApiClientError(message, "daemon_unavailable", 0, true);
+    }
+  };
+  let response = await send();
+  if (writes && response.status === 403) {
+    // Another tab may have paired again, which replaces the cookie. Nothing was done, so retry once.
+    const fresh = await fetchCsrfToken();
+    if (fresh && fresh !== csrf) {
+      headers["X-AgentPlane-CSRF"] = fresh;
+      response = await send();
+    }
   }
   const body = await parseBody(response);
   if (!response.ok) throw errorFrom(body, response);
@@ -290,7 +315,7 @@ export async function sendAsk(
 export async function replyToThread(
   projectId: string,
   threadId: string,
-  input: { status: ReplyStatus; body: string; eta_minutes: number | null; request_id: string },
+  input: { status: ReplyStatus; body: string; eta_minutes: number | null; choice?: string; request_id: string },
 ): Promise<ThreadDetail> {
   const payload: Record<string, unknown> = {
     author: "human",
@@ -298,6 +323,7 @@ export async function replyToThread(
     body: input.body,
   };
   if (input.eta_minutes !== null) payload.eta_minutes = input.eta_minutes;
+  if (input.choice) payload.choice = input.choice;
   const body = await requestJson(projectPath(projectId, "threads", threadId, "replies"), {
     method: "POST",
     projectId,

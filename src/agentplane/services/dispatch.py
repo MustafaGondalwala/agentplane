@@ -1,4 +1,4 @@
-"""Turn an approved plan into work items and list the ones that are ready.
+"""Turn an approved plan into work items, list the ready ones and close them.
 
 This service stores and lists. A proposal is not an assignment. Only
 ``confirm`` sends one talk order, and nothing here starts a process (N1).
@@ -13,17 +13,20 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.assignment import Candidate, propose_owner
+from agentplane.domain.knowledge import closing_report
 from agentplane.domain.modules import ModuleMap, parse_modules
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.work_items import WorkItem, items_from_steps, statuses_after
 from agentplane.domain.work_spec import CitedStandard, validate_packet, validate_step
+from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.monitor import status as monitor_status
-from agentplane.services.ports import ListenerHealth
-from agentplane.services.roles import is_moderator
+from agentplane.services.ports import KnowledgeSink, ListenerHealth
+from agentplane.services.roles import is_moderator, master_address
 from agentplane.services.talk import Talk
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import work_items as items_repo
 from agentplane.storage.repositories import workflow as plans_repo
 
@@ -44,6 +47,7 @@ class DispatchService:
 
     ``modules_toml`` is the text of a module map. When it is omitted, items
     are stored with ``module`` unset. The caller reads the file.
+    ``knowledge`` receives the closing report of ``complete``.
     """
 
     def __init__(
@@ -53,11 +57,13 @@ class DispatchService:
         clock: Clock | None = None,
         modules_toml: str | None = None,
         listener_health: ListenerHealth | None = None,
+        knowledge: KnowledgeSink | None = None,
     ) -> None:
         self.state_dir = state_dir
         self._clock = clock or utc_now
         self._modules_toml = modules_toml
         self._listener = listener_health
+        self._knowledge = knowledge
 
     def materialize(self, task_id: str) -> list[dict[str, Any]]:
         """Create one item per step of the approved plan. A second call returns the same rows.
@@ -317,12 +323,28 @@ class DispatchService:
             "thread": thread,
         }
 
-    def complete(self, item_id: str) -> list[dict[str, Any]]:
-        """Mark one item done and recompute the rest of its task."""
+    def complete(
+        self,
+        item_id: str,
+        *,
+        by: str,
+        knowledge: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Close one ready item with its knowledge report and recompute its task.
+
+        ``by`` must be the owner, the owner's parent, a master or a human. A
+        missing report is handled by ``knowledge.require_report``. The report is
+        recorded with source ``work``; if that fails, the item stays open.
+        """
+        by = (by or "").strip()
+        if not by:
+            raise ValueError("by is required")
+        now = iso(self._clock())
         with write_connection(self.state_dir) as conn:
-            target = items_repo.get_item(conn, item_id)
-            if target is None:
-                raise KeyError(f"unknown work item: {item_id}")
+            target = _ready_item(conn, item_id)
+            _may_close(conn, by, target["owner"])
+            mode = settings_repo.get_setting(conn, "knowledge.require_report")
+            report, warning = closing_report(knowledge, require=mode)
             rows = items_repo.list_for_task(conn, str(target["task_id"]))
             done = {int(row["step_index"]) for row in rows if row["status"] == "done"}
             done.add(int(target["step_index"]))
@@ -330,6 +352,32 @@ class DispatchService:
             by_index = {item.step_index: item.status for item in updated}
             for row in rows:
                 items_repo.set_status(conn, str(row["item_id"]), by_index[int(row["step_index"])])
+            if warning:
+                bus.publish(
+                    conn,
+                    channel="alert",
+                    from_agent="agent_plane",
+                    to_agent=master_address(conn),
+                    kind="knowledge.report.missing",
+                    summary=f"{by} closed {item_id} without a knowledge report",
+                    now=now,
+                    task_id=str(target["task_id"]),
+                    payload={"warning": warning, "source": "work", "ref_id": item_id},
+                )
+            if report is not None:
+                if self._knowledge is None:
+                    raise ValueError("no knowledge sink: the report cannot be recorded")
+                closer = agent_repo.get_agent(conn, by)
+                self._knowledge.accept_report(
+                    conn,
+                    actor=by,
+                    source="work",
+                    ref_id=item_id,
+                    report=report.as_dict(),
+                    parent_agent=None if closer is None else closer.get("parent_agent"),
+                    now=now,
+                )
+            log.debug("closed %s by %s", item_id, by)
             return items_repo.list_for_task(conn, str(target["task_id"]))
 
     def _module_of(self) -> Callable[[str], str | None] | None:
@@ -392,6 +440,15 @@ def _may_order(conn: Any, by: str, owner: str) -> None:
     raise PermissionError(
         f"{by!r} may not order {owner!r}: only its parent, a master, or a human can"
     )
+
+
+def _may_close(conn: Any, by: str, owner: str | None) -> None:
+    if by == owner or is_moderator(conn, by):
+        return
+    target = None if owner is None else agent_repo.get_agent(conn, owner)
+    if target is not None and by == target.get("parent_agent"):
+        return
+    raise PermissionError(f"{by!r} may not close an item owned by {owner or 'nobody'}")
 
 
 def _approved_plan(conn: Any, task_id: str) -> dict[str, Any]:

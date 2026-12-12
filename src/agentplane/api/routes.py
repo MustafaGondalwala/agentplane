@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,19 +11,25 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ConflictError,
     ForbiddenError,
     InvalidStatusError,
     InvalidTransitionError,
     NotFoundError,
+    RateLimitedError,
 )
+from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
+    ProjectIdInUseError,
     ResolvedProject,
     add_project,
     get_project,
+    knowledge_store,
     list_projects,
     modules_toml_text,
     resolve_project,
 )
+from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
@@ -48,48 +53,6 @@ _SECRET_KEY_PARTS = ("token", "secret", "password", "api_key")
 _DECLARED_AGENT_STATUSES = ("idle", "busy", "blocked")
 
 
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
-    def accept_report(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
-
-
 @dataclass(frozen=True, slots=True)
 class RouteResponse:
     """Structured JSON response returned by ``ApiRouter.handle``."""
@@ -106,6 +69,8 @@ def _translate_service_error(exc: Exception) -> ApiError:
         return NotFoundError(str(exc.args[0] if exc.args else exc))
     if isinstance(exc, PermissionError):
         return ForbiddenError(str(exc))
+    if isinstance(exc, controller.RateLimitedError):
+        return RateLimitedError(str(exc))
     if isinstance(exc, ValueError):
         msg = str(exc)
         lowered = msg.lower()
@@ -146,13 +111,18 @@ class ApiRouter:
         self._config_path = config_path
         self._clock = clock or utc_now
         self._started_at = self._clock()
-        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._knowledge = knowledge
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
 
     def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
         return None if self._listeners is None else self._listeners(state_dir)
+
+    def _sink(self, resolved: ResolvedProject) -> KnowledgeSink:
+        if self._knowledge is not None:
+            return self._knowledge
+        return knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
 
     def resolve_project_for_route(self, project_id: str) -> ResolvedProject:
         """Resolve a project id from the registry for a ``/v1/projects/{id}/...`` route."""
@@ -166,8 +136,13 @@ class ApiRouter:
         *,
         query: Mapping[str, list[str]] | None = None,
         body: Mapping[str, Any] | None = None,
+        auth: str | None = None,
     ) -> RouteResponse:
-        """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``."""
+        """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``.
+
+        ``auth`` is how ``AuthManager.authenticate`` let the caller in. Human-only
+        routes are refused unless it is ``"session"``.
+        """
         qs = query or {}
         payload = dict(body or {})
         parts = [p for p in path.split("/") if p]
@@ -192,7 +167,7 @@ class ApiRouter:
                     200, {"project": resolved.to_meta(), "record": rec.to_summary()}
                 )
             try:
-                result = self._dispatch_project(resolved, upper, tail, qs, payload)
+                result = self._dispatch_project(resolved, upper, tail, qs, payload, auth)
                 return RouteResponse(200, {"project": resolved.to_meta(), **result})
             except Exception as exc:
                 err = _translate_service_error(exc)
@@ -228,12 +203,17 @@ class ApiRouter:
         repo_path = str(payload.get("repo_path") or "").strip()
         if not repo_path:
             raise InvalidTransitionError("repo_path is required")
-        rec = add_project(
-            repo_path,
-            project_id=str(payload["project_id"]) if payload.get("project_id") else None,
-            name=str(payload["name"]) if payload.get("name") else None,
-            config_path=self._config_path,
-        )
+        try:
+            rec = add_project(
+                repo_path,
+                project_id=str(payload["project_id"]) if payload.get("project_id") else None,
+                name=str(payload["name"]) if payload.get("name") else None,
+                config_path=self._config_path,
+            )
+        except ProjectIdInUseError as exc:
+            raise ConflictError(str(exc)) from exc
+        except ValueError as exc:
+            raise InvalidTransitionError(str(exc)) from exc
         if database_file(rec.state_dir).exists():
             now = iso(self._clock())
             with write_connection(rec.state_dir) as conn:
@@ -262,13 +242,15 @@ class ApiRouter:
         tail: list[str],
         qs: Mapping[str, list[str]],
         body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
-        talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
+        sink = self._sink(resolved)
+        talk_svc = Talk(sdir, knowledge=sink, clock=self._clock)
         ticket_svc = TicketDesk(
-            sdir, knowledge=self._knowledge, clock=self._clock, repo_path=resolved.repo_path
+            sdir, knowledge=sink, clock=self._clock, repo_path=resolved.repo_path
         )
-        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
+        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=sink)
 
         routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
         del routes
@@ -353,9 +335,9 @@ class ApiRouter:
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
         if tail[0] == "tasks":
-            return self._handle_tasks(wf_svc, method, tail, qs, body)
+            return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body)
         if tail[0] == "gates":
-            return self._handle_gates(wf_svc, method, tail, qs, body)
+            return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body)
         if tail == ["health"] and method == "GET":
@@ -376,7 +358,9 @@ class ApiRouter:
                     background_jobs=self._background_jobs,
                 )
             }
-        if tail == ["controller", "actions", "quarantine"] and method == "POST":
+        if len(tail) == 3 and tail[:2] == ["controller", "actions"] and method == "POST":
+            if tail[2] != "quarantine":
+                return self._handle_agent_action(sdir, tail[2], body)
             agent_id = str(body.get("agent_id") or "").strip()
             reason = str(body.get("reason") or "").strip()
             if not agent_id:
@@ -391,6 +375,29 @@ class ApiRouter:
             }
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
+
+    def _handle_agent_action(self, sdir: Path, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        agent_id = str(body.get("agent_id") or "").strip()
+        if not agent_id:
+            raise InvalidTransitionError("agent_id is required")
+        actor = str(body.get("actor") or "").strip() or HUMAN
+        note = str(body.get("note") or body.get("reason") or "").strip()
+        if action == "nudge":
+            return controller.nudge_agent(sdir, agent_id, actor=actor, clock=self._clock)
+        if action == "alert":
+            return controller.alert_agent(sdir, agent_id, actor=actor, note=note, clock=self._clock)
+        if action == "escalate":
+            return controller.escalate_agent(
+                sdir,
+                agent_id,
+                to=str(body.get("to") or ""),
+                note=note,
+                actor=actor,
+                clock=self._clock,
+            )
+        if action == "release":
+            return controller.release_agent(sdir, agent_id, actor=actor, clock=self._clock)
+        raise NotFoundError(f"unknown controller action: {action}")
 
     def _handle_agents(
         self, resolved: ResolvedProject, method: str, body: dict[str, Any]
@@ -440,6 +447,7 @@ class ApiRouter:
             clock=self._clock,
             modules_toml=modules_toml_text(resolved),
             listener_health=self._listener_health(resolved.state_dir),
+            knowledge=self._sink(resolved),
         )
         if tail == ["work", "ready"] and method == "GET":
             return {"items": svc.ready(module=_first_qs(qs, "module")), "next": None}
@@ -471,6 +479,17 @@ class ApiRouter:
                 reason=str(body.get("reason") or ""),
                 planner=None if body.get("planner") is None else str(body.get("planner")),
             )
+        if len(tail) == 3 and tail[2] == "close" and method == "POST":
+            knowledge = body.get("knowledge")
+            if knowledge is not None and not isinstance(knowledge, dict):
+                raise InvalidTransitionError("knowledge must be an object")
+            return {
+                "items": svc.complete(
+                    tail[1],
+                    by=str(body.get("actor") or body.get("by") or ""),
+                    knowledge=knowledge,
+                )
+            }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
 
     def _handle_tickets(
@@ -513,6 +532,11 @@ class ApiRouter:
                     module=body.get("module"),
                     evidence=list(body.get("evidence") or []),
                 )
+            }
+        if tail == ["tickets", "concerns"] and method == "GET":
+            return {
+                "concerns": svc.concerns(status=_first_qs(qs, "status"), limit=_clamp_limit(qs)),
+                "next": None,
             }
         if len(tail) == 2 and method == "GET":
             return {"ticket": svc.show(tail[1])}
@@ -579,6 +603,7 @@ class ApiRouter:
     def _handle_tasks(
         self,
         svc: WorkflowEngine,
+        repo_root: Path,
         method: str,
         tail: list[str],
         qs: Mapping[str, list[str]],
@@ -626,13 +651,8 @@ class ApiRouter:
                 return svc.submit_plan(
                     tid,
                     str(body.get("author") or ""),
-                    summary=str(body.get("summary") or ""),
-                    steps=list(body.get("steps") or []),
-                    inputs=list(body.get("inputs") or []),
-                    outputs=list(body.get("outputs") or []),
-                    test_plan=list(body.get("test_plan") or []),
-                    files_to_touch=list(body.get("files_to_touch") or []),
-                    risks=list(body.get("risks") or []),
+                    repo_root=repo_root,
+                    **plan_arguments(body),
                 )
             if action == "submit-work":
                 knowledge = body.get("knowledge")
@@ -681,14 +701,17 @@ class ApiRouter:
         tail: list[str],
         qs: Mapping[str, list[str]],
         body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         if tail == ["gates"] and method == "GET":
             return {"gates": svc.pending_gates(gate_type=_first_qs(qs, "gate_type"))}
         if len(tail) == 4 and tail[2:] == ["actions", "decide"] and method == "POST":
+            if auth != "session":
+                raise ForbiddenError("a gate decision needs a dashboard session")
             return svc.decide_gate(
                 tail[1],
                 decision=str(body.get("decision") or ""),
-                decided_by=str(body.get("decided_by") or "human"),
+                decided_by="human",
                 note=str(body.get("note") or ""),
             )
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")

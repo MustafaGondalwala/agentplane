@@ -8,6 +8,7 @@ from agentplane.domain.knowledge import (
     CHANNEL,
     SUMMARY_MAX,
     KnowledgeError,
+    automatic_candidate,
     closing_report,
     evidence_line_hash,
     fold_jsonl,
@@ -285,3 +286,16 @@ def test_status_event_is_an_appended_line() -> None:
     assert validate_status_event([]).errors == (  # type: ignore[arg-type]
         "status event must be an object",
     )
+
+
+def test_automatic_candidate_clips_and_keeps_only_file_evidence() -> None:
+    body = automatic_candidate(
+        kind_hint="surprise",
+        title="Two\nlines",
+        summary="x" * 700,
+        evidence=["tkt_b91e3f608d", "../out.py", "/etc/hosts", "src/a.py:main:9-3", 7],
+    )
+    assert body is not None
+    assert (body["kind"], body["title"], len(body["summary"])) == ("gotcha", "Two lines", 600)
+    assert body["evidence"] == [{"path": "src/a.py"}]
+    assert automatic_candidate(kind_hint="decision", title="t", summary=" ", evidence=[]) is None

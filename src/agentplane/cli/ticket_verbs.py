@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, json_object, require_human_terminal
+from agentplane.cli.verbs import AddParser, json_object
 from agentplane.domain.tickets import CONCERN_STATUSES, SEVERITIES
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -110,7 +110,6 @@ def run(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, *, actor
     if verb == "concerns":
         return desk.list_concerns(status=None if args.status == "all" else args.status)
 
-    require_human_terminal(actor)
     if verb == "accept-concern":
         return desk.accept_concern(
             args.id,

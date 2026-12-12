@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
+import urllib.error
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from agentplane.cli.main import main
-from agentplane.embeddings import StubEmbeddingProvider, get_provider
-from agentplane.services.index import keyword_search, sync_index
+from agentplane.embeddings import StubEmbeddingProvider, get_provider, providers
+from agentplane.services.index import search, sync_index
+from agentplane.storage import index_db
+from agentplane.storage.index_db import IndexStore
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "repos" / "mini_py"
 
@@ -29,9 +37,44 @@ def test_get_provider_stub_and_none() -> None:
     assert get_provider("none").dim == 0
 
 
-def test_openai_compatible_requires_allow_remote() -> None:
-    import pytest
+def _fake_tags(monkeypatch: pytest.MonkeyPatch, body: bytes | None) -> None:
+    """Answer Ollama's model list with ``body``; ``None`` means nothing is listening."""
 
+    def fake_open(url: str, *, timeout_s: float) -> io.BytesIO:
+        assert url == "http://127.0.0.1:11434/api/tags"
+        if body is None:
+            raise urllib.error.URLError("refused")
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(providers, "_open", fake_open)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"models": [{"name": "nomic-embed-text:latest"}]}', "ollama"),
+        (b'{"models": [{"name": "llama3:latest"}]}', "none"),
+        (b"[]", "none"),
+        (None, "none"),
+    ],
+)
+def test_auto_provider_needs_a_ready_ollama(
+    monkeypatch: pytest.MonkeyPatch, body: bytes | None, expected: str
+) -> None:
+    _fake_tags(monkeypatch, body)
+    assert get_provider("auto").name == expected
+
+
+def test_index_without_provider_never_uses_the_stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _mini_repo(tmp_path)
+    _fake_tags(monkeypatch, None)
+    assert main(["--json", "index", str(repo)], env={}, cwd=tmp_path) == 0
+    assert '"none"' in capsys.readouterr().out
+
+
+def test_openai_compatible_requires_allow_remote() -> None:
     with pytest.raises(ValueError, match=r"index\.allow_remote"):
         get_provider(
             "openai-compatible",
@@ -108,14 +151,82 @@ def test_sync_index_stub_and_incremental(tmp_path: Path) -> None:
     assert third["embedded"] < first["chunks_total"]
 
 
+class _Recording(StubEmbeddingProvider):
+    """Stub that remembers every text it was asked to embed."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        self.texts.extend(texts)
+        return super().embed(texts)
+
+
+def _rows(state: Path) -> list[dict[str, Any]]:
+    with IndexStore(state) as store:
+        return store.all_chunks()
+
+
+def test_switching_provider_embeds_again(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    second = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    assert second["embedded"] == first["chunks_total"]
+    assert second["reused"] == 0
+    assert all(row["dim"] == StubEmbeddingProvider().dim for row in _rows(state))
+
+
+def test_none_provider_keeps_stored_vectors(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+    assert all(row["dim"] == StubEmbeddingProvider().dim for row in _rows(state))
+    back = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    assert back["embedded"] == 0
+    assert back["reused"] == first["chunks_total"]
+
+
+def test_added_line_embeds_only_the_changed_chunk(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    util = repo / "src" / "mini_py" / "util.py"
+    before = next(row for row in _rows(state) if row["symbol"] == "add")
+    util.write_text("# one more line\n" + util.read_text(encoding="utf-8"), encoding="utf-8")
+
+    provider = _Recording()
+    result = sync_index(repo, state_dir=state, provider=provider)
+
+    assert result["embedded"] == 1
+    assert "# one more line" in provider.texts[0]
+    after = next(row for row in _rows(state) if row["symbol"] == "add")
+    assert after["chunk_id"] == before["chunk_id"]
+    assert after["start_line"] == before["start_line"] + 1
+
+
+def test_force_also_deletes_removed_chunks(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    (repo / "src" / "mini_py" / "util.py").unlink()
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+
+    result = sync_index(repo, state_dir=state, provider=StubEmbeddingProvider(), force=True)
+
+    assert result["deleted"] >= 1
+    assert not [row for row in _rows(state) if row["path"].endswith("mini_py/util.py")]
+
+
 def test_keyword_search_with_none_provider(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
     sync_index(repo, state_dir=state, provider=get_provider("none"))
-    hits = keyword_search(state, "add greeting", limit=10)
-    assert hits
-    paths = {h["path"] for h in hits}
-    assert any("util.py" in p or "cli.py" in p for p in paths)
+    add_paths = {h.path for h in search(state, "add", limit=10)}
+    assert "src/mini_py/util.py" in add_paths
+    greet_paths = {h.path for h in search(state, "greeting", limit=10)}
+    assert "src/mini_py/cli.py" in greet_paths
 
 
 def test_cli_index_and_search(tmp_path: Path) -> None:
@@ -123,3 +234,35 @@ def test_cli_index_and_search(tmp_path: Path) -> None:
     assert main(["--json", "index", str(repo), "--provider", "stub"], env={}, cwd=tmp_path) == 0
     assert (repo / ".agentplane" / "index.db").is_file()
     assert main(["--json", "search", "Greeter", str(repo)], env={}, cwd=tmp_path) == 0
+
+
+def test_keyword_search_without_fts5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    hits = search(state, "add integers", limit=10)
+
+    assert hits[0].symbol == "add"
+    assert hits[0].score > 0
+    assert search(state, "integers zebra", limit=10)[0].symbol == "add"
+    assert search(state, "zebra", limit=10) == []
+    assert search(state, "::", limit=10) == []
+
+    (repo / "src" / "mini_py" / "util.py").unlink()
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+    assert search(state, "integers", limit=10) == []
+
+
+def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+
+    second = sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    assert second["embedded"] == first["chunks_total"]
+    assert search(state, "add integers", limit=10)
