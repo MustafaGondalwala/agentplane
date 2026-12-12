@@ -48,7 +48,33 @@ def _apply_v1(conn: sqlite3.Connection) -> None:
         _ensure_columns(conn, table, cols)
 
 
-MIGRATIONS: Final[tuple[Migration, ...]] = (Migration(version=1, apply=_apply_v1),)
+_WORK_ITEMS_SQL = """
+CREATE TABLE IF NOT EXISTS work_items (
+    item_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL,
+    file TEXT NOT NULL,
+    module TEXT,
+    acceptance TEXT NOT NULL,
+    depends_on_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_work_items_task_status ON work_items(task_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_work_items_plan_step ON work_items(plan_id, step_index)
+"""
+
+
+def _apply_v2(conn: sqlite3.Connection) -> None:
+    for statement in _statements(_WORK_ITEMS_SQL):
+        conn.execute(statement)
+
+
+MIGRATIONS: Final[tuple[Migration, ...]] = (
+    Migration(version=1, apply=_apply_v1),
+    Migration(version=2, apply=_apply_v2),
+)
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
 
