@@ -12,18 +12,14 @@ kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
 agentplane serve --detach
 ```
 
-If `serve --detach` prints no link, your build writes it to the daemon log instead:
-
-```sh
-grep 'Open dashboard' ~/.config/agentplane/daemon.log | tail -n 1
-```
-
-`agentplane serve` in the foreground prints the link too. The daemon that the login item starts has no
-terminal, so use the steps above after a login.
+The link is written only to the terminal that runs `serve --detach`, or `serve` in the foreground. The
+daemon log never holds it. If `serve --detach` printed no link, it was not run from a terminal: run the
+steps above again in one. The daemon that the login item starts has no terminal, so use the steps above
+after a login.
 
 Open the link. It works **once**, for **10 minutes** after the daemon starts. A browser stays paired for
-at most 12 hours, or until the daemon restarts or the token is changed. Newer builds also end a session
-after 2 hours without a request. To pair again, repeat the steps above: a restart ends every session.
+at most 12 hours, or until the daemon restarts or the token is changed. A session also ends after 2 hours
+without a request. To pair again, repeat the steps above: a restart ends every session.
 
 A second tab in the same browser can act too.
 

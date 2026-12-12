@@ -79,13 +79,15 @@ daemon back to 8766 and records that in the file.
 
 ```sh
 agentplane uninstall          # removes the client file entries; keeps the data
-agentplane uninstall --purge  # also deletes the files agentplane generated, and the registry entry
+agentplane uninstall --purge  # also deletes the database and index, and removes the project from the registry
 ```
 
 `uninstall` does not stop the daemon.
 
-`--purge` deletes only what agentplane generated in `.agentplane/`, such as the database. `knowledge/`,
-`modules.toml` and other files of yours stay.
+`--purge` deletes the database and index files, `client.json`, the scan output, and the `backups`,
+`activity`, `artifacts` and `listeners` folders in `.agentplane/`. It keeps `.agentplane/.gitignore`,
+`knowledge/`, `modules.toml` and any other file, so the folder stays while one of them is left. It does not
+touch your repository's other files.
 
 There is one login item per user account, shared by all projects. `uninstall` removes it only when it
 starts the daemon with your current config and no other registered project needs it. Otherwise it keeps

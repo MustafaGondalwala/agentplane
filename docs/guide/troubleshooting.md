@@ -32,7 +32,7 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | `listen` returns at once, again and again | Run `agentplane --as <id> sync --advance` first |
 | MCP call fails with `agent identity is required` or `is not registered` | Register the agent and pass `agent_id` in the arguments |
 | Dashboard answers `not found` at `/` | The UI was not built. [Build and reinstall](install.md) |
-| `Expired or invalid pairing link` or `Invalid or expired link` | The link was used or is older than 10 minutes. [Get a new one](dashboard.md#pair-a-browser) |
+| `Invalid or expired link` or `Expired or missing pairing code` | The link was used or is older than 10 minutes, or it has no code. [Get a new one](dashboard.md#pair-a-browser) |
 | `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
 
 ## The daemon is down
