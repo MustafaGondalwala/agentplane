@@ -8,9 +8,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentplane.cli.main import main
 from agentplane.embeddings import StubEmbeddingProvider, get_provider
 from agentplane.services.index import keyword_search, sync_index
+from agentplane.storage import index_db
 from agentplane.storage.index_db import IndexStore
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "repos" / "mini_py"
@@ -33,8 +36,6 @@ def test_get_provider_stub_and_none() -> None:
 
 
 def test_openai_compatible_requires_allow_remote() -> None:
-    import pytest
-
     with pytest.raises(ValueError, match=r"index\.allow_remote"):
         get_provider(
             "openai-compatible",
@@ -194,3 +195,34 @@ def test_cli_index_and_search(tmp_path: Path) -> None:
     assert main(["--json", "index", str(repo), "--provider", "stub"], env={}, cwd=tmp_path) == 0
     assert (repo / ".agentplane" / "index.db").is_file()
     assert main(["--json", "search", "Greeter", str(repo)], env={}, cwd=tmp_path) == 0
+
+
+def test_keyword_search_without_fts5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    hits = keyword_search(state, "add integers", limit=10)
+
+    assert [h["symbol"] for h in hits] == ["add"]
+    assert hits[0]["score"] > 0
+    assert keyword_search(state, "integers zebra", limit=10) == []
+    assert keyword_search(state, "::", limit=10) == []
+
+    (repo / "src" / "mini_py" / "util.py").unlink()
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+    assert keyword_search(state, "add integers", limit=10) == []
+
+
+def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+
+    second = sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    assert second["embedded"] == first["chunks_total"]
+    assert keyword_search(state, "add integers", limit=10)
