@@ -263,6 +263,22 @@ tests = ["tests/beta/**"]
     return service, str(item["item_id"])
 
 
+def test_packet_returns_one_step_json_for_a_subagent(tmp_path: Path) -> None:
+    service, item_id = _alpha(tmp_path)
+    packet = service.packet(
+        item_id,
+        plane_id="ap-dispatch-sub-1",
+        context_pack={"text": "module alpha", "tokens": 4},
+        standards=[{"ref": "docs/standards/python-style.md#1-runtime-and-typing", "text": ""}],
+    )
+    assert packet["plane_id"] == "ap-dispatch-sub-1"
+    assert packet["files"] == ["src/alpha/a.py"]
+    assert packet["step"]["file"] == "src/alpha/a.py"
+    assert "Run the step check." in packet["stop_rules"]
+    assert packet["context_pack"] == {"text": "module alpha", "tokens": 4}
+    assert packet["standards"][0]["ref"].endswith("#1-runtime-and-typing")
+
+
 def test_materialize_requires_an_approved_plan(tmp_path: Path) -> None:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
     task = wf.create_task("Not approved", "Still planning")

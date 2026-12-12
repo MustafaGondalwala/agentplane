@@ -204,6 +204,90 @@ def test_require_spec_refuses_a_diff_over_the_line_budget() -> None:
     )
 
 
+def test_require_spec_refuses_a_missing_where_anchor() -> None:
+    plan = _spec_plan(
+        steps=[
+            _spec_step(where="after MissingThing.run"),
+            _spec_step(file="tests/domain/test_gates.py", action="test", depends_on=[1]),
+        ]
+    )
+    result = validate_plan(
+        plan,
+        require_spec=True,
+        symbols=[
+            {
+                "path": "src/agentplane/domain/talk.py",
+                "name": "reply",
+                "parent": "Talk",
+            }
+        ],
+        # where looks at the step file; MissingThing is not there.
+    )
+    assert result["valid"] is False
+    assert any("where anchor not in the symbol map" in error for error in result["errors"])
+
+
+def test_require_spec_accepts_a_where_anchor_in_the_symbol_map() -> None:
+    plan = _spec_plan(
+        steps=[
+            _spec_step(where="after Talk.reply"),
+            _spec_step(
+                file="tests/domain/test_gates.py",
+                action="test",
+                where="new helper",
+                depends_on=[1],
+            ),
+        ]
+    )
+    result = validate_plan(
+        plan,
+        require_spec=True,
+        symbols=[
+            {
+                "path": "src/agentplane/domain/talk.py",
+                "name": "reply",
+                "parent": "Talk",
+            }
+        ],
+        file_lines={"src/agentplane/services/talk.py": 200},
+    )
+    assert result["valid"] is True
+
+
+def test_require_spec_refuses_a_how_range_past_the_file() -> None:
+    plan = _spec_plan(
+        steps=[
+            _spec_step(how="src/agentplane/domain/workflow.py:11-99"),
+            _spec_step(file="tests/domain/test_gates.py", action="test", depends_on=[1]),
+        ]
+    )
+    result = validate_plan(
+        plan,
+        require_spec=True,
+        file_lines={"src/agentplane/domain/workflow.py": 40},
+    )
+    assert result["valid"] is False
+    assert any("how range" in error for error in result["errors"])
+
+
+def test_require_spec_refuses_a_missing_standards_heading() -> None:
+    plan = _spec_plan(
+        steps=[
+            _spec_step(standards=["docs/standards/python-style.md#no-such-heading"]),
+            _spec_step(file="tests/domain/test_gates.py", action="test", depends_on=[1]),
+        ]
+    )
+    result = validate_plan(
+        plan,
+        require_spec=True,
+        standards_sections={
+            "docs/standards/python-style.md": ("1-runtime-and-typing", "2-layering-and-imports")
+        },
+    )
+    assert result["valid"] is False
+    assert any("standards heading not found" in error for error in result["errors"])
+
+
 @pytest.mark.parametrize(
     ("a", "b", "expected"),
     [

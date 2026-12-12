@@ -2,12 +2,13 @@
 
 This service stores and lists. A proposal is not an assignment. Only
 ``confirm`` sends one talk order, and nothing here starts a process (N1).
+``packet`` returns JSON for a chat to paste into its client's subagent tool.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from agentplane.domain.assignment import Candidate, propose_owner
 from agentplane.domain.modules import ModuleMap, parse_modules
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.work_items import WorkItem, items_from_steps, statuses_after
+from agentplane.domain.work_spec import CitedStandard, validate_packet, validate_step
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.monitor import status as monitor_status
 from agentplane.services.ports import ListenerHealth
@@ -25,9 +27,16 @@ from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import work_items as items_repo
 from agentplane.storage.repositories import workflow as plans_repo
 
-__all__ = ["DispatchService"]
+__all__ = ["DEFAULT_STOP_RULES", "DispatchService"]
 
 log = logging.getLogger(__name__)
+
+DEFAULT_STOP_RULES: tuple[str, ...] = (
+    "Run the step check.",
+    "Send a knowledge report.",
+    "Ask the planner when the anchor is missing or the check fails twice.",
+    "Edit only the step's file.",
+)
 
 
 class DispatchService:
@@ -212,6 +221,55 @@ class DispatchService:
                 return str(row["thread_id"])
         return None
 
+    def packet(
+        self,
+        item_id: str,
+        *,
+        plane_id: str,
+        objective: str | None = None,
+        context_pack: Mapping[str, Any] | None = None,
+        standards: Sequence[Mapping[str, str]] | None = None,
+        stop_rules: Sequence[str] | None = None,
+        output_format: str = "diff plus check output",
+    ) -> dict[str, Any]:
+        """Build one dispatch packet for a ready work item. Does not start a process.
+
+        ``plane_id`` is the subagent id the chat's hooks register. ``context_pack`` is
+        opaque here (the context lane owns its shape). The caller pastes the JSON into
+        the client's subagent tool.
+        """
+        plane_id = (plane_id or "").strip()
+        if not plane_id:
+            raise ValueError("plane_id is required")
+        with read_connection(self.state_dir) as conn:
+            item = _ready_item(conn, item_id)
+            plan = plans_repo.get_plan(conn, str(item["plan_id"]))
+            if plan is None:
+                raise ValueError(f"work item {item_id} has no plan")
+            step_raw = _plan_step(plan, int(item["step_index"]))
+        step = validate_step(step_raw)
+        if not step.ok or step.step is None:
+            raise ValueError(
+                f"work item {item_id} step is not a work spec: {'; '.join(step.errors)}"
+            )
+        cited = _cited_standards(standards if standards is not None else step.step.standards)
+        body = {
+            "plane_id": plane_id,
+            "objective": (objective or "").strip() or f"Do work item {item_id}: {step.step.what}",
+            "files": [step.step.file],
+            "output_format": output_format,
+            "stop_rules": list(stop_rules) if stop_rules is not None else list(DEFAULT_STOP_RULES),
+            "context_pack": None if context_pack is None else dict(context_pack),
+            "standards": cited,
+            "step": step.step.as_dict(),
+        }
+        checked = validate_packet(body)
+        if not checked.ok or checked.packet is None:
+            raise ValueError("; ".join(checked.errors))
+        packet = checked.packet.as_dict()
+        log.debug("built dispatch packet for %s as %s", item_id, plane_id)
+        return packet
+
     def complete(self, item_id: str) -> list[dict[str, Any]]:
         """Mark one item done and recompute the rest of its task."""
         with write_connection(self.state_dir) as conn:
@@ -295,6 +353,33 @@ def _approved_plan(conn: Any, task_id: str) -> dict[str, Any]:
     if not approved:
         raise ValueError(f"task {task_id} has no approved plan")
     return max(approved, key=lambda plan: int(plan["version"]))
+
+
+def _plan_step(plan: Mapping[str, Any], step_index: int) -> Mapping[str, Any]:
+    steps = plan.get("steps")
+    if not isinstance(steps, list) or step_index < 1 or step_index > len(steps):
+        raise ValueError(f"plan {plan.get('plan_id')} has no step {step_index}")
+    raw = steps[step_index - 1]
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"plan step {step_index} is not a work-spec object")
+    return raw
+
+
+def _cited_standards(raw: Sequence[object]) -> list[dict[str, str]]:
+    cited: list[dict[str, str]] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            ref = str(item.get("ref") or "").strip()
+            text = item.get("text")
+            if ref and isinstance(text, str):
+                cited.append({"ref": ref, "text": text})
+            elif ref:
+                cited.append({"ref": ref, "text": ""})
+        elif isinstance(item, str) and item.strip():
+            cited.append({"ref": item.strip(), "text": ""})
+        elif isinstance(item, CitedStandard):
+            cited.append(item.as_dict())
+    return cited
 
 
 def _as_domain(rows: list[dict[str, Any]]) -> tuple[WorkItem, ...]:
