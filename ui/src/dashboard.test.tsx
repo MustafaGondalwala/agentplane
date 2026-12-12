@@ -2,16 +2,20 @@ import { render, type VNode } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, requestJson } from "./api/client";
-import { normalizeController, normalizeThreads } from "./api/normalize";
+import { normalizeController, normalizeProjectHealth, normalizeThreads } from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
+import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
+import { mockTickets } from "./api/mocks/tickets";
 import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
+import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
 import { TicketsView } from "./pages/TicketsPage";
+import { filterTickets, groupTicketsByModule } from "./model/tickets";
 import type { ControllerRow, HomeModel, PullRequestRecords, TaskCard } from "./api/types";
 
 afterEach(() => {
@@ -94,6 +98,39 @@ describe("read-model normalisation", () => {
       ["ap-ux", "busy", "active", "up"],
     ]);
     expect(model.rows[0]?.violations[0]?.rule).toBe("deaf");
+  });
+
+  it("normalizes the E1 project health envelope and a bare health object", () => {
+    const wrapped = normalizeProjectHealth({
+      project: { id: "core", name: "Core", source: "repo" },
+      health: {
+        generated_at: "2026-12-12T06:00:00Z",
+        lease: null,
+        agents: [{ agent_id: "ap-ux", declared_status: "busy", observed_activity: "active", listener: "up", inbox: 1 }],
+        items: [{ item_id: "ask_1", kind: "thread", owner: "ap-ux", health: "overdue_eta", eta_at: "2026-12-12T05:00:00Z" }],
+        alerts: [{ id: "a1", agent_id: "ap-ux", rule: "deaf", detail: "down", opened_at: "2026-12-12T05:01:00Z" }],
+      },
+    });
+    expect(wrapped.project.id).toBe("core");
+    expect(wrapped.agents[0]?.inbox).toBe(1);
+    expect(wrapped.items[0]?.health).toBe("overdue_eta");
+    expect(wrapped.alerts[0]?.rule).toBe("deaf");
+
+    const bare = normalizeProjectHealth({
+      generated_at: "2026-12-12T06:00:00Z",
+      agents: [{ agent_id: "ap-qa", listener: { state: "down" }, inbox: { count: 2 } }],
+      items: [],
+      alerts: [],
+    });
+    expect(bare.agents[0]?.listener).toBe("down");
+    expect(bare.agents[0]?.inbox).toBe(2);
+  });
+
+  it("keeps mock health details free of personal home paths", () => {
+    const model = mockProjectHealth("core", "Core");
+    const blob = JSON.stringify(model);
+    expect(blob).not.toMatch(/\/Users\//);
+    expect(blob).not.toMatch(/mustafa-p/);
   });
 
   it("maps thread rounds and a late ETA", () => {
@@ -420,6 +457,123 @@ describe("dashboard pages", () => {
     );
     expect(listeners.textContent).toContain("Controller state unavailable");
     expect(listeners.querySelectorAll("[style]").length).toBe(0);
+
+    const health = mount(
+      <HealthView
+        projectName="Core"
+        phase="loading"
+        model={null}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+      />,
+    );
+    expect(health.textContent).toContain("Loading health…");
+    render(
+      <HealthView
+        projectName="Core"
+        phase="ready"
+        model={mockProjectHealthEmpty("core", "Core")}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+      />,
+      health,
+    );
+    expect(health.textContent).toContain("No agents are registered");
+    render(
+      <HealthView
+        projectName="Core"
+        phase="error"
+        model={null}
+        error="503"
+        asOf={null}
+        onRetry={noop}
+      />,
+      health,
+    );
+    expect(health.textContent).toContain("Could not load project health.");
+    expect(health.querySelectorAll("[style]").length).toBe(0);
+  });
+
+  it("renders the Health controller table, findings, and open alerts from the E1 mock", () => {
+    const model = mockProjectHealth("core", "Core");
+    const health = mount(
+      <HealthView
+        projectName="Core"
+        phase="ready"
+        model={model}
+        error={null}
+        asOf="12 Dec, 06:00"
+        onRetry={noop}
+      />,
+    );
+    expect(health.textContent).toContain("Core · Health");
+    expect(health.textContent).toContain("ap-qa");
+    expect(health.textContent).toContain("deaf");
+    expect(health.textContent).toContain("overdue_eta");
+    expect(health.textContent).toContain("wrong_worktree");
+    expect(health.textContent).toContain("Open alerts");
+    expect(health.textContent).not.toContain("Knowledge health");
+    expect(health.querySelectorAll("[style]").length).toBe(0);
+  });
+
+  it("groups tickets by module and applies mine and stale filters", () => {
+    const tickets = mockTickets();
+    const groups = groupTicketsByModule(tickets);
+    expect(groups.map((group) => group.module)).toEqual(["ui", "api", "unassigned"]);
+    expect(filterTickets(tickets, { group: "all", mine: true, stale: false, viewerId: "human" }).map((t) => t.short_id)).toEqual([
+      "T-8",
+    ]);
+    expect(filterTickets(tickets, { group: "all", mine: false, stale: true, viewerId: "human" }).map((t) => t.short_id)).toEqual([
+      "T-8",
+      "T-3",
+    ]);
+
+    const view = mount(
+      <TicketsView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        tickets={tickets}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        concernsPhase="ready"
+        concerns={[]}
+        concernsError={null}
+        onRetryConcerns={noop}
+        viewerId="human"
+      />,
+    );
+    expect(view.textContent).toContain("Module ui");
+    expect(view.textContent).toContain("T-12");
+    expect(view.textContent).toContain("Mine");
+    expect(view.textContent).toContain("Stale");
+    const mine = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Mine");
+    expect(mine?.getAttribute("aria-pressed")).toBe("false");
+    const stale = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Stale");
+    expect(stale?.getAttribute("aria-pressed")).toBe("false");
+    expect(view.querySelectorAll("[style]").length).toBe(0);
+
+    const mineOnly = mount(
+      <TicketsView
+        projectId="core"
+        projectName="Core"
+        phase="ready"
+        tickets={filterTickets(tickets, { group: "all", mine: true, stale: false, viewerId: "human" })}
+        error={null}
+        asOf={null}
+        onRetry={noop}
+        concernsPhase="ready"
+        concerns={[]}
+        concernsError={null}
+        onRetryConcerns={noop}
+        viewerId="human"
+      />,
+    );
+    expect(mineOnly.textContent).toContain("T-8");
+    expect(mineOnly.textContent).not.toContain("T-12");
   });
 
   it("shows ETA, rounds, the M13 table, and listener health", () => {

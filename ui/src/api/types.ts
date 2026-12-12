@@ -165,6 +165,101 @@ export interface TicketSummary {
   state: TicketState;
   qa_agent: string;
   updated_at: string;
+  /** Module ownership (lane E). Absent on older responses → "unassigned". */
+  module: string | null;
+  /** Short display id such as T-12. */
+  short_id: string | null;
+  eta_at: string | null;
+  /** Server-derived stale flag (severity age limit). */
+  stale: boolean;
+  task_id: string | null;
+  pr_numbers: number[];
+  knowledge_ids: string[];
+}
+
+export type TicketExtraFilter = "mine" | "stale";
+
+/** E1 project health: GET /v1/projects/{project}/health (ap-core ask_eeb12d107e). */
+export type HealthItemKind = "agent" | "thread" | "ticket" | "task";
+export type HealthItemHealth =
+  | "ok"
+  | "overdue_eta"
+  | "unowned_paths"
+  | "wrong_worktree"
+  | "wrong_project"
+  | "pr_not_draft"
+  | string;
+
+export interface HealthProjectRef {
+  id: string;
+  name: string;
+  source: string | null;
+}
+
+export interface HealthLease {
+  owner: string;
+  acquired_at: string;
+  expires_at: string;
+}
+
+export interface HealthItem {
+  item_id: string;
+  kind: HealthItemKind;
+  owner: string;
+  status: string;
+  health: HealthItemHealth;
+  eta_at: string | null;
+  priority: number | null;
+  blocked_by: string | null;
+  next_step: string | null;
+  next_actor: string | null;
+  auto_action: string | null;
+  details: string | null;
+  updated_at: string | null;
+}
+
+export interface HealthAgent {
+  agent_id: string;
+  role: string;
+  tier: string;
+  parent: string | null;
+  runtime: string | null;
+  declared_status: string;
+  observed_activity: ObservedState | string;
+  state: string | null;
+  listener: "up" | "down" | string;
+  last_tool: string | null;
+  tool_started_at: string | null;
+  inbox: number;
+  heavy_job: boolean;
+  last_event: string | null;
+  last_event_at: string | null;
+  state_since: string | null;
+  last_mcp_at: string | null;
+  tools_1h: number | null;
+  tools_24h: number | null;
+  failures_24h: number | null;
+  prompts_24h: number | null;
+  tokens_1h: number | null;
+  tokens_24h: number | null;
+  alerts: string[];
+}
+
+export interface HealthAlert {
+  id: string;
+  agent_id: string;
+  rule: string;
+  detail: string;
+  opened_at: string;
+}
+
+export interface ProjectHealthModel extends ReadMeta {
+  project: HealthProjectRef;
+  generated_at: string;
+  lease: HealthLease | null;
+  items: HealthItem[];
+  agents: HealthAgent[];
+  alerts: HealthAlert[];
 }
 
 export interface TimelineEntry {

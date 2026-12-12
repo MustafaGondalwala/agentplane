@@ -271,6 +271,37 @@ h1, h2, h3, p {
   overflow-wrap: anywhere;
 }
 
+.ticket-module {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.ticket-module-title {
+  margin: var(--sp-16) 0 0;
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: 600;
+}
+
+.ticket-state-title {
+  margin: var(--sp-8) 0;
+  font-size: var(--t-md);
+  line-height: var(--t-md-lh);
+  font-weight: 600;
+}
+
+.ticket-state-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.ticket-links {
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+}
+
 @media (max-width: 768px) {
   .shell-layout {
     grid-template-columns: 1fr;

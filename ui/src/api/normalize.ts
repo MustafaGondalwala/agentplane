@@ -12,11 +12,17 @@ import type {
   DeclaredStatus,
   GateDecisionRecord,
   GateItem,
+  HealthAgent,
+  HealthAlert,
+  HealthItem,
+  HealthItemKind,
+  HealthLease,
   HomeModel,
   ListenerState,
   ObservedState,
   PlanValidation,
   PrState,
+  ProjectHealthModel,
   ProjectSummary,
   PullRequestRecord,
   PullRequestRecords,
@@ -38,6 +44,8 @@ import type {
   TicketSummary,
   TimelineEntry,
 } from "./types";
+
+const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task"];
 
 const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "answered", "escalated", "closed"];
 const TICKET_STATES: readonly TicketState[] = [
@@ -369,6 +377,125 @@ export function normalizeController(body: unknown, now = Date.now()): Controller
   };
 }
 
+function mapHealthItem(row: Record<string, unknown>): HealthItem | null {
+  const itemId = str(row.item_id);
+  if (!itemId) return null;
+  return {
+    item_id: itemId,
+    kind: oneOf<HealthItemKind>(row.kind, HEALTH_ITEM_KINDS, "task"),
+    owner: str(row.owner),
+    status: str(row.status),
+    health: str(row.health, "ok"),
+    eta_at: strOrNull(row.eta_at),
+    priority: numOrNull(row.priority),
+    blocked_by: strOrNull(row.blocked_by),
+    next_step: strOrNull(row.next_step),
+    next_actor: strOrNull(row.next_actor),
+    auto_action: strOrNull(row.auto_action),
+    details: strOrNull(row.details),
+    updated_at: strOrNull(row.updated_at),
+  };
+}
+
+function mapHealthAgent(row: Record<string, unknown>): HealthAgent | null {
+  const agentId = str(row.agent_id);
+  if (!agentId) return null;
+  const listenerRaw = isRecord(row.listener) ? row.listener.state : row.listener;
+  const alerts = Array.isArray(row.alerts)
+    ? row.alerts.map((value) => str(value)).filter((value) => value.length > 0)
+    : [];
+  return {
+    agent_id: agentId,
+    role: str(row.role),
+    tier: str(row.tier),
+    parent: strOrNull(row.parent),
+    runtime: strOrNull(row.runtime),
+    declared_status: str(row.declared_status, "idle"),
+    observed_activity: str(row.observed_activity, str(row.observed_state, "quiet")),
+    state: strOrNull(row.state),
+    listener: str(listenerRaw, "none"),
+    last_tool: strOrNull(row.last_tool),
+    tool_started_at: strOrNull(row.tool_started_at),
+    inbox:
+      typeof row.inbox === "number"
+        ? row.inbox
+        : isRecord(row.inbox)
+          ? (numOrNull(row.inbox.count) ?? 0)
+          : (numOrNull(row.inbox) ?? 0),
+    heavy_job: row.heavy_job === true,
+    last_event: strOrNull(row.last_event),
+    last_event_at: strOrNull(row.last_event_at),
+    state_since: strOrNull(row.state_since),
+    last_mcp_at: strOrNull(row.last_mcp_at),
+    tools_1h: numOrNull(row.tools_1h),
+    tools_24h: numOrNull(row.tools_24h),
+    failures_24h: numOrNull(row.failures_24h),
+    prompts_24h: numOrNull(row.prompts_24h),
+    tokens_1h: numOrNull(row.tokens_1h),
+    tokens_24h: numOrNull(row.tokens_24h),
+    alerts,
+  };
+}
+
+function mapHealthAlert(row: Record<string, unknown>): HealthAlert | null {
+  const id = str(row.id, str(row.alert_id));
+  if (!id) return null;
+  return {
+    id,
+    agent_id: str(row.agent_id),
+    rule: str(row.rule),
+    detail: str(row.detail, str(row.text)),
+    opened_at: str(row.opened_at, str(row.created_at)),
+  };
+}
+
+function mapHealthLease(value: unknown): HealthLease | null {
+  if (!isRecord(value)) return null;
+  const owner = str(value.owner);
+  if (!owner) return null;
+  return {
+    owner,
+    acquired_at: str(value.acquired_at),
+    expires_at: str(value.expires_at),
+  };
+}
+
+/** E1 project health: accepts `{project, health:{…}}` or a bare `health` / top-level object. */
+export function normalizeProjectHealth(body: unknown): ProjectHealthModel {
+  const row = isRecord(body) ? body : {};
+  const nested = isRecord(row.health) ? row.health : row;
+  const projectRow = isRecord(row.project)
+    ? row.project
+    : isRecord(nested.project)
+      ? nested.project
+      : {};
+  const projectId = str(projectRow.id, projectIdOf(row) ?? "");
+  const projectName = str(projectRow.name, projectNameOf(row) ?? projectId);
+  const generatedAt = str(nested.generated_at, str(row.generated_at, str(row.as_of)));
+  return {
+    ...meta(row),
+    as_of: str(row.as_of, generatedAt),
+    project_id: projectId || null,
+    project_name: projectName || null,
+    project: {
+      id: projectId,
+      name: projectName,
+      source: strOrNull(projectRow.source),
+    },
+    generated_at: generatedAt,
+    lease: mapHealthLease(nested.lease ?? row.lease),
+    items: asRows(nested.items ?? row.items)
+      .map(mapHealthItem)
+      .filter((item): item is HealthItem => item !== null),
+    agents: asRows(nested.agents ?? row.agents)
+      .map(mapHealthAgent)
+      .filter((item): item is HealthAgent => item !== null),
+    alerts: asRows(nested.alerts ?? row.alerts)
+      .map(mapHealthAlert)
+      .filter((item): item is HealthAlert => item !== null),
+  };
+}
+
 export function normalizeAgents(body: unknown): AgentListItem[] {
   const row = isRecord(body) ? body : {};
   const source = Array.isArray(row.items) ? row.items : row.agents;
@@ -449,6 +576,18 @@ export function normalizeThreadDetail(body: unknown): ThreadDetail {
 function mapTicket(row: Record<string, unknown>): TicketSummary | null {
   const ticketId = str(row.ticket_id);
   if (!ticketId) return null;
+  const shortId = str(row.short_id);
+  const moduleName = str(row.module);
+  const prSource = Array.isArray(row.pr_numbers)
+    ? row.pr_numbers
+    : Array.isArray(row.prs)
+      ? row.prs
+      : [];
+  const knowledgeSource = Array.isArray(row.knowledge_ids)
+    ? row.knowledge_ids
+    : Array.isArray(row.knowledge)
+      ? row.knowledge
+      : [];
   return {
     ticket_id: ticketId,
     severity: str(row.severity, "minor"),
@@ -457,6 +596,17 @@ function mapTicket(row: Record<string, unknown>): TicketSummary | null {
     state: oneOf<TicketState>(row.state, TICKET_STATES, "reported"),
     qa_agent: str(row.qa_agent),
     updated_at: str(row.updated_at),
+    module: moduleName.length > 0 ? moduleName : null,
+    short_id: shortId.length > 0 ? shortId : null,
+    eta_at: str(row.eta_at) || null,
+    stale: row.stale === true,
+    task_id: str(row.task_id) || null,
+    pr_numbers: prSource
+      .map((value) => (typeof value === "number" ? value : Number(value)))
+      .filter((value) => Number.isFinite(value)),
+    knowledge_ids: knowledgeSource
+      .map((value) => (typeof value === "string" ? value : str(value)))
+      .filter((value) => value.length > 0),
   };
 }
 
