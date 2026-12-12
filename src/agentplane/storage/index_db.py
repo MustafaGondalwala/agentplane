@@ -5,13 +5,14 @@ Keywords go to SQLite FTS5 when this Python has it, else to a plain inverted ind
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import re
 import sqlite3
 import struct
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -89,18 +90,9 @@ def blob_to_floats(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{n}f", blob[: n * 4]))
 
 
-def _hit(row: sqlite3.Row, score: float) -> dict[str, Any]:
-    return {
-        "chunk_id": str(row["chunk_id"]),
-        "path": str(row["path"]),
-        "start_line": int(row["start_line"]),
-        "end_line": int(row["end_line"]),
-        "symbol": str(row["symbol"]),
-        "module": str(row["module"]),
-        "score": score,
-        "source": "keyword",
-        "embedding": blob_to_floats(bytes(row["embedding"])),
-    }
+def _unit(values: Sequence[float]) -> list[float]:
+    norm = math.hypot(*values) if values else 0.0
+    return [float(v) / norm for v in values] if norm else [float(v) for v in values]
 
 
 def _has_fts5(conn: sqlite3.Connection) -> bool:
@@ -129,7 +121,22 @@ class IndexStore:
         self._fts = _has_fts5(self._conn)
         self._conn.executescript(_SCHEMA + (_FTS_SCHEMA if self._fts else _TERMS_SCHEMA))
         self._match_backend("fts5" if self._fts else "terms")
+        self._normalize_stored()
         self._conn.commit()
+
+    def _normalize_stored(self) -> None:
+        """Scale vectors written before search existed to unit length, once."""
+        if self._conn.execute("SELECT 1 FROM meta WHERE key = 'vectors'").fetchone():
+            return
+        rows = self._conn.execute("SELECT chunk_id, embedding FROM chunks WHERE dim > 0").fetchall()
+        self._conn.executemany(
+            "UPDATE chunks SET embedding = ? WHERE chunk_id = ?",
+            [
+                (floats_to_blob(_unit(blob_to_floats(bytes(r["embedding"])))), r["chunk_id"])
+                for r in rows
+            ],
+        )
+        self._conn.execute("INSERT INTO meta (key, value) VALUES ('vectors', 'unit')")
 
     def _match_backend(self, backend: str) -> None:
         """Empty an index whose keywords another SQLite build wrote; the next sync refills it."""
@@ -207,7 +214,7 @@ class IndexStore:
         body: str,
     ) -> None:
         """Insert or replace one chunk and its FTS row."""
-        blob = floats_to_blob(embedding)
+        blob = floats_to_blob(_unit(embedding))
         self._conn.execute(
             """
             INSERT INTO chunks (
@@ -271,58 +278,73 @@ class IndexStore:
         """Commit the current transaction."""
         self._conn.commit()
 
-    def keyword_search(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Chunks holding every query word, best BM25 score first."""
-        q = query.strip()
-        if not q:
-            return []
-        # Quote tokens for FTS5 prefix safety
-        tokens = [t for t in q.replace('"', " ").split() if t]
-        if not tokens:
+    def keyword_ids(self, query: str, *, limit: int) -> list[str]:
+        """Chunks holding any word of ``query``, best BM25 score first."""
+        words = sorted(set(_terms(query)))
+        if not words:
             return []
         if not self._fts:
-            return self._term_search(q, limit=limit)
-        match = " ".join(f'"{t}"' for t in tokens)
+            return self._term_ids(words, limit=limit)
         rows = self._conn.execute(
-            """
-            SELECT c.chunk_id, c.path, c.start_line, c.end_line, c.symbol, c.module,
-                   c.embedding, c.dim, bm25(chunks_fts) AS rank
-            FROM chunks_fts
-            JOIN chunks c ON c.chunk_id = chunks_fts.chunk_id
-            WHERE chunks_fts MATCH ?
-            ORDER BY rank
-            LIMIT ?
-            """,
-            (match, limit),
+            "SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH ? "
+            "ORDER BY bm25(chunks_fts), chunk_id LIMIT ?",
+            (" OR ".join(f'"{word}"' for word in words), limit),
         ).fetchall()
-        # bm25: lower is better, so flip the sign.
-        return [_hit(r, -float(r["rank"])) for r in rows]
+        return [str(r["chunk_id"]) for r in rows]
 
-    def _term_search(self, query: str, *, limit: int) -> list[dict[str, Any]]:
-        """Same contract without FTS5: AND over the inverted index, BM25-style weights."""
-        words = set(_terms(query))
+    def _term_ids(self, words: Sequence[str], *, limit: int) -> list[str]:
+        """The same ranking without FTS5: BM25-style weights over the inverted index."""
         total = self.count()
         scores: dict[str, float] = {}
-        matched: Counter[str] = Counter()
         for word in words:
             postings = self._conn.execute(
                 "SELECT chunk_id, tf FROM chunk_terms WHERE term = ?", (word,)
             ).fetchall()
             idf = math.log(1 + (total - len(postings) + 0.5) / (len(postings) + 0.5))
             for row in postings:
-                tf = int(row["tf"])
                 cid = str(row["chunk_id"])
+                tf = int(row["tf"])
                 scores[cid] = scores.get(cid, 0.0) + idf * tf / (tf + 1.2)
-                matched[cid] += 1
-        best = sorted(
-            (cid for cid, n in matched.items() if n == len(words)),
-            key=lambda cid: (-scores[cid], cid),
-        )[:limit]
-        out: list[dict[str, Any]] = []
-        for cid in best:
-            row = self._conn.execute("SELECT * FROM chunks WHERE chunk_id = ?", (cid,)).fetchone()
-            out.append(_hit(row, scores[cid]))
-        return out
+        return sorted(scores, key=lambda cid: (-scores[cid], cid))[:limit]
+
+    def nearest_ids(
+        self,
+        vector: Sequence[float],
+        *,
+        provider: str,
+        limit: int,
+        among: Collection[str] | None = None,
+    ) -> list[str]:
+        """Chunks of ``provider`` closest to ``vector`` by cosine, closest first.
+
+        ``among`` restricts the scan to those ids.
+        """
+        query = _unit(vector)
+        # Stored vectors are unit length, so the smallest distance is the largest cosine.
+        layout = f"<{len(query)}f"
+        rows = self._conn.execute(
+            "SELECT chunk_id, embedding FROM chunks WHERE provider = ? AND dim = ?",
+            (provider, len(query)),
+        )
+        scored = (
+            (math.dist(query, struct.unpack(layout, r["embedding"])), str(r["chunk_id"]))
+            for r in rows
+            if among is None or r["chunk_id"] in among
+        )
+        return [cid for _, cid in heapq.nsmallest(limit, scored)]
+
+    def module_ids(self, module: str) -> set[str]:
+        """Ids of the chunks that belong to ``module``."""
+        rows = self._conn.execute("SELECT chunk_id FROM chunks WHERE module = ?", (module,))
+        return {str(r["chunk_id"]) for r in rows}
+
+    def span(self, chunk_id: str) -> dict[str, Any]:
+        """Location and labels of one chunk."""
+        row = self._conn.execute(
+            "SELECT path, start_line, end_line, symbol, module FROM chunks WHERE chunk_id = ?",
+            (chunk_id,),
+        ).fetchone()
+        return dict(row)
 
     def all_chunks(self) -> list[dict[str, Any]]:
         """Return every chunk row (for small indexes / cosine scan)."""
