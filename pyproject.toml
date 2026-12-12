@@ -34,9 +34,13 @@ dev = [
     "ruff>=0.6",
 ]
 
+[tool.hatch.build]
+# The built dashboard is git-ignored. Both targets need it: `uv build` makes the wheel from the
+# sdist.
+artifacts = ["src/agentplane/web/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentplane"]
-artifacts = ["src/agentplane/web/**"]
 
 [tool.ruff]
 line-length = 100
