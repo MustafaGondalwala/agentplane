@@ -6,13 +6,14 @@ import argparse
 import contextlib
 import fcntl
 import os
+import secrets
 import signal
 import socket
 import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from agentplane.cli.project import DEFAULT_PORT, default_config_path, ensure_bearer_token
 
@@ -125,10 +126,14 @@ def start_detached(
     interval_s: float = 15.0,
     rotate: bool = False,
     wait_s: float = _WAIT_S,
+    link_to: TextIO | None = None,
 ) -> dict[str, Any]:
     """Start one background daemon, or report the one already recorded in the pidfile.
 
     A port held by some other process is refused. The detail string names the next command.
+
+    When ``link_to`` is a terminal, a new daemon's one-time dashboard link is written
+    there. The code reaches the daemon over a pipe, never through a file (ADR-0002 §8).
     """
     existing = read_daemon_pid(config_path)
     if existing is not None:
@@ -164,7 +169,8 @@ def start_detached(
         cmd.append("--rotate")
     if config_path is not None:
         cmd.extend(["--config", str(config_path)])
-    spawned = _spawn_detached(cmd, log_path, _daemon_child_env())
+    code = secrets.token_urlsafe(32) if link_to is not None and link_to.isatty() else ""
+    spawned = _spawn_detached(cmd, log_path, _daemon_child_env(), stdin_text=code)
     deadline = time.monotonic() + wait_s
     saw_pid = False
     while time.monotonic() < deadline:
@@ -175,6 +181,9 @@ def start_detached(
                 # Pid is written before build_daemon; give the bind more time.
                 deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
             if port_open(port):
+                if code and link_to is not None:
+                    link_to.write(f"Open dashboard: http://127.0.0.1:{port}/pair#{code}\n")
+                    link_to.flush()
                 return {
                     "ok": True,
                     "already": False,
@@ -192,7 +201,7 @@ def start_detached(
     return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
 
 
-def _serve_foreground(args: argparse.Namespace) -> int:
+def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
     if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
         os.write(1, b"daemon: import compose\n")
     from agentplane.cli.compose import build_daemon
@@ -210,7 +219,11 @@ def _serve_foreground(args: argparse.Namespace) -> int:
     with contextlib.suppress(OSError):
         os.setsid()
     sys.stdout.write(f"agentplane daemon listening on http://127.0.0.1:{runtime.port}\n")
-    sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
+    runtime.auth.register_pair_code(pair_code)
+    if sys.stdout.isatty():
+        sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
+    else:
+        sys.stdout.write("Dashboard link not written: stdout is not a terminal.\n")
     sys.stdout.flush()
 
     def _handle_signal(_signum: int, _frame: object) -> None:
@@ -254,29 +267,44 @@ def _stop_spawned(pid: int) -> None:
             os.kill(pid, signal.SIGKILL)
 
 
-def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
-    """Start ``cmd`` with stdout and stderr on ``log_path``.
+def _spawn_detached(
+    cmd: list[str], log_path: Path, env: dict[str, str], *, stdin_text: str = ""
+) -> int:
+    """Start ``cmd`` with stdout and stderr on ``log_path`` and ``stdin_text`` on stdin.
 
     ``posix_spawn`` avoids ``fork`` from the calling process. The child becomes
     a session leader only after the port is open. ``setsid`` at spawn time is
     missing on Linux and left the macOS child running with the port closed.
     """
-    fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd_log = _above_stdio(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+    fd_in, fd_out = os.pipe()
+    fd_in, fd_out = _above_stdio(fd_in), _above_stdio(fd_out)
     try:
         os.chmod(log_path, 0o600)
-        if fd_log <= 2:  # a caller with a closed standard stream; keep 0-2 free for the child
-            low, fd_log = fd_log, fcntl.fcntl(fd_log, fcntl.F_DUPFD_CLOEXEC, 3)
-            os.close(low)
+        # A short write fits the pipe buffer, so it does not wait for the child.
+        os.write(fd_out, stdin_text.encode())
+        os.close(fd_out)
+        fd_out = -1
         actions = [
-            # Open straight onto stdin: a scratch descriptor could be the log itself.
-            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, fd_in, 0),
             (os.POSIX_SPAWN_DUP2, fd_log, 1),
             (os.POSIX_SPAWN_DUP2, fd_log, 2),
             (os.POSIX_SPAWN_CLOSE, fd_log),
         ]
         return os.posix_spawn(cmd[0], cmd, env, file_actions=actions)
     finally:
-        os.close(fd_log)
+        for fd in (fd_log, fd_in, fd_out):
+            if fd >= 0:
+                os.close(fd)
+
+
+def _above_stdio(fd: int) -> int:
+    """Move ``fd`` above 2: a caller may have closed a standard stream."""
+    if fd > 2:
+        return fd
+    moved = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+    os.close(fd)
+    return moved
 
 
 def _child_status(pid: int) -> str:
@@ -314,7 +342,8 @@ def _serve_child(args: argparse.Namespace) -> int:
     # Early breadcrumb so a crash during build_daemon still leaves a log line.
     sys.stdout.write(f"agentplane detach-child pid={os.getpid()} port={args.port}\n")
     sys.stdout.flush()
-    return _serve_foreground(args)
+    pair_code = "" if os.isatty(0) else os.read(0, 256).decode("ascii", errors="ignore")
+    return _serve_foreground(args, pair_code=pair_code)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -336,6 +365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config_path=args.config,
             interval_s=args.interval,
             rotate=args.rotate,
+            link_to=sys.stdout,
         )
         stream = sys.stdout if outcome["ok"] else sys.stderr
         stream.write(str(outcome["detail"]) + "\n")

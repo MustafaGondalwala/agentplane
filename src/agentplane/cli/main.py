@@ -569,7 +569,7 @@ def _run_command(
         except ClientConfigError as err:
             err.resolved = resolved
             raise
-        daemon = start_detached(port=port, config_path=cfg)
+        daemon = start_detached(port=port, config_path=cfg, link_to=sys.stderr)
         summary["daemon"] = daemon
         if not daemon["ok"]:
             return 1, summary, resolved
