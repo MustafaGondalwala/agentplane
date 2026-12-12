@@ -15,8 +15,10 @@ from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
 
 __all__ = [
     "heading_slugs",
+    "normalize_path",
     "render_plan_markdown",
     "render_review_markdown",
+    "step_paths",
     "validate_plan",
 ]
 
@@ -24,6 +26,35 @@ _MIN_SUMMARY_CHARS = 10
 _BASE_CHECKS = 7
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
 _WHERE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_BACKTICKED = re.compile(r"`([^`]*)`")
+_PATH_WORD = re.compile(r"[^\s`]*/[^\s`]*")
+_CAMEL = re.compile(r"^(?:[A-Z][a-z0-9]+[A-Z]|[A-Z]{2,}[a-z]{2,})")
+# A dotted token with one of these last parts is a file name, not a symbol.
+_FILE_SUFFIXES = frozenset(
+    {
+        "cfg",
+        "css",
+        "csv",
+        "db",
+        "html",
+        "ini",
+        "js",
+        "json",
+        "jsx",
+        "lock",
+        "md",
+        "py",
+        "rst",
+        "sh",
+        "sql",
+        "toml",
+        "ts",
+        "tsx",
+        "txt",
+        "yaml",
+        "yml",
+    }
+)
 _HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(?P<title>.+?)(?:[ \t]+#+)?[ \t]*$")
 _FENCE = re.compile(r"^ {0,3}(?P<mark>```|~~~)")
 _SLUG_DROP = re.compile(r"[^\w\- ]")
@@ -53,6 +84,22 @@ def _norm_path(p: str) -> str:
     while s.startswith("./"):
         s = s[2:]
     return s.rstrip("/")
+
+
+def normalize_path(p: str) -> str:
+    """The form in which ``validate_plan`` compares step, ``how`` and map paths."""
+    return _norm_path(p)
+
+
+def step_paths(raw: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The repository paths a step names: its ``file`` and the file in its ``how``."""
+    file_name = _spec_step_file(raw)
+    how = raw.get("how")
+    match = _HOW_RANGE.fullmatch(how.strip().replace("\\", "/")) if isinstance(how, str) else None
+    return (
+        _norm_path(file_name) if file_name is not None else None,
+        _norm_path(match.group("path")) if match is not None else None,
+    )
 
 
 def _paths_overlap(a: str, b: str) -> bool:
@@ -124,6 +171,9 @@ def _spec_errors(
     symbols: Sequence[Mapping[str, Any]] | None,
     file_lines: Mapping[str, int] | None,
     standards_sections: Mapping[str, Sequence[str]] | None,
+    mapped_files: Sequence[str] | None,
+    existing_files: Sequence[str] | None,
+    outside_root: Sequence[str] | None,
 ) -> list[str]:
     """Refusals for a plan that set ``require_spec``. Shape comes from ``validate_steps``."""
     errors: list[str] = []
@@ -133,6 +183,10 @@ def _spec_errors(
     errors.extend(shape.errors)
 
     allowed = {_norm_path(str(path)) for path in _as_nonempty_items(plan.get("files_to_touch"))}
+    mapped = None if mapped_files is None else {_norm_path(path) for path in mapped_files}
+    present = None if existing_files is None else {_norm_path(path) for path in existing_files}
+    outside = {_norm_path(path) for path in outside_root or ()}
+    created: set[str] = set()
     for index, raw in enumerate(steps, start=1):
         if not isinstance(raw, Mapping):
             continue
@@ -150,9 +204,17 @@ def _spec_errors(
             errors.append(
                 f"step {index}: {line_count} lines exceeds the limit of {MAX_CHANGED_LINES}"
             )
-        if symbols is not None:
+        target, pattern = step_paths(raw)
+        for path in dict.fromkeys((target, pattern)):
+            if path is not None and path in outside:
+                errors.append(f"step {index}: {path} resolves outside the repository")
+        if present is not None and target is not None and target not in outside:
+            errors.extend(_missing_file_errors(index, raw, target, present | created))
+        if raw.get("action") in ("create", "test") and target is not None:
+            created.add(target)
+        if symbols is not None and (mapped is None or target in mapped):
             errors.extend(_where_errors(index, raw, symbols))
-        if file_lines is not None:
+        if file_lines is not None and pattern not in outside:
             errors.extend(_how_errors(index, raw, file_lines))
         if standards_sections is not None:
             errors.extend(_standards_errors(index, raw, standards_sections))
@@ -165,6 +227,27 @@ def _spec_errors(
                 f"diff for {path} is {count} lines, over the limit of {MAX_CHANGED_LINES}"
             )
     return errors
+
+
+def _missing_file_errors(
+    index: int,
+    raw: Mapping[str, Any],
+    target: str,
+    available: set[str],
+) -> list[str]:
+    """Refuse a change to a file that neither exists nor is made by an earlier step.
+
+    A ``test`` step may create its file, so it is refused only when ``where`` names
+    a symbol that would have to exist already.
+    """
+    if target in available:
+        return []
+    action = raw.get("action")
+    where = raw.get("where")
+    anchored = isinstance(where, str) and bool(_where_names(where))
+    if action in ("modify", "delete") or (action == "test" and anchored):
+        return [f"step {index}: {action} needs an existing file: {target}"]
+    return []
 
 
 def _where_errors(
@@ -238,16 +321,40 @@ def _standards_errors(
 
 
 def _where_names(where: str) -> tuple[str, ...]:
-    """Symbol names named in a ``where`` string (``Foo``, ``after Bar.baz``).
+    """Symbol names that a ``where`` string unambiguously refers to.
 
-    Plain English anchors such as ``top of file`` name no symbol and are skipped.
+    A name is text in backticks that is one identifier, or a snake_case, two-hump
+    CamelCase or dotted identifier. Plain words (``After``), abbreviations
+    (``e.g.``), paths and file names name no symbol.
     """
-    found: list[str] = []
-    for match in _WHERE_TOKEN.finditer(where):
+    found: dict[str, None] = {}
+
+    def quoted(match: re.Match[str]) -> str:
+        inner = match.group(1).strip().removesuffix("()")
+        if _WHERE_TOKEN.fullmatch(inner) is None:
+            return f" {match.group(1)} "
+        if not _is_file_name(inner):
+            found[inner] = None
+        return " "
+
+    prose = _PATH_WORD.sub(" ", _BACKTICKED.sub(quoted, where))
+    for match in _WHERE_TOKEN.finditer(prose):
         token = match.group(0)
-        if "." in token or token[:1].isupper():
-            found.append(token)
+        if _is_identifier_shaped(token):
+            found[token] = None
     return tuple(found)
+
+
+def _is_file_name(token: str) -> bool:
+    _, dot, suffix = token.rpartition(".")
+    return bool(dot) and suffix.lower() in _FILE_SUFFIXES
+
+
+def _is_identifier_shaped(token: str) -> bool:
+    if "." in token:
+        return not _is_file_name(token) and all(len(part) > 1 for part in token.split("."))
+    snake = "_" in token and bool(token.strip("_"))
+    return snake or _CAMEL.match(token) is not None
 
 
 def _symbols_for_file(symbols: Sequence[Mapping[str, Any]], file_name: str) -> set[str]:
@@ -278,6 +385,9 @@ def validate_plan(
     symbols: Sequence[Mapping[str, Any]] | None = None,
     file_lines: Mapping[str, int] | None = None,
     standards_sections: Mapping[str, Sequence[str]] | None = None,
+    mapped_files: Sequence[str] | None = None,
+    existing_files: Sequence[str] | None = None,
+    outside_root: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
@@ -286,6 +396,10 @@ def validate_plan(
     already carries ``require_spec`` is checked from that field, so a later read cannot
     drop the flag. When ``symbols``, ``file_lines``, or ``standards_sections`` are
     passed, ``where``, ``how``, and standards refs are checked against them (G2).
+
+    ``mapped_files`` limits the symbol check to the files the caller read symbols
+    from. ``existing_files`` turns on the refusal of changes to missing files.
+    ``outside_root`` lists paths that leave the repository; they are refused.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -367,6 +481,9 @@ def validate_plan(
             symbols=symbols,
             file_lines=file_lines,
             standards_sections=standards_sections,
+            mapped_files=mapped_files,
+            existing_files=existing_files,
+            outside_root=outside_root,
         )
         if spec_errors:
             errors.extend(spec_errors)

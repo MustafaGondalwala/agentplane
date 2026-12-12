@@ -394,6 +394,30 @@ def test_register_pack_session_start_and_checkpoint(
     )
     assert rc_ctx == 0
     assert "lead: ada" in ctx["result"]["text"]
+    quiz = repo / ".agentplane" / "quiz.toml"
+    quiz.write_text(
+        "".join(
+            f'[[modules.cards.questions]]\nid = "q{n}"\nask = "Who leads?"\n'
+            f'expect = ["ada"]\nsource = ".agentplane/modules.toml"\n'
+            for n in range(10)
+        ),
+        encoding="utf-8",
+    )
+    base = ["--config", str(cfg), "quiz"]
+    rc_quiz, scored = _run_json(base, env=env, cwd=repo, capsys=capsys)
+    assert rc_quiz == 0
+    assert scored["result"]["mode"] == "coverage"
+    assert scored["result"]["modules"][0]["score"] == 10
+    rc_show, shown = _run_json([*base, "--print"], env=env, cwd=repo, capsys=capsys)
+    assert rc_show == 0
+    assert "expect" not in shown["result"]["modules"][0]["questions"][0]
+    answers = repo / "answers.json"
+    answers.write_text('{"cards": {"q0": "ada"}}', encoding="utf-8")
+    # A failed score is a result on stdout with exit code 1, not an error.
+    graded_argv = ["--json", *base, "--quiz", str(quiz), "--answers", str(answers)]
+    assert main(graded_argv, env=env, cwd=repo, clock=lambda: START) == 1
+    graded = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert graded["result"]["modules"][0]["score"] == 1
     rc_cp, cp = _run_json(
         [
             "--config",
@@ -1286,7 +1310,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
     )
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
-    wf.assign_task(task, "planner")
+    wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/alpha/a.py",
         "action": "modify",
@@ -1328,7 +1352,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         )
 
     try:
-        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead")):
+        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead"), ("planner", "lead")):
             rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
             assert rc == 0
         pidfile = listener_pid_path(state, "alpha-lead")
