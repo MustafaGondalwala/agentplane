@@ -3,6 +3,9 @@
 New writes go through the domain validators. An import copies origin lines
 unchanged and does not call ``validate_entry``. Status changes are appended
 event lines. This module never rewrites an existing line.
+
+Lock order is the database write lock first, then the directory lock. A report
+arrives inside the caller's write transaction, so the index is written there.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -113,18 +117,28 @@ class KnowledgeStore:
         with self._locked():
             _append_line(self.candidates_path, _dumps(dict(raw)))
 
+    def _append_candidate_once(self, line: Mapping[str, Any]) -> None:
+        """Append a report candidate unless an earlier attempt already wrote it."""
+        with self._locked():
+            path = self.candidates_path
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            wanted = _without_time(dict(line))
+            if any(_without_time(json.loads(old)) == wanted for old in text.splitlines() if old):
+                return
+            _append_line(path, _dumps(line))
+
     def import_lines(self, source: Path, *, name: str = _ENTRIES) -> int:
         """Copy each source line unchanged, then rebuild the index. Return the count."""
         source = _require_path(source, "source")
         lines = [line for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
-        with self._locked():
-            self._append_folded(name, lines)
+        with self._transaction() as conn, self._locked():
+            self._append_folded(conn, name, lines)
         return len(lines)
 
     def reindex(self, name: str = _ENTRIES) -> bool:
         """Rebuild the index when the file hash differs. Return True when rows were replaced."""
-        with self._locked():
-            return self._reindex_unlocked(name)
+        with self._transaction() as conn, self._locked():
+            return self._reindex_unlocked(conn, name)
 
     def active(self, *, scope: str | None = None) -> list[dict[str, Any]]:
         """Return indexed entries whose folded status is ``active``."""
@@ -222,12 +236,12 @@ class KnowledgeStore:
     ) -> None:
         """Append report candidates and move ``wrong``/``outdated`` entries to review.
 
-        ``conn`` is unused: candidates and status events live in the JSONL files
-        (ADR-0005). Callers already validated the report; this re-checks and
-        refuses a bad shape. An unknown ``used`` id is skipped so a ticket or
-        task close is not rolled back.
+        Candidates and status events live in the JSONL files (ADR-0005); the index
+        is updated on ``conn``, the caller's write transaction. A retry after a
+        rolled-back close writes no line twice. Callers already validated the
+        report; this re-checks and refuses a bad shape. An unknown ``used`` id is
+        skipped so a ticket or task close is not rolled back.
         """
-        _ = conn
         checked = validate_report(report)
         if not checked.ok or checked.report is None:
             raise KnowledgeError("invalid knowledge report: " + "; ".join(checked.errors))
@@ -242,7 +256,7 @@ class KnowledgeStore:
             }
             if parent_agent is not None:
                 line["parent_agent"] = parent_agent
-            self.append_candidate(line)
+            self._append_candidate_once(line)
         for used in body.used:
             if used.verdict not in _REVIEW_VERDICTS:
                 continue
@@ -251,9 +265,12 @@ class KnowledgeStore:
                 by=actor,
                 reason=f"reported {used.verdict} via {source}:{ref_id}",
                 at=now,
+                conn=conn,
             )
 
-    def _mark_needs_review(self, entry_id: str, *, by: str, reason: str, at: str) -> None:
+    def _mark_needs_review(
+        self, entry_id: str, *, by: str, reason: str, at: str, conn: object = None
+    ) -> None:
         """Append a ``needs_review`` status event when ``entry_id`` is known."""
         event = validate_status_event(
             {
@@ -269,7 +286,13 @@ class KnowledgeStore:
             _log.warning("skip needs_review for %s: %s", entry_id, "; ".join(event.errors))
             return
         try:
-            self._append_both(_ENTRIES, _dumps(event.event.as_dict()))
+            with self._transaction(conn) as tx, self._locked():
+                line = event.event.as_dict()
+                if _last_status(self.entries_path, entry_id) == _without_time(line):
+                    # An earlier attempt wrote the line; its index rows were rolled back.
+                    self._reindex_unlocked(tx, _ENTRIES)
+                else:
+                    self._append_folded(tx, _ENTRIES, [_dumps(line)])
         except KnowledgeError as exc:
             _log.warning("skip needs_review for %s: %s", entry_id, exc)
 
@@ -280,10 +303,10 @@ class KnowledgeStore:
         return checked.entry
 
     def _append_both(self, name: str, *lines: str) -> None:
-        with self._locked():
-            self._append_folded(name, list(lines))
+        with self._transaction() as conn, self._locked():
+            self._append_folded(conn, name, list(lines))
 
-    def _append_folded(self, name: str, lines: list[str]) -> None:
+    def _append_folded(self, conn: sqlite3.Connection, name: str, lines: list[str]) -> None:
         """Append only after the current file plus the new lines still folds.
 
         A repeated id or a status event for an unknown id raises here, before
@@ -297,18 +320,30 @@ class KnowledgeStore:
         fold_jsonl(current + addition)
         for line in lines:
             _append_line(path, line)
-        self._reindex_unlocked(name)
+        self._reindex_unlocked(conn, name)
 
-    def _reindex_unlocked(self, name: str) -> bool:
+    def _reindex_unlocked(self, conn: sqlite3.Connection, name: str) -> bool:
         path = self.knowledge_dir / name
         data = path.read_bytes() if path.is_file() else b""
         digest = hashlib.sha256(data).hexdigest()
         records = fold_jsonl(data.decode("utf-8"))
-        with write_connection(self.state_dir) as conn:
-            replaced = repo.replace_source(conn, name, digest, records, now=iso(self._clock()))
+        replaced = repo.replace_source(conn, name, digest, records, now=iso(self._clock()))
         if replaced:
             _log.info("reindexed %s (%d records)", name, len(records))
         return replaced
+
+    @contextlib.contextmanager
+    def _transaction(self, conn: object = None) -> Iterator[sqlite3.Connection]:
+        """Yield the caller's write transaction, or open one of our own.
+
+        A second writer on the same database waits for the first, so a call made
+        inside a transaction must not open another.
+        """
+        if isinstance(conn, sqlite3.Connection):
+            yield conn
+            return
+        with write_connection(self.state_dir) as own:
+            yield own
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
@@ -360,6 +395,23 @@ def _evidence_drift(root: Path, evidence: object) -> str | None:
         if actual != expected:
             return f"evidence hash changed: {path_text}"
     return None
+
+
+def _without_time(line: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in line.items() if key != "at"}
+
+
+def _last_status(path: Path, entry_id: str) -> dict[str, Any] | None:
+    """The newest status event for ``entry_id``, without its time."""
+    found: dict[str, Any] | None = None
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        raw = json.loads(line)
+        if raw.get("type") == "status" and raw.get("id") == entry_id:
+            found = _without_time(raw)
+    return found
 
 
 def _dumps(body: Mapping[str, Any]) -> str:

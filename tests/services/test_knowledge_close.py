@@ -1,0 +1,139 @@
+"""A closing knowledge report is taken inside the caller's write transaction."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.tickets import TicketDesk
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents, settings, workflow
+
+_NOW = "2026-12-12T06:00:00Z"
+_REPORT: dict[str, Any] = {
+    "candidates": [
+        {
+            "kind": "gotcha",
+            "scopes": ["api"],
+            "title": "Close inside one transaction",
+            "summary": "A second writer on the same database waits for the first.",
+            "evidence": [{"path": "src/a.py"}],
+        }
+    ],
+    "none_reason": None,
+    "used": [{"id": "gotcha-v1", "verdict": "wrong"}],
+}
+
+
+def _setup(tmp_path: Path) -> tuple[Path, KnowledgeStore]:
+    state = tmp_path / "state"
+    with write_connection(state) as conn:
+        for agent_id, tier in (("master", "master"), ("worker", "lead"), ("ap-qa", "lead")):
+            agents.upsert_agent(
+                conn,
+                agent_id=agent_id,
+                role="coding",
+                tier=tier,
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="active",
+                owned_paths=[],
+                metadata={},
+                now=_NOW,
+            )
+        settings.set_setting(conn, "qa_agent", "ap-qa", now=_NOW)
+    store = KnowledgeStore(tmp_path / "knowledge", state)
+    store.append_entry(
+        {
+            "id": "gotcha-v1",
+            "kind": "gotcha",
+            "scopes": ["api"],
+            "title": "An entry that turns out wrong",
+            "summary": "Used by the ticket, then reported wrong.",
+            "evidence": [{"path": "src/a.py", "line_hash": "0" * 64}],
+            "author": "worker",
+            "verified_at": _NOW,
+            "status": "active",
+        }
+    )
+    return state, store
+
+
+def _fixed_ready_ticket(desk: TicketDesk) -> str:
+    ticket = desk.report("ap-qa", "broken", "steps", severity="major", evidence=["log:1"])
+    ticket_id = str(ticket["ticket_id"])
+    desk.triage(
+        ticket_id, "master", owner="worker", root_cause="missing check", acceptance="passes"
+    )
+    return ticket_id
+
+
+def _lines(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _assert_recorded_once(store: KnowledgeStore) -> None:
+    assert [row["record_id"] for row in store.needs_review_queue()] == ["gotcha-v1"]
+    assert len(_lines(store.candidates_path)) == 1
+    assert len([row for row in _lines(store.entries_path) if row.get("type") == "status"]) == 1
+
+
+def test_mark_fixed_records_a_wrong_entry(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+    desk = TicketDesk(state, knowledge=store)
+    ticket_id = _fixed_ready_ticket(desk)
+    fixed = desk.mark_fixed(ticket_id, "worker", note="patched", knowledge=_REPORT)
+    assert fixed["state"] == "fixed"
+    _assert_recorded_once(store)
+
+
+def test_submit_work_records_a_wrong_entry(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+    with write_connection(state) as conn:
+        workflow.insert_task(
+            conn,
+            task_id="task_1",
+            goal_id=None,
+            title="Task",
+            description="",
+            role="coding",
+            module=None,
+            priority=1,
+            owned_paths_json="[]",
+            artifacts_dir=str(tmp_path / "artifacts"),
+            created_by="master",
+            now=_NOW,
+        )
+        workflow.set_task_state(conn, "task_1", "in_progress", now=_NOW)
+    engine = WorkflowEngine(state, knowledge=store)
+    result = engine.submit_work("task_1", "worker", summary="done", knowledge=_REPORT)
+    assert result["task"]["state"] == "in_review"
+    _assert_recorded_once(store)
+
+
+def test_retry_after_a_rolled_back_close_does_not_duplicate_lines(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+
+    class FailsOnce(KnowledgeStore):
+        failed = False
+
+        def accept_report(self, conn: object, **kwargs: Any) -> None:
+            super().accept_report(conn, **kwargs)
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("the close fails after the lines are written")
+
+    flaky = FailsOnce(store.knowledge_dir, state)
+    desk = TicketDesk(state, knowledge=flaky)
+    ticket_id = _fixed_ready_ticket(desk)
+    with pytest.raises(RuntimeError):
+        desk.mark_fixed(ticket_id, "worker", note="patched", knowledge=_REPORT)
+    fixed = desk.mark_fixed(ticket_id, "worker", note="patched", knowledge=_REPORT)
+    assert fixed["state"] == "fixed"
+    _assert_recorded_once(store)
