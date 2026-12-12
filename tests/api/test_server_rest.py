@@ -329,7 +329,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
             srv.port,
             "POST",
             "/v1/projects/proj/tasks",
-            body={"title": "Build API", "description": "REST"},
+            body={"title": "Build API", "description": "REST", "created_by": "ap-core"},
             headers=auth_hdr,
         )
         assert st_t == 200
@@ -349,7 +349,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                     "assignee": "ap-core",
                     "reviewer": "ap-architect",
                     "qa_agent": "ap-qa",
-                    "assigned_by": "human",
+                    "assigned_by": "master",
                 },
                 headers=auth_hdr,
             )[0]
@@ -518,19 +518,20 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
         )
         return status, payload
 
+    assert post("/agents", {"agent_id": "master", "tier": "master"})[0] == 200
     status, made = post("/work", {"task_id": task})
     assert status == 200
     close = f"/work/{made['items'][0]['item_id']}/close"
 
-    status, refused = post(close, {"actor": "human"})
+    status, refused = post(close, {"actor": "master"})
     assert status >= 400
     assert "knowledge report required" in json.dumps(refused)
-    status, refused = post(close, {"actor": "human", "knowledge": "none"})
+    status, refused = post(close, {"actor": "master", "knowledge": "none"})
     assert status >= 400
     assert "must be an object" in json.dumps(refused)
 
     report = {"candidates": [], "none_reason": "Nothing new.", "used": []}
-    status, closed = post(close, {"actor": "human", "knowledge": report})
+    status, closed = post(close, {"actor": "master", "knowledge": report})
     assert status == 200
     assert [row["status"] for row in closed["items"]] == ["done"]
 
@@ -580,9 +581,14 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
     (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
     hdr = {"Authorization": "Bearer test-bearer"}
     tasks = "/v1/projects/demo/tasks"
-    created = _request(srv.port, "POST", tasks, body={"title": "Spec"}, headers=hdr)[2]
+    master = {"agent_id": "master", "tier": "master"}
+    assert (
+        _request(srv.port, "POST", "/v1/projects/demo/agents", body=master, headers=hdr)[0] == 200
+    )
+    spec = {"title": "Spec", "created_by": "master"}
+    created = _request(srv.port, "POST", tasks, body=spec, headers=hdr)[2]
     base = f"{tasks}/{created['task']['task_id']}/actions"
-    assignment = {"assignee": "ap-core", "assigned_by": "human"}
+    assignment = {"assignee": "ap-core", "assigned_by": "master"}
     assert _request(srv.port, "POST", f"{base}/assign", body=assignment, headers=hdr)[0] == 200
 
     def submit(**overrides: Any) -> tuple[int, dict[str, Any]]:
