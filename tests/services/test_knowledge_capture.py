@@ -116,7 +116,7 @@ def test_verified_ticket_writes_one_candidate_with_file_evidence(tmp_path: Path)
 
 def _final_gate(state: Path, engine: WorkflowEngine) -> str:
     task_id = str(engine.create_task("Add the route", "Route work")["task_id"])
-    engine.assign_task(task_id, "worker", reviewer="master", qa_agent="ap-qa")
+    engine.assign_task(task_id, "worker", reviewer="master", qa_agent="ap-qa", assigned_by="human")
     plan = engine.submit_plan(
         task_id,
         "worker",

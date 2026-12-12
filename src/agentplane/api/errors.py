@@ -18,6 +18,7 @@ __all__ = [
     "NotFoundError",
     "ProjectMismatchError",
     "ProjectRequiredError",
+    "RateLimitedError",
     "UnauthorizedError",
     "error_envelope",
 ]
@@ -100,6 +101,11 @@ class GateRequiredError(ApiError):
 class ConflictError(ApiError):
     code = "conflict"
     http_status = 409
+
+
+class RateLimitedError(ApiError):
+    code = "rate_limited"
+    http_status = 429
 
 
 class InternalError(ApiError):

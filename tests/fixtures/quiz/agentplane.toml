@@ -1,0 +1,183 @@
+# Onboarding quiz for this repository's modules (module names as `agentplane scan` proposes).
+# Every expected string must be at its source. ap-qa reviews the questions.
+# Sources name files, not lines, so an edit that only moves a sentence does not make a key stale.
+
+[[modules.agentplane.questions]]
+id = "paths"
+ask = "Which directory does this module's Python package live in?"
+expect = ["src/agentplane"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "entry"
+ask = "Which file is the command line entry point?"
+expect = ["cli/main.py"]
+source = "src/agentplane/cli/main.py"
+
+[[modules.agentplane.questions]]
+id = "layer-test"
+ask = "Which test file checks the domain layer's imports?"
+expect = ["tests/test_layers.py"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "test-command"
+ask = "Which command runs the tests with coverage?"
+expect = ["pytest --cov"]
+source = "README.md"
+
+[[modules.agentplane.questions]]
+id = "rule-layers"
+ask = "In which direction may layer dependencies point?"
+expect = ["inward"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "rule-runtime"
+ask = "What may the package depend on at runtime?"
+expect = ["standard library only"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "rule-sql"
+ask = "Which storage sub-package holds all SQL?"
+expect = ["repositories"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "rule-logging"
+ask = "Which function must never be used for logging?"
+expect = ["print()"]
+source = "docs/standards/errors-and-logging.md"
+
+[[modules.agentplane.questions]]
+id = "contract-rest"
+ask = "Under which path prefix is the daemon's REST API?"
+expect = ["/v1"]
+source = "docs/architecture.md"
+
+[[modules.agentplane.questions]]
+id = "rule-coverage"
+ask = "What is the minimum test coverage for the package?"
+expect = ["85%"]
+source = "docs/architecture.md"
+
+[[modules.tests.questions]]
+id = "lead"
+ask = "Which agent owns the test strategy?"
+expect = ["ap-qa"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "paths"
+ask = "Which directory holds the end-to-end tests?"
+expect = ["tests/e2e"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "test-command"
+ask = "Which command runs the tests with coverage?"
+expect = ["pytest --cov"]
+source = "README.md"
+
+[[modules.tests.questions]]
+id = "plugin"
+ask = "Which pytest plugin measures coverage?"
+expect = ["pytest-cov"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "rule-offline"
+ask = "Besides the real home directory, which two things must no test touch?"
+expect = ["network", "state directory"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "rule-clock"
+ask = "Which call must no test use to wait?"
+expect = ["time.sleep"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "gate"
+ask = "What is the minimum line and branch coverage?"
+expect = ["85%"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "tickets"
+ask = "Which agent is the only one that files tickets?"
+expect = ["ap-qa"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "flaky"
+ask = "Which pytest marker does a flaky test get when it cannot be fixed in the same PR?"
+expect = ["pytest.mark.quarantine"]
+source = "docs/testing.md"
+
+[[modules.tests.questions]]
+id = "exclusion"
+ask = "Which path is the only coverage exclusion?"
+expect = ["src/agentplane/web"]
+source = "docs/testing.md"
+
+[[modules.ui.questions]]
+id = "lead"
+ask = "Which agent owns the frontend?"
+expect = ["ap-ux"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "paths"
+ask = "Which directory holds the frontend source?"
+expect = ["ui/"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "entry"
+ask = "Which file starts the app?"
+expect = ["ui/src/main.tsx"]
+source = "ui/src/main.tsx"
+
+[[modules.ui.questions]]
+id = "test-command"
+ask = "Which pnpm script runs the UI tests with coverage?"
+expect = ["test:coverage"]
+source = "docs/testing.md"
+
+[[modules.ui.questions]]
+id = "framework"
+ask = "Which UI framework is used?"
+expect = ["preact"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "rule-node"
+ask = "What must end users never need?"
+expect = ["node"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "rule-styles"
+ask = "Which kind of styling is forbidden?"
+expect = ["inline styles"]
+source = "docs/ux/design-system.md"
+
+[[modules.ui.questions]]
+id = "build-output"
+ask = "Where is the build output written?"
+expect = ["src/agentplane/web"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "package-manager"
+ask = "Which package manager is used?"
+expect = ["pnpm"]
+source = "docs/adr/frontend-stack.md"
+
+[[modules.ui.questions]]
+id = "auth"
+ask = "What does the browser never receive?"
+expect = ["bearer token"]
+source = "docs/adr/0002-browser-authentication.md"

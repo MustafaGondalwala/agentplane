@@ -123,17 +123,17 @@ export function TalkView({
             <tbody>
               {threads.map((thread) => (
                 <tr key={thread.thread_id}>
-                  <td>{thread.kind}</td>
-                  <td>{thread.from_agent}</td>
-                  <td>{thread.to_agent}</td>
+                  <td data-label="Kind">{thread.kind}</td>
+                  <td data-label="From">{thread.from_agent}</td>
+                  <td data-label="To">{thread.to_agent}</td>
                   <th scope="row">
                     <a href={projectHref(projectId, "talk", thread.thread_id)}>{thread.subject}</a>
                   </th>
-                  <td>
+                  <td data-label="Status">
                     <StatusPill tone={thread.status === "escalated" ? "warn" : "neutral"}>{thread.status}</StatusPill>
                   </td>
-                  <td>{etaLabel(thread)}</td>
-                  <td>{roundLabel(thread)}</td>
+                  <td data-label="ETA">{etaLabel(thread)}</td>
+                  <td data-label="Round">{roundLabel(thread)}</td>
                 </tr>
               ))}
             </tbody>
@@ -261,6 +261,8 @@ export function ThreadView({
   onExtend: (note: string, request_id: string) => Promise<void>;
 }) {
   const thread = detail?.thread ?? null;
+  // The daemon takes replies only from the two parties; anyone else moderates with close and extend.
+  const canReply = thread !== null && (thread.from_agent === "human" || thread.to_agent === "human");
   const [status, setStatus] = useState<ReplyStatus>("answered");
   const [body, setBody] = useState("");
   const [eta, setEta] = useState("");
@@ -338,45 +340,54 @@ export function ThreadView({
                   });
               }}
             >
-              <h2>Reply as human</h2>
-              <label class="field">
-                <span>Status</span>
-                <select
-                  value={status}
-                  onChange={(event) => setStatus(event.currentTarget.value as ReplyStatus)}
-                >
-                  {REPLIES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {detail && detail.options.length > 0 ? (
+              {canReply ? (
+                <>
+                <h2>Reply as human</h2>
                 <label class="field">
-                  <span>Choice (optional)</span>
-                  <select name="choice" value={choice} onChange={(event) => setChoice(event.currentTarget.value)}>
-                    <option value="">No choice</option>
-                    {detail.options.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
+                  <span>Status</span>
+                  <select
+                    value={status}
+                    onChange={(event) => setStatus(event.currentTarget.value as ReplyStatus)}
+                  >
+                    {REPLIES.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
                       </option>
                     ))}
                   </select>
                 </label>
-              ) : null}
-              <label class="field">
-                <span>Reply</span>
-                <textarea value={body} rows={3} onInput={(event) => setBody(event.currentTarget.value)} />
-              </label>
-              <label class="field">
-                <span>{status === "working" ? "ETA minutes (required)" : "ETA minutes (optional)"}</span>
-                <input inputMode="numeric" value={eta} onInput={(event) => setEta(event.currentTarget.value)} />
-              </label>
-              {replyError ? <p class="field-error">{replyError}</p> : null}
-              <button type="submit" class="btn btn--primary">
-                Send reply
-              </button>
+                {detail && detail.options.length > 0 ? (
+                  <label class="field">
+                    <span>Choice (optional)</span>
+                    <select name="choice" value={choice} onChange={(event) => setChoice(event.currentTarget.value)}>
+                      <option value="">No choice</option>
+                      {detail.options.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <label class="field">
+                  <span>Reply</span>
+                  <textarea value={body} rows={3} onInput={(event) => setBody(event.currentTarget.value)} />
+                </label>
+                <label class="field">
+                  <span>{status === "working" ? "ETA minutes (required)" : "ETA minutes (optional)"}</span>
+                  <input inputMode="numeric" value={eta} onInput={(event) => setEta(event.currentTarget.value)} />
+                </label>
+                {replyError ? <p class="field-error">{replyError}</p> : null}
+                <button type="submit" class="btn btn--primary">
+                  Send reply
+                </button>
+                </>
+              ) : (
+                <p>
+                  This {thread.kind} is between {thread.from_agent} and {thread.to_agent}. You can close or extend
+                  it, not reply.
+                </p>
+              )}
               <div class="cluster">
                 <button type="button" class="btn" onClick={() => setClosing(true)}>
                   Close thread

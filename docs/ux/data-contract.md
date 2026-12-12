@@ -105,7 +105,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 **Read:** `GET /v1/projects/{project}/health` (E1; confirmed by ap-core). Daemon `GET /v1/health` stays liveness-only and is not this page.
 
-**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}`. `normalizeProjectHealth` accepts that envelope or a bare top-level / inner `health` object.
+**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}`. `normalizeProjectHealth` accepts that envelope or a bare top-level / inner `health` object. Since U1b the page reads this route (`USE_HEALTH_MOCKS = false`); the fixtures in `mocks/health.ts` are for tests only.
 
 **`health.agents[]`** (controller table rows):
 - `agent_id`, `role`, `tier`, `parent`, `runtime`
@@ -120,9 +120,11 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `alerts` (rule name strings for that agent)
 
 **`health.items[]`** (work items feeding overdue ETA and policy findings):
-- `item_id`, `kind` (`agent` | `thread` | `ticket` | `task`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- `item_id`, `kind` (`agent` | `thread` | `ticket` | `task` | `gate`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- The page lists every item whose `health` is not `ok`, with `next_step` and `details`
+- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
-- Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (paths in `details`)
+- Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (`details` is an object such as `{paths, rule}`; the UI prints every key except `rule`)
 
 **`health.alerts[]`:** open alerts only — `{id, agent_id, rule, detail, opened_at}`. Cleared alerts are not returned. **No alert-history field in E1.**
 
@@ -178,7 +180,7 @@ Writes: `close(ticket, note)`, `reject(ticket, reason)`, `triage/assign` (master
 
 ### 3.6b Knowledge (v0.2 U3 / lane C)
 
-**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of `USE_HEALTH_MOCKS` / E1).
+**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of Health, which is live).
 
 **`KnowledgeModel`:** `{entries[], candidates[], as_of, seq, project_id, project_name}`
 
