@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import io
 import json
-import socketserver
 import os
+import socketserver
 import sys
 import threading
 from datetime import UTC, datetime
