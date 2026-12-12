@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.errors import InvalidTransitionError
 from agentplane.api.routes import ApiRouter
+from agentplane.api.server import DaemonServer
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.domain.pulls import gate2_blockers
@@ -52,6 +56,31 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
     return cfg, repo, task, gate2
 
 
+def _decide_in_dashboard(router: ApiRouter, path: str) -> tuple[int, dict[str, Any]]:
+    """Approve a gate as the dashboard does: over HTTP with a session cookie and CSRF token."""
+    auth = AuthManager("test-bearer", clock=lambda: START)
+    session = auth.exchange_pair_code(auth.create_pair_code())
+    server = DaemonServer(port=0, auth=auth, router=router)
+    server.start_background()
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    try:
+        conn.request(
+            "POST",
+            path,
+            body=json.dumps({"decision": "approved", "decided_by": "human"}),
+            headers={
+                "Content-Type": "application/json",
+                "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
+                "X-AgentPlane-CSRF": session.csrf_token,
+            },
+        )
+        response = conn.getresponse()
+        return response.status, json.loads(response.read())
+    finally:
+        conn.close()
+        server.stop()
+
+
 def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> None:
     cfg, _, task, gate2 = _task_at_gate2(tmp_path)
     router = ApiRouter(config_path=cfg, clock=lambda: START)
@@ -68,8 +97,9 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     linked = call("POST", base, number=20, task_id=task)
     assert linked["prs"][0]["state"] == "draft"
     assert linked["gate2_blockers"] == ["#20 is a draft", "#20 has no QA verdict"]
-    with pytest.raises(InvalidTransitionError, match="#20 is a draft"):
-        call("POST", decide, decision="approved", decided_by="human")
+    status, refused = _decide_in_dashboard(router, decide)
+    assert status == 409
+    assert "#20 is a draft" in refused["error"]["message"]
 
     call("POST", base, number=20, state="ready", head_sha=HEAD, ci="pass", title="Core")
     cleared = call("POST", f"{base}/20/actions/verdict", verdict="PASS", head_sha=HEAD, actor="qa")
@@ -85,9 +115,9 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     assert moved["gate2_blockers"] == ["#20 has a stale QA verdict"]
     call("POST", f"{base}/20/actions/verdict", verdict="PASS", head_sha="8e0d1b3", actor="qa")
 
-    approved = router.handle("POST", decide, body={"decision": "approved", "decided_by": "human"})
-    assert approved.status == 200
-    assert approved.body["task"]["state"] == "done"
+    status, approved = _decide_in_dashboard(router, decide)
+    assert status == 200
+    assert approved["task"]["state"] == "done"
 
 
 def test_verdicts_come_from_the_qa_agent_on_the_linked_head(tmp_path: Path) -> None:
@@ -108,6 +138,34 @@ def test_verdicts_come_from_the_qa_agent_on_the_linked_head(tmp_path: Path) -> N
             service.link(task, by="worker", **bad)  # type: ignore[arg-type]
     with pytest.raises(KeyError, match="unknown task"):
         service.records("task_missing")
+
+
+@pytest.mark.parametrize(
+    ("suffix", "body"),
+    [
+        ("", {}),
+        ("", {"number": "20"}),
+        ("", {"number": [20]}),
+        ("", {"number": True}),
+        ("", {"number": 2**63}),
+        ("", {"number": 1, "head_sha": 123}),
+        ("", {"number": 1, "title": ["x"]}),
+        ("", {"number": 1, "state": []}),
+        ("", {"number": 1, "ci": {}}),
+        ("", {"number": 1, "actor": 7}),
+        ("/1/actions/verdict", {"verdict": ["PASS"], "head_sha": HEAD, "actor": "qa"}),
+        ("/1/actions/verdict", {"verdict": "PASS", "head_sha": 123, "actor": "qa"}),
+        (f"/{2**63}/actions/verdict", {"verdict": "PASS", "head_sha": HEAD, "actor": "qa"}),
+    ],
+)
+def test_wrong_input_types_are_refused_and_nothing_is_linked(
+    tmp_path: Path, suffix: str, body: dict[str, Any]
+) -> None:
+    cfg, repo, task, _ = _task_at_gate2(tmp_path)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    with pytest.raises(InvalidTransitionError):
+        router.handle("POST", f"/v1/projects/demo/tasks/{task}/pulls{suffix}", body=body)
+    assert PullService(repo / ".agentplane").records(task)["prs"] == []
 
 
 def test_closed_pulls_do_not_count_and_failures_block() -> None:

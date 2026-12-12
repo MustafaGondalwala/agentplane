@@ -65,8 +65,7 @@ class PullService:
         A new link without a state is a draft, so it cannot pass Gate 2 by omission.
         A new head has not been built yet: its CI is ``pending`` unless ``ci`` is given.
         """
-        if number <= 0:
-            raise ValueError("pull request number must be positive")
+        _check_number(number)
         if state and state not in PR_STATES:
             raise ValueError(f"invalid pull request state: {state!r}; expected {PR_STATES}")
         if ci and ci not in CI_STATUSES:
@@ -107,6 +106,7 @@ class PullService:
         """Record the QA agent's verdict on the pull request's current head."""
         if verdict not in QA_VERDICTS:
             raise ValueError(f"invalid QA verdict: {verdict!r}; expected {QA_VERDICTS}")
+        _check_number(number)
         now = iso(self._clock())
         with write_connection(self.state_dir) as conn:
             task = _task(conn, task_id)
@@ -140,6 +140,12 @@ class PullService:
             )
         log.debug("QA %s on #%s of %s", verdict, number, task_id)
         return self.records(task_id)
+
+
+def _check_number(number: int) -> None:
+    """Refuse a number no pull request can have, including one SQLite cannot store."""
+    if not 0 < number < 2**63:
+        raise ValueError("pull request number must be a positive 64-bit integer")
 
 
 def _task(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:

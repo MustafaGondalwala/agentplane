@@ -647,12 +647,18 @@ class ApiRouter:
         self, svc: PullService, method: str, tail: list[str], body: dict[str, Any]
     ) -> dict[str, Any]:
         tid = tail[1]
+        for key in ("actor", "title", "head_sha", "state", "ci", "verdict"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise ValueError(f"{key} must be a string")
         if len(tail) == 3 and method == "GET":
             return svc.records(tid)
         if len(tail) == 3 and method == "POST":
+            number = body.get("number")
+            if type(number) is not int:
+                raise ValueError("number must be an integer")
             return svc.link(
                 tid,
-                int(body.get("number") or 0),
+                number,
                 by=str(body.get("actor") or "human"),
                 title=body.get("title"),
                 head_sha=body.get("head_sha"),
