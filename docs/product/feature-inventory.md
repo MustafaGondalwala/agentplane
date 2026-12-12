@@ -1,13 +1,13 @@
-# Feature inventory: what the origin plane does today, and what v0.1 keeps
+# Feature inventory: what the origin plane does today, and what 1.0.0 keeps
 
-Status: draft for review · Owner: ap-product · Last updated: 2026-12-07
-Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md)
+Status: draft for review · Owner: ap-product · Last updated: 2026-12-12
+Related: [prd.md](prd.md) · [roadmap-v1.0.0.md](roadmap-v1.0.0.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md)
 
-**What this is.** Every capability the origin build has today, each marked **Keep**, **Change** or **Drop** for v0.1, with the reason. Line counts are from the origin repo's `src/agent_plane/` (`wc -l`, 7 Dec 2026) and for scripts from a `wc -l` run on 7 Dec (the handover of 6 Dec had older counts). Paths are relative to the origin repo, which is the incubator project the plane currently lives in.
+**What this is.** Every capability the origin build has today, each marked **Keep**, **Change** or **Drop** for the **1.0.0** tag, with the reason. Line counts are from the origin repo's `src/agent_plane/` (`wc -l`, 7 Dec 2026) and for scripts from a `wc -l` run on 7 Dec (the handover of 6 Dec had older counts). Paths are relative to the origin repo, which is the incubator project the plane currently lives in.
 
-**How the decisions were made.** Each row was checked against the source file, not only against the origin plan, because the plan is a draft. Rows marked **Drop** are not deleted: they stay in the origin repo and are noted as later work where they matter.
+**How the decisions were made.** Each row was checked against the source file, not only against the origin plan, because the plan is a draft. Rows marked **Drop** are not deleted: they stay in the origin repo and are noted as later work where they matter. Targets that still say "v0.1" mean the first release; that release is now tagged **1.0.0** ([prd.md](prd.md), [roadmap-v0.2.md](roadmap-v0.2.md) §7).
 
-**Decision key.** Keep = move to agentplane with the same behaviour · Change = move with a stated change · Drop = not in v0.1 (reason given).
+**Decision key.** Keep = move to agentplane with the same behaviour · Change = move with a stated change · Drop = not in 1.0.0 (reason given).
 
 ## 1. Core plane (`src/agent_plane/`, stdlib only)
 
@@ -19,13 +19,13 @@ Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-a
 | F4 | Asks and orders: ack-first, status + body per reply, ETA, rounds, options, choice, close, extend, 20-round safety stop | `talk.py` (946) | **Keep** | v0.1 | Core of the product (M2). The 20-round stop stays |
 | F5 | Time-based sweep for asks: ack window (default 10 min), ETA-missed wake, deadline escalation to master and human | `talk.py` `sweep` | **Keep** | v0.1 | M2. Sweep runs in the daemon's timer (M9), not only in a listener |
 | F6 | Nudges and worker heartbeat (`status`, `workers`) | `talk.py` | **Keep** | v0.1 | Heartbeats never wake anyone; keep that rule |
-| F7 | QA-gated tickets: concern, accept or decline by the QA agent, report, triage (root cause and acceptance), assign, start, eta, fixed, verify, close, reject, duplicate, promote | `tickets.py` (671) | **Keep** | v0.1 | M3. The "only QA files" rule is the product's gatekeeping |
+| F7 | QA-gated tickets: concern, accept or decline by the QA agent, report, triage (root cause and acceptance), assign, start, eta, fixed, verify, close, reject, duplicate, promote | `tickets.py` (671) | **Change** | 1.0.0 (M3) | Keep the QA gate. Change: required `module` (from `modules.toml`, else `general`), short ids (`T-12`), views by module, stale-ticket alerts (roadmap §7 / lane E) |
 | F8 | Ticket ETA nudges and queued ETA | `tickets.py` | **Keep** | v0.1 | Part of the acknowledge-first contract (M2 applies to tickets too) |
 | F9 | 9-stage SDLC: intake → assigned → planning → plan_review → in_progress → in_review → final_gate → done | `workflow.py` (1328) | **Keep** (trimmed) | v0.1 | M4. The 9 stages stay; any stage that exists only for origin-specific steps is removed during extraction |
-| F10 | Plan validation: summary, steps, inputs, outputs, test plan, files, lock and scope conflicts | `gates.py` (231) | **Keep** | v0.1 | Gate 1 is only meaningful with validation. The file-lock checks are kept as "owned paths" conflicts |
+| F10 | Plan validation: summary, steps, inputs, outputs, test plan, files, lock and scope conflicts | `gates.py` (231) | **Change** | 1.0.0 (M4, M17) | Keep Gate 1 validation. Change: when `require_spec` is set, steps must carry work-spec fields (file, action, anchor, what, how, standards, check) and incomplete specs are refused (roadmap §7 / lane G) |
 | F11 | Human gates: Gate 1 (plan) and Gate 2 (final), decided only by the human; agents never record an inferred approval | `workflow.py`, `gates.py` | **Keep** | v0.1 | M4 and N4. Product rule |
 | F12 | Reviews: code review and QA review must pass before Gate 2; self-review refused. Review and QA accepted once per task, at `in_review` | `workflow.py` | **Change** | v0.1 (M13) | Keeps the review gate and self-review rule (K7, K8). Change: one task can span many PRs, so reviews and QA verdicts must attach to each PR head SHA, and Gate 2 must show all of them (gap G6) |
-| F13 | Master dispatch: intake and assign, stage dispatch that pauses at gates, scope check, `tick()` | `master.py` (444) | **Change** | v0.2 for dispatch | Dispatch launches workers, which N1 excludes. Keep the stage-advance logic and scope check in v0.1; move launching out |
+| F13 | Master dispatch: intake and assign, stage dispatch that pauses at gates, scope check, `tick()` | `master.py` (444) | **Change** | 1.0.0 for packets (M16); never launch | Keep stage-advance and scope check. Change: assignment proposals, orders and dispatch packets for chats that are already running (lane F). Launching workers stays out (N1, F14) |
 | F14 | Worker adapters: Claude (`-p --resume`), Antigravity conversation, process, callable, external | `adapters.py` (484) | **Drop** | later | N1: we coordinate, we do not launch. These are the launcher's job. Kept in origin for reference |
 | F15 | Sync banner and delta: unread events, actionable tasks, pending gates, inbox, waiting-on-others; piggybacked on every tool result | `workflow.py` `sync_agent`, `bus.py` | **Keep** | v0.1 | Core of the per-turn sync. The `_plane_delta` piggyback keeps working on the new MCP endpoint |
 | F16 | Listener: blocks until an ask, order or ticket arrives; exits 0 with a wake report, 2 on timeout, 3 on superseded; restarted after each wake | `talk.py` listener, `cli.py` `listen` | **Keep** | v0.1 | M5. Wake latency is a success metric |
@@ -34,7 +34,7 @@ Related: [prd.md](prd.md) · [competition.md](competition.md) · [project-scan-a
 | F19 | Master controller: 15-second health table, quarantine, bootstrap; deterministic | `controller.py` (951) | **Change** | v0.1 (M14) for the health table, validation, alerts, nudge and escalate; v0.2 (T2) for quarantine | Human requirement (M14): the master checks and validates every worker chat every 10–20 s. Quarantine stays out of v0.1. The stuck rules it depends on need the noise fix (F21) first |
 | F20 | Compact brief for an external orchestrator (read-only JSON) | `grok_brief.py` (202) | **Drop** | later | Built for one external bot and a remote Mac. Not part of v0.1's local-first design |
 | F21 | Activity monitoring: allow-listed activity log, presence, rollups, stuck rules `silent`, `long_tool`, `waiting`, `deaf`, `bg_crashed`, `stale`, `host` | `monitor.py` (511) | **Change** | v0.1 for `deaf`, `stale`, `silent` (S1); others v0.2 | 7 Dec, master review: the `deaf` rule raised alerts after about 2 minutes and some alerts concerned the sender's own chat. Fix both before shipping. `host` and `bg_crashed` depend on origin tooling and wait for v0.2 (T2 in the PRD) |
-| F22 | Knowledge capture events: `knowledge.candidate` on closed threads, verified tickets, gate approvals; publish reminders; stale-contract sweep | `knowledge.py` (321) | **Change** | v0.1 for events (S2) | Keep the events. The "contract files" setting and the knowledge store are origin-specific: the store is out of scope, and contract paths become a generic user setting |
+| F22 | Knowledge capture events: `knowledge.candidate` on closed threads, verified tickets, gate approvals; publish reminders; stale-contract sweep | `knowledge.py` (321) | **Change** | 1.0.0 (S2 Must) | Keep the events. Change: ship the knowledge store (ADR-0005), knowledge reports on submit-work/stop, curator flow, supersede-not-edit. Contract paths stay a generic user setting |
 | F23 | Cursor hooks: session start banner, pre-tool subagent binding, post-tool delivery, stop reminders, subagent start and stop | `cursor_hooks.py` (363) | **Keep** | v0.1 (S3) | Each client's hooks are isolated per adapter so one can slip |
 | F24 | Antigravity hooks: session start, pre-invocation injection, subagent model enforcement, stop continuation | `agy_hooks.py` (349) | **Keep** | v0.1 (S3) | Same as F23. The per-model subagent enforcement is a setting, kept as is |
 | F25 | Claude Code hooks: `sync --agent auto` on session start and prompt submit; render on session end | `.claude/settings.json`, `cli.py` hook entry | **Keep** | v0.1 | The hook entry point must carry the project (M6, K14e) |
@@ -56,7 +56,7 @@ These belong to the origin project's own tooling, not to a coordination product.
 | F34 | Audit log of file edits (origin audit tool) | `agent_hub.py` | **Change** | v0.2 | Useful for trust. Not needed for the v0.1 loop; move to events when it is built |
 | F35 | Mailbox FYI mail (origin mail tool, FYI only) | `agent_hub.py` | **Drop** | v0.1 | Superseded by asks and the event bus, as the origin's own handover says. Sends already mirror onto the bus |
 | F36 | Pipeline dispatch helpers | `scripts/agent_dispatch.py` (606) | **Drop** | later | Launches workers (N1) |
-| F37 | Knowledge pack and context hub (origin context and knowledge tools, `scripts/context_hub.py`, `knowledge/`) | origin repo | **Drop** | later | The origin's own knowledge base. Only the event hooks (F22) come with us |
+| F37 | Knowledge pack and context hub (origin context and knowledge tools, `scripts/context_hub.py`, `knowledge/`) | origin repo | **Change** | 1.0.0 (M15, S2) | Do not copy the origin's files. Rebuild as git-tracked curated store + context packs on register (ADR-0005, lanes B/C). Origin tools stay as evidence only |
 | F38 | Test runner, preflight, invariants (origin test, preflight and invariant tools, `dev_test.py`) | origin repo | **Drop** | later | Origin's dev workflow. Our own CI and tests come from the bootstrap PR |
 | F39 | Domain inspection and pipeline tools (origin inspection and pipeline tools) | origin repo | **Drop** | never in core | Specific to the origin's video and manga pipeline. Not part of the product |
 
@@ -76,11 +76,11 @@ These belong to the origin project's own tooling, not to a coordination product.
 
 | Decision | Core plane (section 1) | Origin tooling (section 2) |
 |---|---|---|
-| Keep | F2, F4, F5, F6, F7, F8, F9, F10, F11, F15, F16, F23, F24, F25 (14) | — |
-| Change | F1, F3, F12, F13, F17, F19, F21, F22, F26, F27, F28, F29 (12) | F30, F34 (2) |
-| Drop | F14, F18, F20 (3) | F31, F32, F33, F35, F36, F37, F38, F39 (8) |
+| Keep | F2, F4, F5, F6, F8, F9, F11, F15, F16, F23, F24, F25 (12) | — |
+| Change | F1, F3, F7, F10, F12, F13, F17, F19, F21, F22, F26, F27, F28, F29 (14) | F30, F34, F37 (3) |
+| Drop | F14, F18, F20 (3) | F31, F32, F33, F35, F36, F38, F39 (7) |
 
-Of the 29 core rows, 26 are kept or changed. Three of those are partly deferred to v0.2 (F13 for dispatch, F19 for quarantine, F21 for four of its seven stuck rules), so they are not fully in v0.1. F30 (agent registry) is also kept with changes, and F34 is a change in the origin tooling. The counts exclude the gaps in section 3.
+Of the 29 core rows, 26 are kept or changed for **1.0.0**. Quarantine (part of F19) and four stuck rules (part of F21) stay after the tag (PRD T2). F13 now includes packet dispatch in 1.0.0 without process spawn. The counts exclude the gaps in section 3.
 
 ## 5. Open points for ap-architect and ap-qa
 
