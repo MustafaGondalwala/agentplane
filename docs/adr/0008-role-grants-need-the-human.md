@@ -1,6 +1,6 @@
 # ADR-0008: role grants need the human
 
-Status: proposed (owner: ap-architect). The human decides through the PR. · Date: 2026-12-12 · Concerns: cnc_f05eadc616, cnc_370b4270c2
+Status: accepted (owner: ap-architect). The human looked at PR #152, said it "looks fine", and did not object to it being merged with the recommended choices; the five choices were not confirmed one by one. · Date: 2026-12-12 · Concerns: cnc_f05eadc616, cnc_370b4270c2
 
 Related: ADR-0002 (dashboard session), ADR-0005, `services/roles.py`.
 
@@ -59,7 +59,7 @@ or with the matching dashboard action. The grant is stored on the agent id and s
 
 ## Choices for the human
 
-| # | Question | Proposed | Other options |
+| # | Question | Accepted | Other options |
 |---|---|---|---|
 | 1 | What proves the human? | Dashboard session or interactive terminal | Dashboard only: stronger, but a headless machine cannot set up |
 | 2 | How does a chat become master? | One explicit grant after it registers | The register call leaves a pending request that the human approves like a gate. Or the first agent to ask gets it while no master exists: no human step, but whoever asks first wins |
