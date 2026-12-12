@@ -76,8 +76,8 @@ def _index_allow_remote(
     """CLI flag, then plane setting ``index.allow_remote``, then repo config.toml (N6)."""
     if flag:
         return True
-    if resolved is not None and resolved.db_path.is_file():
-        with read_connection(resolved.db_path) as conn:
+    if resolved is not None and database_file(resolved.state_dir).is_file():
+        with read_connection(resolved.state_dir) as conn:
             if _truthy(settings_repo.get_setting(conn, "index.allow_remote")):
                 return True
     cfg_path = repo / ".agentplane" / "config.toml"

@@ -59,6 +59,36 @@ def test_index_reads_allow_remote_from_project_config(tmp_path: Path) -> None:
     assert _index_allow_remote(tmp_path / "empty", None, flag=False) is False
 
 
+def test_index_reads_allow_remote_from_plane_setting(tmp_path: Path) -> None:
+    from agentplane.cli.main import _index_allow_remote
+    from agentplane.cli.project import ResolvedProject
+    from agentplane.storage.db import database_file, write_connection
+    from agentplane.storage.repositories.settings import set_setting
+
+    repo = _mini_repo(tmp_path)
+    state = tmp_path / "plane-state"
+    with write_connection(state) as conn:
+        set_setting(conn, "index.allow_remote", "true", now="t0")
+    resolved = ResolvedProject(
+        id="p1",
+        name="p1",
+        repo_path=repo,
+        state_dir=state,
+        db_path=database_file(state),
+        source="test",
+    )
+    assert _index_allow_remote(repo, resolved, flag=False) is True
+    off = ResolvedProject(
+        id="p2",
+        name="p2",
+        repo_path=repo,
+        state_dir=tmp_path / "empty-state",
+        db_path=tmp_path / "empty-state" / "plane.db",
+        source="test",
+    )
+    assert _index_allow_remote(repo, off, flag=False) is False
+
+
 def test_sync_index_stub_and_incremental(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
