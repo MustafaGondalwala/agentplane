@@ -51,6 +51,8 @@ __all__ = ["ApiRouter", "RouteResponse"]
 log = logging.getLogger(__name__)
 _SECRET_KEY_PARTS = ("token", "secret", "password", "api_key")
 _DECLARED_AGENT_STATUSES = ("idle", "busy", "blocked")
+# Body fields that name the caller. Only a dashboard session may put ``human`` in them.
+_CALLER_KEYS = ("actor", "author", "from_agent", "reviewer", "created_by", "assigned_by", "by")
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,13 +142,17 @@ class ApiRouter:
     ) -> RouteResponse:
         """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``.
 
-        ``auth`` is how ``AuthManager.authenticate`` let the caller in. Human-only
-        routes are refused unless it is ``"session"``.
+        ``auth`` is how ``AuthManager.authenticate`` let the caller in. Only
+        ``"session"`` is the human: any other caller is refused human-only routes
+        and the ``human`` identity.
         """
         qs = query or {}
         payload = dict(body or {})
         parts = [p for p in path.split("/") if p]
         upper = method.upper()
+
+        if auth != "session":
+            _refuse_human_claim(parts, payload)
 
         if parts == ["v1", "health"] and upper == "GET":
             return self._health()
@@ -335,7 +341,7 @@ class ApiRouter:
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
         if tail[0] == "tasks":
-            return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body)
+            return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body, auth)
         if tail[0] == "gates":
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
@@ -360,14 +366,14 @@ class ApiRouter:
             }
         if len(tail) == 3 and tail[:2] == ["controller", "actions"] and method == "POST":
             if tail[2] != "quarantine":
-                return self._handle_agent_action(sdir, tail[2], body)
+                return self._handle_agent_action(sdir, tail[2], body, auth)
             agent_id = str(body.get("agent_id") or "").strip()
             reason = str(body.get("reason") or "").strip()
             if not agent_id:
                 raise InvalidTransitionError("agent_id is required")
             if not reason:
                 raise InvalidTransitionError("reason is required")
-            actor = str(body.get("actor") or "").strip() or None
+            actor = _caller(body, "actor", auth)
             return {
                 "quarantine": controller.quarantine_agent(
                     sdir, agent_id, reason=reason, actor=actor, clock=self._clock
@@ -376,11 +382,13 @@ class ApiRouter:
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
 
-    def _handle_agent_action(self, sdir: Path, action: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _handle_agent_action(
+        self, sdir: Path, action: str, body: dict[str, Any], auth: str | None
+    ) -> dict[str, Any]:
         agent_id = str(body.get("agent_id") or "").strip()
         if not agent_id:
             raise InvalidTransitionError("agent_id is required")
-        actor = str(body.get("actor") or "").strip() or HUMAN
+        actor = _caller(body, "actor", auth)
         note = str(body.get("note") or body.get("reason") or "").strip()
         if action == "nudge":
             return controller.nudge_agent(sdir, agent_id, actor=actor, clock=self._clock)
@@ -608,6 +616,7 @@ class ApiRouter:
         tail: list[str],
         qs: Mapping[str, list[str]],
         body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         if tail == ["tasks"]:
             if method == "GET":
@@ -630,7 +639,7 @@ class ApiRouter:
                         module=body.get("module"),
                         owned_paths=list(body.get("owned_paths") or []),
                         priority=int(body.get("priority") or 2),
-                        created_by=str(body.get("created_by") or "human"),
+                        created_by=_caller(body, "created_by", auth),
                     )
                 }
         if len(tail) == 2 and method == "GET":
@@ -677,19 +686,21 @@ class ApiRouter:
             if action == "block":
                 return {
                     "task": svc.block_task(
-                        tid, str(body.get("reason") or ""), actor=body.get("actor")
+                        tid, str(body.get("reason") or ""), actor=_caller(body, "actor", auth)
                     )
                 }
             if action == "unblock":
                 return {
                     "task": svc.unblock_task(
-                        tid, actor=body.get("actor"), target_state=body.get("target_state")
+                        tid,
+                        actor=_caller(body, "actor", auth),
+                        target_state=body.get("target_state"),
                     )
                 }
             if action == "cancel":
                 return {
                     "task": svc.cancel_task(
-                        tid, str(body.get("reason") or ""), actor=str(body.get("actor") or "human")
+                        tid, str(body.get("reason") or ""), actor=_caller(body, "actor", auth)
                     )
                 }
         raise NotFoundError(f"unknown tasks route: {method} /{'/'.join(tail)}")
@@ -711,7 +722,7 @@ class ApiRouter:
             return svc.decide_gate(
                 tail[1],
                 decision=str(body.get("decision") or ""),
-                decided_by="human",
+                decided_by=HUMAN,
                 note=str(body.get("note") or ""),
             )
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
@@ -739,3 +750,28 @@ class ApiRouter:
                 settings_repo.set_setting(conn, key, value, now=now)
             return {"key": key, "value": value}
         raise NotFoundError(f"unknown settings method: {method}")
+
+
+def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
+    """Refuse a caller without a dashboard session that names itself ``human``."""
+    claimed = [body.get(key) for key in _CALLER_KEYS]
+    # On an assignment ``reviewer`` names who will review, not who is calling.
+    if parts[-2:] == ["actions", "assign"]:
+        claimed[_CALLER_KEYS.index("reviewer")] = None
+    # On the agents routes the id is the agent being registered or reporting in.
+    if parts[3:] == ["agents"]:
+        claimed.append(body.get("agent_id"))
+    elif parts[3:4] == ["agents"] and len(parts) > 4:
+        claimed.append(parts[4])
+    if any(str(value or "").strip() == HUMAN for value in claimed):
+        raise ForbiddenError("only a dashboard session may act as 'human'")
+
+
+def _caller(body: Mapping[str, Any], key: str, auth: str | None) -> str:
+    """The caller named in ``body[key]``; only a dashboard session may leave it out."""
+    named = str(body.get(key) or "").strip()
+    if named:
+        return named
+    if auth == "session":
+        return HUMAN
+    raise ForbiddenError(f"{key} is required: only a dashboard session acts as 'human'")
