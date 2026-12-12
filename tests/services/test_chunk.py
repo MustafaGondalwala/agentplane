@@ -46,3 +46,32 @@ def test_window_chunk_for_markdown(tmp_path: Path) -> None:
     docs = [c for c in chunks if c.path.startswith("docs/")]
     assert docs
     assert all(c.content_hash for c in docs)
+
+
+def test_module_code_windows_stay_small_and_outside_symbols(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    functions = "".join(
+        f"X{n} = {n}\n\n\n@functools.cache\ndef f{n}() -> int:\n" + "    pass\n" * 40 + "\n\n"
+        for n in range(40)
+    )
+    table = "".join(f"ROW_{n} = {n}\n" for n in range(150))
+    (repo / "src" / "mini_py" / "big.py").write_text(
+        f"import functools\n\n\n{functions}{table}", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+
+    chunks = chunk_from_scan(run_scan(repo), root=repo)
+
+    big = [c for c in chunks if c.path.endswith("big.py")]
+    windows = [c for c in big if c.symbol.startswith("lines:")]
+    symbols = [c for c in big if not c.symbol.startswith("lines:")]
+    assert len(symbols) == 40
+    assert all(c.text.startswith("@functools.cache\ndef f") for c in symbols)
+    assert max(c.end_line - c.start_line + 1 for c in windows) <= 60
+    for window in windows:
+        assert window.text.strip()
+        for symbol in symbols:
+            assert window.end_line < symbol.start_line or window.start_line > symbol.end_line
+    lines_seen = {n for c in big for n in range(c.start_line, c.end_line + 1)}
+    text = (repo / "src" / "mini_py" / "big.py").read_text(encoding="utf-8").splitlines()
+    assert all(n in lines_seen for n, line in enumerate(text, start=1) if line.strip())

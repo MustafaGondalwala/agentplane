@@ -17,11 +17,19 @@ import pytest
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import listener_pid_path
 from agentplane.cli.main import main
-from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
+from agentplane.cli.project import (
+    add_project,
+    ensure_bearer_token,
+    knowledge_store,
+    read_bearer_token,
+)
 from agentplane.cli.serve import build_parser, port_open, read_daemon_pid, start_detached
 from agentplane.services.clock import utc_now
+from agentplane.services.tickets import TicketDesk
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import settings as settings_repo
 
 
 def test_build_daemon_starts_stops_and_rotates_token(tmp_path: Path) -> None:
@@ -230,3 +238,102 @@ def test_detach_spawn_works_when_the_log_lands_on_fd_3(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr
     assert "from the child" in log.read_text(encoding="utf-8")
+
+
+_REPORT = {
+    "candidates": [
+        {
+            "kind": "gotcha",
+            "scopes": ["api"],
+            "title": "The daemon keeps reports",
+            "summary": "A report sent over REST reaches the knowledge directory.",
+            "evidence": [{"path": "src/a.py"}],
+        }
+    ],
+    "none_reason": None,
+    "used": [{"id": "gotcha-v1", "verdict": "wrong"}],
+}
+
+
+@pytest.mark.parametrize("close", ["ticket-fixed", "submit-work"])
+def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    now = utc_now().isoformat()
+    with write_connection(state) as conn:
+        for agent_id in ("master", "worker", "ap-qa"):
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=agent_id,
+                role="coding",
+                tier="master" if agent_id == "master" else "lead",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=now,
+            )
+        settings_repo.set_setting(conn, "qa_agent", "ap-qa", now=now)
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    store = knowledge_store(repo, state)
+    store.append_entry(
+        {
+            "id": "gotcha-v1",
+            "kind": "gotcha",
+            "scopes": ["api"],
+            "title": "An entry that turns out wrong",
+            "summary": "Used by the worker, then reported wrong.",
+            "evidence": [{"path": "src/a.py", "line_hash": "0" * 64}],
+            "author": "worker",
+            "verified_at": now,
+            "status": "active",
+        }
+    )
+    if close == "ticket-fixed":
+        desk = TicketDesk(state, knowledge=store)
+        ticket = desk.report("ap-qa", "broken", "steps", severity="major", evidence=["log:1"])
+        item = str(ticket["ticket_id"])
+        desk.triage(item, "master", owner="worker", root_cause="missing", acceptance="passes")
+        path = f"tickets/{item}/actions/fixed"
+        payload = {"actor": "worker", "note": "patched", "knowledge": _REPORT}
+    else:
+        flow = WorkflowEngine(state, knowledge=store)
+        item = str(flow.create_task("Build it", "One change")["task_id"])
+        flow.assign_task(item, "worker")
+        gate = flow.submit_plan(
+            item,
+            "worker",
+            summary="Make the one change the task asks for",
+            steps=["Edit src/a.py"],
+            inputs=["src/a.py"],
+            outputs=["src/a.py"],
+            test_plan=["pytest"],
+            files_to_touch=["src/a.py"],
+        )["gate"]["gate_id"]
+        flow.decide_gate(gate, decision="approved", decided_by="human")
+        path = f"tasks/{item}/actions/submit-work"
+        payload = {"author": "worker", "summary": "done", "knowledge": _REPORT}
+
+    rt = build_daemon(port=0, config_path=cfg, interval_s=60.0)
+    token = read_bearer_token(cfg)
+    rt.server.start_background()
+    try:
+        conn_http = http.client.HTTPConnection("127.0.0.1", rt.port, timeout=10)
+        conn_http.request(
+            "POST",
+            f"/v1/projects/demo/{path}",
+            body=json.dumps(payload),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        response = conn_http.getresponse()
+        assert response.status == 200, response.read()
+        conn_http.close()
+    finally:
+        rt.stop()
+
+    assert [row["record_id"] for row in store.needs_review_queue()] == ["gotcha-v1"]
+    assert "The daemon keeps reports" in store.candidates_path.read_text(encoding="utf-8")
