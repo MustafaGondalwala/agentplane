@@ -50,7 +50,6 @@ class _NullKnowledge:
     ) -> None:
         return None
 
-
     def accept_report(
         self,
         conn: sqlite3.Connection,

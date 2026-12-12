@@ -120,7 +120,6 @@ class _NullKnowledge:
     ) -> None:
         return None
 
-
     def accept_report(
         self,
         conn: Any,
