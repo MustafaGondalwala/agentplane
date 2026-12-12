@@ -101,7 +101,7 @@ Each component lists its states. Every interactive component has: default, hover
 | `ProjectSwitcher` | Choose project | Button with the project name and id. Listbox with type-ahead. Shows an alert dot with text "1 gate" |
 | `ProjectBadge` | Shows which project a page belongs to | Name, id in monospace. Used in page titles and confirm dialogs |
 | `StatusPill` | Status with text | Variants: ok, warn, danger, info, neutral. Always text + optional icon. Never colour alone |
-| `ConnectionIndicator` | Realtime state | Text: "Live", "Reconnecting…", "Offline, data from HH:MM", "Paused, N new" |
+| `ConnectionIndicator` | Realtime state | Text: "Connected", "Reconnecting…", "Offline, data from HH:MM", "Paused, N new" |
 | `DataTable` | Lists | Header row sticky. Sort by button in header (`aria-sort`). Row is focusable. Empty row slot with text |
 | `CardList` | Phone equivalent of a table | Same fields, same order |
 | `Tabs` | Switch views on one object | Arrow keys move, Enter/Space activates. `role="tablist"` |
@@ -195,7 +195,7 @@ The daemon exposes an event stream (PRD M9, `/v1` events). The UI keeps one clie
 
 | State | Header text | Behaviour |
 |---|---|---|
-| Connected | "Live ●" (dot plus word) | Normal |
+| Connected | "Connected ●" (dot plus word). "Live ●" only once the page reads the event stream | Normal. Until then, data changes on reload |
 | Reconnecting | "Reconnecting…" | Retries with backoff 1 s, 2 s, 4 s, max 30 s. Data stays on screen |
 | Offline | "Offline, data from HH:MM" | Still retries. Actions that need the daemon are disabled with the text reason |
 | Paused by user | "Paused, N new" | Events are buffered (max 500 per project); Resume applies them in order. Over 500, the oldest are dropped and the header says so |
