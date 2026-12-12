@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from agentplane.services.context import (
     for_session_start,
     pack,
 )
+from agentplane.services.knowledge import KnowledgeStore
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, sessions, talk, tickets, workflow
 
@@ -174,7 +176,7 @@ def test_budget_drops_rules_before_later_sections(tmp_path: Path) -> None:
     assert "RULE-MARKER" in wide.text
     assert "RULE-MARKER" not in tight.text
     assert "rules" in tight.omitted
-    assert "context --section rules" in tight.text
+    assert "context --module cards --section rules" in tight.text
 
 
 def test_role_and_task_selectors(tmp_path: Path) -> None:
@@ -215,9 +217,9 @@ def test_this_repo_and_an_outside_repo_stay_within_budget(tmp_path: Path) -> Non
         _within(here.text, here.tokens, budget)
         _within(there.text, there.tokens, budget)
     wide = pack("worker-1", module="context", budget=4000, root=outside, state_dir=state)
-    tight = pack("worker-1", module="context", budget=50, root=outside, state_dir=state)
+    tight = pack("worker-1", module="context", budget=60, root=outside, state_dir=state)
     assert "OUTSIDE-MARKER" in wide.text
-    assert "OUTSIDE-MARKER" not in tight.text
+    assert "OUTSIDE-MARKER" in tight.text
     assert "rules" in tight.omitted
     assert "task_cards" not in wide.text
 
@@ -324,3 +326,147 @@ def test_selectors_and_paths_are_checked(tmp_path: Path) -> None:
         pack("worker-1", module="cards", budget=-1, root=tmp_path, state_dir=tmp_path)
     with pytest.raises(TypeError):
         pack("worker-1", module="cards", root="nope", state_dir=tmp_path)  # type: ignore[arg-type]
+
+
+def _entry(entry_id: str, scope: str, *, path: str = "docs/elsewhere.md", when: str = "2026-01-01"):
+    return {
+        "id": entry_id,
+        "kind": "gotcha",
+        "scopes": [scope],
+        "title": f"Title {entry_id}",
+        "summary": "A summary long enough to take some room in the pack.",
+        "evidence": [{"path": path, "start_line": 1, "end_line": 2}],
+        "author": "ada",
+        "status": "active",
+        "verified_at": f"{when}T00:00:00Z",
+    }
+
+
+def _bank(root: Path, *lines: dict[str, object]) -> Path:
+    path = root / ".agentplane" / "knowledge" / "entries.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def _status(entry_id: str, status: str) -> dict[str, object]:
+    return {
+        "type": "status",
+        "id": entry_id,
+        "status": status,
+        "at": _NOW,
+        "by": "ada",
+        "reason": "reported",
+    }
+
+
+def test_pack_lists_only_active_entries_of_the_module(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    old_shape = {
+        "id": "by-ref",
+        "kind": "gotcha",
+        "scope": ["unrelated"],
+        "title": "Cites a module file",
+        "summary": "Older entry shape.",
+        "evidence": ["src/cards.py:3"],
+        "status": "active",
+    }
+    _bank(
+        root,
+        _entry("older", "api", when="2026-01-01"),
+        _entry("newer", "api", when="2026-02-01"),
+        _entry("wrong", "api"),
+        _entry("elsewhere", "unrelated"),
+        old_shape,
+        _status("wrong", "needs_review"),
+    )
+    packed = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state")
+    text = packed.text
+    assert text.index("newer [gotcha]") < text.index("older [gotcha]")
+    assert "(evidence: docs/elsewhere.md:1-2)" in text
+    assert "by-ref [gotcha]" in text
+    assert "wrong [" not in text
+    assert "elsewhere [" not in text
+
+
+def test_an_entry_reported_wrong_leaves_the_next_pack(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    entries = _bank(root, _entry("card-gotcha", "api"))
+    store = KnowledgeStore(entries.parent, state)
+    before = pack("worker-1", module="cards", root=root, state_dir=state)
+    store.accept_report(
+        None,
+        actor="worker-1",
+        source="ticket",
+        ref_id="tkt_1",
+        report={
+            "candidates": [],
+            "none_reason": "Nothing new learned in this change.",
+            "used": [{"id": "card-gotcha", "verdict": "wrong"}],
+        },
+        parent_agent=None,
+        now=_NOW,
+    )
+    after = pack("worker-1", module="cards", root=root, state_dir=state)
+    assert "card-gotcha" in before.text
+    assert "card-gotcha" not in after.text
+
+
+def test_an_unreadable_bank_is_one_reference_line(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    path = _bank(root, _entry("card-gotcha", "api"))
+    path.write_text(path.read_text(encoding="utf-8") + "<<<<<<< HEAD\n", encoding="utf-8")
+    packed = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state")
+    assert "knowledge entries could not be read" in packed.text
+    assert "card-gotcha" not in packed.text
+
+
+@pytest.mark.parametrize("place", ["repo", "outside"])
+def test_long_rules_and_knowledge_are_trimmed_not_dropped(tmp_path: Path, place: str) -> None:
+    root = tmp_path / place
+    _repo(root, rules="FIRST-RULE\n" + ("rule line\n" * 3000))
+    state = tmp_path / "state"
+    _board(state)
+    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(200)])
+    packed = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
+    _within(packed.text, packed.tokens, 4000)
+    assert "FIRST-RULE" in packed.text
+    assert "entry-0 [gotcha]" in packed.text
+    assert "task_cards" in packed.text
+    assert packed.omitted == ("rules", "knowledge")
+    assert "more lines)" in packed.text
+    assert "more entries)" in packed.text
+    tiny = pack("worker-1", module="cards", budget=50, root=root, state_dir=state)
+    _within(tiny.text, tiny.tokens, 50)
+
+
+def test_active_lists_other_agents_and_their_paths(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    with write_connection(state) as conn:
+        for agent_id, status in (("worker-1", "busy"), ("peer", "busy"), ("gone", "offline")):
+            agents.upsert_agent(
+                conn,
+                agent_id=agent_id,
+                role="coding",
+                tier="lead",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status=status,
+                owned_paths=[f"src/{agent_id}.py"],
+                metadata={},
+                now=_NOW,
+            )
+    text = pack("worker-1", module="cards", root=root, state_dir=state).text
+    active = text.split("## active")[1]
+    assert "peer [coding] busy: src/peer.py" in active
+    assert "src/worker-1.py" not in active
+    assert "gone" not in active

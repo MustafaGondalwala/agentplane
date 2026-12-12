@@ -20,6 +20,7 @@ from agentplane.cli.project import (
     knowledge_store,
     resolve_project,
 )
+from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -36,83 +37,6 @@ from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
-
-MCP_TOOLS: tuple[dict[str, Any], ...] = (
-    {
-        "name": "plane_ask",
-        "description": "Ask or order an agent, reply with status+ETA, list/show/close threads.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_ticket",
-        "description": "Raise concerns and manage QA-gated tickets.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_task",
-        "description": "Manage goals, 9-stage SDLC tasks, plans, reviews, and HITL gates.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_bus",
-        "description": "Publish, poll, and sync events on the project event bus.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_master",
-        "description": "Master status and monitor views.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_health",
-        "description": "Project health: the same object as the controller status.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plane_knowledge",
-        "description": "Publish and propose knowledge events.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_context",
-        "description": "Build a budgeted context pack for a module, role, or task.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "module": {"type": "string"},
-                "role": {"type": "string"},
-                "task": {"type": "string"},
-                "budget": {"type": "integer"},
-                "agent_id": {"type": "string"},
-                "project_id": {"type": "string"},
-            },
-        },
-    },
-)
 
 
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:

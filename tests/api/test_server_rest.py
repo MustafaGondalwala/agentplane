@@ -14,6 +14,7 @@ from agentplane.api.auth import AuthManager
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -344,7 +345,12 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 srv.port,
                 "POST",
                 f"/v1/projects/proj/tasks/{task_id}/actions/assign",
-                body={"assignee": "ap-core", "reviewer": "ap-architect", "qa_agent": "ap-qa"},
+                body={
+                    "assignee": "ap-core",
+                    "reviewer": "ap-architect",
+                    "qa_agent": "ap-qa",
+                    "assigned_by": "human",
+                },
                 headers=auth_hdr,
             )[0]
             == 200
@@ -463,6 +469,58 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
     assert st_ok == 200
     assert ok["quarantine"]["status"] == "quarantined"
     assert ok["quarantine"]["agent_id"] == "ap-core"
+
+
+def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) -> None:
+    srv, _, cfg = daemon
+    state = cfg.parent / "demo" / ".agentplane"
+    wf = WorkflowEngine(state, clock=lambda: START)
+    task = wf.create_task("Split the goal", "One step")["task_id"]
+    wf.assign_task(task, "planner", assigned_by="human")
+    step = {
+        "file": "src/a.py",
+        "action": "modify",
+        "where": "new module",
+        "what": "Add the step.",
+        "how": "src/a.py:1-4",
+        "check": "uv run pytest -q",
+        "standards": [],
+        "depends_on": [],
+    }
+    submitted = wf.submit_plan(
+        task,
+        "planner",
+        summary="Turn the goal into one work item",
+        steps=[step],
+        inputs=["docs/a.md"],
+        outputs=["src/a.py"],
+        test_plan=["uv run pytest -q"],
+        files_to_touch=["src/a.py"],
+    )
+    wf.decide_gate(submitted["gate"]["gate_id"], decision="approved", decided_by="human")
+    auth = {"Authorization": "Bearer test-bearer"}
+
+    def post(path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        status, _, payload = _request(
+            srv.port, "POST", f"/v1/projects/demo{path}", body=body, headers=auth
+        )
+        return status, payload
+
+    status, made = post("/work", {"task_id": task})
+    assert status == 200
+    close = f"/work/{made['items'][0]['item_id']}/close"
+
+    status, refused = post(close, {"actor": "human"})
+    assert status >= 400
+    assert "knowledge report required" in json.dumps(refused)
+    status, refused = post(close, {"actor": "human", "knowledge": "none"})
+    assert status >= 400
+    assert "must be an object" in json.dumps(refused)
+
+    report = {"candidates": [], "none_reason": "Nothing new.", "used": []}
+    status, closed = post(close, {"actor": "human", "knowledge": report})
+    assert status == 200
+    assert [row["status"] for row in closed["items"]] == ["done"]
 
 
 def test_register_project_refuses_a_held_or_invalid_id(daemon: Any, tmp_path: Path) -> None:
