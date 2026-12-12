@@ -16,9 +16,9 @@ from agentplane.api.errors import (
     UnauthorizedError,
 )
 from agentplane.cli.project import ResolvedProject, get_project, resolve_project
-from agentplane.services import bus, monitor
+from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.ports import KnowledgeSink
+from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -72,6 +72,11 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "properties": {"action": {"type": "string"}},
             "required": ["action"],
         },
+    },
+    {
+        "name": "plane_health",
+        "description": "Project health: the same object as the controller status.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "plane_knowledge",
@@ -136,11 +141,15 @@ class McpHttpHandler:
         config_path: Path | None = None,
         clock: Clock | None = None,
         knowledge: KnowledgeSink | None = None,
+        listener_health: ListenerHealth | None = None,
+        background_jobs: BackgroundJobs | None = None,
         version: str = "0.1.0",
     ) -> None:
         self._config_path = config_path
         self._clock = clock or utc_now
         self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._listener_health = listener_health
+        self._background_jobs = background_jobs
         self._version = version
 
     def handle_http(
@@ -248,7 +257,12 @@ class McpHttpHandler:
         sdir = resolved.state_dir
         action = str(args.get("action") or "")
         talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
-        ticket_svc = TicketDesk(sdir, knowledge=self._knowledge, clock=self._clock)
+        ticket_svc = TicketDesk(
+            sdir,
+            knowledge=self._knowledge,
+            clock=self._clock,
+            repo_path=resolved.repo_path,
+        )
         wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
 
         if name == "plane_ask":
@@ -316,6 +330,13 @@ class McpHttpHandler:
                         now=now,
                     )
 
+        if name == "plane_health":
+            return controller.status(
+                sdir,
+                clock=self._clock,
+                listener_health=self._listener_health,
+                background_jobs=self._background_jobs,
+            )
         if name == "plane_master" and action == "status":
             return monitor.status(state_dir=sdir, clock=self._clock)
 

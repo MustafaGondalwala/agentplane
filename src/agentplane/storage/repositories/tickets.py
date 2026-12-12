@@ -82,6 +82,9 @@ def row_to_ticket(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["evidence"] = _loads(data.pop("evidence_json", None), [])
     data["acceptance"] = _loads(data.pop("acceptance_json", None), [])
+    short_n = data.get("short_n")
+    if isinstance(short_n, int) and short_n > 0:
+        data["short_id"] = f"T-{short_n}"
     return data
 
 
@@ -114,12 +117,14 @@ def insert_ticket(
     origin_concern_id: str | None,
     now: str,
 ) -> None:
+    short_row = conn.execute("SELECT COALESCE(MAX(short_n), 0) + 1 FROM tickets").fetchone()
+    short_n = int(short_row[0]) if short_row is not None else 1
     conn.execute(
         """
         INSERT INTO tickets (ticket_id, title, body, severity, module, evidence_json, reporter,
                              owner, state, root_cause, acceptance_json, origin_concern_id,
-                             duplicate_of, task_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'reported', NULL, '[]', ?, NULL, NULL, ?, ?)
+                             duplicate_of, task_id, created_at, updated_at, short_n)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'reported', NULL, '[]', ?, NULL, NULL, ?, ?, ?)
         """,
         (
             ticket_id,
@@ -132,6 +137,7 @@ def insert_ticket(
             origin_concern_id,
             now,
             now,
+            short_n,
         ),
     )
 

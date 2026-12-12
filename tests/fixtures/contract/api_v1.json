@@ -173,6 +173,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project}/health"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project}/controller"
     },
     {

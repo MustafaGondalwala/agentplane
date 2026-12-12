@@ -330,7 +330,7 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     assert rc == 0
     rc_up, upgraded = _run_json(["--config", str(cfg), "upgrade"], env={}, cwd=repo, capsys=capsys)
     assert rc_up == 0
-    assert upgraded["result"]["schema_version"] == 2
+    assert upgraded["result"]["schema_version"] == 3
 
     rc_self, self_test = _run_json(["self-test"], env={}, cwd=tmp_path, capsys=capsys)
     assert rc_self == 0

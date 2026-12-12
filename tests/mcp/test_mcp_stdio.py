@@ -71,7 +71,8 @@ def test_stdio_mcp_handles_initialize_list_and_call(tmp_path: Path) -> None:
     lines = [json.loads(line) for line in out.getvalue().strip().splitlines()]
     assert len(lines) == 4
     assert lines[0]["result"]["serverInfo"]["name"] == "agentplane"
-    assert len(lines[1]["result"]["tools"]) == 6
+    assert len(lines[1]["result"]["tools"]) == 7
+    assert {tool["name"] for tool in lines[1]["result"]["tools"]} >= {"plane_health"}
     env = json.loads(lines[2]["result"]["content"][0]["text"])
     assert env["project"]["name"] == "demo"
     assert "_plane_delta" in env
