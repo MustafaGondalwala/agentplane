@@ -24,6 +24,7 @@ import { useProject } from "../project-context";
 
 const FILTERS: Array<{ id: ThreadStatus; label: string }> = [
   { id: "open", label: "Open" },
+  { id: "answered", label: "Answered" },
   { id: "escalated", label: "Escalated" },
   { id: "closed", label: "Closed" },
 ];
@@ -122,17 +123,17 @@ export function TalkView({
             <tbody>
               {threads.map((thread) => (
                 <tr key={thread.thread_id}>
-                  <td>{thread.kind}</td>
-                  <td>{thread.from_agent}</td>
-                  <td>{thread.to_agent}</td>
+                  <td data-label="Kind">{thread.kind}</td>
+                  <td data-label="From">{thread.from_agent}</td>
+                  <td data-label="To">{thread.to_agent}</td>
                   <th scope="row">
                     <a href={projectHref(projectId, "talk", thread.thread_id)}>{thread.subject}</a>
                   </th>
-                  <td>
+                  <td data-label="Status">
                     <StatusPill tone={thread.status === "escalated" ? "warn" : "neutral"}>{thread.status}</StatusPill>
                   </td>
-                  <td>{etaLabel(thread)}</td>
-                  <td>{roundLabel(thread)}</td>
+                  <td data-label="ETA">{etaLabel(thread)}</td>
+                  <td data-label="Round">{roundLabel(thread)}</td>
                 </tr>
               ))}
             </tbody>
@@ -249,7 +250,13 @@ export function ThreadView({
   error: string | null;
   asOf: string | null;
   onRetry: () => void;
-  onReply: (input: { status: ReplyStatus; body: string; eta_minutes: number | null; request_id: string }) => Promise<void>;
+  onReply: (input: {
+    status: ReplyStatus;
+    body: string;
+    eta_minutes: number | null;
+    choice?: string;
+    request_id: string;
+  }) => Promise<void>;
   onClose: (note: string, request_id: string) => Promise<void>;
   onExtend: (note: string, request_id: string) => Promise<void>;
 }) {
@@ -257,6 +264,7 @@ export function ThreadView({
   const [status, setStatus] = useState<ReplyStatus>("answered");
   const [body, setBody] = useState("");
   const [eta, setEta] = useState("");
+  const [choice, setChoice] = useState("");
   const [replyError, setReplyError] = useState<string | null>(null);
   const [replyId, setReplyId] = useState(() => requestId());
   const [closing, setClosing] = useState(false);
@@ -287,10 +295,12 @@ export function ThreadView({
                 <strong>{message.author}</strong> {formatTime(message.created_at)} · {message.role}
                 {message.status_line ? ` · ${message.status_line}` : ""}
                 {message.eta_at ? ` · ETA ${formatTime(message.eta_at)}` : ""}
+                {message.choice ? ` · chose ${message.choice}` : ""}
                 <p>{message.body}</p>
               </li>
             ))}
           </ol>
+          {detail && detail.options.length > 0 ? <p>Options offered: {detail.options.join(", ")}</p> : null}
           {thread.status !== "closed" ? (
             <form
               class="stack"
@@ -310,8 +320,15 @@ export function ThreadView({
                   return;
                 }
                 setReplyError(null);
-                void onReply({ status, body: body.trim(), eta_minutes: minutes, request_id: replyId })
+                void onReply({
+                  status,
+                  body: body.trim(),
+                  eta_minutes: minutes,
+                  ...(choice ? { choice } : {}),
+                  request_id: replyId,
+                })
                   .then(() => {
+                    setChoice("");
                     setBody("");
                     setEta("");
                     setReplyId(requestId());
@@ -335,6 +352,19 @@ export function ThreadView({
                   ))}
                 </select>
               </label>
+              {detail && detail.options.length > 0 ? (
+                <label class="field">
+                  <span>Choice (optional)</span>
+                  <select name="choice" value={choice} onChange={(event) => setChoice(event.currentTarget.value)}>
+                    <option value="">No choice</option>
+                    {detail.options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label class="field">
                 <span>Reply</span>
                 <textarea value={body} rows={3} onInput={(event) => setBody(event.currentTarget.value)} />

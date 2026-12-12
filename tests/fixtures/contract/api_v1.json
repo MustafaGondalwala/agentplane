@@ -52,6 +52,11 @@
       "cli_exit": 1
     },
     {
+      "code": "rate_limited",
+      "http": 429,
+      "cli_exit": 1
+    },
+    {
       "code": "internal",
       "http": 500,
       "cli_exit": 1
@@ -122,6 +127,10 @@
     {
       "method": "POST",
       "path": "/v1/projects/{project}/tickets"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project}/tickets/concerns"
     },
     {
       "method": "POST",
@@ -201,11 +210,31 @@
     },
     {
       "method": "POST",
+      "path": "/v1/projects/{project}/controller/actions/nudge"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/controller/actions/alert"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/controller/actions/escalate"
+    },
+    {
+      "method": "POST",
       "path": "/v1/projects/{project}/controller/actions/quarantine"
     },
     {
       "method": "POST",
+      "path": "/v1/projects/{project}/controller/actions/release"
+    },
+    {
+      "method": "POST",
       "path": "/v1/auth/pair"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/auth/session"
     },
     {
       "method": "POST",
