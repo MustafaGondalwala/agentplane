@@ -21,8 +21,8 @@ Any agent can raise a concern:
 agentplane --as core-1 ticket raise-concern --title "Parser drops the last line" --body "Seen with no final newline"
 ```
 
-It shows up in the QA agent's `sync` output. There is no way yet to accept or decline a concern from the
-command line, the API or MCP. The QA agent reports a ticket for it instead, and the concern stays open.
+It shows up in the QA agent's `sync` output and on the dashboard's Tickets page. There is no way yet to
+accept or decline a concern. The QA agent reports a ticket for it instead, and the concern stays open.
 
 ## The ticket lifecycle
 
@@ -33,7 +33,14 @@ agentplane ticket list
 agentplane ticket show --id <ticket_id>
 ```
 
-The other steps use the HTTP API. Define `post` as in [Tasks and gates](tasks-and-gates.md).
+The other steps use the daemon's HTTP API. Define this helper in the shell (the project id is shown by
+`agentplane project list`):
+
+```sh
+TOKEN=$(sed -n 's/^bearer_token = "\(.*\)"/\1/p' ~/.config/agentplane/config.toml)
+API=http://127.0.0.1:8766/v1/projects/<project_id>
+post() { curl -sS -X POST "$API$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$2"; echo; }
+```
 
 ```sh
 # QA reports; evidence is required. Severity: blocker, major, minor or trivial.

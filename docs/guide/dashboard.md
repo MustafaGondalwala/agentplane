@@ -14,7 +14,7 @@ grep 'Open dashboard' ~/.config/agentplane/daemon.log | tail -n 1
 `agentplane serve` in the foreground prints it instead.
 
 Open the link. It works **once**, for **10 minutes** after the daemon starts. A browser stays paired for
-12 hours, or until the daemon restarts.
+12 hours, or until the daemon restarts or the token is changed.
 
 To get a new link, [restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
 
@@ -26,10 +26,10 @@ A second tab in the same browser can act too.
 |---|---|
 | Gate centre | Gate 1 works. Gate 2 approval is not available yet |
 | Board | Tasks by state |
-| Talk | Threads; ask, reply and close as the human |
-| Tickets | Live ticket list. Stale, task, pull request and knowledge details are sample data. Concerns cannot be listed |
-| Listeners | Which agents are listening. Of the action buttons, only quarantine is served, and there is no release |
-| Health | **Sample data, not your project** |
+| Talk | Threads; ask and close as the human, and reply on threads you are part of |
+| Tickets | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
+| Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
+| Health | Live project health |
 | Knowledge | **Sample data, not your project** |
 | Search | Placeholder |
 

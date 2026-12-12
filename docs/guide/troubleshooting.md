@@ -13,7 +13,7 @@ agentplane serve --detach
 ```
 
 The second line starts it again. While a daemon is running, `serve --detach` only reports
-`daemon already running`, even with `--rotate` or another `--port`.
+`daemon already running`, even with another `--port`. For `--rotate`, see [Change the token](#change-the-token).
 
 A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 
@@ -27,7 +27,8 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | `error [project_mismatch]` (exit 65) | `--project` and `AGENT_PLANE_DIR` name different projects. Unset the variable or fix the flag |
 | `agent identity required` | Pass `--as <agent-id>` or set `AGENT_PLANE_AGENT_ID` |
 | `working reply requires eta_minutes` | Add `--eta <minutes>` |
-| `knowledge report required` | Send `knowledge` with the request, as in [Tickets](tickets.md) |
+| `knowledge report required` | Send the report: see [Tasks and gates](tasks-and-gates.md) or [Tickets](tickets.md) |
+| `acting as 'human' needs an interactive terminal` | Run the command yourself in a terminal; agents use their own id |
 | `listen` returns at once, again and again | Run `agentplane --as <id> sync --advance` first |
 | MCP call fails with `agent identity is required` or `is not registered` | Register the agent and pass `agent_id` in the arguments |
 | Dashboard answers `not found` at `/` | The UI was not built. [Build and reinstall](install.md) |
@@ -42,11 +43,12 @@ HTTP MCP server and timed follow-ups need the daemon. Add `--no-fallback` to mak
 
 ## Change the token
 
-[Stop the daemon](#stop-or-restart-the-daemon), then:
+With the daemon running:
 
 ```sh
-agentplane serve --detach --rotate
+agentplane serve --rotate          # changes the token and exits; add --port if yours differs
 agentplane init --no-autostart     # rewrites .mcp.json; repeat in every project
 ```
 
-Then restart your chats.
+The running daemon drops the old token and every dashboard session on its next request. Restart your
+chats. To pair a browser again, [restart the daemon](#stop-or-restart-the-daemon).

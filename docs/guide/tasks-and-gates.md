@@ -8,9 +8,7 @@ A task moves through these states:
 You, the human, decide both gates. Gate 1 approves the plan before any code is written. Gate 2 approves
 the finished work after a code review and a QA test have both passed.
 
-## What has no command yet
-
-The command line can only read tasks:
+## Commands
 
 ```sh
 agentplane task list
@@ -19,49 +17,54 @@ agentplane task board
 agentplane task pending-gates
 ```
 
-Creating and advancing a task goes through the daemon's HTTP API. Define this helper in the shell (the
-project id is shown by `agentplane project list`):
+`create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act
+as the agent named by `--as`, and accept `--as human` only at an interactive terminal.
 
-```sh
-TOKEN=$(sed -n 's/^bearer_token = "\(.*\)"/\1/p' ~/.config/agentplane/config.toml)
-API=http://127.0.0.1:8766/v1/projects/<project_id>
-post() { curl -sS -X POST "$API$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$2"; echo; }
-```
+There is no command to decide a gate: you do that on the [dashboard](dashboard.md).
 
 ## One task from start to end
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).
 
-Create the task and assign it. The reply contains `task_id`.
+Create the task and assign it. The output of `create` contains `task_id`.
 
 ```sh
-post /tasks '{"title":"Add CSV export","description":"Export the rows","role":"core","created_by":"human"}'
-post /tasks/<task_id>/actions/assign '{"assignee":"core-1","reviewer":"qa-1","qa_agent":"qa-1","assigned_by":"master"}'
+agentplane --as master task create --title "Add CSV export" --description "Export the rows" --role core
+agentplane --as master task assign --id <task_id> --assignee core-1 --reviewer qa-1 --qa qa-1
 ```
 
-The assignee submits a plan. All of these fields are needed.
+The assignee submits a plan. All of these options are needed.
 
 ```sh
-post /tasks/<task_id>/actions/submit-plan '{"author":"core-1","summary":"Add an export command that writes CSV","steps":["Write the writer","Add a test"],"inputs":["rows"],"outputs":["export.csv"],"test_plan":["unit test for quoting"],"files_to_touch":["src/export.py","tests/test_export.py"]}'
+agentplane --as core-1 task submit-plan --id <task_id> \
+  --summary "Add an export command that writes CSV" \
+  --steps-json '["Write the writer","Add a test"]' \
+  --inputs-json '["rows"]' --outputs-json '["export.csv"]' \
+  --test-plan-json '["unit test for quoting"]' \
+  --files src/export.py tests/test_export.py
 ```
 
-**Gate 1:** open the [dashboard](dashboard.md), go to the Gate centre and approve, request changes or
-reject. The task is then `in_progress` if you approved it.
+**Gate 1:** open the dashboard, go to the Gate centre and approve, request changes or reject. The task is
+then `in_progress` if you approved it.
 
-The assignee submits the work. `knowledge` is required: send candidates, or say why there are none.
+The assignee submits the work. The knowledge report is required: send candidates, or say why there are
+none.
 
 ```sh
-post /tasks/<task_id>/actions/submit-work '{"author":"core-1","summary":"Export is done","changed_files":["src/export.py"],"test_summary":"1 passed","knowledge":{"candidates":[],"none_reason":"routine change","used":[]}}'
+agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done" \
+  --files src/export.py --tests "1 passed" \
+  --knowledge-json '{"candidates":[],"none_reason":"routine change","used":[]}'
 ```
 
-Someone other than the assignee records both reviews. `verdict` is `pass`, `fail` or
+Someone other than the assignee records both reviews. `--verdict` is `pass`, `fail` or
 `changes_requested`; anything but `pass` sends the task back to `in_progress`.
 
 ```sh
-post /tasks/<task_id>/actions/submit-review '{"reviewer":"qa-1","kind":"code_review","verdict":"pass","summary":"Reviewed the diff"}'
-post /tasks/<task_id>/actions/submit-review '{"reviewer":"qa-1","kind":"qa_test","verdict":"pass","summary":"Ran the tests"}'
+agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary "Reviewed the diff"
+agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --summary "Ran the tests"
 ```
 
 **Gate 2:** approval from the dashboard is not available yet.
 
-Related routes under `/tasks/<task_id>/actions/`: `block`, `unblock` and `cancel`.
+Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
+routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.

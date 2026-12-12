@@ -33,18 +33,15 @@ In a script or any other non-interactive shell, client files are written only wi
 
 `.mcp.json` contains the daemon token in clear text. Do not commit it.
 
-Do not ignore the whole `.agentplane/` folder. Only the state files that belong to one machine stay out of
-git: `plane.db*`, `index.db*`, `local/`, `backups/` (copies of your client files, which can contain
-secrets), `activity/`, `listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md` and
-`knowledge/.lock`. The rest, such as `modules.toml` and `knowledge/`, is meant to be committed so that your
-team shares it ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
+`init` writes `.agentplane/.gitignore`, which keeps the machine-local files (database, index, client
+file backups, listeners and scan output) out of git. Do not ignore the whole `.agentplane/` folder: that
+`.gitignore` and files such as `modules.toml` and `knowledge/` are meant to be committed so that your team
+shares them ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
 
-`init` adds no ignore rules, so do it yourself before you commit:
+`.mcp.json` is yours to ignore:
 
 ```sh
-printf '%s\n' .mcp.json '.agentplane/plane.db*' '.agentplane/index.db*' .agentplane/local/ \
-  .agentplane/backups/ .agentplane/activity/ .agentplane/listeners/ .agentplane/artifacts/ \
-  .agentplane/client.json .agentplane/scan.json .agentplane/scan.md .agentplane/knowledge/.lock >> .gitignore
+echo .mcp.json >> .gitignore
 git status
 ```
 
@@ -60,7 +57,8 @@ agentplane project list
 ```
 
 Every command finds its project from `--project <id-or-path>`, then the `AGENT_PLANE_DIR` variable,
-then the nearest parent directory that has `.agentplane/`. There is no default project.
+then the nearest parent directory that has `.agentplane/`. There is no default project. In a git worktree,
+the main checkout's project is used, unless the worktree is registered as a project of its own.
 
 ## Using another port
 
