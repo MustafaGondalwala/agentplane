@@ -104,13 +104,13 @@ agentplane init 3</dev/null
 ### Stop and remove
 
 ```sh
-agentplane uninstall                                 # removes the client config init wrote, and the login item
+agentplane uninstall                                 # removes the client config init wrote
 kill -9 "$(cat ~/.config/agentplane/daemon.pid)"     # plain kill does not stop the daemon yet (known bug)
 ```
 
-The daemon and the login item are shared by all your repositories: if another repository still uses agentplane,
-do not stop the daemon, and run `agentplane init --autostart` there to put the login item back. `.agentplane/`
-with the database stays in place.
+The daemon and the login item are shared by all your repositories. `uninstall` keeps the login item while
+another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
+daemon. `.agentplane/` with the database stays in place.
 
 A git install does not include the web dashboard. The commands above do not need it.
 
