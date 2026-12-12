@@ -410,10 +410,14 @@ class WorkflowEngine:
         assigned_by: str | None = None,
         start_planning: bool = True,
     ) -> dict[str, Any]:
+        """Master/human: set the first assignee, reviewer and QA agent of a task."""
         if not assignee:
             raise ValueError("assignee is required")
+        by = (assigned_by or "").strip()
         now = self._now()
         with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, by):
+                raise PermissionError("only a master or the human can assign a task")
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
@@ -429,11 +433,10 @@ class WorkflowEngine:
                 state=new_state,
                 now=now,
             )
-            sender = assigned_by or master_address(conn)
             bus.publish(
                 conn,
                 channel="task",
-                from_agent=sender,
+                from_agent=by,
                 to_agent=assignee,
                 kind="task.assigned",
                 summary=f"Assigned {task_id} -> {assignee} (state={new_state}): {task['title']}",
@@ -1161,6 +1164,9 @@ class WorkflowEngine:
                 raise KeyError(f"unknown task: {task_id}")
             if task["state"] in ("done", "cancelled"):
                 raise ValueError(f"cannot block terminal task in state {task['state']!r}")
+            if task["state"] == "blocked":
+                # A second block would overwrite the state unblock returns to.
+                raise ValueError(f"task {task_id} is already blocked")
             repo.set_task_state(conn, task_id, "blocked", now=now)
             bus.publish(
                 conn,
@@ -1181,6 +1187,11 @@ class WorkflowEngine:
     def unblock_task(
         self, task_id: str, *, actor: str | None = None, target_state: str | None = None
     ) -> dict[str, Any]:
+        """Return a blocked task to the state it was blocked in.
+
+        ``target_state`` may only repeat that state: unblocking never moves a task
+        past a gate.
+        """
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1188,9 +1199,11 @@ class WorkflowEngine:
                 raise KeyError(f"unknown task: {task_id}")
             if task["state"] != "blocked":
                 raise ValueError(f"task {task_id} is not blocked (state={task['state']!r})")
-            resume_state = target_state or task["prev_state"] or "planning"
+            resume_state = task["prev_state"] or "planning"
             if resume_state not in TASK_STATES or resume_state == "blocked":
                 raise ValueError(f"invalid resume state: {resume_state!r}")
+            if target_state and target_state != resume_state:
+                raise ValueError(f"task {task_id} can only be unblocked to {resume_state!r}")
             repo.unblock_task(conn, task_id, resume_state, now=now)
             master = master_address(conn)
             bus.publish(

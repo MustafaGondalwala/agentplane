@@ -133,7 +133,9 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     assert task["state"] == "intake"
     assert wf.list_goals()[0]["status"] == "doing"
 
-    assigned = wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    assigned = wf.assign_task(
+        task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
+    )
     assert assigned["state"] == "planning"
 
     bad_plan = wf.submit_plan(
@@ -208,7 +210,9 @@ def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task = wf.create_task("Task", "Desc")
-    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    wf.assign_task(
+        task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
+    )
     plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     with pytest.raises(ValueError, match="knowledge report required"):
@@ -224,7 +228,9 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
         settings.set_setting(conn, "knowledge.require_report", "warn", now=START.isoformat())
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task = wf.create_task("Task", "Desc")
-    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    wf.assign_task(
+        task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
+    )
     plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     submitted = wf.submit_work(task["task_id"], "ap-core", summary="done")
@@ -241,7 +247,9 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task = wf.create_task("Task", "Desc")
-    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    wf.assign_task(
+        task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
+    )
     plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="changes_requested", note="add tests")
     assert wf.get_task(task["task_id"])["state"] == "planning"
@@ -272,7 +280,7 @@ def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
     wf = WorkflowEngine(tmp_path, clock=clock)
     task = wf.create_task("Task", "Desc")
     tid = task["task_id"]
-    wf.assign_task(tid, "ap-core")
+    wf.assign_task(tid, "ap-core", assigned_by="human")
 
     wf.acquire_lease(tid, "ap-core", ttl_sec=60)
     with pytest.raises(PermissionError, match="lease held by ap-core"):
@@ -293,12 +301,29 @@ def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
     assert cancelled["state"] == "cancelled"
 
 
+def test_unblock_returns_only_to_the_state_the_task_was_blocked_in(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = wf.create_task("Task", "Desc")["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    wf.block_task(tid, "waiting", actor="master")
+
+    with pytest.raises(ValueError, match="already blocked"):
+        wf.block_task(tid, "still waiting", actor="master")
+    for target in ("in_progress", "final_gate", "done"):
+        with pytest.raises(ValueError, match="can only be unblocked to 'planning'"):
+            wf.unblock_task(tid, actor="ap-core", target_state=target)
+    assert wf.get_task(tid)["state"] == "blocked"
+
+    assert wf.unblock_task(tid, target_state="planning")["state"] == "planning"
+
+
 def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
     goal = wf.create_goal("Goal 1")
     task = wf.create_task("Task 1", "Desc", goal_id=goal["goal_id"])
-    wf.assign_task(task["task_id"], "ap-core")
+    wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
 
     snap = wf.board_snapshot()
     assert snap["db_exists"] is True
@@ -354,7 +379,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
         "Require a work spec",
         owned_paths=["src/**", "tests/**"],
     )
-    wf.assign_task(task["task_id"], "ap-core")
+    wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
 
     free_text = wf.submit_plan(
         task["task_id"],
@@ -425,7 +450,7 @@ def test_require_spec_rejects_a_standards_ref_that_does_not_resolve(
     _write_sources(tmp_path / "repo")
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
-    wf.assign_task(task_id, "ap-core")
+    wf.assign_task(task_id, "ap-core", assigned_by="human")
 
     bad = _submit_spec(wf, task_id, ref, tmp_path / "repo")
 
@@ -449,7 +474,7 @@ def test_require_spec_reads_standards_from_the_repo_holding_the_state_dir(
     _write_sources(tmp_path)
     wf = WorkflowEngine(state, clock=Clock())
     task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
-    wf.assign_task(task_id, "ap-core")
+    wf.assign_task(task_id, "ap-core", assigned_by="human")
 
     result = _submit_spec(wf, task_id, "docs/standards/style.md#1-runtime-and-typing")
 
@@ -462,7 +487,7 @@ def _spec_task(tmp_path: Path) -> tuple[WorkflowEngine, str, Path]:
     _write_sources(repo)
     wf = WorkflowEngine(repo / ".agentplane", clock=Clock())
     task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
-    wf.assign_task(task_id, "ap-core")
+    wf.assign_task(task_id, "ap-core", assigned_by="human")
     return wf, task_id, repo
 
 
@@ -547,3 +572,21 @@ def test_a_plan_without_require_spec_reads_no_repository_file(
     result = _submit_steps(wf, task_id, steps, require_spec=False)
 
     assert result["plan"]["status"] == "pending_approval"
+
+
+def test_only_a_moderator_can_assign_a_task(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = wf.create_task("Guarded", "Assign needs a moderator")["task_id"]
+
+    for by in (None, "", "ap-core", "nobody"):
+        with pytest.raises(PermissionError, match="only a master or the human"):
+            wf.assign_task(tid, "ap-core", reviewer="ap-core", assigned_by=by)
+    untouched = wf.get_task(tid)
+    assert (untouched["state"], untouched["assignee"], untouched["reviewer"]) == (
+        "intake",
+        None,
+        None,
+    )
+
+    assert wf.assign_task(tid, "ap-core", assigned_by="master")["assignee"] == "ap-core"
