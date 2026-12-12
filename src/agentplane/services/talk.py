@@ -102,6 +102,7 @@ class Talk:
         with write_connection(self.state_dir) as conn:
             if kind == "order":
                 self._check_order_allowed(conn, from_agent, to_agent)
+            self._check_registered(conn, from_agent, to_agent)
             rounds_cap = int(max_rounds or get_setting(conn, "max_rounds") or 20)
             repo.insert_thread(
                 conn,
@@ -141,6 +142,24 @@ class Talk:
                 now=now,
             )
             return self._thread(conn, thread_id)
+
+    @staticmethod
+    def _check_registered(conn: Any, *agent_ids: str) -> None:
+        """Refuse an id nobody reads: a mistyped one would lose the message."""
+        special = {HUMAN, get_setting(conn, "master_address")}
+        unknown = [
+            agent_id
+            for agent_id in agent_ids
+            if agent_id not in special and agent_repo.get_agent(conn, agent_id) is None
+        ]
+        if not unknown:
+            return
+        known = [str(row["agent_id"]) for row in agent_repo.list_agents(conn)]
+        raise ValueError(
+            f"unknown agent: {', '.join(map(repr, unknown))}. "
+            f"Registered: {', '.join(sorted(known)) or 'none'}, and {HUMAN!r}. "
+            "Register one with: agentplane agent register --id <id>"
+        )
 
     def _check_order_allowed(self, conn: Any, from_agent: str, to_agent: str) -> None:
         target = agent_repo.get_agent(conn, to_agent)
