@@ -89,10 +89,8 @@ Then alice closes the thread:
 agentplane --as alice thread close --id <id>
 ```
 
-Two things keep a restarted listener from returning at once. After each wake, the chat runs
-`agentplane --as <id> sync --advance` first. And the chat that asked closes the thread once it has the answer: an
-answered, open thread stays in its inbox. The join prompt does not say either yet, so tell the chat if you see it
-restart its listener again and again.
+The join prompt tells each chat the loop: after a wake, `agentplane --as <id> sync --advance` before restarting
+the listener, and the chat that asked closes the thread once it has the answer.
 
 ### If port 8766 is taken
 
