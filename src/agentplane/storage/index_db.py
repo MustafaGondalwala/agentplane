@@ -16,6 +16,8 @@ from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.storage.repo_paths import require_inside
+
 __all__ = [
     "IndexStore",
     "blob_to_floats",
@@ -113,7 +115,7 @@ class IndexStore:
 
     def __init__(self, state_dir: Path) -> None:
         self.state_dir = state_dir
-        self.path = index_database_file(state_dir)
+        self.path = require_inside(state_dir, index_database_file(state_dir))
         state_dir.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path)
         self._conn.row_factory = sqlite3.Row

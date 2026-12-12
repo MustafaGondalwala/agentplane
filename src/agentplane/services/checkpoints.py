@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentplane.services.clock import Clock, utc_now
+from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = ["Checkpoint", "CheckpointError", "list_checkpoints", "write_checkpoint"]
 
@@ -97,7 +98,7 @@ def write_checkpoint(
             "",
         ]
     )
-    path = root / rel
+    path = require_inside(root, root / rel)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     summary = "; ".join(done_list) or "; ".join(next_list) or "(empty)"
@@ -131,6 +132,9 @@ def list_checkpoints(
     want_agent = agent.strip() if isinstance(agent, str) and agent.strip() else None
     found: list[Checkpoint] = []
     for path in sorted(folder.glob("*.md"), key=lambda item: item.name, reverse=True):
+        if not is_inside(root, path):
+            _log.warning("checkpoint at %s leads outside the repository; not read", path)
+            continue
         parsed = _parse(path, root)
         if parsed is None:
             continue
