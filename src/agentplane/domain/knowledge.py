@@ -42,8 +42,10 @@ __all__ = [
     "StatusEvent",
     "StatusEventValidation",
     "UsedEntry",
+    "automatic_candidate",
     "closing_report",
     "evidence_line_hash",
+    "file_reference",
     "fold_jsonl",
     "match_contract",
     "rel_path",
@@ -59,6 +61,12 @@ _HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SUBJECT_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _REF_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)-(?P<end>\d+)$")
+_RANGE_RE = re.compile(r":(?P<start>\d+)-(?P<end>\d+)$")
+# A plane record id (``tkt_b91e3f608d``) or a bare commit hash cited as evidence.
+_RECORD_ID_RE = re.compile(
+    r"(?:(?:tkt|cnc|ask|ord|order|task|plan|gate|goal|msg|know)_)?[0-9a-f]{7,40}"
+)
+_TITLE_MAX: Final = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,6 +383,50 @@ def closing_report(
     if not checked.ok or checked.report is None:
         raise ValueError("invalid knowledge report: " + "; ".join(checked.errors))
     return checked.report, None
+
+
+def file_reference(ref: str) -> str | None:
+    """The file named by a ``path[:symbol][:start-end]`` string, or ``None`` for other text."""
+    if "://" in ref:
+        return None
+    path = ref.split(":", 1)[0].split("#", 1)[0]
+    if not path or any(char.isspace() for char in path) or _RECORD_ID_RE.fullmatch(path):
+        return None
+    return path
+
+
+def automatic_candidate(
+    *, kind_hint: str, title: str, summary: str, evidence: Sequence[object]
+) -> dict[str, Any] | None:
+    """A candidate line for an event the plane recorded, or ``None`` with nothing to say.
+
+    Evidence keeps only references to repository files; record ids belong in the
+    caller's ``ref_id``. The caller adds scopes, author and source.
+    """
+    heading = " ".join(str(title or "").split())[:_TITLE_MAX]
+    text = str(summary or "").strip()[:SUMMARY_MAX].rstrip()
+    if not heading or not text:
+        return None
+    cited: dict[Evidence, None] = {}
+    for item in evidence:
+        if not isinstance(item, str):
+            continue
+        ref = item.strip()
+        named = file_reference(ref)
+        path, error = _repo_path(named, "evidence") if named else (None, None)
+        if path is None or error:
+            continue
+        lines = _RANGE_RE.search(ref)
+        start, end = (int(lines["start"]), int(lines["end"])) if lines else (None, None)
+        if start is None or end is None or not 1 <= start <= end:
+            start = end = None
+        cited[Evidence(path=path, start_line=start, end_line=end)] = None
+    return {
+        "kind": kind_hint if kind_hint in KINDS else "gotcha",
+        "title": heading,
+        "summary": text,
+        "evidence": [item.as_dict() for item in cited],
+    }
 
 
 def rel_path(path: str, roots: Sequence[str] | None = None) -> str:
