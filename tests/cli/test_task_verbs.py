@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import main
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.services.workflow import WorkflowEngine
 
 
@@ -153,3 +155,50 @@ def test_write_verbs_need_an_identity_and_valid_json(
             bad,
         )
         assert rc == 64
+
+
+@pytest.mark.parametrize("over_http", [False, True], ids=["sqlite", "daemon"])
+def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
+    repo: Path, capsys: pytest.CaptureFixture[str], over_http: bool
+) -> None:
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    state = repo / ".agentplane"
+    flow = WorkflowEngine(state)
+    tid = flow.create_task("Spec", "d")["task_id"]
+    flow.assign_task(tid, "dev", assigned_by="human")
+    cfg = repo.parent / "config.toml"
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0)
+    flags: list[str] = []
+    if over_http:
+        add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+        ensure_bearer_token(cfg, port=runtime.port)
+        runtime.server.start_background()
+        flags = ["--no-fallback"]
+
+    def submit(where: str) -> tuple[int, Any]:
+        step = {
+            "file": "mod.py",
+            "action": "test",
+            "where": where,
+            "what": "Cover it.",
+            "how": "mod.py:1-2",
+            "check": "pytest",
+        }
+        argv = [*flags, "--as", "dev", *_plan_args(tid), "--require-spec"]
+        argv[argv.index("--steps-json") + 1] = json.dumps([step])
+        argv[argv.index("--files") + 1] = "mod.py"
+        return _run(repo, capsys, *argv)
+
+    try:
+        rc, error = submit("after `gone`")
+        assert rc == 1
+        assert error["code"] == "plan_refused"
+        assert error["details"]["errors"] == ["step 1: where anchor not in the symbol map: gone"]
+        assert "gone" in error["message"]
+
+        rc, out = submit("after `main`")
+        assert rc == 0, out
+        assert out["plan"]["require_spec"] is True
+        assert out["gate"]["status"] == "pending"
+    finally:
+        runtime.stop()
