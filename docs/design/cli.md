@@ -20,7 +20,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `task` has only `list`, `show`, `pending-gates` and `board`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
 
 | Command | Purpose | Feature |
 |---|---|---|
@@ -51,6 +51,8 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane scan [path]` | Structural scan into `.agentplane/scan.json`, `scan.md`, and `modules.proposed.toml` (stdlib; no daemon) | M7, lane D |
 | `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider stub\|none\|ollama\|openai-compatible`; `--force` re-embeds; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
 | `agentplane search <query> [path]` | Keyword (FTS5) search over `index.db`; works with `--provider none`. Hybrid vector search is a later D5 surface | ADR-0006, lane D |
+
+**Human-only rules.** `--as` is self-declared. The `task` write verbs accept the `human` identity only at an interactive terminal. `task gate-decide --gate <id> --decision <d>` also refuses an agent identity (`--as` or `AGENT_PLANE_AGENT_ID`), asks the human to type the gate id, and records `decided_by = human`. This stops accidental and scripted decisions; it is not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
