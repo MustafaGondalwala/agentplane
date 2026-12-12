@@ -18,6 +18,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
 )
+from agentplane.api.goal_body import goal_arguments, goal_status
 from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ProjectIdInUseError,
@@ -363,6 +364,8 @@ class ApiRouter:
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
+        if tail == ["goals"]:
+            return self._handle_goals(wf_svc, method, qs, body, auth)
         if tail[0] == "tasks":
             return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body, auth)
         if tail[0] == "gates":
@@ -631,6 +634,23 @@ class ApiRouter:
             if action == "reject":
                 return {"ticket": svc.reject(tid, actor, reason=str(body.get("reason") or ""))}
         raise NotFoundError(f"unknown tickets route: {method} /{'/'.join(tail)}")
+
+    def _handle_goals(
+        self,
+        svc: WorkflowEngine,
+        method: str,
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        if method == "GET":
+            status = goal_status(_first_qs(qs, "status"))
+            return {"goals": svc.list_goals(status=status), "next": None}
+        if method == "POST":
+            fields = goal_arguments(body)
+            creator = _caller(body, "created_by", auth)
+            return {"goal": svc.create_goal(created_by=creator, **fields)}
+        raise NotFoundError(f"unknown goals route: {method} /goals")
 
     def _handle_tasks(
         self,

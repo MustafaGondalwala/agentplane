@@ -94,6 +94,8 @@ def plane(tmp_path: Path) -> Any:
         ("tickets", {"actor": "human", "title": "t"}),
         ("tasks", {"created_by": "human", "title": "t"}),
         ("tasks", {"title": "t"}),
+        ("goals", {"title": "t"}),
+        ("goals", {"title": "t", "created_by": "human"}),
         ("tasks/t/actions/assign", {"assignee": "worker", "assigned_by": "human"}),
         ("tasks/t/actions/submit-review", {"reviewer": "human", "verdict": "approved"}),
         ("tasks/t/actions/cancel", {"reason": "r"}),
@@ -125,6 +127,8 @@ def test_a_dashboard_session_is_the_human(plane: _Plane) -> None:
     assert plane.status_of("worker") == "idle"
     created = plane.post(f"{BASE}/tasks", {"title": "t", "description": "d"}, plane.session)
     assert created[1]["task"]["created_by"] == "human"
+    goal = plane.post(f"{BASE}/goals", {"title": "g"}, plane.session)
+    assert goal[1]["goal"]["owner"] == "human"
     task = f"{BASE}/tasks/{created[1]['task']['task_id']}/actions"
     assert plane.post(f"{task}/block", {"reason": "r"}, plane.session)[0] == 200
     assert plane.post(f"{task}/unblock", {}, plane.session)[0] == 200

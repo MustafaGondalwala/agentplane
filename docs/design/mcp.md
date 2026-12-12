@@ -25,7 +25,7 @@ Standard output is the protocol channel for the stdio shim. Nothing else may be 
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
 
-The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`; `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`, `create_goal`, `list_goals` (`create_goal` records the calling agent as creator; `owner` is who the goal is for and defaults to `human`); `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
 
 | Tool | Purpose | Origin tool |
 |---|---|---|
