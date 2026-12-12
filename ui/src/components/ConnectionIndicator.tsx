@@ -18,7 +18,7 @@ function labelFor(props: ConnectionIndicatorProps): {
 } {
   switch (props.state) {
     case "connected":
-      return { text: "Live", dot: true, tone: "ok" };
+      return { text: "Connected", dot: true, tone: "ok" };
     case "reconnecting":
       return { text: "Reconnecting…", dot: false, tone: "info" };
     case "offline":

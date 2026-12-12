@@ -8,6 +8,7 @@ from pathlib import Path
 from agentplane.domain.chunk import Chunk, content_hash, file_hash
 from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
 from agentplane.domain.scan import ScanResult, SymbolRecord
+from agentplane.storage.repo_paths import is_inside
 
 __all__ = ["chunk_from_scan"]
 
@@ -56,7 +57,7 @@ def chunk_from_scan(
 def _load_modules(repo: Path) -> ModuleMap | None:
     for name in ("modules.toml", "modules.proposed.toml"):
         path = repo / ".agentplane" / name
-        if not path.is_file():
+        if not path.is_file() or not is_inside(repo, path):
             continue
         parsed = _parse_modules_file(path)
         if parsed is not None:
@@ -100,7 +101,7 @@ def _python_chunks(
     covered: set[int] = set()
     out: list[Chunk] = []
     for sym in sorted(tops, key=lambda s: s.start_line):
-        start, end = sym.start_line, sym.end_line
+        start, end = _with_decorators(lines, sym.start_line), sym.end_line
         if sym.kind == "class" and (end - start + 1) > _CLASS_SPLIT:
             methods = [
                 m for m in symbols if m.kind == "method" and m.parent == sym.name and m.path == path
@@ -108,7 +109,7 @@ def _python_chunks(
             if methods:
                 # Class header through first method, then each method alone.
                 first = min(m.start_line for m in methods)
-                header_end = max(start, first - 1)
+                header_end = max(start, _with_decorators(lines, first) - 1)
                 out.append(
                     _slice_chunk(path, lines, start, header_end, sym.name, language, module, f_hash)
                 )
@@ -119,7 +120,7 @@ def _python_chunks(
                         _slice_chunk(
                             path,
                             lines,
-                            method.start_line,
+                            _with_decorators(lines, method.start_line),
                             method.end_line,
                             f"{sym.name}.{method.name}",
                             language,
@@ -127,17 +128,41 @@ def _python_chunks(
                             f_hash,
                         )
                     )
-                    for line_n in range(method.start_line, method.end_line + 1):
+                    first_line = _with_decorators(lines, method.start_line)
+                    for line_n in range(first_line, method.end_line + 1):
                         covered.add(line_n)
                 continue
         out.append(_slice_chunk(path, lines, start, end, sym.name, language, module, f_hash))
         for line_n in range(start, end + 1):
             covered.add(line_n)
-    # Remainder of file (module-level code) as windows
-    remainder = [i + 1 for i in range(len(lines)) if (i + 1) not in covered]
-    if remainder:
-        out.extend(_window_line_numbers(path, lines, remainder, f_hash, module, language))
+    # Module-level code between symbols: each contiguous uncovered run is windowed on its own.
+    for first, last in _uncovered_runs(lines, covered):
+        out.extend(_window_range(path, lines, first, last, f_hash, module, language))
     return out
+
+
+def _with_decorators(lines: Sequence[str], start: int) -> int:
+    """Move ``start`` up over the single-line decorators directly above a definition."""
+    while start > 1 and lines[start - 2].lstrip().startswith("@"):
+        start -= 1
+    return start
+
+
+def _uncovered_runs(lines: Sequence[str], covered: set[int]) -> list[tuple[int, int]]:
+    """Contiguous ``(first, last)`` runs outside ``covered``, without blank edges."""
+    runs: list[tuple[int, int]] = []
+    first = last = 0
+    for number, line in enumerate(lines, start=1):
+        if number in covered:
+            if first:
+                runs.append((first, last))
+            first = 0
+        elif line.strip():
+            first = first or number
+            last = number
+    if first:
+        runs.append((first, last))
+    return runs
 
 
 def _window_chunks(
@@ -149,35 +174,29 @@ def _window_chunks(
 ) -> list[Chunk]:
     if not lines:
         return []
-    nums = list(range(1, len(lines) + 1))
-    return _window_line_numbers(path, lines, nums, f_hash, module, language)
+    return _window_range(path, lines, 1, len(lines), f_hash, module, language)
 
 
-def _window_line_numbers(
+def _window_range(
     path: str,
     lines: Sequence[str],
-    line_nums: Sequence[int],
+    first: int,
+    last: int,
     f_hash: str,
     module: str,
     language: str,
 ) -> list[Chunk]:
-    if not line_nums:
-        return []
+    """Overlapping windows of at most ``_WINDOW`` lines inside ``first``..``last``."""
     out: list[Chunk] = []
-    i = 0
-    ordered = sorted(line_nums)
-    while i < len(ordered):
-        start = ordered[i]
-        end = ordered[min(i + _WINDOW - 1, len(ordered) - 1)]
-        # Use contiguous slice from start to end in file coordinates
-        end = min(end, len(lines))
+    start = first
+    while True:
+        end = min(start + _WINDOW - 1, last)
         out.append(
             _slice_chunk(path, lines, start, end, f"lines:{start}-{end}", language, module, f_hash)
         )
-        if i + _WINDOW >= len(ordered):
-            break
-        i += max(1, _WINDOW - _OVERLAP)
-    return out
+        if end == last:
+            return out
+        start += _WINDOW - _OVERLAP
 
 
 def _slice_chunk(
@@ -193,8 +212,6 @@ def _slice_chunk(
     start = max(1, start)
     end = min(len(lines), max(start, end))
     body = "\n".join(lines[start - 1 : end])
-    if body and not body.endswith("\n") and end == len(lines):
-        pass
     return Chunk(
         path=path,
         start_line=start,

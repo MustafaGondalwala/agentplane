@@ -3,6 +3,9 @@
 New writes go through the domain validators. An import copies origin lines
 unchanged and does not call ``validate_entry``. Status changes are appended
 event lines. This module never rewrites an existing line.
+
+Lock order is the database write lock first, then the directory lock. A report
+arrives inside the caller's write transaction, so the index is written there.
 """
 
 from __future__ import annotations
@@ -13,24 +16,32 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agentplane.domain.knowledge import (
+    CHANNEL,
     KnowledgeEntry,
     KnowledgeError,
+    automatic_candidate,
     evidence_line_hash,
+    file_reference,
     fold_jsonl,
     validate_entry,
     validate_report,
     validate_status_event,
 )
+from agentplane.domain.modules import parse_modules
+from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import knowledge as repo
+from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = ["KnowledgeStore"]
 
@@ -111,20 +122,30 @@ class KnowledgeStore:
     def append_candidate(self, raw: Mapping[str, Any]) -> None:
         """Append one candidate line. This does not rewrite ``entries.jsonl``."""
         with self._locked():
-            _append_line(self.candidates_path, _dumps(dict(raw)))
+            _append_line(self._file(self.candidates_path), _dumps(dict(raw)))
+
+    def _append_candidate_once(self, line: Mapping[str, Any]) -> None:
+        """Append a report candidate unless an earlier attempt already wrote it."""
+        with self._locked():
+            wanted = _without_time(line)
+            if any(
+                _without_time(old) == wanted for old in _objects(self._file(self.candidates_path))
+            ):
+                return
+            _append_line(self._file(self.candidates_path), _dumps(line))
 
     def import_lines(self, source: Path, *, name: str = _ENTRIES) -> int:
         """Copy each source line unchanged, then rebuild the index. Return the count."""
         source = _require_path(source, "source")
         lines = [line for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
-        with self._locked():
-            self._append_folded(name, lines)
+        with self._transaction() as conn, self._locked():
+            self._append_folded(conn, name, lines)
         return len(lines)
 
     def reindex(self, name: str = _ENTRIES) -> bool:
         """Rebuild the index when the file hash differs. Return True when rows were replaced."""
-        with self._locked():
-            return self._reindex_unlocked(name)
+        with self._transaction() as conn, self._locked():
+            return self._reindex_unlocked(conn, name)
 
     def active(self, *, scope: str | None = None) -> list[dict[str, Any]]:
         """Return indexed entries whose folded status is ``active``."""
@@ -138,17 +159,22 @@ class KnowledgeStore:
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="needs_review")
 
-    def sweep_evidence(self, root: Path) -> list[dict[str, Any]]:
+    def sweep_evidence(
+        self, root: Path, *, reader: Callable[[str], str | None] | None = None
+    ) -> list[dict[str, Any]]:
         """Flag active entries whose evidence file is missing or whose line hash drifted.
 
-        Stub for lane C3: the daemon only appends ``needs_review`` events. It never
-        rewrites an entry. Returns one row per flagged id.
+        ``reader`` maps a repo-relative path to its text, or ``None`` when it has no
+        such file; the default reads the working tree. A reference that is not a
+        file (a record id, a URL, free text) is skipped. Only ``needs_review``
+        events are appended; no entry is rewritten. Returns one row per flagged id.
         """
         root = _require_path(root, "root")
+        read = reader or _working_tree_reader(root)
         self.reindex()
         flagged: list[dict[str, Any]] = []
         for entry_id, body in self._entry_bodies().items():
-            reason = _evidence_drift(root, body.get("evidence"))
+            reason = _evidence_drift(root, body.get("evidence"), read)
             if reason is None:
                 continue
             at = iso(self._clock())
@@ -158,7 +184,7 @@ class KnowledgeStore:
 
     def _entry_bodies(self) -> dict[str, dict[str, Any]]:
         """Latest entry object per id from ``entries.jsonl`` (ignores status event lines)."""
-        path = self.entries_path
+        path = self._file(self.entries_path)
         if not path.is_file():
             return {}
         found: dict[str, dict[str, Any]] = {}
@@ -209,8 +235,68 @@ class KnowledgeStore:
         evidence: object,
         now: str,
     ) -> None:
-        """KnowledgeSink stub. Automatic candidates are lane C2."""
-        _ = (conn, source, ref_id, author, title, summary, kind_hint, evidence, now)
+        """Append an unverified candidate for something the plane recorded.
+
+        One per ``source`` and ``ref_id``, and none when an entry or candidate
+        already has the title. A failure is logged and never fails the caller's
+        close, verify or gate decision.
+        """
+        try:
+            refs = evidence if isinstance(evidence, (list, tuple)) else []
+            body = automatic_candidate(
+                kind_hint=kind_hint, title=title, summary=summary, evidence=refs
+            )
+            if body is None:
+                return
+            line = {
+                **body,
+                "scopes": self._module_scopes([item["path"] for item in body["evidence"]]),
+                "author": author,
+                "source": source,
+                "ref_id": ref_id,
+                "at": now,
+                "auto": True,
+            }
+            if self._append_new_candidate(line) and isinstance(conn, sqlite3.Connection):
+                curator = settings_repo.get_setting(conn, "knowledge_agent")
+                if curator:
+                    bus.publish(
+                        conn,
+                        channel=CHANNEL,
+                        from_agent=author,
+                        to_agent=curator,
+                        kind="knowledge.candidate",
+                        summary=f"candidate from {source} {ref_id}: {body['title']}",
+                        payload={"source": source, "ref_id": ref_id},
+                        now=now,
+                    )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _log.warning("no knowledge candidate for %s %s: %s", source, ref_id, exc)
+
+    def _append_new_candidate(self, line: Mapping[str, Any]) -> bool:
+        """Append unless this event or this title is already recorded."""
+        title = str(line["title"]).casefold()
+        with self._locked():
+            path = self._file(self.candidates_path)
+            candidates = list(_objects(path))
+            event = (line["source"], line["ref_id"])
+            if any((old.get("source"), old.get("ref_id")) == event for old in candidates):
+                return False
+            known = [*_objects(self._file(self.entries_path)), *candidates]
+            if any(str(old.get("title", "")).casefold() == title for old in known):
+                return False
+            _append_line(path, _dumps(line))
+        return True
+
+    def _module_scopes(self, paths: list[str]) -> list[str]:
+        """The owning modules of ``paths`` from ``modules.toml``, else ``general``."""
+        for folder in (self.knowledge_dir.parent, self.state_dir):
+            path = folder / "modules.toml"
+            if path.is_file() and is_inside(folder, path):
+                modules = parse_modules(path.read_text(encoding="utf-8"))
+                found = [modules.primary(item) for item in paths]
+                return list(dict.fromkeys(name for name in found if name)) or ["general"]
+        return ["general"]
 
     def accept_report(
         self,
@@ -225,12 +311,12 @@ class KnowledgeStore:
     ) -> None:
         """Append report candidates and move ``wrong``/``outdated`` entries to review.
 
-        ``conn`` is unused: candidates and status events live in the JSONL files
-        (ADR-0005). Callers already validated the report; this re-checks and
-        refuses a bad shape. An unknown ``used`` id is skipped so a ticket or
-        task close is not rolled back.
+        Candidates and status events live in the JSONL files (ADR-0005); the index
+        is updated on ``conn``, the caller's write transaction. A retry after a
+        rolled-back close writes no line twice. Callers already validated the
+        report; this re-checks and refuses a bad shape. An unknown ``used`` id is
+        skipped so a ticket or task close is not rolled back.
         """
-        _ = conn
         checked = validate_report(report)
         if not checked.ok or checked.report is None:
             raise KnowledgeError("invalid knowledge report: " + "; ".join(checked.errors))
@@ -245,7 +331,7 @@ class KnowledgeStore:
             }
             if parent_agent is not None:
                 line["parent_agent"] = parent_agent
-            self.append_candidate(line)
+            self._append_candidate_once(line)
         for used in body.used:
             if used.verdict not in _REVIEW_VERDICTS:
                 continue
@@ -254,9 +340,12 @@ class KnowledgeStore:
                 by=actor,
                 reason=f"reported {used.verdict} via {source}:{ref_id}",
                 at=now,
+                conn=conn,
             )
 
-    def _mark_needs_review(self, entry_id: str, *, by: str, reason: str, at: str) -> None:
+    def _mark_needs_review(
+        self, entry_id: str, *, by: str, reason: str, at: str, conn: object = None
+    ) -> None:
         """Append a ``needs_review`` status event when ``entry_id`` is known."""
         event = validate_status_event(
             {
@@ -272,7 +361,13 @@ class KnowledgeStore:
             _log.warning("skip needs_review for %s: %s", entry_id, "; ".join(event.errors))
             return
         try:
-            self._append_both(_ENTRIES, _dumps(event.event.as_dict()))
+            with self._transaction(conn) as tx, self._locked():
+                line = event.event.as_dict()
+                if _last_status(self._file(self.entries_path), entry_id) == _without_time(line):
+                    # An earlier attempt wrote the line; its index rows were rolled back.
+                    self._reindex_unlocked(tx, _ENTRIES)
+                else:
+                    self._append_folded(tx, _ENTRIES, [_dumps(line)])
         except KnowledgeError as exc:
             _log.warning("skip needs_review for %s: %s", entry_id, exc)
 
@@ -283,16 +378,16 @@ class KnowledgeStore:
         return checked.entry
 
     def _append_both(self, name: str, *lines: str) -> None:
-        with self._locked():
-            self._append_folded(name, list(lines))
+        with self._transaction() as conn, self._locked():
+            self._append_folded(conn, name, list(lines))
 
-    def _append_folded(self, name: str, lines: list[str]) -> None:
+    def _append_folded(self, conn: sqlite3.Connection, name: str, lines: list[str]) -> None:
         """Append only after the current file plus the new lines still folds.
 
         A repeated id or a status event for an unknown id raises here, before
         any byte is written, so a bad line cannot make the log unreadable.
         """
-        path = self.knowledge_dir / name
+        path = self._file(self.knowledge_dir / name)
         current = path.read_text(encoding="utf-8") if path.is_file() else ""
         if current and not current.endswith("\n"):
             current += "\n"
@@ -300,24 +395,40 @@ class KnowledgeStore:
         fold_jsonl(current + addition)
         for line in lines:
             _append_line(path, line)
-        self._reindex_unlocked(name)
+        self._reindex_unlocked(conn, name)
 
-    def _reindex_unlocked(self, name: str) -> bool:
-        path = self.knowledge_dir / name
+    def _reindex_unlocked(self, conn: sqlite3.Connection, name: str) -> bool:
+        path = self._file(self.knowledge_dir / name)
         data = path.read_bytes() if path.is_file() else b""
         digest = hashlib.sha256(data).hexdigest()
         records = fold_jsonl(data.decode("utf-8"))
-        with write_connection(self.state_dir) as conn:
-            replaced = repo.replace_source(conn, name, digest, records, now=iso(self._clock()))
+        replaced = repo.replace_source(conn, name, digest, records, now=iso(self._clock()))
         if replaced:
             _log.info("reindexed %s (%d records)", name, len(records))
         return replaced
 
+    def _file(self, path: Path) -> Path:
+        """``path``, refused when it or the knowledge directory is a link that leads away."""
+        return require_inside(self.knowledge_dir.parent, path)
+
+    @contextlib.contextmanager
+    def _transaction(self, conn: object = None) -> Iterator[sqlite3.Connection]:
+        """Yield the caller's write transaction, or open one of our own.
+
+        A second writer on the same database waits for the first, so a call made
+        inside a transaction must not open another.
+        """
+        if isinstance(conn, sqlite3.Connection):
+            yield conn
+            return
+        with write_connection(self.state_dir) as own:
+            yield own
+
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         """Hold the in-process lock and an exclusive file lock for this directory."""
+        lock_path = self._file(self.knowledge_dir / ".lock")
         self.knowledge_dir.mkdir(parents=True, exist_ok=True)
-        lock_path = self.knowledge_dir / ".lock"
         key = str(lock_path.resolve())
         with _thread_lock(key):
             fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
@@ -329,8 +440,24 @@ class KnowledgeStore:
                 os.close(fd)
 
 
-def _evidence_drift(root: Path, evidence: object) -> str | None:
-    """Return a reason when any evidence item is missing or its hash no longer matches."""
+def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
+    """Read cited files from the checkout itself."""
+
+    def read(path: str) -> str | None:
+        target = root / path
+        if not target.is_file() or not is_inside(root, target):
+            return None
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    return read
+
+
+def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | None]) -> str | None:
+    """Return a reason when any evidence file is missing or its hash no longer matches.
+
+    A path that ``read`` does not have but that exists under ``root`` (a directory,
+    an untracked or ignored file) is left alone: there is nothing to compare.
+    """
     if not isinstance(evidence, list) or not evidence:
         return "evidence is missing"
     for item in evidence:
@@ -339,30 +466,65 @@ def _evidence_drift(root: Path, evidence: object) -> str | None:
         end: int | None = None
         expected: str | None = None
         if isinstance(item, str):
-            path_text = item.split(":", 1)[0]
+            path_text = file_reference(item)
+            if path_text is None:
+                continue
         elif isinstance(item, Mapping):
             path_text = item.get("path") if isinstance(item.get("path"), str) else None
             if path_text is None and isinstance(item.get("ref"), str):
-                path_text = str(item["ref"]).split(":", 1)[0]
+                path_text = file_reference(str(item["ref"]))
+                if path_text is None:
+                    continue
             start = item.get("start_line") if isinstance(item.get("start_line"), int) else None
             end = item.get("end_line") if isinstance(item.get("end_line"), int) else None
             raw_hash = item.get("line_hash")
             expected = raw_hash.lower() if isinstance(raw_hash, str) else None
         if not path_text:
             return "evidence path is missing"
-        file_path = root / path_text
-        if not file_path.is_file():
-            return f"evidence file missing: {path_text}"
-        if expected is None:
-            continue
         try:
-            text = file_path.read_text(encoding="utf-8")
-            actual = evidence_line_hash(text, start, end)
-        except (OSError, UnicodeError, KnowledgeError) as exc:
+            text = read(path_text)
+            if text is None:
+                if (root / path_text).exists() and is_inside(root, root / path_text):
+                    continue
+                return f"evidence file missing: {path_text}"
+            actual = None if expected is None else evidence_line_hash(text, start, end)
+        except (OSError, KnowledgeError) as exc:
             return f"evidence unreadable: {path_text} ({exc})"
         if actual != expected:
             return f"evidence hash changed: {path_text}"
     return None
+
+
+def _without_time(line: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in line.items() if key != "at"}
+
+
+def _objects(path: Path) -> Iterator[dict[str, Any]]:
+    """Yield the JSON objects in a JSONL file, skipping any other line.
+
+    Both files are git-tracked, so a left-over merge marker is possible. It must
+    not stop a ticket or task from closing.
+    """
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _log.warning("skip bad line %d in %s: %s", number, path.name, exc)
+            continue
+        if isinstance(raw, dict):
+            yield raw
+
+
+def _last_status(path: Path, entry_id: str) -> dict[str, Any] | None:
+    """The newest status event for ``entry_id``, without its time."""
+    found: dict[str, Any] | None = None
+    for raw in _objects(path):
+        if raw.get("type") == "status" and raw.get("id") == entry_id:
+            found = _without_time(raw)
+    return found
 
 
 def _dumps(body: Mapping[str, Any]) -> str:

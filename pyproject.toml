@@ -30,12 +30,17 @@ dev = [
     "pre-commit>=3.8",
     "pytest>=8.3",
     "pytest-cov>=5.0",
+    "pytest-xdist>=3.6",
     "ruff>=0.6",
 ]
 
+[tool.hatch.build]
+# The built dashboard is git-ignored. Both targets need it: `uv build` makes the wheel from the
+# sdist.
+artifacts = ["src/agentplane/web/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentplane"]
-artifacts = ["src/agentplane/web/**"]
 
 [tool.ruff]
 line-length = 100
@@ -73,6 +78,8 @@ check-typed-exception = true
 "tests/services/test_scan.py" = ["S603", "S607"]
 "tests/services/test_chunk.py" = ["S603", "S607"]
 "tests/services/test_index.py" = ["S603", "S607"]
+"tests/services/test_index_job.py" = ["S603", "S607"]
+"tests/services/test_search.py" = ["S603", "S607"]
 # E2e fixtures `git init` a temp repo for the five-minute journey.
 "tests/e2e/conftest.py" = ["S603", "S607"]
 # Embedding HTTP clients use urllib to loopback / opted-in remotes (ADR-0006).

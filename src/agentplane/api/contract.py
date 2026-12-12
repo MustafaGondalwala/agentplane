@@ -16,6 +16,7 @@ from agentplane.api.errors import (
     NotFoundError,
     ProjectMismatchError,
     ProjectRequiredError,
+    RateLimitedError,
     UnauthorizedError,
 )
 
@@ -32,6 +33,7 @@ _ERROR_TYPES = (
     InvalidTransitionError,
     GateRequiredError,
     ConflictError,
+    RateLimitedError,
     InternalError,
     DaemonUnreachableError,
 )
@@ -52,6 +54,7 @@ _ROUTES: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/v1/projects/{project}/threads/{thread}/actions/extend"},
     {"method": "GET", "path": "/v1/projects/{project}/tickets"},
     {"method": "POST", "path": "/v1/projects/{project}/tickets"},
+    {"method": "GET", "path": "/v1/projects/{project}/tickets/concerns"},
     {"method": "POST", "path": "/v1/projects/{project}/tickets/concerns"},
     {"method": "GET", "path": "/v1/projects/{project}/tickets/{ticket}"},
     {"method": "POST", "path": "/v1/projects/{project}/tickets/{ticket}/actions/{action}"},
@@ -60,6 +63,7 @@ _ROUTES: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/v1/projects/{project}/work/{item}/assign"},
     {"method": "POST", "path": "/v1/projects/{project}/work/{item}/packet"},
     {"method": "POST", "path": "/v1/projects/{project}/work/{item}/block"},
+    {"method": "POST", "path": "/v1/projects/{project}/work/{item}/close"},
     {"method": "GET", "path": "/v1/projects/{project}/tasks"},
     {"method": "POST", "path": "/v1/projects/{project}/tasks"},
     {"method": "GET", "path": "/v1/projects/{project}/tasks/{task}"},
@@ -71,8 +75,13 @@ _ROUTES: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/v1/projects/{project}/events"},
     {"method": "GET", "path": "/v1/projects/{project}/health"},
     {"method": "GET", "path": "/v1/projects/{project}/controller"},
+    {"method": "POST", "path": "/v1/projects/{project}/controller/actions/nudge"},
+    {"method": "POST", "path": "/v1/projects/{project}/controller/actions/alert"},
+    {"method": "POST", "path": "/v1/projects/{project}/controller/actions/escalate"},
     {"method": "POST", "path": "/v1/projects/{project}/controller/actions/quarantine"},
+    {"method": "POST", "path": "/v1/projects/{project}/controller/actions/release"},
     {"method": "POST", "path": "/v1/auth/pair"},
+    {"method": "GET", "path": "/v1/auth/session"},
     {"method": "POST", "path": "/mcp/{project}"},
 )
 

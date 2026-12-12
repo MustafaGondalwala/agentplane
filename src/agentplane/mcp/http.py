@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -11,11 +10,20 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ForbiddenError,
     ProjectMismatchError,
     ProjectRequiredError,
     UnauthorizedError,
 )
-from agentplane.cli.project import ResolvedProject, get_project, resolve_project
+from agentplane.api.plan_body import plan_arguments
+from agentplane.cli.project import (
+    ResolvedProject,
+    get_project,
+    knowledge_store,
+    resolve_project,
+)
+from agentplane.domain.bus import is_reserved_event
+from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -32,125 +40,6 @@ from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
-
-MCP_TOOLS: tuple[dict[str, Any], ...] = (
-    {
-        "name": "plane_ask",
-        "description": "Ask or order an agent, reply with status+ETA, list/show/close threads.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_ticket",
-        "description": "Raise concerns and manage QA-gated tickets.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_task",
-        "description": "Manage goals, 9-stage SDLC tasks, plans, reviews, and HITL gates.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_bus",
-        "description": "Publish, poll, and sync events on the project event bus.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_master",
-        "description": "Master status and monitor views.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_health",
-        "description": "Project health: the same object as the controller status.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "plane_knowledge",
-        "description": "Publish and propose knowledge events.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"action": {"type": "string"}},
-            "required": ["action"],
-        },
-    },
-    {
-        "name": "plane_context",
-        "description": "Build a budgeted context pack for a module, role, or task.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "module": {"type": "string"},
-                "role": {"type": "string"},
-                "task": {"type": "string"},
-                "budget": {"type": "integer"},
-                "agent_id": {"type": "string"},
-                "project_id": {"type": "string"},
-            },
-        },
-    },
-)
-
-
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
-    def accept_report(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
 
 
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -181,13 +70,18 @@ class McpHttpHandler:
     ) -> None:
         self._config_path = config_path
         self._clock = clock or utc_now
-        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._knowledge = knowledge
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
 
     def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
         return None if self._listeners is None else self._listeners(state_dir)
+
+    def _sink(self, resolved: ResolvedProject) -> KnowledgeSink:
+        if self._knowledge is not None:
+            return self._knowledge
+        return knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
 
     def handle_http(
         self,
@@ -247,7 +141,11 @@ class McpHttpHandler:
                 details={"bound_project": resolved.id, "requested_project": str(explicit_project)},
             )
 
-        actor = str(args_map.get("agent_id") or header_agent or "").strip()
+        declared = str(args_map.get("agent_id") or "").strip()
+        bound = str(header_agent or "").strip()
+        if declared and bound and declared != bound:
+            raise ForbiddenError(f"agent_id {declared!r} contradicts the session agent {bound!r}")
+        actor = declared or bound
         if not actor:
             raise UnauthorizedError("agent identity is required for MCP tool calls")
 
@@ -265,7 +163,7 @@ class McpHttpHandler:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
 
         delta = WorkflowEngine(
-            resolved.state_dir, clock=self._clock, knowledge=self._knowledge
+            resolved.state_dir, clock=self._clock, knowledge=self._sink(resolved)
         ).sync_agent(actor, advance_cursor=False, limit=10)
 
         envelope = {
@@ -293,14 +191,15 @@ class McpHttpHandler:
     ) -> Any:
         sdir = resolved.state_dir
         action = str(args.get("action") or "")
-        talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
+        sink = self._sink(resolved)
+        talk_svc = Talk(sdir, knowledge=sink, clock=self._clock)
         ticket_svc = TicketDesk(
             sdir,
-            knowledge=self._knowledge,
+            knowledge=sink,
             clock=self._clock,
             repo_path=resolved.repo_path,
         )
-        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
+        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=sink)
 
         if name == "plane_ask":
             if action == "ask":
@@ -350,19 +249,32 @@ class McpHttpHandler:
                 return wf_svc.list_tasks(state=args.get("state"), assignee=args.get("assignee"))
             if action == "board":
                 return wf_svc.board_snapshot()
+            if action == "submit_plan":
+                return wf_svc.submit_plan(
+                    str(args.get("task_id") or ""),
+                    actor,
+                    repo_root=resolved.repo_path,
+                    **plan_arguments(args),
+                )
 
         if name == "plane_bus":
             if action == "sync":
                 return wf_svc.sync_agent(actor, advance_cursor=bool(args.get("advance", False)))
             if action == "publish":
                 now = iso(self._clock())
+                channel = str(args.get("channel") or "chat")
+                kind = str(args.get("kind") or "chat.note")
+                if is_reserved_event(channel, kind):
+                    raise ForbiddenError(
+                        "gate, system and task events are emitted by the plane only"
+                    )
                 with write_connection(sdir) as conn:
                     return bus.publish(
                         conn,
-                        channel=str(args.get("channel") or "chat"),
+                        channel=channel,
                         from_agent=actor,
                         to_agent=str(args.get("to_agent") or "all"),
-                        kind=str(args.get("kind") or "chat.note"),
+                        kind=kind,
                         summary=str(args.get("summary") or ""),
                         now=now,
                     )

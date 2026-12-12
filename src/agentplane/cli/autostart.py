@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
 __all__ = [
+    "autostart_config",
     "autostart_label",
     "autostart_paths",
     "install_autostart",
@@ -34,6 +37,26 @@ def autostart_paths() -> dict[str, Path]:
     }
 
 
+def autostart_config(unit: Path) -> Path | None:
+    """Return the ``--config`` path ``unit`` starts the daemon with, or None for the default.
+
+    Raises ``ValueError`` when the unit cannot be read as one this module writes.
+    """
+    try:
+        if unit.suffix == ".plist":
+            argv = [str(part) for part in plistlib.loads(unit.read_bytes())["ProgramArguments"]]
+            if "--config" not in argv:
+                return None
+            return Path(argv[argv.index("--config") + 1])
+        for line in unit.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ExecStart="):
+                _, flag, value = line.partition(" --config ")
+                return Path(value) if flag else None
+    except (OSError, ExpatError, KeyError, IndexError, TypeError, ValueError) as err:
+        raise ValueError(f"cannot read the autostart unit {unit}") from err
+    raise ValueError(f"cannot read the autostart unit {unit}")
+
+
 def _agentplane_bin() -> str:
     """Prefer the running interpreter's console script when present."""
     candidate = Path(sys.executable).resolve().parent / "agentplane"
@@ -51,7 +74,7 @@ def _tool(name: str) -> str:
 def _launchd_plist(*, bin_path: str, config_path: Path | None) -> str:
     program = [bin_path, "serve", "--detach"]
     if config_path is not None:
-        program.extend(["--config", str(config_path.expanduser())])
+        program.extend(["--config", str(config_path.expanduser().resolve())])
     args = "\n".join(f"    <string>{part}</string>" for part in program)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,7 +98,7 @@ def _launchd_plist(*, bin_path: str, config_path: Path | None) -> str:
 def _systemd_unit(*, bin_path: str, config_path: Path | None) -> str:
     exec_start = f"{bin_path} serve --detach"
     if config_path is not None:
-        exec_start = f"{bin_path} serve --detach --config {config_path.expanduser()}"
+        exec_start = f"{bin_path} serve --detach --config {config_path.expanduser().resolve()}"
     return f"""[Unit]
 Description=agentplane local daemon
 After=default.target

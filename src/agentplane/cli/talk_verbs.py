@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, require_human_terminal
+from agentplane.cli.verbs import AddParser
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso
 from agentplane.services.talk import Talk
@@ -37,7 +37,6 @@ def add_parsers(add: AddParser, thread_sub: Any, bus_sub: Any) -> None:
 
 def extend(args: argparse.Namespace, talk: Talk, *, actor: str) -> Any:
     """Resume a paused thread. ``Talk`` allows only a master or the human."""
-    require_human_terminal(actor)
     return talk.extend(
         args.id, actor, extra_rounds=args.rounds, extra_minutes=args.minutes, note=args.note
     )
@@ -45,9 +44,7 @@ def extend(args: argparse.Namespace, talk: Talk, *, actor: str) -> Any:
 
 def poll(args: argparse.Namespace, state_dir: Path, *, actor: str, clock: Clock) -> Any:
     """Return unread events for ``actor``; move its cursor only with ``--advance``."""
-    if args.advance:
-        require_human_terminal(actor)
-    elif not database_file(state_dir).exists():
+    if not args.advance and not database_file(state_dir).exists():
         return {"agent_id": actor, "unread_count": 0, "events": []}
     connect = write_connection if args.advance else read_connection
     with connect(state_dir) as conn:

@@ -52,6 +52,8 @@ def test_poll_and_recent(run: Any) -> None:
 def test_thread_extend_is_for_a_master_or_a_human_at_a_terminal(
     run: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for agent in ("a", "b"):
+        assert run("", "agent", "register", "--id", agent)[0] == 0
     assert run("", "settings", "set", "master_address", "master")[0] == 0
     rc, thread = run("a", "ask", "--to", "b", "--question", "ready?")
     assert rc == 0, thread

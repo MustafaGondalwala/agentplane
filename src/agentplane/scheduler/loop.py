@@ -9,9 +9,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.project import list_projects
+from agentplane.cli.project import (
+    knowledge_store,
+    list_projects,
+)
 from agentplane.services import controller, monitor
 from agentplane.services.clock import Clock, utc_now
+from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.knowledge_freshness import FreshnessSweeper
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealthFactory
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -20,48 +25,6 @@ from agentplane.storage.db import database_file
 __all__ = ["DaemonScheduler"]
 
 log = logging.getLogger(__name__)
-
-
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
-    def accept_report(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
 
 
 class DaemonScheduler:
@@ -77,14 +40,17 @@ class DaemonScheduler:
         listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
         controller_tick: Callable[[Path], None] | None = None,
+        index_refresh: Callable[[Path], None] | None = None,
     ) -> None:
         self._config_path = config_path
         self._interval_s = max(0.1, float(interval_s))
         self._clock = clock or utc_now
-        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._knowledge = knowledge
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
+        self._index_refresh = index_refresh
+        self._freshness: dict[str, FreshnessSweeper] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -92,14 +58,22 @@ class DaemonScheduler:
         """Run one deterministic sweep pass across all registered projects."""
         summary: dict[str, Any] = {"projects": {}}
         for rec in list_projects(self._config_path):
+            if (rec.repo_path / ".agentplane").is_symlink():
+                log.warning("skipping project %s: .agentplane is a symlink", rec.id)
+                continue
             if not database_file(rec.state_dir).exists():
                 continue
             try:
-                t_svc = Talk(rec.state_dir, knowledge=self._knowledge, clock=self._clock)
+                if self._index_refresh is not None:
+                    self._index_refresh(rec.repo_path)
+                sink = self._knowledge or knowledge_store(
+                    rec.repo_path, rec.state_dir, clock=self._clock
+                )
+                t_svc = Talk(rec.state_dir, knowledge=sink, clock=self._clock)
                 overdue = t_svc.sweep_overdue()
                 talk_nudges = t_svc.sweep_nudges()
                 tk_nudges = TicketDesk(
-                    rec.state_dir, knowledge=self._knowledge, clock=self._clock
+                    rec.state_dir, knowledge=sink, clock=self._clock
                 ).sweep_nudges()
                 listener_health = (
                     None if self._listeners is None else self._listeners(rec.state_dir)
@@ -124,7 +98,14 @@ class DaemonScheduler:
                         project_id=rec.id,
                         repo_path=rec.repo_path,
                     )
+                flagged: list[dict[str, Any]] = []
+                if isinstance(sink, KnowledgeStore):
+                    sweeper = self._freshness.setdefault(
+                        rec.id, FreshnessSweeper(clock=self._clock)
+                    )
+                    flagged = sweeper.tick(sink, rec.repo_path)
                 summary["projects"][rec.id] = {
+                    "knowledge_flagged": len(flagged),
                     "overdue": overdue,
                     "talk_nudges": talk_nudges,
                     "ticket_nudges": tk_nudges,

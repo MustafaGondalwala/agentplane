@@ -56,7 +56,7 @@ Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a sub
 - `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
 - The project setting `knowledge.require_report` is `on` (refuse the call), `warn` (accept and alert) or `off`. Default `on`.
 - Candidates go to `candidates.jsonl` with the reporting agent, its parent (for subagents) and the task or ticket id.
-- Context packs (`services/context.py`) read only through the index and the module map. They never read raw chat exports.
+- Context packs (`services/context.py`) read knowledge entries straight from `entries.jsonl` and modules from the module map. They do not go through the database index, which holds no title or summary, so a pack is never behind the file and building one never writes the database. They never read raw chat exports.
 
 ## Consequences
 
@@ -73,7 +73,7 @@ Negative or accepted:
 - A required report adds one step to closing work. The `none` reason keeps it cheap when nothing was learned.
 - Freshness depends on a curator working the `needs_review` queue. The controller alerts when the queue is older than its limit, but a team without a curator role will accumulate flagged entries; packs then shrink rather than mislead.
 - Two branches can both append entries. JSONL with one entry per line merges cleanly in most cases; a conflict is resolved by keeping both lines.
-- This repository's own `.gitignore` ignores the whole `.agentplane/` folder because it holds the team's working instance. That rule changes to the narrower ignore list above when this ADR is accepted.
+- This repository's own `.gitignore` ignores `.agentplane/*` except `modules.toml`, because the folder also holds the team's working instance. Knowledge files are added to that allow-list when the team starts to share them.
 
 ## Alternatives rejected
 
