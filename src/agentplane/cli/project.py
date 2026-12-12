@@ -336,9 +336,42 @@ def _resolve_path_candidate(
     )
 
 
-def _walk_up_for_agentplane(cwd: Path) -> Path | None:
+def _main_checkout(root: Path) -> Path | None:
+    """Return the main checkout when ``root`` is the top of a linked git worktree."""
+    pointer = root / ".git"
+    try:
+        if not pointer.is_file():
+            return None
+        text = pointer.read_text(encoding="utf-8").strip()
+        if not text.startswith("gitdir:"):
+            return None
+        git_dir = (root / text.removeprefix("gitdir:").strip()).resolve()
+        common = git_dir.parent.parent
+        if git_dir.parent.name != "worktrees" or common.name != ".git":
+            return None
+        # The repository's own record must point back, so a copied or crafted
+        # ``.git`` file cannot send a directory to another project's board.
+        back = (git_dir / "gitdir").read_text(encoding="utf-8").strip()
+        if (git_dir / back).resolve() != pointer.resolve():
+            return None
+    except (OSError, UnicodeDecodeError):
+        return None
+    return common.parent
+
+
+def _walk_up_for_agentplane(cwd: Path, config_path: Path | None) -> Path | None:
+    """Return the nearest ``.agentplane``, preferring the main checkout's over a worktree's.
+
+    A worktree checks out the tracked files under ``.agentplane``, so it has a directory
+    of its own with no board in it. It keeps that one only if the registry names it.
+    """
     cur = cwd.expanduser().resolve()
     for parent in (cur, *cur.parents):
+        main = _main_checkout(parent)
+        if main is not None and (main / ".agentplane").is_dir():
+            projects = load_user_config(config_path).get("projects") or {}
+            if _state_dir_record((parent / ".agentplane").resolve(), projects) is None:
+                return main / ".agentplane"
         if (parent / ".agentplane").is_dir():
             return parent / ".agentplane"
     return None
@@ -402,7 +435,7 @@ def resolve_project(
     if env_resolved is not None:
         return env_resolved
 
-    walked = _walk_up_for_agentplane(cwd or Path.cwd())
+    walked = _walk_up_for_agentplane(cwd or Path.cwd(), config_path)
     if walked is not None:
         return _resolve_path_candidate(
             walked, source=f"cwd {walked.parent}", config_path=config_path
