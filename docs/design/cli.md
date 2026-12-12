@@ -20,11 +20,11 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `task` has only `list`, `show`, `pending-gates` and `board`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
 
 | Command | Purpose | Feature |
 |---|---|---|
-| `agentplane init [--yes] [--autostart\|--no-autostart]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes`. `--yes` / `--autostart` also installs a login item (launchd) or systemd user unit so `serve --detach` runs after reboot; `uninstall` removes it | F25, M6, lane A |
+| `agentplane init [--yes] [--autostart\|--no-autostart]` | Create `.agentplane/` with a `.gitignore` for what is local to one machine: databases, client-config backups, activity, listeners, artifacts, scan output (ADR-0005; `uninstall` keeps it because it keeps the database) and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes`. `--yes` / `--autostart` also installs a login item (launchd) or systemd user unit so `serve --detach` runs after reboot; `uninstall` removes it | F25, M6, lane A |
 | `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--detach` starts one background daemon (pidfile and log under the config directory) and returns. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
 | `agentplane doctor` | Check daemon, port, token mode, client MCP + `AGENTS.md`, hook commands, autostart unit (when enabled), listeners, and schema. Each failure names the next command: `serve --detach`, `init --yes`, `init --autostart`, `upgrade`, or `listen --as <id>` | new |
 | `agentplane upgrade` | Apply database migrations for the installed version | F1 |
@@ -51,6 +51,8 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane scan [path]` | Structural scan into `.agentplane/scan.json`, `scan.md`, and `modules.proposed.toml` (stdlib; no daemon) | M7, lane D |
 | `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider auto\|none\|ollama\|openai-compatible\|stub` (default `auto`: `ollama` when it answers on `127.0.0.1:11434` and has `nomic-embed-text`, else `none`; `stub` is for tests); `--force` re-embeds; a local model runs one job per user (`local-ml.lock` beside the user config) and pauses under memory pressure; the daemon refreshes an existing index every five minutes when files changed; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
 | `agentplane search <query> [path]` | Keyword (FTS5) search over `index.db`; works with `--provider none`. Hybrid vector search is a later D5 surface | ADR-0006, lane D |
+
+**Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. The `task` write verbs accept the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
@@ -122,4 +124,4 @@ Settings that name an agent (QA agent, knowledge agent) have **no built-in defau
 - Subprocess tests against a temporary state directory (`docs/testing.md` section 8).
 - Each exit code has a test. The `project` field is asserted in every JSON output.
 - Hook commands finish within the hook budget on an empty plane.
-- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it as `e2e five-minute (macos)`.
+- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it in every job of the `test` matrix.

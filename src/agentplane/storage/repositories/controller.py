@@ -22,6 +22,7 @@ __all__ = [
     "passed_qa_task_ids",
     "quarantine_agent_rows",
     "record_nudge",
+    "release_agent_row",
     "replace_plan",
 ]
 
@@ -256,3 +257,13 @@ def quarantine_agent_rows(
         (now_iso, agent_id),
     )
     return task_ids, ticket_ids
+
+
+def release_agent_row(conn: sqlite3.Connection, agent_id: str, *, now_iso: str) -> bool:
+    """Return a quarantined agent to ``idle``. False when it was not quarantined."""
+    cursor = conn.execute(
+        "UPDATE agents SET status = 'idle', last_seen = ? "
+        "WHERE agent_id = ? AND status = 'quarantined'",
+        (now_iso, agent_id),
+    )
+    return cursor.rowcount == 1
