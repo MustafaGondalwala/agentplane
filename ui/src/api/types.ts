@@ -137,10 +137,13 @@ export interface ThreadMessage {
   body: string;
   created_at: string;
   eta_at: string | null;
+  choice: string | null;
 }
 
 export interface ThreadDetail extends ReadMeta {
   thread: ThreadSummary;
+  /** Answers the asker offered; empty for a free-text ask. */
+  options: string[];
   messages: ThreadMessage[];
 }
 
