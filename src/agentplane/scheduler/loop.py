@@ -12,7 +12,7 @@ from typing import Any
 from agentplane.cli.project import list_projects
 from agentplane.services import controller, monitor
 from agentplane.services.clock import Clock, utc_now
-from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
+from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealthFactory
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.storage.db import database_file
@@ -74,7 +74,7 @@ class DaemonScheduler:
         interval_s: float = 15.0,
         clock: Clock | None = None,
         knowledge: KnowledgeSink | None = None,
-        listener_health: ListenerHealth | None = None,
+        listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
         controller_tick: Callable[[Path], None] | None = None,
     ) -> None:
@@ -82,7 +82,7 @@ class DaemonScheduler:
         self._interval_s = max(0.1, float(interval_s))
         self._clock = clock or utc_now
         self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
-        self._listener_health = listener_health
+        self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
         self._stop_event = threading.Event()
@@ -101,10 +101,13 @@ class DaemonScheduler:
                 tk_nudges = TicketDesk(
                     rec.state_dir, knowledge=self._knowledge, clock=self._clock
                 ).sweep_nudges()
+                listener_health = (
+                    None if self._listeners is None else self._listeners(rec.state_dir)
+                )
                 mon = monitor.sweep(
                     state_dir=rec.state_dir,
                     clock=self._clock,
-                    listener_health=self._listener_health,
+                    listener_health=listener_health,
                     background_jobs=self._background_jobs,
                 )
                 ctrl: dict[str, Any]
@@ -115,7 +118,7 @@ class DaemonScheduler:
                     ctrl = controller.reconcile(
                         rec.state_dir,
                         clock=self._clock,
-                        listener_health=self._listener_health,
+                        listener_health=listener_health,
                         background_jobs=self._background_jobs,
                         apply=True,
                         project_id=rec.id,
