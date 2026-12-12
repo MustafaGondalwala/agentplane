@@ -160,6 +160,24 @@ def _emit_ok(
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
 
 
+def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
+    """Write only what the client should read from a hook. There is no project banner.
+
+    Claude Code adds the stdout of ``SessionStart`` and ``UserPromptSubmit`` to the
+    model context, so it gets the pack as plain text, once, and otherwise nothing.
+    Cursor and Antigravity get one JSON object, empty when there is nothing to say.
+    """
+    native = {
+        key: value
+        for key in ("additional_context", "followup_message")
+        if isinstance(value := result.get(key), str) and value
+    }
+    if runtime != "claude":
+        sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
+    elif "additional_context" in native:
+        sys.stdout.write(native["additional_context"])
+
+
 def _emit_err(
     code: str,
     message: str,
@@ -1515,15 +1533,8 @@ def main(
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
-            # Cursor hooks read a small JSON object from stdout (no project banner).
-            native: dict[str, Any] = {}
-            if isinstance(result.get("additional_context"), str) and result["additional_context"]:
-                native["additional_context"] = result["additional_context"]
-            if isinstance(result.get("followup_message"), str) and result["followup_message"]:
-                native["followup_message"] = result["followup_message"]
-            if native and args.runtime == "cursor":
-                sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
-                return rc
+            _emit_hook(args.runtime, result)
+            return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc
