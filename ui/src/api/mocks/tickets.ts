@@ -6,14 +6,11 @@ export function mockTicketsEmpty(): TicketSummary[] {
   return [];
 }
 
-type OverlayExtras = Pick<
-  TicketSummary,
-  "short_id" | "stale" | "task_id" | "pr_numbers" | "knowledge_ids"
->;
+type OverlayExtras = Pick<TicketSummary, "stale" | "task_id" | "pr_numbers" | "knowledge_ids">;
 
 /**
- * Overlay only fields the API does not return yet (short_id, stale, task/PR/knowledge links).
- * Never replaces the live list. Never overlays `module` — that comes from the live ticket only.
+ * Overlay only fields the API does not return yet (stale, task/PR/knowledge links).
+ * Never replaces the live list. Never overlays `module` or `short_id` — both are live (E1).
  */
 export function enrichTicketsWithMockFields(tickets: TicketSummary[]): TicketSummary[] {
   const byId = new Map(mockTickets().map((ticket) => [ticket.ticket_id, ticket]));
@@ -26,14 +23,13 @@ export function enrichTicketsWithMockFields(tickets: TicketSummary[]): TicketSum
 
 function mergeOverlayExtras(ticket: TicketSummary, extra: TicketSummary): TicketSummary {
   const patch: OverlayExtras = {
-    short_id: ticket.short_id ?? extra.short_id,
     stale: ticket.stale || extra.stale,
     task_id: ticket.task_id ?? extra.task_id,
     pr_numbers: ticket.pr_numbers.length > 0 ? ticket.pr_numbers : extra.pr_numbers,
     knowledge_ids: ticket.knowledge_ids.length > 0 ? ticket.knowledge_ids : extra.knowledge_ids,
   };
-  // Keep live module (including null → unassigned). Do not take module from fixtures.
-  return { ...ticket, ...patch, module: ticket.module };
+  // Keep live module + short_id (including null). Do not take them from fixtures.
+  return { ...ticket, ...patch, module: ticket.module, short_id: ticket.short_id };
 }
 
 /** Tickets with module, short id, ETA, stale, and link fields for U2. */
