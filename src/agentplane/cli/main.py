@@ -22,6 +22,7 @@ from agentplane.cli.project import (
     ensure_bearer_token,
     format_project_banner,
     list_projects,
+    load_user_config,
     read_bearer_token,
     remove_project,
     resolve_project,
@@ -29,6 +30,13 @@ from agentplane.cli.project import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.domain.scan import ScanError
 from agentplane.mcp.stdio import serve_stdio
+from agentplane.runtimes.client_config import (
+    ClaudeCodeWriter,
+    ClientConfigError,
+    apply_planned,
+    render_diff,
+    uninstall_client,
+)
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services import bus, controller, monitor
 from agentplane.services import scan as scan_service
@@ -213,6 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("path", nargs="?", default=".", help="Repository path")
     sp.add_argument("--id", dest="project_id", default=None)
     sp.add_argument("--name", default=None)
+    sp.add_argument(
+        "--yes",
+        action="store_true",
+        help="Write Claude Code client files without prompting",
+    )
 
     # scan (lane D1): local filesystem only; does not require the daemon
     sp_scan = sub.add_parser(
@@ -377,9 +390,25 @@ def _run_command(
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
-        ensure_bearer_token(cfg)
+        token = ensure_bearer_token(cfg)
+        doc = load_user_config(cfg)
+        port = int((doc.get("daemon") or {}).get("port") or DEFAULT_PORT)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
-        return 0, rec.to_summary(), resolved
+        summary: dict[str, Any] = dict(rec.to_summary())
+        try:
+            summary["client"] = _init_claude(
+                repo,
+                state_dir=sdir,
+                project_id=rec.id,
+                port=port,
+                token=token,
+                yes=bool(args.yes),
+                clock=clock,
+            )
+        except ClientConfigError as err:
+            err.resolved = resolved
+            raise
+        return 0, summary, resolved
 
     if cmd == "scan":
         scan_resolved: ResolvedProject | None
@@ -627,12 +656,8 @@ def _run_command(
 
 
 _POLICY_HEALTH = ("wrong_worktree", "wrong_project", "pr_not_draft", "unowned_paths")
-_HOOK_CONFIGS = (
-    Path(".cursor/mcp.json"),
-    Path(".mcp.json"),
-    Path(".claude/settings.json"),
-    Path(".cursor/hooks.json"),
-)
+_CLAUDE = ClaudeCodeWriter()
+_CLIENT_NEXT = "agentplane init --yes"
 
 
 def _run_master(
@@ -673,26 +698,50 @@ def _run_master(
     return 64, None
 
 
+def _init_claude(
+    repo: Path,
+    *,
+    state_dir: Path,
+    project_id: str,
+    port: int,
+    token: str,
+    yes: bool,
+    clock: Clock,
+) -> dict[str, Any]:
+    """Show the Claude Code diff and write it only after a yes (or ``--yes``)."""
+    detected = _CLAUDE.detect(repo)
+    if not detected:
+        sys.stderr.write("Claude Code was not detected. Client files were not written.\n")
+        return {"detected": False, "applied": [], "skipped": True, "next": None}
+    planned = _CLAUDE.plan(repo, project_id=project_id, port=port, token=token)
+    diff = render_diff(planned)
+    if diff:
+        sys.stderr.write(diff)
+        if not diff.endswith("\n"):
+            sys.stderr.write("\n")
+    if not yes:
+        if not sys.stdin.isatty():
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            return {"detected": True, "applied": [], "skipped": True, "next": _CLIENT_NEXT}
+        answer = input("Apply these client changes? [y/N] ").strip().lower()
+        if answer not in {"y", "yes"}:
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            return {"detected": True, "applied": [], "skipped": True, "next": _CLIENT_NEXT}
+    applied = apply_planned(repo, planned, state_dir=state_dir, project_id=project_id, clock=clock)
+    return {"detected": True, "applied": applied, "skipped": False, "next": None}
+
+
 def _uninstall(
     resolved: ResolvedProject, config_path: Path | None, *, purge: bool
 ) -> dict[str, Any]:
-    removed: list[str] = []
-    for rel in _HOOK_CONFIGS:
-        path = resolved.repo_path / rel
-        if not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if "agentplane" not in text:
-            continue
-        path.unlink()
-        removed.append(rel.as_posix())
+    outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
     purged = False
     if purge:
         if resolved.state_dir.exists():
             shutil.rmtree(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
-    return {"removed": removed, "purged": purged}
+    return {**outcome, "purged": purged}
 
 
 def _run_self_test(clock: Clock) -> dict[str, Any]:
@@ -755,6 +804,16 @@ def main(
     except ApiError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=resolved, as_json=as_json)
         return err.cli_exit
+    except ClientConfigError as err:
+        project = getattr(err, "resolved", None)
+        _emit_err(
+            "client_config",
+            str(err),
+            details={"written": err.written, "next": "agentplane uninstall"},
+            resolved=project if isinstance(project, ResolvedProject) else resolved,
+            as_json=as_json,
+        )
+        return 1
     except (KeyError, PermissionError, ValueError) as err:
         _emit_err("error", str(err), resolved=resolved, as_json=as_json)
         return 1

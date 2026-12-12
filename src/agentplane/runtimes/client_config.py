@@ -1,0 +1,450 @@
+"""Client config writers. Claude Code is first. Cursor and Antigravity share this interface.
+
+HTTP MCP shape pinned here (Claude Code project ``.mcp.json``)::
+
+    mcpServers.agentplane = {type: http, url, headers.Authorization}
+    mcpServers.agentplane-stdio = {type: stdio, command, args}  # fallback only
+
+Hook commands are ``agentplane hook claude <Event>`` for every key in
+``EVENT_MAP["claude"]``.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from agentplane.runtimes.hook_events import EVENT_MAP
+from agentplane.services.clock import Clock, iso
+
+__all__ = [
+    "AGENTS_BLOCK",
+    "CLIENT_MANIFEST",
+    "MARKER_END",
+    "MARKER_START",
+    "ClaudeCodeWriter",
+    "ClientConfigError",
+    "ClientWriter",
+    "PlannedFile",
+    "fallback_paths",
+    "render_diff",
+    "uninstall_client",
+]
+
+MARKER_START = "<!-- agentplane:start -->"
+MARKER_END = "<!-- agentplane:end -->"
+CLIENT_MANIFEST = "client.json"
+_HTTP_SERVER = "agentplane"
+_STDIO_SERVER = "agentplane-stdio"
+_MCP_SERVERS = (_HTTP_SERVER, _STDIO_SERVER)
+
+_AGENTS_BODY = (
+    "Register with `agentplane agent register`, then keep `agentplane listen` running. "
+    "Acknowledge every ask first with a status and an ETA. "
+    "Context for this checkout comes from the session-start hook and from `agentplane sync`."
+)
+AGENTS_BLOCK = f"{MARKER_START}\n## agentplane\n\n{_AGENTS_BODY}\n{MARKER_END}\n"
+
+# Paths stripped when no manifest exists, including the legacy Cursor mcp file.
+_FALLBACK = (
+    Path(".mcp.json"),
+    Path(".cursor/mcp.json"),
+    Path(".claude/settings.json"),
+    Path("AGENTS.md"),
+)
+
+
+class ClientConfigError(Exception):
+    """A client-config write stopped part way through."""
+
+    def __init__(self, message: str, *, written: list[str]) -> None:
+        super().__init__(message)
+        self.written = written
+        self.resolved: Any = None
+
+
+class ClientWriter(Protocol):
+    """One runtime's detect/plan/apply surface. Cursor and Antigravity will implement this."""
+
+    runtime: str
+
+    def detect(self, repo: Path) -> bool: ...
+
+    def plan(self, repo: Path, *, project_id: str, port: int, token: str) -> list[PlannedFile]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedFile:
+    """One file ``init`` will write after the user accepts the diff."""
+
+    relative: str
+    before: str | None
+    after: str
+    kind: str
+    created: bool
+
+
+def hook_command(event: str) -> str:
+    """Shell command stored in Claude Code's hook config for ``event``."""
+    return f"agentplane hook claude {event}"
+
+
+def render_diff(planned: Sequence[PlannedFile]) -> str:
+    """Unified diff of every planned client file."""
+    chunks: list[str] = []
+    for item in planned:
+        before = "" if item.before is None else item.before
+        from_name = "/dev/null" if item.created else item.relative
+        diff = difflib.unified_diff(
+            before.splitlines(keepends=True),
+            item.after.splitlines(keepends=True),
+            fromfile=from_name,
+            tofile=item.relative,
+        )
+        text = "".join(diff)
+        if text and not text.endswith("\n"):
+            text += "\n"
+        chunks.append(text)
+    return "".join(chunks)
+
+
+def fallback_paths() -> tuple[Path, ...]:
+    """Files ``uninstall`` still inspects when ``client.json`` is missing."""
+    return _FALLBACK
+
+
+class ClaudeCodeWriter:
+    """Writes and reverses the Claude Code MCP entry, hooks, and ``AGENTS.md`` block."""
+
+    runtime = "claude"
+
+    def detect(
+        self,
+        repo: Path,
+        *,
+        home: Path | None = None,
+        on_path: bool | None = None,
+    ) -> bool:
+        """True when this repo, the home directory, or ``PATH`` shows Claude Code."""
+        home_dir = Path.home() if home is None else home
+        if (repo / ".claude").is_dir() or (home_dir / ".claude").is_dir():
+            return True
+        if on_path is not None:
+            return on_path
+        return shutil.which("claude") is not None
+
+    def plan(self, repo: Path, *, project_id: str, port: int, token: str) -> list[PlannedFile]:
+        """Build the three Claude Code edits. Invalid JSON is refused before any write."""
+        mcp_rel = ".mcp.json"
+        hooks_rel = ".claude/settings.json"
+        agents_rel = "AGENTS.md"
+        return [
+            _plan_json(
+                repo,
+                mcp_rel,
+                "mcp",
+                lambda data: _merge_mcp(data, project_id=project_id, port=port, token=token),
+            ),
+            _plan_json(repo, hooks_rel, "hooks", _merge_hooks),
+            _plan_agents(repo, agents_rel),
+        ]
+
+
+def apply_planned(
+    repo: Path,
+    planned: Sequence[PlannedFile],
+    *,
+    state_dir: Path,
+    project_id: str,
+    clock: Clock,
+) -> list[str]:
+    """Back up existing files, write the plan, and record ``client.json``.
+
+    On a mid-write failure the message names ``agentplane uninstall``.
+    """
+    written: list[str] = []
+    stamp = iso(clock()).replace(":", "-")
+    backup_root = state_dir / "backups" / stamp
+    try:
+        for item in planned:
+            path = repo / item.relative
+            if item.before is not None and path.is_file():
+                dest = backup_root / item.relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, dest)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(item.after, encoding="utf-8")
+            written.append(item.relative)
+        manifest = {
+            "runtime": "claude",
+            "project_id": project_id,
+            "files": [
+                {"path": item.relative, "kind": item.kind, "created": item.created}
+                for item in planned
+            ],
+        }
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / CLIENT_MANIFEST).write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as err:
+        raise ClientConfigError(
+            f"client config incomplete ({err}). wrote {written or 'nothing'}. "
+            "next: agentplane uninstall",
+            written=written,
+        ) from err
+    return written
+
+
+def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
+    """Remove only the MCP keys, hook commands, and ``AGENTS.md`` block init wrote."""
+    manifest_path = state_dir / CLIENT_MANIFEST
+    manifest: Mapping[str, Any] | None = None
+    if manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = None
+        if isinstance(loaded, dict):
+            manifest = loaded
+    files: list[tuple[str, str, bool]] = []
+    if manifest is not None:
+        for entry in manifest.get("files") or []:
+            if not isinstance(entry, dict):
+                continue
+            files.append(
+                (
+                    str(entry.get("path") or ""),
+                    str(entry.get("kind") or ""),
+                    bool(entry.get("created")),
+                )
+            )
+    else:
+        for rel in _FALLBACK:
+            files.append((rel.as_posix(), _kind_for(rel.as_posix()), False))
+
+    removed: list[str] = []
+    edited: list[str] = []
+    for relative, kind, created in files:
+        if not relative:
+            continue
+        path = repo / relative
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        updated, changed, delete = _reverse(text, kind, created=created)
+        if not changed:
+            continue
+        if delete or updated is None:
+            path.unlink()
+            removed.append(relative)
+        else:
+            path.write_text(updated, encoding="utf-8")
+            edited.append(relative)
+    if manifest_path.is_file():
+        manifest_path.unlink()
+    return {"removed": removed, "edited": edited, "manifest": manifest is not None}
+
+
+def _plan_json(
+    repo: Path,
+    relative: str,
+    kind: str,
+    merge: Any,
+) -> PlannedFile:
+    path = repo / relative
+    before: str | None = None
+    data: dict[str, Any] = {}
+    if path.is_file():
+        before = path.read_text(encoding="utf-8")
+        try:
+            loaded = json.loads(before)
+        except ValueError as err:
+            raise ClientConfigError(
+                f"{relative} is not valid JSON ({err}). next: fix it, then agentplane init --yes",
+                written=[],
+            ) from err
+        if not isinstance(loaded, dict):
+            raise ClientConfigError(
+                f"{relative} must be a JSON object. next: fix it, then agentplane init --yes",
+                written=[],
+            )
+        data = loaded
+    merge(data)
+    after = json.dumps(data, indent=2) + "\n"
+    return PlannedFile(
+        relative=relative, before=before, after=after, kind=kind, created=before is None
+    )
+
+
+def _kind_for(relative: str) -> str:
+    name = Path(relative).name
+    if name == "AGENTS.md":
+        return "agents"
+    if name == "settings.json":
+        return "hooks"
+    return "mcp"
+
+
+def _plan_agents(repo: Path, relative: str) -> PlannedFile:
+    path = repo / relative
+    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    if before is None:
+        after = AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n"
+    else:
+        stripped, _, delete = _reverse(before, "agents", created=False)
+        base = "" if delete or stripped is None else stripped
+        if base and not base.endswith("\n"):
+            base += "\n"
+        after = base + (AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n")
+    return PlannedFile(
+        relative=relative, before=before, after=after, kind="agents", created=before is None
+    )
+
+
+def _merge_mcp(data: dict[str, Any], *, project_id: str, port: int, token: str) -> None:
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+    servers[_HTTP_SERVER] = {
+        "type": "http",
+        "url": f"http://127.0.0.1:{port}/mcp/{project_id}",
+        "headers": {"Authorization": f"Bearer {token}"},
+    }
+    servers[_STDIO_SERVER] = {
+        "type": "stdio",
+        "command": "agentplane",
+        "args": ["mcp", "--project", project_id],
+    }
+    data["mcpServers"] = servers
+
+
+def _merge_hooks(data: dict[str, Any]) -> None:
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+    for event in EVENT_MAP["claude"]:
+        command = hook_command(event)
+        groups = hooks.get(event)
+        if not isinstance(groups, list):
+            groups = []
+        if not _hook_present(groups, command):
+            groups.append({"hooks": [{"type": "command", "command": command}]})
+        hooks[event] = groups
+    data["hooks"] = hooks
+
+
+def _hook_present(groups: list[Any], command: str) -> bool:
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        entries = group.get("hooks")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("command") == command:
+                return True
+    return False
+
+
+def _reverse(text: str, kind: str, *, created: bool) -> tuple[str | None, bool, bool]:
+    """Return ``(new_text or None to delete, changed, delete)``."""
+    if kind == "agents":
+        return _reverse_agents(text, created=created)
+    if kind == "hooks":
+        return _reverse_hooks(text, created=created)
+    return _reverse_mcp(text, created=created)
+
+
+def _reverse_agents(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
+    start = text.find(MARKER_START)
+    end = text.find(MARKER_END)
+    if start < 0 or end < start:
+        return text, False, False
+    end = end + len(MARKER_END)
+    if text[end : end + 1] == "\n":
+        end += 1
+    updated = text[:start] + text[end:]
+    if created or not updated.strip():
+        return None, True, True
+    return updated, True, False
+
+
+def _reverse_mcp(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text, False, False
+    if not isinstance(data, dict):
+        return text, False, False
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        return text, False, False
+    changed = False
+    for name in _MCP_SERVERS:
+        if name in servers:
+            del servers[name]
+            changed = True
+    if not changed:
+        return text, False, False
+    if created or (not servers and set(data) <= {"mcpServers"}):
+        return None, True, True
+    data["mcpServers"] = servers
+    return json.dumps(data, indent=2) + "\n", True, False
+
+
+def _reverse_hooks(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text, False, False
+    if not isinstance(data, dict):
+        return text, False, False
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return text, False, False
+    changed = False
+    for event, groups in list(hooks.items()):
+        if not isinstance(groups, list):
+            continue
+        kept_groups: list[Any] = []
+        for group in groups:
+            if not isinstance(group, dict):
+                kept_groups.append(group)
+                continue
+            entries = group.get("hooks")
+            if not isinstance(entries, list):
+                kept_groups.append(group)
+                continue
+            kept = [
+                entry
+                for entry in entries
+                if not (
+                    isinstance(entry, dict)
+                    and str(entry.get("command") or "").startswith("agentplane hook claude ")
+                )
+            ]
+            if len(kept) != len(entries):
+                changed = True
+            if kept:
+                group = dict(group)
+                group["hooks"] = kept
+                kept_groups.append(group)
+            else:
+                changed = True
+        if kept_groups:
+            hooks[event] = kept_groups
+        else:
+            del hooks[event]
+            changed = True
+    if not changed:
+        return text, False, False
+    if created or (not hooks and set(data) <= {"hooks"}):
+        return None, True, True
+    data["hooks"] = hooks
+    return json.dumps(data, indent=2) + "\n", True, False
