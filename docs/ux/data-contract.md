@@ -146,7 +146,7 @@ Refresh: `agent.*`, `listener.*`, `task.*` for that agent, `ask.*` addressed to 
 
 Thread statuses are the code's `THREAD_STATUSES` (`talk.py`): `open`, `answered`, `escalated`, `closed`. Reply statuses are a different set and appear only on messages: `working`, `blocked`, `done`, `answered`, `declined` (`REPLY_STATUSES`). `working` and `done` are never a thread status.
 
-**`ThreadDetail`**: `{thread (as above), messages[]: {msg_id, author, role (question | reply), status_line, body, created_at, eta_at}}`.
+**`ThreadDetail`**: `{thread (as above), options[], messages[]: {msg_id, author, role (question | reply), status_line, body, created_at, eta_at, choice}}`. When `options` is not empty the reply form offers them, and the picked one is sent as `choice`.
 
 Writes: `send_ask(to, text, options?, order: bool, request_id)` (order only for human, or master); `reply(thread, status, body, eta_minutes?, choice?)`; `close_thread(thread, note)`; `extend_thread(thread)` (human/master).
 

@@ -290,7 +290,7 @@ export async function sendAsk(
 export async function replyToThread(
   projectId: string,
   threadId: string,
-  input: { status: ReplyStatus; body: string; eta_minutes: number | null; request_id: string },
+  input: { status: ReplyStatus; body: string; eta_minutes: number | null; choice?: string; request_id: string },
 ): Promise<ThreadDetail> {
   const payload: Record<string, unknown> = {
     author: "human",
@@ -298,6 +298,7 @@ export async function replyToThread(
     body: input.body,
   };
   if (input.eta_minutes !== null) payload.eta_minutes = input.eta_minutes;
+  if (input.choice) payload.choice = input.choice;
   const body = await requestJson(projectPath(projectId, "threads", threadId, "replies"), {
     method: "POST",
     projectId,
