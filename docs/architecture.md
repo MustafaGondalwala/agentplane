@@ -67,7 +67,7 @@ Two rules keep the layers honest:
 - **Ports.** When a service needs something from outside (worker dispatch, transcript locations, external signals such as the background-job file), the port is an interface in `services/ports.py`. The interface layer implements it and passes it in. Services never import `runtimes`.
 - **One composition root.** `cli/compose.py` builds the object graph. The daemon and the CLI both use it.
 
-The import rules are enforced by an AST test in `tests/architecture/` (see `docs/testing.md` section 10).
+The import rules are enforced by an AST test in `tests/test_layers.py` (see `docs/testing.md` section 10).
 
 ## 4. Runtime model (K4)
 
