@@ -42,4 +42,19 @@ describe("TaskView finished tasks", () => {
     expect(view.querySelector(".stepper")).toBeNull();
     expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
   });
+
+  it("shows no gate promise for a done task", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "done" } }));
+    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+  });
+
+  it("prints a decision without underscores", () => {
+    const view = mount(
+      normalizeTaskDetail({
+        task: { task_id: "task_1", state: "planning" },
+        decisions: [{ gate: 1, decision: "changes_requested", decided_by: "human", at: "2026-12-07T09:00:00Z" }],
+      }),
+    );
+    expect(view.textContent).toContain("Gate 1 changes requested by human");
+  });
 });
