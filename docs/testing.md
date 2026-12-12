@@ -24,7 +24,7 @@ turns them into a test pyramid, fixtures, gates and a verdict process.
 | Contract (MCP) | Tool schemas and JSON-RPC envelopes for `/mcp` and the `agentplane mcp` stdio shim | `tests/contract/mcp/` | In-process | ~5% |
 | CLI | Command parsing, exit codes, JSON output, direct-SQLite fallback (K4) | `tests/cli/` | Subprocess against temp state dir | ~3% |
 | End-to-end smoke | "Two chats talk": two identities exchange ask → working → reply → close | `tests/e2e/` | Two processes, one state dir | 2–3 scenarios |
-| Architecture | Import direction (K3), no `print` in library code (K7), no blind `except` | `tests/architecture/` | Static (AST) | a handful |
+| Architecture | Import direction (K3), no `print` in library code (K7), no blind `except` | `tests/test_layers.py` | Static (AST) | a handful |
 
 Rules of thumb:
 

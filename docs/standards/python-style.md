@@ -12,7 +12,7 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - Follow the inward dependency rule in [../architecture.md](../architecture.md) §3 (`domain` ← `storage` ← `services` ← `api`/`mcp`/`cli`/`scheduler`/`runtimes`).
 - **No SQL in `services/`**: all SQL queries live in `src/agentplane/storage/repositories/`.
 - **Ports over direct interface imports**: `services/` never imports `runtimes/`, `cli/`, `api/`, or `mcp/`; external capabilities enter via `src/agentplane/services/ports.py`.
-- Enforced by `tests/architecture/` AST import tests.
+- Enforced by `tests/test_layers.py` AST import tests.
 
 ## 3. Formatting, linting, and idioms
 - **Ruff** (`line-length = 100`, `target-version = "py311"`): lint rules `B`, `BLE`, `E`, `F`, `I`, `N`, `RUF`, `S`, `SIM`, `T20`, `UP`, `W` (see `pyproject.toml`).

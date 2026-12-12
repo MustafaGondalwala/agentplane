@@ -1,6 +1,6 @@
 # Migration: control-plane core from `demon` into `agentplane`
 
-Status: PR-0 (snapshot and mapping). No code has been ported yet.
+Status: v0.1 layers are in the tree (domain, storage, services, api, mcp, cli, scheduler, runtimes). This file remains the mapping record. v0.2 context, knowledge entries, scan and dispatch are outside this mapping.
 Owner: ap-core. Reviewers: ap-qa (tests and gates), ap-architect (layers).
 Decisions referenced as K1–K13 come from the kickoff brief (`.agentplane/KICKOFF.md`, not in git).
 
