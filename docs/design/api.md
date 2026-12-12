@@ -99,3 +99,31 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - Every error code has at least one test that produces it.
 - The event stream test replays a sequence and checks resume and gap detection.
 - The CLI fallback path and the daemon path return identical results for the same scenario (`docs/testing.md` section 6).
+
+## 8. Dispatch packet
+
+Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). No route serves it yet.
+
+```json
+{
+  "plane_id": "worker-1",
+  "objective": "Resolve the module that owns an evidence path.",
+  "files": ["src/agentplane/services/tickets.py"],
+  "output_format": "diff plus check output",
+  "stop_rules": ["Run the step check.", "Send a knowledge report."],
+  "context_pack": null,
+  "standards": [{"ref": "docs/standards/python-style.md#typing", "text": ""}],
+  "step": {
+    "file": "src/agentplane/services/tickets.py",
+    "action": "modify",
+    "where": "after TicketService.triage",
+    "what": "Add resolve_module.",
+    "how": "src/agentplane/services/talk.py:120-148",
+    "standards": ["docs/standards/python-style.md#typing"],
+    "check": "uv run pytest -q",
+    "depends_on": []
+  }
+}
+```
+
+`action` is `create`, `modify`, `delete`, or `test`. `sketch` is optional. `context_pack` is null or an object; the context lane defines its fields. `step.file` is one of `files`.
