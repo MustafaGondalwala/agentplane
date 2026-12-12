@@ -1,0 +1,42 @@
+"""Pull request records on a task and the Gate 2 rule over them (M13). Pure, no I/O."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+__all__ = ["CI_STATUSES", "PR_STATES", "QA_VERDICTS", "gate2_blockers", "is_stale"]
+
+PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
+CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
+QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
+
+
+def is_stale(record: Mapping[str, Any]) -> bool:
+    """Return True when the head moved after the QA verdict was given."""
+    return bool(record.get("qa_verdict")) and record.get("qa_head_sha") != record.get("head_sha")
+
+
+def gate2_blockers(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Return why Gate 2 cannot be approved; empty means every PR is cleared.
+
+    Closed pull requests do not count. Every other one needs a QA PASS on its
+    current head, must not be a draft and must not have failing CI.
+    """
+    counted = [record for record in records if record["state"] != "closed"]
+    if not counted:
+        return ["Gate 2 needs at least one pull request."]
+    blockers: list[str] = []
+    for record in counted:
+        name = f"#{record['number']}"
+        if record["state"] == "draft":
+            blockers.append(f"{name} is a draft")
+        if record["ci_status"] == "fail":
+            blockers.append(f"{name} has failing CI")
+        if not record.get("qa_verdict"):
+            blockers.append(f"{name} has no QA verdict")
+        elif is_stale(record):
+            blockers.append(f"{name} has a stale QA verdict")
+        elif record["qa_verdict"] != "PASS":
+            blockers.append(f"{name} failed QA")
+    return blockers

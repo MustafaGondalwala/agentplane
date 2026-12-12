@@ -101,6 +101,13 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - The event stream test replays a sequence and checks resume and gap detection.
 - The CLI fallback path and the daemon path return identical results for the same scenario (`docs/testing.md` section 6).
 
+## Pull request records (M13)
+
+- `GET /v1/projects/{id}/tasks/{t}/pulls` returns `{prs, gate2_ready, gate2_blockers}`.
+- `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; a field left out keeps its value, and a new link without a state is a draft.
+- `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
+- Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR is not blocked by the server.
+
 ## 8. Dispatch packet
 
 Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side.

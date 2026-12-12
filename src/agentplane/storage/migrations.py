@@ -104,6 +104,31 @@ def _apply_v6(conn: sqlite3.Connection) -> None:
     _ensure_columns(conn, "plans", {"require_spec": "INTEGER NOT NULL DEFAULT 0"})
 
 
+_TASK_PULLS_SQL = """
+CREATE TABLE IF NOT EXISTS task_pulls (
+    task_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    state TEXT NOT NULL,
+    ci_status TEXT NOT NULL,
+    qa_verdict TEXT,
+    qa_head_sha TEXT,
+    qa_by TEXT,
+    qa_at TEXT,
+    linked_by TEXT NOT NULL,
+    linked_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, number)
+)
+"""
+
+
+def _apply_v7(conn: sqlite3.Connection) -> None:
+    """Add the pull requests linked to a task (M13)."""
+    for statement in _statements(_TASK_PULLS_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -111,6 +136,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=4, apply=_apply_v4),
     Migration(version=5, apply=_apply_v5),
     Migration(version=6, apply=_apply_v6),
+    Migration(version=7, apply=_apply_v7),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
