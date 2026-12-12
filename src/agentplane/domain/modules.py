@@ -84,7 +84,11 @@ class ModuleMap:
     def primary(self, rel_path: str) -> str | None:
         """The single owning module: longest matching pattern, then source order.
 
-        Tickets and work items use this. ``resolve`` is the full list.
+        Returns ``None`` when nothing matches. A caller with several evidence
+        paths walks them in order and uses the first path whose ``primary`` is
+        not ``None``. If every path misses, the module is ``general``. An
+        explicit module must be a name from this map or ``general``.
+        ``resolve`` is the full list.
         """
         rel = _norm(rel_path)
         if not rel:
