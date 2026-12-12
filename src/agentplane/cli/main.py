@@ -55,6 +55,7 @@ from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start
+from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -124,6 +125,16 @@ def _session_id(payload: Mapping[str, Any]) -> str:
         or ""
     )
     return str(raw).strip()
+
+
+def _modules_toml_text(resolved: ResolvedProject) -> str | None:
+    for path in (
+        resolved.repo_path / ".agentplane" / "modules.toml",
+        resolved.state_dir / "modules.toml",
+    ):
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return None
 
 
 def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
@@ -458,6 +469,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp_tk_rc.add_argument("--body", default="")
     sp_tk_rc.add_argument("--module", default=None)
     sp_tk_rc.add_argument("--evidence", nargs="*", default=[])
+
+    # work (dispatch: ready queue, one-step packet, blocked ask)
+    sp_work = add(sub, "work", help="Ready work items and one-step dispatch packets")
+    work_sub = sp_work.add_subparsers(dest="work_cmd", required=True)
+    sp_work_ready = add(work_sub, "ready", help="List ready work items")
+    sp_work_ready.add_argument("--module", default=None)
+    sp_work_packet = add(work_sub, "packet", help="Build one subagent packet (does not launch)")
+    sp_work_packet.add_argument("--item", required=True)
+    sp_work_packet.add_argument("--plane-id", required=True)
+    sp_work_packet.add_argument("--objective", default=None)
+    sp_work_block = add(work_sub, "block", help="Ask the planner when a step cannot be followed")
+    sp_work_block.add_argument("--item", required=True)
+    sp_work_block.add_argument("--reason", required=True)
+    sp_work_block.add_argument("--planner", default=None)
 
     # task
     sp_ts = add(sub, "task", help="Task & gate commands")
@@ -896,6 +921,38 @@ def _run_command(
                 evidence=list(args.evidence),
             )
             return 0, res, resolved
+
+    if cmd == "work":
+        dispatch = DispatchService(
+            sdir,
+            clock=clock,
+            modules_toml=_modules_toml_text(resolved),
+        )
+        if args.work_cmd == "ready":
+            return 0, {"items": dispatch.ready(module=args.module)}, resolved
+        if args.work_cmd == "packet":
+            return (
+                0,
+                {
+                    "packet": dispatch.packet(
+                        args.item,
+                        plane_id=args.plane_id,
+                        objective=args.objective,
+                    )
+                },
+                resolved,
+            )
+        if args.work_cmd == "block":
+            return (
+                0,
+                dispatch.block(
+                    args.item,
+                    by=_identity(args, env),
+                    reason=args.reason,
+                    planner=args.planner,
+                ),
+                resolved,
+            )
 
     if cmd == "task":
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)

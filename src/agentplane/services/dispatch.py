@@ -270,6 +270,53 @@ class DispatchService:
         log.debug("built dispatch packet for %s as %s", item_id, plane_id)
         return packet
 
+    def block(
+        self,
+        item_id: str,
+        *,
+        by: str,
+        reason: str,
+        planner: str | None = None,
+    ) -> dict[str, Any]:
+        """Ask the planner when a step cannot be followed. Does not start a process.
+
+        The work item stays ready so a new packet can be issued after the planner
+        answers. ``by`` is the executor. ``planner`` defaults to the plan author.
+        """
+        by = (by or "").strip()
+        reason = (reason or "").strip()
+        if not by or not reason:
+            raise ValueError("by and reason are required")
+        with read_connection(self.state_dir) as conn:
+            item = _ready_item(conn, item_id)
+            plan = plans_repo.get_plan(conn, str(item["plan_id"]))
+            if plan is None:
+                raise ValueError(f"work item {item_id} has no plan")
+            target = (planner or "").strip() or str(plan.get("author") or "").strip()
+            if not target:
+                raise ValueError("planner is required when the plan has no author")
+            if by == target:
+                raise ValueError("an executor cannot ask itself as the planner")
+        body = (
+            f"Blocked on work item {item_id} (step {item['step_index']}, "
+            f"file {item['file']}). Reason: {reason}. "
+            "Reply with status blocked until you revise the step, or done with the fix."
+        )
+        thread = Talk(self.state_dir, knowledge=_NoKnowledge(), clock=self._clock).ask(
+            by,
+            target,
+            body,
+            kind="ask",
+            ref_id=item_id,
+        )
+        log.debug("blocked %s: asked %s on %s", item_id, target, thread["thread_id"])
+        return {
+            "item_id": item_id,
+            "planner": target,
+            "thread_id": thread["thread_id"],
+            "thread": thread,
+        }
+
     def complete(self, item_id: str) -> list[dict[str, Any]]:
         """Mark one item done and recompute the rest of its task."""
         with write_connection(self.state_dir) as conn:

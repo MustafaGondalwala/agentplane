@@ -24,6 +24,7 @@ _DB_COMMANDS = frozenset(
         "thread",
         "ticket",
         "task",
+        "work",
         "bus",
         "settings",
         "hook",
@@ -159,6 +160,32 @@ def _http_command(
         status, body = _request("GET", f"/v1/projects/{pid}/tasks", port=port, token=token)
         _raise_for_status(status, body)
         return 0, body.get("tasks", body)
+    if cmd == "work" and args.work_cmd == "ready":
+        query = f"module={args.module}" if args.module else ""
+        path = f"/v1/projects/{pid}/work/ready" + (f"?{query}" if query else "")
+        status, body = _request("GET", path, port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "packet":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/packet",
+            port=port,
+            token=token,
+            body={"plane_id": args.plane_id, "objective": args.objective},
+        )
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "block":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/block",
+            port=port,
+            token=token,
+            body={"actor": actor or "", "reason": args.reason, "planner": args.planner},
+        )
+        _raise_for_status(status, body)
+        return 0, body
     if cmd == "agent" and args.ag_cmd == "list":
         status, body = _request("GET", f"/v1/projects/{pid}/agents", port=port, token=token)
         _raise_for_status(status, body)
