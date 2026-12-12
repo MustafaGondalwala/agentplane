@@ -30,7 +30,7 @@ Every step worked as coded. The chat still started with no protocol and no conte
 | D1 | **Orchestrator means dispatch, not launch.** The master splits work and assigns it to running chats, and to subagents that each client starts with its own subagent tool | N1 stays in force. No process spawning |
 | D2 | **The goal for knowledge is that a new chat has context.** Storage is chosen to serve that | Git-tracked files plus a database index ([ADR-0005](../adr/0005-context-and-knowledge-store.md)) |
 | D3 | **Repository scan uses embeddings from the start** | Local embedding provider over HTTP, keyword fallback ([ADR-0006](../adr/0006-semantic-repo-index.md)) |
-| D4 | **All workstreams run in parallel** | Six lanes below, each with its own owner role and acceptance tests |
+| D4 | **All workstreams run in parallel** | Seven lanes below, each with its own owner role and acceptance tests |
 | D5 | The product name is out of scope for now | [competition.md](competition.md) §4 stays open |
 
 ## 4. Workstreams
@@ -173,6 +173,12 @@ Make HTTP the normal path and keep the team healthy.
   - `/health` (the controller table).
 
   Each group gets an MCP tool with the same schema. The contract snapshot tests (`tests/fixtures/contract/`) grow with them.
+- **Where the controller runs.** Inside the daemon, as part of our own API. It is not a separate service and it does not call other services. Its parts are:
+  - inputs: hook events posted to the daemon (activity), listener heartbeats, and the plane's own tables (threads, tickets, tasks);
+  - logic: the scheduler, which runs `services/controller.py` and `services/monitor.py`;
+  - outputs: REST `GET /v1/projects/{p}/controller` and `/health` (the first exists), the MCP tools `controller_status` and `health` with the same data, the event stream, and the dashboard Health page.
+
+  The master chat reads it through MCP; the dashboard and scripts use REST. Both go through the same service layer, so they always agree.
 - **Master controller** (exists as `services/controller.py` and the scheduler; PRD M14). Every 10 to 20 seconds, for each agent, it checks:
   - listener up, last activity, current tool;
   - declared status against observed activity;
@@ -188,9 +194,15 @@ Make HTTP the normal path and keep the team healthy.
   - per module, entries that are `needs_review` or past their review age.
 
   Thresholds raise the same kind of alert: a nudge to the agent with no reports, and an order to the curator when the oldest item is older than a setting (default 24 hours). The master sees knowledge debt next to listener and ETA problems.
-- **Dashboard:** Health page (the table, alerts, history), Knowledge page, Search page, Modules page.
+- **Ticket tracking.** The ticket flow stays as it is (raise concern, QA accepts, triage, start with ETA, fixed, verify, close). What changes is that tickets become easy to follow:
+  - **Every ticket has a module.** Today `module` is optional free text. It becomes required and must be a module from `modules.toml`, or `general` when none fits. If the reporter leaves it out, it is filled from the evidence paths (the module that owns the cited files), else `general`.
+  - **Short ids per project** (`T-12`) beside the internal id, so people and chats can say which ticket they mean.
+  - **Links.** A ticket shows its task, work items, pull requests and the knowledge entries its fix produced. A task shows its tickets.
+  - **Views.** `agentplane ticket list --module X`, `--mine`, `--stale`, and a dashboard Tickets page grouped by module, then by state, with the age and owner of each ticket.
+  - **Alerts.** The controller flags a ticket with no update for longer than its severity allows (settings, for example 4 hours for high), an owner who started without an ETA, a missed ETA, and a ticket `fixed` but not verified for more than a day.
+- **Dashboard:** Health page (the table, alerts, history), Tickets page by module, Knowledge page, Search page, Modules page.
 
-**Done when:** with the daemon up, no chat in a test session uses stdio or direct SQLite; each injected fault (listener killed, ETA missed, wrong worktree, task closed without a knowledge report, curator queue over its age limit) raises exactly one alert within 20 seconds; the REST and MCP contract snapshots cover every new route.
+**Done when:** with the daemon up, no chat in a test session uses stdio or direct SQLite; each injected fault (listener killed, ETA missed, wrong worktree, task closed without a knowledge report, curator queue over its age limit, ticket stale past its severity limit) raises exactly one alert within 20 seconds; every ticket in the test session has a module; the REST and MCP contract snapshots cover every new route.
 
 ### F. Orchestrator: dispatch for agents and subagents (owner: ap-core, master as first user)
 
@@ -209,6 +221,53 @@ Let the master turn a goal into assigned, tracked work, without launching anythi
 
 **Done when:** in a test session, the master turns one goal into at least 4 work items across 2 modules; each is assigned, acknowledged with an ETA and closed with QA verification; one item is done by a subagent that was registered automatically under its parent; no step required the human to type into a worker chat.
 
+### G. Work specs: exact instructions that small agents can follow (owner: ap-core with ap-qa)
+
+Small, cheap models make poor decisions but follow precise instructions well. So the decisions are made once, by a strong model, and written into a **work spec**. Small agents only carry it out.
+
+| Role | Model | Does |
+|---|---|---|
+| Planner (master or lead) | Strong | Reads the context pack and the code; writes the work spec; answers questions |
+| Executor (worker or subagent) | Small and cheap | Does one step at a time, exactly as written; asks when a step does not match the code |
+| Reviewer (QA) | Strong or medium | Checks the diff against the spec and the standards; verifies |
+
+**The work spec.** A plan's `steps` change from free text to structured steps. A ticket that is assigned to a small agent gets the same kind of spec as its fix plan. Each step says:
+
+| Field | Meaning | Example |
+|---|---|---|
+| `file` | The one file this step changes | `src/agentplane/services/tickets.py` |
+| `action` | `create`, `modify`, `delete` or `test` | `modify` |
+| `where` | An anchor that exists in the code: a symbol, or "after symbol X" | `after TicketService.triage` |
+| `what` | What to add or change, in plain words | "Add `resolve_module(evidence)` that returns the module owning the first evidence path, else `general`" |
+| `how` | The pattern to copy: a file and line range in this repository | `src/agentplane/services/talk.py:120-148` |
+| `sketch` | Optional: the signature or a short code skeleton | `def resolve_module(self, evidence: list[str]) -> str:` |
+| `standards` | The rules that apply, by reference | `docs/standards/python-style.md#typing`, `errors-and-logging.md#no-silent-except` |
+| `check` | The command that proves the step is done | `uv run pytest tests/services/test_tickets_service.py -k resolve_module` |
+| `depends_on` | Steps that must be done first | `[1]` |
+
+**The spec is checked before anyone runs it** (extends `validate_plan` in `domain/gates.py`):
+- every `file` is in `files_to_touch` and inside the executor's owned paths;
+- every `where` anchor exists in the symbol map (lane D), and every `how` reference points to lines that exist;
+- every step has a `check`, and at least one step adds or updates a test;
+- a step is small: one file, and a target size (setting, default about 80 changed lines);
+- `standards` references resolve to real sections in `docs/standards/`.
+
+A spec that fails is sent back to the planner with the list of problems. The human still approves the plan at Gate 1.
+
+**How the executor works.** The work-item packet (lane F) carries the context pack, the standards sections the spec cites, and **one step at a time**. For each step the executor:
+1. edits only the step's file;
+2. runs the step's `check`;
+3. reports the diff and the check output.
+
+If the anchor is missing, the pattern does not fit, or the check fails twice, it does not improvise. It sends an `ask` to the planner with status `blocked`. The controller already flags writes outside owned paths. It also flags a step whose diff touches a file the step did not name.
+
+**How the result is checked.** The reviewer checks the diff against the spec and the standards. QA verifies the acceptance checks. The executor's knowledge report (lane C1) records which steps did not match the code, so the planner writes better specs next time.
+
+**Done when:**
+- `validate_plan` refuses free-text steps, missing anchors, missing checks and steps over the size limit;
+- on a set of 10 real tasks from this repository with specs written by a strong model, a small model (for example `composer-2.5-fast`) completes at least 8 with no human edits and no file touched outside its spec;
+- every blocked step reaches the planner as an `ask`, never as an improvised change.
+
 ## 5. Shared interfaces (agree these first)
 
 | Interface | Producer | Consumers | Where |
@@ -219,24 +278,27 @@ Let the master turn a goal into assigned, tracked work, without launching anythi
 | `context.pack(...)` signature and budget | B | A, E, F | `services/context.py` |
 | Search result shape (chunk, path, lines, score, source) | D | B, E | ADR-0006 |
 | Dispatch packet JSON | F | clients, hooks | `docs/design/api.md` |
+| Work spec step schema and `validate_plan` rules | G | F, E, QA | `domain/gates.py`, `docs/design/api.md` |
+| Ticket module rule (required, from `modules.toml`, else `general`) | E | C, F, dashboard | `services/tickets.py` |
 
 ## 6. Order of work
 
 All lanes start now (D4). Within each lane, the order is:
 
-| Week | A Onboarding | B Context | C Knowledge | D Scan and index | E API and controller | F Orchestrator |
-|---|---|---|---|---|---|---|
-| 1 | init writes client config; flag fix; doctor | module map schema; pack v1 (rules, module, open work) | entry schema; import from `demon` | `scan` structure and symbol map | `/health`, Health page | work-item model from plan steps |
-| 2 | daemon autostart; join prompt | pack on register and session start; checkpoints | knowledge report on submit-work, ticket fixed and stop hook; curator flow; candidates from threads and tickets | chunking; Ollama provider; `index.db` | `/context`, `/knowledge` routes and tools | assignment proposals; orders |
-| 3 | uninstall; e2e five-minute test | resume; budget tuning on two repos | evidence-hash check on commit; review ages; distill step; Knowledge page | hybrid search; incremental re-index; eval set | `/search`, `/dispatch` routes and tools | dispatch packet; subagent closure |
-| 4 | release candidate | quiz eval | publish and supersede | recall target; Search page | fault-injection tests | end-to-end goal test |
+| Week | A Onboarding | B Context | C Knowledge | D Scan and index | E API and controller | F Orchestrator | G Work specs |
+|---|---|---|---|---|---|---|---|
+| 1 | init writes client config; flag fix; doctor | module map schema; pack v1 (rules, module, open work) | entry schema; import from `demon` | `scan` structure and symbol map | `/health`, Health page; ticket module rule and short ids | work-item model from plan steps | step schema; `validate_plan` rules |
+| 2 | daemon autostart; join prompt | pack on register and session start; checkpoints | knowledge report on submit-work, ticket fixed and stop hook; curator flow; candidates from threads and tickets | chunking; Ollama provider; `index.db` | `/context`, `/knowledge` routes and tools; ticket views and links | assignment proposals; orders | anchor and pattern checks against the symbol map |
+| 3 | uninstall; e2e five-minute test | resume; budget tuning on two repos | evidence-hash check on commit; review ages; distill step; Knowledge page | hybrid search; incremental re-index; eval set | `/search`, `/dispatch` routes and tools; stale-ticket alerts | dispatch packet; subagent closure | one-step-at-a-time packets; blocked-step asks |
+| 4 | release candidate | quiz eval | publish and supersede | recall target; Search page | fault-injection tests | end-to-end goal test | 10-task small-model benchmark |
 
 ## 7. Changes to the PRD this implies (for human approval)
 
 - M7 (scan and blueprint) grows to include the semantic index.
 - S2 (knowledge capture hooks) becomes Must and gains the knowledge store, which PRD §1 listed as out of scope.
 - T3 (knowledge-agent intake) moves from v0.2-later into lane C.
-- New Must items: context packs on register (B), dispatch for agents and subagents (F).
+- New Must items: context packs on register (B), dispatch for agents and subagents (F), structured work specs checked before execution (G).
+- M3 and feature F7 (tickets): `module` becomes required (a module from `modules.toml`, else `general`), with short ids and stale-ticket alerts (E).
 - N2 gains one clarification: the daemon may call a **local embedding model**. It still never calls a generating LLM and needs no API key ([ADR-0006](../adr/0006-semantic-repo-index.md)).
 
 ## 8. Risks
@@ -248,5 +310,6 @@ All lanes start now (D4). Within each lane, the order is:
 | Knowledge reports become noise ("none" every time, or trivia) | At most three candidates per report, dedup before the curator, the controller flags agents whose reports are always `none`, the curator declines with a reason that the author sees |
 | Indexing competes with other model jobs for memory | One throttled job, `local-ml` lock on the origin Mac, pause when the host guard reports pressure |
 | No embedding provider on a user's machine | Keyword search and the symbol map work without one; `doctor` explains how to add Ollama |
-| Six lanes in parallel drift apart | Section 5 interfaces are agreed and merged before lane code; one owner per interface |
+| Seven lanes in parallel drift apart | Section 5 interfaces are agreed and merged before lane code; one owner per interface |
+| Writing specs costs the planner more time than doing the work | Specs are required only for work given to small agents; a strong agent may take a task with plain steps (setting per task). The benchmark in lane G measures whether the trade pays |
 | Dispatch turns into launching | D1 and N1: the orchestrator returns packets and orders; it never starts a process |
