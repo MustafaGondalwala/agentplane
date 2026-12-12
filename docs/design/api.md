@@ -12,7 +12,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 |---|---|---|
 | Projects | `/v1/projects` | Registry: list, register (`project.registered`), show |
 | Health | `/v1/health` | Daemon version, uptime, database status per project |
-| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
+| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004). Re-registering without `tier` keeps it. Giving or removing tier `master` needs a browser session: `POST …/agents/{agent}/actions/grant` with `{"tier": …}` (ADR-0008) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |

@@ -1,6 +1,7 @@
 """Who may moderate, and who may change the settings that grant rights (ADR-0008).
 
-A moderator is the human or a registered agent with tier ``master``. ``master_address``
+A moderator is the human or a registered agent with tier ``master``. Only the human gives
+or removes that tier; it stays with the agent id across registrations. ``master_address``
 is only a delivery address. ``qa_agent`` has no built-in default: when it is not set,
 only a human can act as QA.
 
@@ -11,20 +12,24 @@ between processes of one operating-system user.
 from __future__ import annotations
 
 import sqlite3
-from typing import Final, Literal
+from collections.abc import Sequence
+from typing import Any, Final, Literal
 
+from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
-from agentplane.storage.repositories.agents import get_agent
+from agentplane.storage.repositories.agents import get_agent, set_tier, upsert_agent
 from agentplane.storage.repositories.settings import get_setting, set_setting
 
 __all__ = [
     "HUMAN_ONLY_SETTINGS",
     "HumanVia",
     "change_setting",
+    "grant_tier",
     "is_moderator",
     "master_address",
     "qa_agent",
+    "register_agent",
 ]
 
 HumanVia = Literal["dashboard", "terminal"]
@@ -83,3 +88,97 @@ def change_setting(
             payload={"key": key, "old": old, "new": value, "via": human_via},
             now=now,
         )
+
+
+def register_agent(
+    conn: sqlite3.Connection,
+    *,
+    agent_id: str,
+    role: str,
+    tier: str | None,
+    parent_agent: str | None,
+    runtime: str,
+    session_ref: str | None,
+    status: str,
+    owned_paths: Sequence[str],
+    metadata: dict[str, Any],
+    human_via: HumanVia | None,
+    now: str,
+) -> dict[str, Any]:
+    """Register or re-register an agent. Without ``tier`` the stored one is kept.
+
+    Changing whether the agent is a ``master`` needs the human.
+    """
+    existing = get_agent(conn, agent_id)
+    old = str(existing["tier"]) if existing else None
+    new = tier or old or "worker"
+    changes_master = (old == "master") != (new == "master")
+    if changes_master and human_via is None:
+        raise PermissionError(
+            "only the human can give or remove tier master: register without it, then run "
+            f"'agentplane agent grant {agent_id} --tier {new}' at an interactive terminal, "
+            "or use a dashboard session"
+        )
+    row = upsert_agent(
+        conn,
+        agent_id=agent_id,
+        role=role,
+        tier=new,
+        parent_agent=parent_agent,
+        runtime=runtime,
+        session_ref=session_ref,
+        status=status,
+        owned_paths=owned_paths,
+        metadata=metadata,
+        now=now,
+    )
+    if changes_master and human_via is not None:
+        _publish_tier(conn, agent_id, old, new, human_via, now)
+    return row
+
+
+def grant_tier(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    tier: str,
+    *,
+    human_via: HumanVia | None,
+    now: str,
+) -> dict[str, Any]:
+    """Set a registered agent's tier. Only the human uses this route."""
+    if human_via is None:
+        raise PermissionError(
+            "only the human can grant a tier: run "
+            f"'agentplane agent grant {agent_id} --tier {tier}' at an interactive terminal, "
+            "or use a dashboard session"
+        )
+    if tier not in PLANE_TIERS:
+        raise ValueError(f"tier must be one of {', '.join(PLANE_TIERS)}")
+    existing = get_agent(conn, agent_id)
+    if existing is None:
+        raise KeyError(f"unknown agent: {agent_id}; register it first")
+    old = str(existing["tier"])
+    if old != tier:
+        set_tier(conn, agent_id, tier)
+        _publish_tier(conn, agent_id, old, tier, human_via, now)
+    return {**existing, "tier": tier}
+
+
+def _publish_tier(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    old: str | None,
+    new: str,
+    via: HumanVia,
+    now: str,
+) -> None:
+    bus.publish(
+        conn,
+        channel="system",
+        from_agent=HUMAN,
+        to_agent="all",
+        kind="role.tier_changed",
+        summary=f"{agent_id} tier changed from {old or 'none'} to {new} ({via})",
+        payload={"agent_id": agent_id, "old": old, "new": new, "via": via},
+        now=now,
+    )
