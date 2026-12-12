@@ -110,3 +110,17 @@ def test_pair_code_single_use_ttl_and_session_csrf() -> None:
             method="GET",
             port=8766,
         )
+
+
+def test_an_idle_session_expires_and_use_keeps_it_alive() -> None:
+    clock = Clock()
+    auth = AuthManager("tok", clock=clock)
+    session = auth.exchange_pair_code(auth.create_pair_code())
+    headers = {"Host": "localhost:8766", "Cookie": f"ap_session={session.session_id}"}
+
+    for _ in range(3):
+        clock.advance(hours=1.5)
+        assert auth.authenticate(headers, method="GET", port=8766) == "session"
+    clock.advance(hours=2)
+    with pytest.raises(UnauthorizedError):
+        auth.authenticate(headers, method="GET", port=8766)

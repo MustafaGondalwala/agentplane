@@ -24,6 +24,7 @@ from agentplane.api.errors import (
 )
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "DEFAULT_PORT",
@@ -505,7 +506,7 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
     Missing patterns are appended; lines already in the file are kept. A second
     call changes nothing.
     """
-    path = state_dir / ".gitignore"
+    path = require_inside(state_dir, state_dir / ".gitignore")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     present = {line.strip() for line in text.splitlines()}
     missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
@@ -522,10 +523,10 @@ def knowledge_store(repo_path: Path, state_dir: Path, *, clock: Clock = utc_now)
 
 def modules_toml_text(resolved: ResolvedProject) -> str | None:
     """Return the project's ``modules.toml`` text, or ``None`` when it has no module map."""
-    for path in (
-        resolved.repo_path / ".agentplane" / "modules.toml",
-        resolved.state_dir / "modules.toml",
+    for base, path in (
+        (resolved.repo_path, resolved.repo_path / ".agentplane" / "modules.toml"),
+        (resolved.state_dir, resolved.state_dir / "modules.toml"),
     ):
-        if path.is_file():
+        if path.is_file() and is_inside(base, path):
             return path.read_text(encoding="utf-8")
     return None

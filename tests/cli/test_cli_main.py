@@ -38,9 +38,14 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """init must not bind port 8766. Detach itself is tested in test_compose_serve.py."""
     unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
 
-    def _install(**_kwargs: object) -> dict[str, object]:
+    def _install(**kwargs: object) -> dict[str, object]:
         unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text("stub\n", encoding="utf-8")
+        config = kwargs.get("config_path")
+        argument = f"<string>--config</string><string>{config}</string>" if config else ""
+        unit.write_text(
+            f"<plist><dict><key>ProgramArguments</key><array>{argument}</array></dict></plist>",
+            encoding="utf-8",
+        )
         return {"ok": True, "kind": "test", "path": str(unit)}
 
     def _uninstall(**_kwargs: object) -> dict[str, object]:
@@ -725,6 +730,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["scan"],
     ["index"],
     ["search", "query"],
+    ["search-eval", "queries.jsonl"],
     ["project", "list"],
     ["project", "add", "repo"],
     ["project", "remove", "demo"],
@@ -1631,3 +1637,79 @@ def test_mcp_headers_answers_only_the_local_daemon(
     rc, out, err = helper("http://127.0.0.1:8766/mcp/demo", empty)
     assert (rc, out) == (1, "")
     assert "no daemon token" in err
+
+
+def _init_with_login_item(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], cfg: Path, name: str
+) -> Path:
+    repo = tmp_path / name
+    repo.mkdir()
+    rc, _body = _run_json(
+        ["--config", str(cfg), "init", "--autostart", str(repo), "--id", name],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    return repo
+
+
+def test_uninstall_keeps_a_login_item_other_projects_need(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    first = _init_with_login_item(tmp_path, capsys, cfg, "first")
+    second = _init_with_login_item(tmp_path, capsys, cfg, "second")
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+
+    rc, body = _run_json(
+        ["--config", str(cfg), "uninstall", "--purge"], env={}, cwd=first, capsys=capsys
+    )
+    assert rc == 0
+    assert body["result"]["autostart"]["kept"] is True
+    assert "second" in body["result"]["autostart"]["detail"]
+    assert unit.is_file()
+
+    rc, body = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=second, capsys=capsys)
+    assert rc == 0
+    assert body["result"]["autostart"]["removed"] == [str(unit)]
+    assert not unit.exists()
+
+
+def test_uninstall_keeps_a_login_item_of_another_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init_with_login_item(tmp_path, capsys, tmp_path / "real.toml", "real")
+    other = tmp_path / "scratch.toml"
+    repo = tmp_path / "scratch"
+    repo.mkdir()
+    rc, _body = _run_json(
+        ["--config", str(other), "init", "--no-autostart", str(repo), "--id", "scratch"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+    before = unit.read_text(encoding="utf-8")
+
+    rc, body = _run_json(["--config", str(other), "uninstall"], env={}, cwd=repo, capsys=capsys)
+
+    assert rc == 0
+    assert "another config" in body["result"]["autostart"]["detail"]
+    assert unit.read_text(encoding="utf-8") == before
+
+
+def test_uninstall_keeps_a_login_item_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = _init_with_login_item(tmp_path, capsys, cfg, "demo")
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+    unit.write_text("not a plist", encoding="utf-8")
+
+    rc, body = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+
+    assert rc == 0
+    assert "cannot read" in body["result"]["autostart"]["detail"]
+    assert unit.is_file()

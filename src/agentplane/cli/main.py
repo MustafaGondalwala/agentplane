@@ -24,7 +24,12 @@ from agentplane.api.errors import (
     ProjectRequiredError,
 )
 from agentplane.cli import task_verbs
-from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
+from agentplane.cli.autostart import (
+    autostart_config,
+    autostart_paths,
+    install_autostart,
+    uninstall_autostart,
+)
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
@@ -52,7 +57,7 @@ from agentplane.cli.verbs import require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
-from agentplane.embeddings import get_provider
+from agentplane.embeddings import get_provider, ollama_ready
 from agentplane.embeddings.host import (
     LOCK_NAME,
     loads_local_model,
@@ -72,7 +77,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor
+from agentplane.services import bus, controller, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
@@ -80,6 +85,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.roles import (
     HUMAN_ONLY_SETTINGS,
@@ -93,6 +99,7 @@ from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -133,6 +140,31 @@ def _index_allow_remote(
         if isinstance(index_cfg, Mapping) and _truthy(index_cfg.get("allow_remote")):
             return True
     return False
+
+
+def _query_provider(
+    stored: set[str],
+    *,
+    allow_remote: bool,
+    openai_base_url: str,
+    openai_api_key: str,
+) -> EmbeddingProvider | None:
+    """The provider that can embed a query for this index, or None for keywords only."""
+    if "ollama" in stored and ollama_ready():
+        return cast(EmbeddingProvider, get_provider("ollama"))
+    if "openai-compatible" in stored and openai_base_url:
+        return cast(
+            EmbeddingProvider,
+            get_provider(
+                "openai-compatible",
+                allow_remote=allow_remote,
+                openai_base_url=openai_base_url,
+                openai_api_key=openai_api_key,
+            ),
+        )
+    if "stub" in stored:
+        return cast(EmbeddingProvider, get_provider("stub"))
+    return None
 
 
 def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
@@ -389,7 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
-    sp_search = add(sub, "search", help="Keyword search over .agentplane/index.db (FTS5)")
+    sp_search = add(sub, "search", help="Hybrid search over .agentplane/index.db")
     sp_search.add_argument("query", help="Search query")
     sp_search.add_argument(
         "path",
@@ -398,6 +430,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repository root (default: resolved project or cwd)",
     )
     sp_search.add_argument("--limit", type=int, default=20)
+    sp_search.add_argument("--module", default="", help="Boost chunks of this module")
+    sp_search.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Permit non-loopback openai-compatible endpoints (N6)",
+    )
+    sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
+    sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
+
+    sp_eval = add(sub, "search-eval", help="Measure recall@10 of search on a query set")
+    sp_eval.add_argument("queries", help='JSONL lines of {"q": ..., "expect": [paths]}')
+    sp_eval.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
+    sp_eval.add_argument(
+        "--state-dir",
+        dest="eval_state_dir",
+        default=None,
+        help="Write index.db here instead of <repo>/.agentplane (a temporary dir for a fixture)",
+    )
+    sp_eval.add_argument("--provider", default="auto", choices=("auto", "none", "stub"))
 
     # project
     sp_proj = add(sub, "project", help="Manage project registry")
@@ -659,7 +715,7 @@ def _run_command(
         except ClientConfigError as err:
             err.resolved = resolved
             raise
-        daemon = start_detached(port=port, config_path=cfg)
+        daemon = start_detached(port=port, config_path=cfg, link_to=sys.stderr)
         summary["daemon"] = daemon
         if not daemon["ok"]:
             return 1, summary, resolved
@@ -752,12 +808,55 @@ def _run_command(
                 project_arg=args.project, env=env, cwd=cwd, config_path=cfg
             )
             repo = search_resolved.repo_path
-        hits = index_service.keyword_search(
-            repo / ".agentplane",
-            args.query,
-            limit=int(args.limit),
+        state_dir = repo / ".agentplane"
+        provider = _query_provider(
+            index_service.stored_providers(state_dir),
+            allow_remote=_index_allow_remote(repo, search_resolved, flag=bool(args.allow_remote)),
+            openai_base_url=str(args.openai_base_url or ""),
+            openai_api_key=str(args.openai_api_key or ""),
         )
-        return 0, {"query": args.query, "hits": hits}, search_resolved
+        local_model = provider is not None and loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        with model_slot(lock_path) if local_model else nullcontext(True) as free:
+            hits = index_service.search(
+                state_dir,
+                args.query,
+                provider=provider if free else None,
+                module=str(args.module or ""),
+                limit=int(args.limit),
+            )
+        found = [hit.as_dict() for hit in hits]
+        return 0, {"query": args.query, "hits": found}, search_resolved
+
+    if cmd == "search-eval":
+        eval_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            eval_resolved = None
+        else:
+            eval_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = eval_resolved.repo_path
+        eval_dir = Path(args.eval_state_dir).expanduser().resolve() if args.eval_state_dir else None
+        provider = get_provider(args.provider)
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        try:
+            queries = search_eval.load_queries(cwd / args.queries)
+            with model_slot(lock_path) if local_model else nullcontext(True) as free:
+                if not free:
+                    raise ValueError(f"another local model job holds {lock_path}; retry later")
+                report = search_eval.evaluate(
+                    repo,
+                    queries,
+                    state_dir=eval_dir,
+                    provider=provider,
+                    should_pause=memory_pressure if local_model else None,
+                )
+        except (OSError, ScanError, RuntimeError) as err:
+            raise ValueError(str(err)) from err
+        return 0, report, eval_resolved
 
     if cmd == "project":
         if args.proj_cmd == "list":
@@ -1288,14 +1387,15 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         return _check("client", True, "Claude Code was not detected", None)
     mcp_path = resolved.repo_path / ".mcp.json"
     url = ""
-    if mcp_path.is_file() and has_static_token(mcp_path.read_text(encoding="utf-8")):
+    readable = mcp_path.is_file() and is_inside(resolved.repo_path, mcp_path)
+    if readable and has_static_token(mcp_path.read_text(encoding="utf-8")):
         return _check(
             "client",
             False,
             f".mcp.json holds the daemon token. next: {_CLIENT_NEXT}",
             _CLIENT_NEXT,
         )
-    if mcp_path.is_file():
+    if readable:
         try:
             loaded = json.loads(mcp_path.read_text(encoding="utf-8"))
         except ValueError:
@@ -1305,7 +1405,8 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         if isinstance(http, dict):
             url = str(http.get("url") or "")
     agents = resolved.repo_path / "AGENTS.md"
-    agents_text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    readable = agents.is_file() and is_inside(resolved.repo_path, agents)
+    agents_text = agents.read_text(encoding="utf-8") if readable else ""
     has_agents = MARKER_START in agents_text and MARKER_END in agents_text
     if f"/mcp/{resolved.id}" in url and has_agents:
         return _check("client", True, "Claude Code MCP entry and AGENTS.md block are present", None)
@@ -1325,7 +1426,7 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
 def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
     settings = resolved.repo_path / ".claude" / "settings.json"
     detected = _CLAUDE.detect(resolved.repo_path)
-    if not settings.is_file():
+    if not settings.is_file() or not is_inside(resolved.repo_path, settings):
         if not detected:
             return _check("hooks", True, "Claude Code was not detected", None)
         return _check(
@@ -1628,14 +1729,49 @@ def _uninstall(
             f"this project's state is in {resolved.state_dir}"
         )
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
-    auto = uninstall_autostart()
-    set_daemon_autostart(False, config_path)
+    auto = _uninstall_autostart(resolved, config_path)
     purged = False
     if purge:
         _purge_state(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
     return {**outcome, "autostart": auto, "purged": purged}
+
+
+def _uninstall_autostart(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    """Remove the login item only when it starts this config and no other project needs it.
+
+    There is one login item per user account, shared by every registered project.
+    """
+    unit = autostart_paths().get("launchd" if platform.system() == "Darwin" else "systemd")
+    if unit is not None and unit.is_file():
+        ours = (config_path or default_config_path()).expanduser().resolve()
+        try:
+            theirs = (autostart_config(unit) or default_config_path()).expanduser().resolve()
+        except ValueError as err:
+            return _kept_autostart(str(err))
+        if theirs != ours:
+            set_daemon_autostart(False, config_path)
+            return _kept_autostart(
+                f"the login item starts the daemon with another config: {theirs}"
+            )
+        others = sorted(
+            project.id
+            for project in list_projects(config_path)
+            if project.state_dir != resolved.state_dir and project.repo_path.is_dir()
+        )
+        if others:
+            return _kept_autostart(
+                f"other registered projects need the login item: {', '.join(others)}. "
+                "Drop one with: agentplane project remove <id>"
+            )
+    result = uninstall_autostart()
+    set_daemon_autostart(False, config_path)
+    return result
+
+
+def _kept_autostart(detail: str) -> dict[str, Any]:
+    return {"ok": True, "removed": [], "kept": True, "detail": detail}
 
 
 def _run_self_test(clock: Clock) -> dict[str, Any]:

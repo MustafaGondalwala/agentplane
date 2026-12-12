@@ -1,21 +1,41 @@
-"""Semantic index sync and keyword search (ADR-0006 §4; D5 hybrid later)."""
+"""Semantic index sync and hybrid search (ADR-0006 §4 and §5)."""
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agentplane.domain.chunk import Chunk
+from agentplane.domain.search import SearchHit
 from agentplane.services.chunk import chunk_from_scan
 from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.scan import run_scan
 from agentplane.storage.index_db import IndexStore
 
-__all__ = ["keyword_search", "stored_providers", "sync_index", "wanted_provider"]
+__all__ = [
+    "indexed_paths",
+    "reciprocal_rank_fusion",
+    "search",
+    "stored_providers",
+    "sync_index",
+    "wanted_provider",
+]
+
+
+log = logging.getLogger(__name__)
+
+# How deep each ranking is read before fusion.
+_FUSION_DEPTH = 50
+# From this size on, vectors are compared only for keyword candidates and the module.
+_FULL_SCAN_LIMIT = 20_000
+_CANDIDATES = 500
+_RRF_K = 60
+_MODULE_BOOST = 1.2
 
 
 def sync_index(
@@ -113,6 +133,12 @@ def stored_providers(state_dir: Path) -> set[str]:
         return set(store.stored_chunks().values())
 
 
+def indexed_paths(state_dir: Path) -> set[str]:
+    """Files that have at least one chunk in the index."""
+    with IndexStore(state_dir) as store:
+        return {str(row["path"]) for row in store.all_chunks()}
+
+
 def wanted_provider(state_dir: Path) -> str:
     """What the index should be embedded with; ``none`` when it is keyword-only.
 
@@ -125,15 +151,76 @@ def wanted_provider(state_dir: Path) -> str:
         return "ollama" if "ollama" in store.stored_chunks().values() else "none"
 
 
-def keyword_search(
+def search(
     state_dir: Path,
     query: str,
     *,
-    limit: int = 20,
-) -> list[dict[str, Any]]:
-    """FTS5 keyword search over the index (works with provider ``none`` / empty vectors)."""
+    provider: EmbeddingProvider | None = None,
+    module: str = "",
+    limit: int = 10,
+) -> list[SearchHit]:
+    """Rank chunks for ``query``: keywords, plus vectors when ``provider`` made the stored ones.
+
+    Without a provider, without its vectors, or when embedding fails, only the
+    keyword ranking is used. Chunks of ``module`` are boosted.
+    """
+    if not query.strip() or limit <= 0:
+        return []
+    depth = max(limit, _FUSION_DEPTH)
     with IndexStore(state_dir) as store:
-        return store.keyword_search(query, limit=limit)
+        boosted = store.module_ids(module) if module else set()
+        keywords = store.keyword_ids(query, limit=depth)
+        vectors: list[str] = []
+        if provider is not None and provider.name in set(store.stored_chunks().values()) - {"none"}:
+            among = None
+            if store.count() >= _FULL_SCAN_LIMIT:
+                among = set(store.keyword_ids(query, limit=_CANDIDATES)) | boosted
+            try:
+                embedded = provider.embed([query])[0]
+            except RuntimeError as exc:
+                log.warning("query embedding failed, using keywords only: %s", exc)
+            else:
+                vectors = store.nearest_ids(
+                    embedded, provider=provider.name, limit=depth, among=among
+                )
+        fused = reciprocal_rank_fusion(keywords, vectors, boosted=boosted)[:limit]
+        return [_search_hit(store.span(cid), score, source) for cid, score, source in fused]
+
+
+def reciprocal_rank_fusion(
+    keyword_ids: Sequence[str],
+    vector_ids: Sequence[str],
+    *,
+    boosted: Collection[str] = (),
+) -> list[tuple[str, float, str]]:
+    """Merge two ranked id lists into ``(id, score, source)``, best first.
+
+    An id scores ``1 / (60 + rank)`` for each list it is in; ids in ``boosted``
+    are multiplied by 1.2. Ties are ordered by id.
+    """
+    scores: dict[str, float] = {}
+    sources: dict[str, str] = {}
+    for source, ids in (("keyword", keyword_ids), ("vector", vector_ids)):
+        for rank, item in enumerate(ids, start=1):
+            scores[item] = scores.get(item, 0.0) + 1.0 / (_RRF_K + rank)
+            sources[item] = "both" if item in sources else source
+    for item in scores:
+        if item in boosted:
+            scores[item] *= _MODULE_BOOST
+    ranked = sorted(scores, key=lambda item: (-scores[item], item))
+    return [(item, scores[item], sources[item]) for item in ranked]
+
+
+def _search_hit(span: Mapping[str, Any], score: float, source: str) -> SearchHit:
+    return SearchHit(
+        path=span["path"],
+        start_line=span["start_line"],
+        end_line=span["end_line"],
+        score=score,
+        source=source,
+        symbol=span["symbol"] or None,
+        module=span["module"] or None,
+    )
 
 
 def _move(store: IndexStore, chunk_id: str, chunk: Chunk) -> None:
