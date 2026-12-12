@@ -288,7 +288,16 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 srv.port,
                 "POST",
                 f"/v1/projects/proj/tickets/{tk_id}/actions/fixed",
-                body={"actor": "ap-core", "note": "patched", "changed_files": ["a.py"]},
+                body={
+                    "actor": "ap-core",
+                    "note": "patched",
+                    "changed_files": ["a.py"],
+                    "knowledge": {
+                        "candidates": [],
+                        "none_reason": "Nothing new.",
+                        "used": [],
+                    },
+                },
                 headers=auth_hdr,
             )[0]
             == 200
@@ -374,7 +383,16 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 srv.port,
                 "POST",
                 f"/v1/projects/proj/tasks/{task_id}/actions/submit-work",
-                body={"author": "ap-core", "summary": "done", "changed_files": ["src/a.py"]},
+                body={
+                    "author": "ap-core",
+                    "summary": "done",
+                    "changed_files": ["src/a.py"],
+                    "knowledge": {
+                        "candidates": [],
+                        "none_reason": "Nothing new.",
+                        "used": [],
+                    },
+                },
                 headers=auth_hdr,
             )[0]
             == 200

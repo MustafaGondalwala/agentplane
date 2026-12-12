@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agentplane.domain.knowledge import (
     CHANNEL,
     SUMMARY_MAX,
     KnowledgeError,
+    closing_report,
     evidence_line_hash,
     fold_jsonl,
     match_contract,
@@ -126,6 +129,18 @@ def test_entry_rejects_shape_errors() -> None:
     assert any(
         "ISO-8601" in error for error in validate_entry(_entry(verified_at="yesterday")).errors
     )
+
+
+def test_closing_report_modes() -> None:
+    report, warn = closing_report(
+        {"candidates": [], "none_reason": "Nothing new.", "used": []}, require="on"
+    )
+    assert report is not None and warn is None
+    with pytest.raises(ValueError, match="knowledge report required"):
+        closing_report(None, require="on")
+    report, warn = closing_report(None, require="warn")
+    assert report is None and warn is not None
+    assert closing_report(None, require="off") == (None, None)
 
 
 def test_report_requires_a_reason_when_nothing_was_learned() -> None:

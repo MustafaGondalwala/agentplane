@@ -248,6 +248,9 @@ class _NoKnowledge:
     def propose(self, conn: Any, **kwargs: Any) -> None:
         """Ignore knowledge proposals."""
 
+    def accept_report(self, conn: Any, **kwargs: Any) -> None:
+        """Ignore closing knowledge reports."""
+
 
 def _ordered(item: dict[str, Any]) -> bool:
     thread_id = item.get("order_thread_id")

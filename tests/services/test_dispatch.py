@@ -121,6 +121,9 @@ class _Sink:
     def propose(self, conn: object, **kwargs: object) -> None:
         return None
 
+    def accept_report(self, conn: object, **kwargs: object) -> None:
+        return None
+
 
 def _register(
     state: Path,

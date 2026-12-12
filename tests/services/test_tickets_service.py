@@ -15,6 +15,10 @@ from agentplane.storage.repositories import agents, events, settings
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
 
+def _none_knowledge() -> dict[str, object]:
+    return {"candidates": [], "none_reason": "Nothing new learned in this change.", "used": []}
+
+
 class Clock:
     """A clock the test moves by hand."""
 
@@ -34,12 +38,16 @@ class RecordingKnowledge:
     def __init__(self) -> None:
         self.changed: list[dict[str, Any]] = []
         self.proposed: list[dict[str, Any]] = []
+        self.reports: list[dict[str, Any]] = []
 
     def note_changed(self, conn: object, **kwargs: Any) -> None:
         self.changed.append(kwargs)
 
     def propose(self, conn: object, **kwargs: Any) -> None:
         self.proposed.append(kwargs)
+
+    def accept_report(self, conn: object, **kwargs: Any) -> None:
+        self.reports.append(kwargs)
 
 
 def _setup(state: Path, *, qa: str | None = "ap-qa") -> None:
@@ -130,7 +138,13 @@ def test_fix_lifecycle_and_knowledge_hooks(tmp_path: Path) -> None:
     ticket_id = _file_and_triage(desk)
     started = desk.start(ticket_id, "ap-core", eta_minutes=30)
     assert started["state"] == "fixing"
-    fixed = desk.mark_fixed(ticket_id, "ap-core", note="patched", changed_files=["src/login.py"])
+    fixed = desk.mark_fixed(
+        ticket_id,
+        "ap-core",
+        note="patched",
+        changed_files=["src/login.py"],
+        knowledge=_none_knowledge(),
+    )
     assert fixed["state"] == "fixed"
     assert knowledge.changed[0]["files"] == ["src/login.py"]
     verified = desk.verify(ticket_id, "ap-qa", passed=True, note="rechecked")
@@ -145,7 +159,7 @@ def test_failed_verification_reopens_to_the_owner(tmp_path: Path) -> None:
     desk = _desk(tmp_path, Clock(), RecordingKnowledge())
     ticket_id = _file_and_triage(desk)
     desk.start(ticket_id, "ap-core", eta_minutes=30)
-    desk.mark_fixed(ticket_id, "ap-core", note="patched")
+    desk.mark_fixed(ticket_id, "ap-core", note="patched", knowledge=_none_knowledge())
     reopened = desk.verify(ticket_id, "ap-qa", passed=False, note="still broken")
     assert reopened["state"] == "assigned"
 
@@ -234,7 +248,9 @@ def test_mark_fixed_notifies_master_when_no_qa_agent_is_set(tmp_path: Path) -> N
     desk.triage(ticket["ticket_id"], "dev-mcp-agent-1", root_cause="r", acceptance=["x"])
     desk.assign(ticket["ticket_id"], "dev-mcp-agent-1", owner="ap-core")
     desk.start(ticket["ticket_id"], "ap-core", eta_minutes=15)
-    desk.mark_fixed(ticket["ticket_id"], "ap-core", note="fixed without qa")
+    desk.mark_fixed(
+        ticket["ticket_id"], "ap-core", note="fixed without qa", knowledge=_none_knowledge()
+    )
     with read_connection(tmp_path) as conn:
         _, rows = events.poll_events(
             conn,

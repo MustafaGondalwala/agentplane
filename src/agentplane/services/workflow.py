@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.gates import render_plan_markdown, render_review_markdown, validate_plan
+from agentplane.domain.knowledge import closing_report
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
     GOAL_STATUSES,
@@ -34,6 +35,7 @@ from agentplane.storage.db import (
 )
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["WorkflowEngine"]
@@ -67,6 +69,19 @@ class _NullKnowledge:
         summary: str,
         kind_hint: str,
         evidence: Any,
+        now: str,
+    ) -> None:
+        return None
+
+    def accept_report(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Any,
+        parent_agent: str | None,
         now: str,
     ) -> None:
         return None
@@ -845,6 +860,7 @@ class WorkflowEngine:
         summary: str,
         changed_files: list[str] | None = None,
         test_summary: str = "",
+        knowledge: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
@@ -857,6 +873,20 @@ class WorkflowEngine:
                 raise ValueError(
                     f"cannot submit work in state {task['state']!r}; "
                     "task must be 'in_progress' (Gate 1 approved)"
+                )
+            mode = settings_repo.get_setting(conn, "knowledge.require_report")
+            report, warn = closing_report(knowledge, require=mode)
+            if warn:
+                bus.publish(
+                    conn,
+                    channel="alert",
+                    from_agent="agent_plane",
+                    to_agent=master_address(conn),
+                    kind="knowledge.report.missing",
+                    summary=f"{author} closed {task_id} without a knowledge report",
+                    now=now,
+                    task_id=task_id,
+                    payload={"warning": warn, "source": "task", "ref_id": task_id},
                 )
             repo.set_task_state(conn, task_id, "in_review", now=now)
             reviewer_target = task["reviewer"] or "all"
@@ -892,6 +922,16 @@ class WorkflowEngine:
                 ref_id=task_id,
                 now=now,
             )
+            if report is not None:
+                self._knowledge.accept_report(
+                    conn,
+                    actor=author,
+                    source="task",
+                    ref_id=task_id,
+                    report=report.as_dict(),
+                    parent_agent=None,
+                    now=now,
+                )
             return {"task": repo.get_task(conn, task_id), "event": ev_rev}
 
     def submit_review(

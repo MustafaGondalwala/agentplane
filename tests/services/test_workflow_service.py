@@ -16,6 +16,10 @@ from agentplane.storage.repositories import agents
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
 
+def _none_knowledge() -> dict[str, object]:
+    return {"candidates": [], "none_reason": "Nothing new learned in this change.", "used": []}
+
+
 class Clock:
     """Deterministic clock for workflow tests."""
 
@@ -35,12 +39,16 @@ class RecordingKnowledge:
     def __init__(self) -> None:
         self.changed: list[dict[str, Any]] = []
         self.proposed: list[dict[str, Any]] = []
+        self.reports: list[dict[str, Any]] = []
 
     def note_changed(self, conn: object, **kwargs: Any) -> None:
         self.changed.append(kwargs)
 
     def propose(self, conn: object, **kwargs: Any) -> None:
         self.proposed.append(kwargs)
+
+    def accept_report(self, conn: object, **kwargs: Any) -> None:
+        self.reports.append(kwargs)
 
 
 def _setup(state: Path) -> None:
@@ -158,9 +166,12 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
         summary="Implemented workflow",
         changed_files=["src/x.py"],
         test_summary="10 passed",
+        knowledge=_none_knowledge(),
     )
     assert submitted["task"]["state"] == "in_review"
     assert knowledge.changed[0]["files"] == ["src/x.py"]
+    assert knowledge.reports[0]["ref_id"] == task["task_id"]
+    assert knowledge.reports[0]["report"]["none_reason"]
 
     rev1 = wf.submit_review(
         task["task_id"],
@@ -193,6 +204,39 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     assert len(full["gates"]) == 2
 
 
+def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    task = wf.create_task("Task", "Desc")
+    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+    with pytest.raises(ValueError, match="knowledge report required"):
+        wf.submit_work(task["task_id"], "ap-core", summary="done")
+
+
+def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> None:
+    from agentplane.storage.db import read_connection, write_connection
+    from agentplane.storage.repositories import settings
+
+    _setup(tmp_path)
+    with write_connection(tmp_path) as conn:
+        settings.set_setting(conn, "knowledge.require_report", "warn", now=START.isoformat())
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    task = wf.create_task("Task", "Desc")
+    wf.assign_task(task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa")
+    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+    submitted = wf.submit_work(task["task_id"], "ap-core", summary="done")
+    assert submitted["task"]["state"] == "in_review"
+    with read_connection(tmp_path) as conn:
+        kinds = [
+            str(row["kind"])
+            for row in conn.execute("SELECT kind FROM events ORDER BY seq").fetchall()
+        ]
+    assert "knowledge.report.missing" in kinds
+
+
 def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
@@ -204,7 +248,7 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
 
     plan2 = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan2["gate"]["gate_id"], decision="approved")
-    wf.submit_work(task["task_id"], "ap-core", summary="done")
+    wf.submit_work(task["task_id"], "ap-core", summary="done", knowledge=_none_knowledge())
 
     with pytest.raises(ValueError, match="independent reviewer required"):
         wf.submit_review(

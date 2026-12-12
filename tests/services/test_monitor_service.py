@@ -77,6 +77,9 @@ class _NullKnowledge:
     def propose(self, conn: object, **kwargs: Any) -> None:
         return None
 
+    def accept_report(self, conn: object, **kwargs: Any) -> None:
+        return None
+
 
 def _setup(state: Path) -> None:
     with write_connection(state) as conn:

@@ -14,6 +14,7 @@ from tests.services.test_tickets_service import (
     RecordingKnowledge,
     _desk,
     _file_and_triage,
+    _none_knowledge,
     _setup,
 )
 
@@ -65,7 +66,7 @@ def test_eta_updates_while_queued_and_while_fixing(tmp_path: Path) -> None:
     fixing = desk.update_eta(ticket_id, "ap-core", eta_minutes=40)
     assert fixing["state"] == "fixing"
     with pytest.raises(ValueError, match="ETAs apply"):
-        desk.mark_fixed(ticket_id, "ap-core", note="done")
+        desk.mark_fixed(ticket_id, "ap-core", note="done", knowledge=_none_knowledge())
         desk.update_eta(ticket_id, "ap-core", eta_minutes=5)
 
 
@@ -99,7 +100,7 @@ def test_qa_inbox_lists_fixed_tickets_and_open_concerns(tmp_path: Path) -> None:
     desk = _desk(tmp_path, Clock(), RecordingKnowledge())
     ticket_id = _file_and_triage(desk)
     desk.start(ticket_id, "ap-core", eta_minutes=30)
-    desk.mark_fixed(ticket_id, "ap-core", note="patched")
+    desk.mark_fixed(ticket_id, "ap-core", note="patched", knowledge=_none_knowledge())
     desk.raise_concern("ap-core", "open question", "")
     with read_connection(tmp_path) as conn:
         actions = sorted(i["action"] for i in inbox_items(conn, "ap-qa"))
