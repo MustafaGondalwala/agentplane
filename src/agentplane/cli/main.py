@@ -19,6 +19,7 @@ from agentplane.cli.project import (
     DEFAULT_PORT,
     ResolvedProject,
     add_project,
+    default_config_path,
     ensure_bearer_token,
     format_project_banner,
     list_projects,
@@ -28,16 +29,18 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.cli.serve import main as serve_main
+from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.domain.scan import ScanError
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     ClaudeCodeWriter,
     ClientConfigError,
     apply_planned,
+    hook_command,
     render_diff,
     uninstall_client,
 )
-from agentplane.runtimes.hook_events import handle_hook
+from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import bus, controller, monitor
 from agentplane.services import scan as scan_service
 from agentplane.services.clock import Clock, iso, utc_now
@@ -45,7 +48,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import schema_version
+from agentplane.storage.migrations import LATEST_VERSION, schema_version
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -256,6 +259,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sp_serve.add_argument("--rotate", action="store_true")
     sp_serve.add_argument("--interval", type=float, default=15.0)
+    sp_serve.add_argument(
+        "--detach",
+        action="store_true",
+        help="Start the daemon in the background and return",
+    )
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
@@ -408,6 +416,10 @@ def _run_command(
         except ClientConfigError as err:
             err.resolved = resolved
             raise
+        daemon = start_detached(port=port, config_path=cfg)
+        summary["daemon"] = daemon
+        if not daemon["ok"]:
+            return 1, summary, resolved
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -454,6 +466,8 @@ def _run_command(
         argv = ["--port", str(args.port), "--interval", str(args.interval)]
         if args.rotate:
             argv.append("--rotate")
+        if args.detach:
+            argv.append("--detach")
         if cfg is not None:
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
@@ -482,20 +496,8 @@ def _run_command(
         return 0, {"project": resolved.to_meta(), "agent_id": actor}, resolved
 
     if cmd == "doctor":
-        version = None
-        if database_file(sdir).exists():
-            with read_connection(sdir) as conn:
-                version = schema_version(conn)
-        return (
-            0,
-            {
-                "db_exists": database_file(sdir).exists(),
-                "schema_version": version,
-                "token_configured": read_bearer_token(cfg) is not None,
-                "state_dir": str(sdir),
-            },
-            resolved,
-        )
+        report = _doctor_report(resolved, config_path=cfg)
+        return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
         with write_connection(sdir) as conn:
@@ -658,6 +660,192 @@ def _run_command(
 _POLICY_HEALTH = ("wrong_worktree", "wrong_project", "pr_not_draft", "unowned_paths")
 _CLAUDE = ClaudeCodeWriter()
 _CLIENT_NEXT = "agentplane init --yes"
+_NEXT_DETACH = "agentplane serve --detach"
+_NEXT_UPGRADE = "agentplane upgrade"
+_NEXT_LISTEN = "agentplane listen --as"
+
+
+def _check(name: str, ok: bool, detail: str, next_cmd: str | None) -> dict[str, Any]:
+    return {"name": name, "ok": ok, "detail": detail, "next": next_cmd}
+
+
+def _command_in_groups(groups: list[Any], command: str) -> bool:
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        entries = group.get("hooks")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("command") == command:
+                return True
+    return False
+
+
+def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
+    """Check daemon, port, token, client files, hooks, listeners, and schema."""
+    checks = [
+        _doctor_daemon(config_path),
+        _doctor_port(config_path),
+        _doctor_token(config_path),
+        _doctor_client(resolved),
+        _doctor_hooks(resolved),
+        _doctor_listeners(resolved),
+        _doctor_schema(resolved),
+    ]
+    failed = [item for item in checks if not item["ok"]]
+    message = "\n".join(str(item["detail"]) for item in failed)
+    return {"ok": not failed, "message": message, "checks": checks}
+
+
+def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
+    pid = read_daemon_pid(config_path)
+    if pid is None:
+        return _check(
+            "daemon",
+            False,
+            f"daemon is not running. next: {_NEXT_DETACH}",
+            _NEXT_DETACH,
+        )
+    return _check("daemon", True, f"daemon running (pid {pid})", None)
+
+
+def _doctor_port(config_path: Path | None) -> dict[str, Any]:
+    doc = load_user_config(config_path)
+    port = int((doc.get("daemon") or {}).get("port") or DEFAULT_PORT)
+    pid = read_daemon_pid(config_path)
+    if port_open(port) and pid is not None:
+        return _check("port", True, f"port {port} is open", None)
+    if port_open(port):
+        detail = (
+            f"port {port} is in use by another process. "
+            f"next: stop the process on {port}, then {_NEXT_DETACH}"
+        )
+        return _check("port", False, detail, _NEXT_DETACH)
+    return _check("port", False, f"port {port} is closed. next: {_NEXT_DETACH}", _NEXT_DETACH)
+
+
+def _doctor_token(config_path: Path | None) -> dict[str, Any]:
+    path = config_path or default_config_path()
+    if read_bearer_token(config_path) is None:
+        return _check(
+            "token",
+            False,
+            f"bearer token is missing. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    mode = path.stat().st_mode & 0o777
+    if mode != 0o600:
+        return _check(
+            "token",
+            False,
+            f"bearer token file mode is {mode:04o}. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    return _check("token", True, "bearer token is configured", None)
+
+
+def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
+    if not _CLAUDE.detect(resolved.repo_path):
+        return _check("client", True, "Claude Code was not detected", None)
+    mcp_path = resolved.repo_path / ".mcp.json"
+    url = ""
+    if mcp_path.is_file():
+        try:
+            loaded = json.loads(mcp_path.read_text(encoding="utf-8"))
+        except ValueError:
+            loaded = None
+        servers = loaded.get("mcpServers") if isinstance(loaded, dict) else None
+        http = servers.get("agentplane") if isinstance(servers, dict) else None
+        if isinstance(http, dict):
+            url = str(http.get("url") or "")
+    if f"/mcp/{resolved.id}" in url:
+        return _check("client", True, "Claude Code MCP entry is present", None)
+    return _check(
+        "client",
+        False,
+        f"client config was not written. next: {_CLIENT_NEXT}",
+        _CLIENT_NEXT,
+    )
+
+
+def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
+    settings = resolved.repo_path / ".claude" / "settings.json"
+    detected = _CLAUDE.detect(resolved.repo_path)
+    if not settings.is_file():
+        if not detected:
+            return _check("hooks", True, "Claude Code was not detected", None)
+        return _check(
+            "hooks",
+            False,
+            f"hook config was not written. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    try:
+        loaded = json.loads(settings.read_text(encoding="utf-8"))
+    except ValueError:
+        return _check(
+            "hooks",
+            False,
+            f"hook config is not valid JSON. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    hooks = loaded.get("hooks") if isinstance(loaded, dict) else None
+    missing = []
+    if isinstance(hooks, dict):
+        for event in EVENT_MAP["claude"]:
+            command = hook_command(event)
+            groups = hooks.get(event)
+            if not isinstance(groups, list) or not _command_in_groups(groups, command):
+                missing.append(event)
+    else:
+        missing = list(EVENT_MAP["claude"])
+    if missing:
+        return _check(
+            "hooks",
+            False,
+            f"hook commands are missing ({', '.join(missing)}). next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    return _check("hooks", True, "hook commands match the current events", None)
+
+
+def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
+    if not database_file(resolved.state_dir).exists():
+        return _check("listeners", True, "no project database", None)
+    with read_connection(resolved.state_dir) as conn:
+        agents = agents_repo.list_agents(conn)
+    health = FileListenerHealth(resolved.state_dir)
+    down = [
+        str(agent["agent_id"])
+        for agent in agents
+        if health.state(str(agent["agent_id"]))["health"] != "up"
+    ]
+    if not down:
+        detail = "no registered agents" if not agents else "listeners are up"
+        return _check("listeners", True, detail, None)
+    nxt = f"{_NEXT_LISTEN} {down[0]}"
+    return _check("listeners", False, f"listeners down: {', '.join(down)}. next: {nxt}", nxt)
+
+
+def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
+    if not database_file(resolved.state_dir).exists():
+        return _check(
+            "schema",
+            False,
+            f"project database is missing. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
+    with read_connection(resolved.state_dir) as conn:
+        version = schema_version(conn)
+    if version != LATEST_VERSION:
+        return _check(
+            "schema",
+            False,
+            f"schema version {version} is behind {LATEST_VERSION}. next: {_NEXT_UPGRADE}",
+            _NEXT_UPGRADE,
+        )
+    return _check("schema", True, f"schema version {version}", None)
 
 
 def _run_master(
@@ -795,6 +983,29 @@ def main(
     resolved: ResolvedProject | None = None
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
+        if (
+            args.cmd == "init"
+            and isinstance(result, dict)
+            and isinstance(result.get("daemon"), dict)
+            and result["daemon"].get("ok") is False
+        ):
+            _emit_err(
+                "daemon",
+                str(result["daemon"].get("detail") or "daemon did not start"),
+                details={"daemon": result["daemon"]},
+                resolved=resolved,
+                as_json=as_json,
+            )
+            return rc
+        if args.cmd == "doctor" and isinstance(result, dict) and result.get("ok") is False:
+            _emit_err(
+                "doctor",
+                str(result.get("message") or "doctor found failures"),
+                details={"checks": result.get("checks") or []},
+                resolved=resolved,
+                as_json=as_json,
+            )
+            return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc

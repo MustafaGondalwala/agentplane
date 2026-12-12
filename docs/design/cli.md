@@ -23,8 +23,8 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | Command | Purpose | Feature |
 |---|---|---|
 | `agentplane init [--yes]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes` | F25, M6 |
-| `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
-| `agentplane doctor` | Check the project, database schema, daemon, hook config and token file | new |
+| `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--detach` starts one background daemon (pidfile and log under the config directory) and returns. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
+| `agentplane doctor` | Check daemon, port, token mode, client config, hook commands, listeners, and schema. Each failure names the next command: `serve --detach`, `init --yes`, `upgrade`, or `listen` | new |
 | `agentplane upgrade` | Apply database migrations for the installed version | F1 |
 | `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, and `AGENTS.md` block that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |

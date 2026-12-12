@@ -22,6 +22,21 @@ from agentplane.runtimes.hook_events import handle_hook
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """init must not bind port 8766. Detach itself is tested in test_compose_serve.py."""
+    monkeypatch.setattr(
+        "agentplane.cli.main.start_detached",
+        lambda **_kwargs: {
+            "ok": True,
+            "already": False,
+            "pid": None,
+            "detail": "daemon start skipped in unit tests",
+            "next": None,
+        },
+    )
+
+
 def _run_json(
     argv: list[str],
     *,
@@ -75,7 +90,9 @@ def test_cli_end_to_end_commands(
     assert rc == 0
     assert init_out["project"]["id"] == "demo"
 
-    assert _run_json(["--config", str(cfg), "doctor"], env=env, cwd=repo, capsys=capsys)[0] == 0
+    rc_doc, doc = _run_json(["--config", str(cfg), "doctor"], env=env, cwd=repo, capsys=capsys)
+    assert rc_doc == 1
+    assert "agentplane serve --detach" in doc["error"]["message"]
     assert _run_json(["--config", str(cfg), "whoami"], env=env, cwd=repo, capsys=capsys)[0] == 0
 
     for aid, tier in (("master", "master"), ("ap-core", "lead")):
@@ -839,3 +856,86 @@ def test_partial_client_write_names_uninstall(
         )
     assert ".mcp.json" in raised.value.written
     assert (repo / ".mcp.json").is_file()
+
+
+def _checks(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    raw = body["result"]["checks"] if body.get("ok") else body["error"]["details"]["checks"]
+    return {item["name"]: item for item in raw}
+
+
+def _init_demo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[Path, Path]:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    rc, _body = _run_json(
+        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    return cfg, repo
+
+
+def test_doctor_names_detach_when_daemon_and_port_are_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    ensure_bearer_token(cfg, port=1)
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    checks = _checks(body)
+    assert rc == 1
+    assert checks["daemon"]["next"] == "agentplane serve --detach"
+    assert checks["port"]["next"] == "agentplane serve --detach"
+
+
+def test_doctor_names_init_when_token_or_hooks_are_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    kept = [
+        line for line in cfg.read_text(encoding="utf-8").splitlines() if "bearer_token" not in line
+    ]
+    cfg.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text('{"hooks": {}}\n', encoding="utf-8")
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    checks = _checks(body)
+    assert rc == 1
+    assert checks["token"]["next"] == "agentplane init --yes"
+    assert checks["hooks"]["next"] == "agentplane init --yes"
+    assert checks["client"]["next"] == "agentplane init --yes"
+
+
+def test_doctor_names_upgrade_and_listen(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import sqlite3
+
+    cfg, repo = _init_demo(tmp_path, capsys)
+    rc_reg, _ = _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "ap-core", "--tier", "lead"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_reg == 0
+    db = repo / ".agentplane" / "plane.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA user_version = 0")
+    conn.close()
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    checks = _checks(body)
+    assert rc == 1
+    assert checks["schema"]["next"] == "agentplane upgrade"
+    assert checks["listeners"]["next"] == "agentplane listen --as ap-core"
+
+
+def test_doctor_rejects_a_world_readable_token_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    cfg.chmod(0o644)
+    rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    assert rc == 1
+    assert _checks(body)["token"]["next"] == "agentplane init --yes"
