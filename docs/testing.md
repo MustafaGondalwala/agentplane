@@ -150,6 +150,18 @@ regression test for that concern once the fix lands.
 
 The e2e suite runs in CI on Linux and macOS. It must complete in under 60 seconds.
 
+### 9.1 Five-minute journey (A5 / PRD success metric)
+
+Automated in `tests/e2e/test_five_minute_journey.py`:
+
+1. Fresh temp git repo and isolated user config (never the developer's board).
+2. `agentplane init` (with `--yes` when A2 has landed; otherwise without).
+3. Daemon up via the same composition root as `serve` (stand-in for A3 `serve --detach`).
+4. Two chat identities register, ask, acknowledge with ETA, answer, and close.
+5. Every step's CLI envelope asserts the project **name** (K14). Soft wall-clock budget: 300 s.
+
+CI job: `e2e five-minute (macos)` runs `uv run pytest tests/e2e -q` on `macos-latest` / Python 3.12. The main matrix also collects `tests/e2e/` under the usual `pytest --cov` job.
+
 ## 10. Architecture tests
 
 - Import direction (K3): an AST test builds the import graph of `src/agentplane` and fails if any layer imports a

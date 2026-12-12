@@ -71,6 +71,8 @@ check-typed-exception = true
 "tests/test_lint_rules.py" = ["S603", "S607"]
 # Scan tests shell out to git to build and assert against fixture inventories.
 "tests/services/test_scan.py" = ["S603", "S607"]
+# E2e fixtures `git init` a temp repo for the five-minute journey.
+"tests/e2e/conftest.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.11"
