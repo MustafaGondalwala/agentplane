@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections.abc import Mapping
@@ -15,6 +16,8 @@ from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
+
+log = logging.getLogger(__name__)
 
 
 def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
@@ -68,12 +71,35 @@ def run_listener(
     Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
     0 = wake arrived, 2 = timeout, 3 = superseded.
     """
-    clk = clock or utc_now
     pidfile = listener_pid_path(state_dir, agent_id)
     pidfile.parent.mkdir(parents=True, exist_ok=True)
     my_pid = os.getpid()
     pidfile.write_text(f"{my_pid}\n", encoding="utf-8")
 
+    try:
+        return _wait_for_wake(state_dir, agent_id, pidfile, timeout_s, poll_s, clock or utc_now)
+    finally:
+        _stamp_exit(pidfile, my_pid)
+
+
+def _stamp_exit(pidfile: Path, pid: int) -> None:
+    """Set the pidfile mtime to the exit time, so ``down_since`` is not the start time."""
+    try:
+        if int(pidfile.read_text(encoding="utf-8").split()[0]) == pid:
+            os.utime(pidfile)
+    except (OSError, ValueError, IndexError) as exc:
+        log.debug("could not stamp listener exit on %s: %s", pidfile, exc)
+
+
+def _wait_for_wake(
+    state_dir: Path,
+    agent_id: str,
+    pidfile: Path,
+    timeout_s: float,
+    poll_s: float,
+    clk: Clock,
+) -> tuple[int, str]:
+    my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
     while True:
         # Check supersession

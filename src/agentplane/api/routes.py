@@ -26,7 +26,12 @@ from agentplane.cli.project import (
 )
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
+from agentplane.services.ports import (
+    BackgroundJobs,
+    KnowledgeSink,
+    ListenerHealth,
+    ListenerHealthFactory,
+)
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -132,7 +137,7 @@ class ApiRouter:
         config_path: Path | None = None,
         clock: Clock | None = None,
         knowledge: KnowledgeSink | None = None,
-        listener_health: ListenerHealth | None = None,
+        listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
         version: str = "0.1.0",
     ) -> None:
@@ -140,9 +145,12 @@ class ApiRouter:
         self._clock = clock or utc_now
         self._started_at = self._clock()
         self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
-        self._listener_health = listener_health
+        self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
+
+    def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
+        return None if self._listeners is None else self._listeners(state_dir)
 
     def resolve_project_for_route(self, project_id: str) -> ResolvedProject:
         """Resolve a project id from the registry for a ``/v1/projects/{id}/...`` route."""
@@ -351,7 +359,7 @@ class ApiRouter:
                 "health": controller.status(
                     sdir,
                     clock=self._clock,
-                    listener_health=self._listener_health,
+                    listener_health=self._listener_health(sdir),
                     background_jobs=self._background_jobs,
                 )
             }
@@ -360,7 +368,7 @@ class ApiRouter:
                 "controller": controller.status(
                     sdir,
                     clock=self._clock,
-                    listener_health=self._listener_health,
+                    listener_health=self._listener_health(sdir),
                     background_jobs=self._background_jobs,
                 )
             }
@@ -388,7 +396,7 @@ class ApiRouter:
             st = monitor.status(
                 state_dir=sdir,
                 clock=self._clock,
-                listener_health=self._listener_health,
+                listener_health=self._listener_health(sdir),
                 background_jobs=self._background_jobs,
             )
             return {"agents": st["agents"], "alerts": st["alerts"]}

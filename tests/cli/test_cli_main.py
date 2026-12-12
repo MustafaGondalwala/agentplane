@@ -8,6 +8,7 @@ import os
 import socketserver
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -437,6 +438,12 @@ def test_file_listener_health_and_run_listener(tmp_path: Path) -> None:
     rc, msg = run_listener(sdir, "ap-core", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
     assert rc == 2
     assert "timeout" in msg
+
+    # down_since is when the listener exited, not when it started
+    started = time.time()
+    rc, _ = run_listener(sdir, "ap-core", timeout_s=0.3, poll_s=0.01, clock=lambda: START)
+    assert rc == 2
+    assert pidfile.stat().st_mtime >= started + 0.25
 
     # handle_hook direct check
     assert handle_hook("cursor", "preToolUse", {"toolName": "Bash"}, state_dir=sdir) is True
