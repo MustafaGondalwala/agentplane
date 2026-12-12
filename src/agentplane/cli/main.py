@@ -49,8 +49,8 @@ from agentplane.cli.project import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal, terminal_human
-from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.agents import PLANE_TIERS
+from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.embeddings.host import (

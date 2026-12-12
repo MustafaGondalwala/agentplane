@@ -476,7 +476,7 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
 
 
 def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) -> None:
-    srv, _, cfg = daemon
+    srv, sessions, cfg = daemon
     state = cfg.parent / "demo" / ".agentplane"
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
@@ -510,7 +510,7 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
         )
         return status, payload
 
-    assert post("/agents", {"agent_id": "master", "tier": "master"})[0] == 200
+    _register(srv.port, sessions, "demo", (("master", "master"),))
     status, made = post("/work", {"task_id": task})
     assert status == 200
     close = f"/work/{made['items'][0]['item_id']}/close"
@@ -568,15 +568,12 @@ def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any
 
 
 def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
-    srv, _, cfg = daemon
+    srv, sessions, cfg = daemon
     repo = cfg.parent / "demo"
     (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
     hdr = {"Authorization": "Bearer test-bearer"}
     tasks = "/v1/projects/demo/tasks"
-    master = {"agent_id": "master", "tier": "master"}
-    assert (
-        _request(srv.port, "POST", "/v1/projects/demo/agents", body=master, headers=hdr)[0] == 200
-    )
+    _register(srv.port, sessions, "demo", (("master", "master"),))
     spec = {"title": "Spec", "created_by": "master"}
     created = _request(srv.port, "POST", tasks, body=spec, headers=hdr)[2]
     base = f"{tasks}/{created['task']['task_id']}/actions"
