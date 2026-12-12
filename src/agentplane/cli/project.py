@@ -22,6 +22,7 @@ from agentplane.services.knowledge import KnowledgeStore
 
 __all__ = [
     "DEFAULT_PORT",
+    "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
@@ -241,6 +242,10 @@ def is_registered(resolved: ResolvedProject, config_path: Path | None = None) ->
     return _record_from_entry(resolved.id, entry).state_dir == resolved.state_dir
 
 
+class ProjectIdInUseError(ValueError):
+    """The requested project id belongs to another repository."""
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -269,7 +274,7 @@ def add_project(
         if isinstance(other, Mapping):
             holder = _record_from_entry(pid, other)
             if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                raise ValueError(
+                raise ProjectIdInUseError(
                     f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
                     f"or run: agentplane project remove {pid}"
                 )
