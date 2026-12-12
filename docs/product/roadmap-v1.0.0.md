@@ -1,6 +1,6 @@
 # agentplane 1.0.0 roadmap
 
-Status: accepted · Owner: ap-product · Date: 2026-12-12 · Progress audited: 2026-12-12 against `main` at `ef5413d` (merged PRs **#60–#100**)
+Status: accepted · Owner: ap-product · Date: 2026-12-12 · Progress audited: 2026-12-12 against `main` at `6743102` (merged PRs from **#60** to **#126**)
 The human approved the open questions in [prd.md](prd.md) §7, the scope changes in [roadmap-v0.2.md](roadmap-v0.2.md) §7, and [ADR-0005](../adr/0005-context-and-knowledge-store.md) and [ADR-0006](../adr/0006-semantic-repo-index.md).
 Related: [prd.md](prd.md) · [roadmap-v0.2.md](roadmap-v0.2.md) · [competition.md](competition.md) · goal `goal_7ff942b3a5`
 
@@ -24,7 +24,7 @@ Lane detail and the week grid stay in [roadmap-v0.2.md](roadmap-v0.2.md) §4 and
 
 | Phase | Status (2026-12-12) | What closes | Done when |
 |---|---|---|---|
-| **P0** | **Met** (#60, #76; e2e suite from #53) | Onboarding week 1 on macOS (`serve --detach` and `doctor`) | `init` leaves one detached daemon running, a second start does not launch another process, and `doctor` names the next command for each failed check. The five-minute journey is green on macOS |
+| **P0** | **Met** (#60, #76, #103; e2e suite from #53) | Onboarding week 1 on macOS (`serve --detach` and `doctor`) | `init` leaves one detached daemon running, a second start does not launch another process, and `doctor` names the next command for each failed check. The five-minute journey is green on macOS |
 | **P1** | **Partial** (#67, #69, #71). Open: the Health page still reads a mock | The rest of week 1 | `GET /v1/projects/{project}/health` is the Health page's source. Tickets have short ids (`T-12`). `agentplane join` prints the one prompt for a new chat |
 | **P2** | **In progress** | Weeks 2 and 3 of lanes A–G | The week 2 and week 3 cells in the v0.2 grid are done, including daemon autostart across reboots, pack on register, the knowledge report, the index, the new HTTP groups, dispatch packets, and anchor checks |
 | **P3** | Open | Release candidate and dogfood | The week 4 cells are done, and the PRD §6 metrics pass on the origin repository and on one outside repository |
@@ -36,12 +36,12 @@ Weeks 2 and 3, by lane. The cell text in the v0.2 grid is the checklist. A cell 
 
 | Lane | Week 2 | Week 3 |
 |---|---|---|
-| A Onboarding | **Met**: daemon autostart (#72); join prompt (#69, #78) | **Met**: uninstall (#76); five-minute e2e test (#53). The lane's done-when (two chats in under five minutes from the README only) is still open |
+| A Onboarding | **Met**: daemon autostart (#72); join prompt (#69, #78) | **Met**: uninstall (#76); five-minute e2e test (#53). The README quick start is in (#126); no timed run of the lane's done-when (two chats in under five minutes from the README only) is recorded |
 | B Context | **Met**: pack on register, session start for a bound session, checkpoints (#61, #74, #80) | **Partial**: `resume` (#74). Open: budget tuning on two repositories |
-| C Knowledge | **Partial**: submit-work and ticket fixed refuse to close without a report, and REST keeps it (#73, #74, #92, #94). The stop hook only reminds. Open: curator flow; automatic candidates from threads and tickets | **Partial**: manual `knowledge sweep-evidence` (#80); Knowledge page on mock data (#65). Open: check on commit; review ages; distill; knowledge list route |
-| D Scan and index | **Met**: chunking; embedding providers; `index.db` (#64, #68). `index` defaults to the test `stub` provider, so real embeddings need `--provider` | **Partial**: unchanged chunks are not re-embedded, and a provider change re-embeds (#64, #98). Open: hybrid search (`search` is keyword only); eval set and recall target |
+| C Knowledge | **Partial**: submit-work and ticket fixed refuse to close without a report, and REST keeps it (#73, #74, #92, #94). The stop hook reminds about a checkpoint only and asks for no report. Open: curator flow; automatic candidates from threads and tickets | **Partial**: manual `knowledge sweep-evidence` (#80); Knowledge page on mock data (#65). Open: check on commit; review ages; distill; knowledge list route |
+| D Scan and index | **Met**: chunking; embedding providers; `index.db` (#64, #68). `index` defaults to the test `stub` provider, so real embeddings need `--provider` | **Partial**: unchanged chunks are not re-embedded, and a provider change re-embeds (#64, #98). `search` is keyword only, also on SQLite without FTS5 (#104). Open: hybrid search; eval set and recall target |
 | E API and controller | **Partial**: project `/health` and short ticket ids (#67). Open: `/context` and `/knowledge` REST routes (MCP has `plane_context`, and `plane_knowledge` for proposals only); ticket views and links | **Partial**: `/work` routes (#87). Open: `/search` route and tool; MCP dispatch tool; stale-ticket alerts (only ack and ETA nudges exist) |
-| F Orchestrator | **Met**: assignment proposal and confirmed order, from `work assign` and REST (#66, #87) | **Partial**: `work packet` builds a dispatch packet (#75, #87). Open: subagent closure; nothing outside tests can mark a work item done |
+| F Orchestrator | **Met**: assignment proposal and confirmed order, from `work assign` and REST (#66, #87). Items come from approved plans with structured steps; a proposal names an owner only with a module map and an eligible listening agent | **Partial**: `work packet` builds a dispatch packet (#75, #87). Open: subagent closure; nothing outside tests can mark a work item done |
 | G Work specs | **Partial**: anchor and pattern checks exist in `validate_plan` (#75), but no interface sets `require_spec` or passes the symbol map | **Met**: one-step packets and the blocked-step ask, from `work packet` and `work block` (#75, #79, #87). The 10-task small-model benchmark is week 4 |
 
 Work specs stay optional unless the plan sets `require_spec`. Free-text steps stay valid when that flag is off.
@@ -50,25 +50,25 @@ Work specs stay optional unless the plan sets `require_spec`. Free-text steps st
 
 The dogfood week measures [prd.md](prd.md) §6. Week 4 of the grid is the same exit: the context quiz, knowledge publish and supersede, search recall, controller fault injection, an end-to-end goal run, and the ten-task small-model benchmark.
 
-## 3. Must progress (merged PRs #60–#100)
+## 3. Must progress (merged PRs #60–#126)
 
-Evidence date: 2026-12-12, `main` at `ef5413d`. **Met** means a user can reach the behaviour on `main`. **Partial** names what is missing. Neither means the §6 dogfood metric already passed. Open pull requests do not count.
+Evidence date: 2026-12-12, `main` at `6743102`. **Met** means a user can reach the behaviour on `main`. **Partial** names what is missing. Neither means the §6 dogfood metric already passed. Open pull requests do not count.
 
 | Must / item | Status | Evidence (merged PR) and what is open |
 |---|---|---|
 | M3 short ids and required module | **Partial** | Short ids and the module rule are met (#67, #71). Open: stale-ticket alerts |
-| M7 scan and semantic index | **Partial** | Scan, chunks, embeddings and `index.db` (#64, #68). Open: search is keyword (FTS5) only, so stored vectors are not used; the default provider is the test `stub` |
-| M8 install / init / join / doctor | **Met** from source, for Claude Code | #60, #69, #70, #76. There is no published package yet (P4) |
-| M9 `serve` detach / daemon lifecycle | **Met** (core) | #60; autostart across reboot #72. The dashboard is served only after a UI build (`ui/`) |
+| M7 scan and semantic index | **Partial** | Scan, chunks, embeddings and `index.db` (#64, #68, #104). Open: search is keyword only, so stored vectors are not used; the default provider is the test `stub`; no `team.toml`, blueprint page or `/agentplane:understand` |
+| M8 install / init / join / doctor | **Met** from source, for Claude Code | #60, #69, #70, #76, #103. There is no published package yet (P4) |
+| M9 `serve` detach / daemon lifecycle | **Met** (core) | #60; signals stop the daemon (#103); autostart across reboot #72. The dashboard is served only after a UI build (`ui/`) |
 | M14 worker validation and health | **Partial** | Controller and `GET /v1/projects/{project}/health` (#67). Open: the Health page still reads a mock (`USE_HEALTH_MOCKS`); knowledge-debt alerts; dogfood proof of the 10–20 s validation |
 | M15 context packs on register | **Partial** | Pack with rules, module brief, open work and handoffs (#61, #74, #80). Open: knowledge entries, symbol map and active agents are not in the pack |
-| M16 dispatch for agents and subagents | **Partial** | Proposal, confirmed order, packet and blocked-step ask from `agentplane work` and `/v1/.../work` (#66, #75, #79, #87). Open: no MCP tool; a work item cannot be closed, so later steps never become ready. Plans are submitted over REST only |
+| M16 dispatch for agents and subagents | **Partial** | Proposal, confirmed order, packet and blocked-step ask from `agentplane work` and `/v1/.../work` (#66, #75, #79, #87). Open: no MCP tool; a work item cannot be closed, so a step with `depends_on` stays blocked. Plans are submitted over REST only |
 | M17 structured work specs | **Partial** | `validate_plan` enforces specs when `require_spec` is set (#75; standards headings #96), but no CLI, REST or MCP call can set it, and the symbol-map checks run only in tests |
 | S2 knowledge store and capture | **Partial** | Store, and a required report on closing that is kept (#73, #74, #84, #92, #94). Open: the CLI and MCP have no submit-work or ticket-fixed call; automatic candidates; curator flow and supersede |
-| P0 done-when | **Met** | #60, #76, e2e #53 |
+| P0 done-when | **Met** | #60, #76, #103, e2e #53 |
 | P1 done-when | **Partial** | Short ids and `join` met (#67, #69, #71). Open: the Health page's source is a mock |
 
-### PR → Must map (#60–#100)
+### PR → Must map (#60–#126)
 
 Pull requests in this range that are not listed are fixes to the dashboard, the daemon, documents or CI and change no status.
 
@@ -100,8 +100,11 @@ Pull requests in this range that are not listed are fixes to the dashboard, the 
 | #92, #94 | Keep closing reports in the daemon and stdio MCP | S2, lane C week 2 |
 | #96 | Standards headings checked with `require_spec` | M17 (service only) |
 | #98 | Re-embed on provider change | M7, lane D week 3 |
+| #103 | Signals stop the daemon; detach fix | P0, M8, M9 |
+| #104 | Keyword search on SQLite without FTS5 | M7 |
+| #126 | README quick start | Lane A |
 
-Still open before the tag: the Health page on live data, `/context`, `/knowledge` and `/search` routes, stale-ticket alerts, work-item and subagent closure, a way to set `require_spec`, automatic knowledge candidates, hybrid search and its recall target, the context quiz (9 of 10), the curator flow, the README quick start, P3 dogfood metrics, and the P4 published-name decision ([competition.md](competition.md) §4).
+Still open before the tag: the Health page on live data, `/context`, `/knowledge` and `/search` routes, stale-ticket alerts, work-item and subagent closure, a way to set `require_spec`, automatic knowledge candidates, hybrid search and its recall target, the context quiz (9 of 10), the curator flow, a timed README-only journey, P3 dogfood metrics, and the P4 published-name decision ([competition.md](competition.md) §4).
 
 ## 4. Exit
 
