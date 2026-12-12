@@ -44,7 +44,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane status` | Declared status (`idle`, `busy`, `blocked`) and observed activity | F6, ADR-0004 |
 | `agentplane ticket list \| show \| concerns \| raise-concern \| accept-concern \| decline-concern \| report \| triage \| assign \| start \| eta \| fixed \| verify \| close \| reject \| duplicate \| promote` | QA-gated tickets | F7, F8 |
 | `agentplane task create \| list \| show \| assign \| submit-plan \| submit-work \| submit-review \| submit-qa \| gate-decide \| pending-gates \| board` | SDLC tasks and gates. `gate-decide` is human only | F9, F10, F11 |
-| `agentplane work materialize \| ready \| assign \| packet \| block` | Work items from an approved plan, their owner and one-step dispatch packets. `assign` only proposes until `--owner` is given. Nothing is launched (N1) | lanes F, G |
+| `agentplane work materialize \| ready \| assign \| packet \| block \| close` | Work items from an approved plan, their owner and one-step dispatch packets. `assign` only proposes until `--owner` is given. `close` takes the knowledge report as `--knowledge-json`. Nothing is launched (N1) | lanes F, G |
 | `agentplane bus publish \| poll \| recent \| stats` | Event bus for diagnostics | F2 |
 | `agentplane settings show \| set` | Project and user settings | F26 |
 | `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |
