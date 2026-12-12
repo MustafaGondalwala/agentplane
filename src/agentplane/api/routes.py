@@ -26,7 +26,6 @@ from agentplane.cli.project import (
 )
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.dispatch import DispatchService
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -341,8 +340,6 @@ class ApiRouter:
 
         if tail[0] == "tickets":
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
-        if tail[0] == "work":
-            return self._handle_work(resolved, method, tail, qs, body)
         if tail[0] == "tasks":
             return self._handle_tasks(wf_svc, method, tail, qs, body)
         if tail[0] == "gates":
@@ -417,50 +414,6 @@ class ApiRouter:
                 row = agents_repo.get_agent(conn, aid)
             return {"agent": row}
         raise NotFoundError(f"unsupported method {method} for agents")
-
-    def _handle_work(
-        self,
-        resolved: ResolvedProject,
-        method: str,
-        tail: list[str],
-        qs: Mapping[str, list[str]],
-        body: dict[str, Any],
-    ) -> dict[str, Any]:
-        modules: str | None = None
-        for path in (
-            resolved.repo_path / ".agentplane" / "modules.toml",
-            resolved.state_dir / "modules.toml",
-        ):
-            if path.is_file():
-                modules = path.read_text(encoding="utf-8")
-                break
-        svc = DispatchService(
-            resolved.state_dir,
-            clock=self._clock,
-            modules_toml=modules,
-            listener_health=self._listener_health,
-        )
-        if tail == ["work", "ready"] and method == "GET":
-            return {"items": svc.ready(module=_first_qs(qs, "module")), "next": None}
-        if len(tail) == 3 and tail[2] == "packet" and method == "POST":
-            return {
-                "packet": svc.packet(
-                    tail[1],
-                    plane_id=str(body.get("plane_id") or ""),
-                    objective=None if body.get("objective") is None else str(body.get("objective")),
-                    context_pack=body.get("context_pack")
-                    if isinstance(body.get("context_pack"), dict)
-                    else None,
-                )
-            }
-        if len(tail) == 3 and tail[2] == "block" and method == "POST":
-            return svc.block(
-                tail[1],
-                by=str(body.get("actor") or body.get("by") or ""),
-                reason=str(body.get("reason") or ""),
-                planner=None if body.get("planner") is None else str(body.get("planner")),
-            )
-        raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
 
     def _handle_tickets(
         self,
