@@ -19,7 +19,7 @@ def _project(plane: Plane, *parts: str) -> str:
     project = plane.add_repo(*parts)
     plane.register(project, MASTER, tier="master")
     plane.register(project, WORKER, tier="worker", parent=MASTER)
-    plane.api("POST", project, "settings", {"key": "master_address", "value": MASTER})
+    plane.set_setting(project, "master_address", MASTER)
     return project
 
 
@@ -95,7 +95,7 @@ def test_missed_eta_wakes_the_owner_once(plane: Plane) -> None:
 def test_quarantine_releases_a_dead_agents_ticket(plane: Plane) -> None:
     project = _project(plane, "app")
     plane.register(project, "ap-qa")
-    plane.api("POST", project, "settings", {"key": "qa_agent", "value": "ap-qa"})
+    plane.set_setting(project, "qa_agent", "ap-qa")
     ticket_id = plane.api(
         "POST",
         project,

@@ -40,6 +40,7 @@ from agentplane.services.ports import (
     ListenerHealthFactory,
 )
 from agentplane.services.pulls import PullService
+from agentplane.services.roles import HumanVia, change_setting
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -346,7 +347,7 @@ class ApiRouter:
         if tail[0] == "gates":
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
-            return self._handle_settings(sdir, method, body)
+            return self._handle_settings(sdir, method, body, auth)
         if tail == ["health"] and method == "GET":
             return {
                 "health": controller.status(
@@ -770,7 +771,7 @@ class ApiRouter:
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
 
     def _handle_settings(
-        self, state_dir: Path, method: str, body: dict[str, Any]
+        self, state_dir: Path, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
         if method == "GET":
             if not database_file(state_dir).exists():
@@ -789,9 +790,14 @@ class ApiRouter:
                 raise InvalidTransitionError("setting key is required")
             now = iso(self._clock())
             with write_connection(state_dir) as conn:
-                settings_repo.set_setting(conn, key, value, now=now)
+                change_setting(conn, key, value, human_via=_human_via(auth), now=now)
             return {"key": key, "value": value}
         raise NotFoundError(f"unknown settings method: {method}")
+
+
+def _human_via(auth: str | None) -> HumanVia | None:
+    """Only a dashboard session is the human over HTTP."""
+    return "dashboard" if auth == "session" else None
 
 
 def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:

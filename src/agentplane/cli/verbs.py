@@ -14,8 +14,9 @@ from typing import Any
 
 from agentplane.api.errors import ForbiddenError
 from agentplane.domain.talk import HUMAN
+from agentplane.services.roles import HumanVia
 
-__all__ = ["AddParser", "json_list", "json_object", "require_human_terminal"]
+__all__ = ["AddParser", "json_list", "json_object", "require_human_terminal", "terminal_human"]
 
 AddParser = Callable[..., argparse.ArgumentParser]
 
@@ -47,3 +48,13 @@ def require_human_terminal(actor: str) -> str:
     if actor == HUMAN and not sys.stdin.isatty():
         raise ForbiddenError("acting as 'human' needs an interactive terminal")
     return actor
+
+
+def terminal_human(actor: str) -> HumanVia | None:
+    """``"terminal"`` when a person at an interactive terminal acts as ``human``.
+
+    No identity at a terminal is the human. An agent identity never is.
+    """
+    if actor in ("", HUMAN) and sys.stdin.isatty():
+        return "terminal"
+    return None
