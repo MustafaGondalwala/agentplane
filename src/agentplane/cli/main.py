@@ -54,6 +54,7 @@ from agentplane.cli.project import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal
+from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider, ollama_ready
 from agentplane.embeddings.host import (
@@ -1191,6 +1192,8 @@ def _run_command(
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)
+        if is_reserved_event(args.channel, args.kind):
+            raise ForbiddenError("gate, system and task events are emitted by the plane only")
         with write_connection(sdir) as conn:
             res = bus.publish(
                 conn,

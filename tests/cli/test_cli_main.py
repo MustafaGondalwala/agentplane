@@ -301,6 +301,10 @@ def test_cli_end_to_end_commands(
         )[0]
         == 0
     )
+    for extra in (["--channel", "gate", "--kind", "note"], ["--kind", "gate.approved"]):
+        forged = ["--config", str(cfg), "--as", "ap-core", "bus", "publish", "--to", "all"]
+        code, _ = _run_json([*forged, *extra, "--summary", "s"], env=env, cwd=repo, capsys=capsys)
+        assert code != 0
     assert (
         _run_json(
             ["--config", str(cfg), "settings", "set", "foo", "bar"],
