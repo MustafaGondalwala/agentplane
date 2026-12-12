@@ -79,6 +79,8 @@ files = ["src/agentplane"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Fixture trees under tests/fixtures/** are sample repos, not pytest suites (PR #45 QA).
+norecursedirs = [".*", "build", "dist", "fixtures"]
 addopts = ["--strict-markers", "--strict-config"]
 
 [tool.coverage.run]
