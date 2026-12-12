@@ -13,6 +13,7 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
@@ -46,6 +47,7 @@ from agentplane.runtimes.client_config import (
     ClaudeCodeWriter,
     ClientConfigError,
     apply_planned,
+    has_static_token,
     hook_command,
     render_diff,
     uninstall_client,
@@ -528,6 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_hk.add_argument("event")
 
     add(sub, "mcp", help="Run stdio MCP shim bound to the resolved project")
+    add(sub, "mcp-headers", help="Print the daemon auth header for Claude Code's headersHelper")
     add(sub, "doctor", help="Check project, database, and user token config")
     return p
 
@@ -552,7 +555,7 @@ def _run_command(
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
-        token = ensure_bearer_token(cfg)
+        ensure_bearer_token(cfg)
         doc = load_user_config(cfg)
         port = int((doc.get("daemon") or {}).get("port") or DEFAULT_PORT)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
@@ -563,7 +566,6 @@ def _run_command(
                 state_dir=sdir,
                 project_id=rec.id,
                 port=port,
-                token=token,
                 yes=bool(args.yes),
                 clock=clock,
             )
@@ -1132,6 +1134,13 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         return _check("client", True, "Claude Code was not detected", None)
     mcp_path = resolved.repo_path / ".mcp.json"
     url = ""
+    if mcp_path.is_file() and has_static_token(mcp_path.read_text(encoding="utf-8")):
+        return _check(
+            "client",
+            False,
+            f".mcp.json holds the daemon token. next: {_CLIENT_NEXT}",
+            _CLIENT_NEXT,
+        )
     if mcp_path.is_file():
         try:
             loaded = json.loads(mcp_path.read_text(encoding="utf-8"))
@@ -1302,13 +1311,37 @@ def _run_master(
     return 64, None
 
 
+_ROTATE = "next: agentplane serve --rotate"
+
+
+def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
+    """Print the Authorization header, only for this machine's daemon URL.
+
+    The URL comes from a file in the repository, so anything but the loopback daemon
+    gets nothing.
+    """
+    url = env.get("CLAUDE_CODE_MCP_SERVER_URL", "")
+    daemon = load_user_config(config_path).get("daemon") or {}
+    token = daemon.get("bearer_token")
+    port = daemon.get("port")
+    parts = urlsplit(url)
+    # Compare the whole authority: URL parsers disagree on userinfo and backslashes.
+    if parts.scheme != "http" or parts.netloc != f"127.0.0.1:{port}":
+        sys.stderr.write(f"mcp-headers: {url!r} is not the local daemon; no token printed\n")
+        return 1
+    if not token:
+        sys.stderr.write(f"mcp-headers: no daemon token. next: {_CLIENT_NEXT}\n")
+        return 1
+    sys.stdout.write(json.dumps({"Authorization": f"Bearer {token}"}) + "\n")
+    return 0
+
+
 def _init_claude(
     repo: Path,
     *,
     state_dir: Path,
     project_id: str,
     port: int,
-    token: str,
     yes: bool,
     clock: Clock,
 ) -> dict[str, Any]:
@@ -1317,7 +1350,7 @@ def _init_claude(
     if not detected:
         sys.stderr.write("Claude Code was not detected. Client files were not written.\n")
         return {"detected": False, "applied": [], "skipped": True, "next": None}
-    planned = _CLAUDE.plan(repo, project_id=project_id, port=port, token=token)
+    planned = _CLAUDE.plan(repo, project_id=project_id, port=port)
     diff = render_diff(planned)
     if diff:
         sys.stderr.write(diff)
@@ -1331,8 +1364,16 @@ def _init_claude(
         if answer not in {"y", "yes"}:
             sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
             return {"detected": True, "applied": [], "skipped": True, "next": _CLIENT_NEXT}
+    had_token = any(item.kind == "mcp" and has_static_token(item.before) for item in planned)
     applied = apply_planned(repo, planned, state_dir=state_dir, project_id=project_id, clock=clock)
-    return {"detected": True, "applied": applied, "skipped": False, "next": None}
+    if had_token:
+        sys.stderr.write(f".mcp.json held the daemon token and may be in git history. {_ROTATE}\n")
+    return {
+        "detected": True,
+        "applied": applied,
+        "skipped": False,
+        "next": "agentplane serve --rotate" if had_token else None,
+    }
 
 
 def _init_autostart(
@@ -1442,6 +1483,9 @@ def main(
     _apply_global_defaults(args)
     as_json = bool(args.as_json)
     resolved: ResolvedProject | None = None
+    if args.cmd == "mcp-headers":
+        # Protocol output only: no project, no banner.
+        return _mcp_headers(args.config, environ)
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
         if (

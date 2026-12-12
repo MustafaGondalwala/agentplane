@@ -21,7 +21,7 @@ import pytest
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
@@ -859,7 +859,8 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     http = mcp["mcpServers"]["agentplane"]
     assert http["type"] == "http"
     assert http["url"] == "http://127.0.0.1:8766/mcp/demo"
-    assert http["headers"]["Authorization"].startswith("Bearer ")
+    assert http["headersHelper"] == "agentplane mcp-headers"
+    assert "headers" not in http
     stdio = mcp["mcpServers"]["agentplane-stdio"]
     assert stdio["command"] == "agentplane"
     assert stdio["args"] == ["mcp", "--project", "demo"]
@@ -1005,8 +1006,7 @@ def test_partial_client_write_names_uninstall(
 
     repo = tmp_path / "demo"
     (repo / ".claude").mkdir(parents=True)
-    bearer = "mcp-test-value"
-    planned = ClaudeCodeWriter().plan(repo, project_id="demo", port=8766, token=bearer)
+    planned = ClaudeCodeWriter().plan(repo, project_id="demo", port=8766)
     original = Path.write_text
 
     def fail_settings(self: Path, *args: Any, **kwargs: Any) -> int:
@@ -1349,7 +1349,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         runtime.stop()
 
 
-def test_nothing_init_backs_up_lets_the_token_into_git(
+def test_init_keeps_the_token_out_of_every_file_git_would_add(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = tmp_path / "config.toml"
@@ -1358,20 +1358,25 @@ def test_nothing_init_backs_up_lets_the_token_into_git(
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
-    init = ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"]
-
-    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
-    # A second write over a changed file copies the token-bearing original to backups/.
+    token = ensure_bearer_token(cfg)
+    # What an earlier version wrote.
+    legacy = {"type": "http", "url": "http://127.0.0.1:8766/mcp/demo"}
+    legacy_headers = {"Authorization": f"Bearer {token}"}
     mcp = repo / ".mcp.json"
-    edited = json.loads(mcp.read_text(encoding="utf-8"))
-    edited["mcpServers"]["agentplane"]["url"] = "http://127.0.0.1:1/mcp/demo"
-    mcp.write_text(json.dumps(edited), encoding="utf-8")
-    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+    mcp.write_text(
+        json.dumps({"mcpServers": {"agentplane": {**legacy, "headers": legacy_headers}}}),
+        encoding="utf-8",
+    )
+    (repo / ".agentplane").mkdir()
+    _, report = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    assert "holds the daemon token" in _checks(report)["client"]["detail"]
 
-    token = read_bearer_token(cfg)
-    assert token is not None
-    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
-    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+    init = ["--config", str(cfg), "--json", "init", "--yes", str(repo), "--id", "demo"]
+    assert main(init, env={}, cwd=tmp_path, clock=lambda: START) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["result"]["client"]["next"] == "agentplane serve --rotate"
+    assert "agentplane serve --rotate" in out.err
+
     listed = subprocess.run(  # noqa: S603
         [git, "-C", str(repo), "ls-files", "--others", "--exclude-standard"],
         check=True,
@@ -1379,9 +1384,40 @@ def test_nothing_init_backs_up_lets_the_token_into_git(
         text=True,
     ).stdout.splitlines()
     assert ".mcp.json" in listed
-    leaks = [
-        name
-        for name in listed
-        if name != ".mcp.json" and token in (repo / name).read_text("utf-8", errors="replace")
-    ]
-    assert leaks == []
+    assert [n for n in listed if token in (repo / n).read_text("utf-8", errors="replace")] == []
+    # The backup of the old file still has it, and git does not see it.
+    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
+    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+
+
+def test_mcp_headers_answers_only_the_local_daemon(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    token = ensure_bearer_token(cfg, port=8766)
+
+    def helper(url: str | None, config: Path = cfg) -> tuple[int, str, str]:
+        env = {} if url is None else {"CLAUDE_CODE_MCP_SERVER_URL": url}
+        rc = main(["--config", str(config), "mcp-headers"], env=env, cwd=tmp_path)
+        out = capsys.readouterr()
+        return rc, out.out, out.err
+
+    rc, out, _ = helper("http://127.0.0.1:8766/mcp/demo")
+    assert (rc, json.loads(out)) == (0, {"Authorization": f"Bearer {token}"})
+    for url in (
+        None,
+        "https://127.0.0.1:8766/mcp/demo",
+        "http://127.0.0.1:9999/mcp/demo",
+        "http://evil.example:8766/mcp/demo",
+        "http://127.0.0.1:8766@evil.example/mcp/demo",
+        "http://evil.example\\@127.0.0.1:8766/mcp/demo",
+        "http://localhost:8766/mcp/demo",
+    ):
+        rc, out, err = helper(url)
+        assert (rc, out) == (1, ""), url
+        assert "no token printed" in err
+    empty = tmp_path / "empty.toml"
+    empty.write_text("[daemon]\nport = 8766\n", encoding="utf-8")
+    rc, out, err = helper("http://127.0.0.1:8766/mcp/demo", empty)
+    assert (rc, out) == (1, "")
+    assert "no daemon token" in err
