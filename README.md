@@ -94,11 +94,11 @@ restart its listener again and again.
 
 ### If port 8766 is taken
 
-`init` has no port option. Start the daemon on another port first, then run `init`, which reuses it:
+`init` says so before it writes anything. Pick a free port; it is saved in `~/.config/agentplane/config.toml`, and
+`serve` uses it from then on:
 
 ```sh
-agentplane serve --detach --port 8800 3</dev/null
-agentplane init 3</dev/null
+agentplane init --port 8800 3</dev/null
 ```
 
 ### Stop and remove
