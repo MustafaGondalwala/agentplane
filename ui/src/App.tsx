@@ -10,6 +10,7 @@ import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { ListenersPage } from "./pages/ListenersPage";
+import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
 import { TicketPage, TicketsPage } from "./pages/TicketsPage";
@@ -21,6 +22,7 @@ const PAGE_TITLES: Record<string, string> = {
   talk: "Talk",
   tickets: "Tickets",
   knowledge: "Knowledge",
+  search: "Search",
   health: "Health",
   listeners: "Listeners",
 };
@@ -50,6 +52,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
   if (section === "tickets") return <TicketsPage />;
   if (section === "knowledge") return <KnowledgePage />;
+  if (section === "search") return <SearchPage />;
   if (section === "health") return <HealthPage />;
   if (section === "listeners") return <ListenersPage />;
   return (

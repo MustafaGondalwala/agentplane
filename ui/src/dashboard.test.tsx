@@ -14,6 +14,7 @@ import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
 import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
+import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
 import { TicketsView } from "./pages/TicketsPage";
@@ -553,6 +554,13 @@ describe("dashboard pages", () => {
     expect(bare.entries[0]?.kind).toBe("gotcha");
     expect(bare.entries[0]?.status).toBe("proposed");
     expect(bare.entries[0]?.id).toBe("Only title");
+  });
+
+  it("renders the Search stub with project name and no inline styles", () => {
+    const search = mount(<SearchView projectName="Core" />);
+    expect(search.textContent).toContain("Core · Search");
+    expect(search.textContent).toContain("Search is not wired yet.");
+    expect(search.querySelectorAll("[style]").length).toBe(0);
   });
 
   it("groups knowledge by first scope then status and renders empty/loading/error", () => {

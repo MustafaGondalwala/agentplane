@@ -86,6 +86,15 @@ export function AppShell({
             state={connection}
             {...(lastSeen ? { lastSeen } : {})}
           />
+          {projectId ? (
+            <a
+              class={section === "search" ? "shell-header-link is-current" : "shell-header-link"}
+              href={projectHref(projectId, "search")}
+              {...(section === "search" ? { "aria-current": "page" as const } : {})}
+            >
+              Search
+            </a>
+          ) : null}
         </div>
       </header>
       <div class="shell-layout">
