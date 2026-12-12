@@ -58,6 +58,9 @@ class DaemonScheduler:
         """Run one deterministic sweep pass across all registered projects."""
         summary: dict[str, Any] = {"projects": {}}
         for rec in list_projects(self._config_path):
+            if (rec.repo_path / ".agentplane").is_symlink():
+                log.warning("skipping project %s: .agentplane is a symlink", rec.id)
+                continue
             if not database_file(rec.state_dir).exists():
                 continue
             try:
