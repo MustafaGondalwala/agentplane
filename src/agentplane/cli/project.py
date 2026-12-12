@@ -28,6 +28,7 @@ __all__ = [
     "ensure_bearer_token",
     "format_project_banner",
     "get_project",
+    "knowledge_store",
     "list_projects",
     "load_user_config",
     "read_bearer_token",
