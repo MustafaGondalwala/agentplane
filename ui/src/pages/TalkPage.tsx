@@ -123,17 +123,17 @@ export function TalkView({
             <tbody>
               {threads.map((thread) => (
                 <tr key={thread.thread_id}>
-                  <td>{thread.kind}</td>
-                  <td>{thread.from_agent}</td>
-                  <td>{thread.to_agent}</td>
+                  <td data-label="Kind">{thread.kind}</td>
+                  <td data-label="From">{thread.from_agent}</td>
+                  <td data-label="To">{thread.to_agent}</td>
                   <th scope="row">
                     <a href={projectHref(projectId, "talk", thread.thread_id)}>{thread.subject}</a>
                   </th>
-                  <td>
+                  <td data-label="Status">
                     <StatusPill tone={thread.status === "escalated" ? "warn" : "neutral"}>{thread.status}</StatusPill>
                   </td>
-                  <td>{etaLabel(thread)}</td>
-                  <td>{roundLabel(thread)}</td>
+                  <td data-label="ETA">{etaLabel(thread)}</td>
+                  <td data-label="Round">{roundLabel(thread)}</td>
                 </tr>
               ))}
             </tbody>
