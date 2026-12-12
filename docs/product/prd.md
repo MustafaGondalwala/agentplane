@@ -1,7 +1,9 @@
-# agentplane v0.1: product requirements
+# agentplane product requirements
 
-Status: draft for review · Owner: ap-product · Last updated: 2026-12-07
+Status: accepted for the **1.0.0** tag · Owner: ap-product · Last updated: 2026-12-12
 Related: [roadmap-v1.0.0.md](roadmap-v1.0.0.md) · [roadmap-v0.2.md](roadmap-v0.2.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) · [feature-inventory.md](feature-inventory.md)
+
+The first tagged release is **1.0.0**. Its Must list is the original v0.1 Musts (M1–M14) plus the human-approved changes in [roadmap-v0.2.md](roadmap-v0.2.md) §7 (folded below on 2026-12-12). Phasing to the tag is in [roadmap-v1.0.0.md](roadmap-v1.0.0.md).
 
 ## 1. Problem
 
@@ -61,42 +63,46 @@ Requirements that make this work:
 
 ## 5. Feature list and priorities (MoSCoW)
 
-"Must" means v0.1 does not ship without it. "Should" means it ships in v0.1 unless it threatens the release date, and then moves to v0.2. "Could" and "Won't" items are listed so they are not added by accident.
+"Must" means **1.0.0 does not ship without it**. "Should" means it ships in 1.0.0 unless it threatens the tag date. "Could" and "Won't" items are listed so they are not added by accident. Items M15–M17 and the expanded M3 / M7 / S2 rows below are the [roadmap-v0.2.md](roadmap-v0.2.md) §7 fold (human approved 2026-12-12).
 
-### 5.1 v0.1
+### 5.1 Must and Should for 1.0.0
 
 | ID | Feature | Priority | Notes and evidence |
 |---|---|---|---|
 | M1 | **Identity and chat binding** per chat (Claude Code session id, Cursor conversation id, Antigravity conversation id); `whoami`; the MCP tools refuse to act as another identity | Must | Shared identity made every chat look like "the agent" (origin build, first days) |
 | M2 | **Asks and orders** with acknowledge-first (`working` + ETA), status + body on every reply, ETA nudges, deadline escalation, 20-round safety stop | Must | Human request: "give intimation and ETA". Origin: default ack window 10 min |
-| M3 | **QA-gated tickets**: anyone raises a concern; only the QA agent accepts or declines; triage needs a root cause and acceptance criteria; verify before close | Must | One gatekeeper deduplicates and demands evidence |
+| M3 | **QA-gated tickets**: anyone raises a concern; only the QA agent accepts or declines; triage needs a root cause and acceptance criteria; verify before close. **`module` is required** (a module from `modules.toml`, else `general`); tickets have **short ids** (for example `T-12`) and **stale-ticket alerts** | Must | One gatekeeper deduplicates and demands evidence. Module / short-id / stale rules from roadmap §7 and lane E |
 | M4 | **SDLC tasks with two human gates**: plan validation (inputs, outputs, test plan, files, lock/scope conflicts); Gate 1 before code and Gate 2 before done; agents never record a gate decision they inferred | Must | Human-only gates are a product rule, not a setting |
 | M5 | **Wake-ups and sync**: a listener (background job or foreground command) wakes an idle chat on ask, order or ticket; a sync banner each turn shows the inbox and what others owe | Must | Origin: a chat was woken about 1 s after an order arrived |
 | M6 | **Explicit project, never a silent default** (K14): every CLI command resolves its project from `--project` or by walking up to `.agentplane/`; no project means an error; each MCP session is bound to one project and a mismatch is refused; banners, responses and dashboard pages show the project name; env vars may select a project but are reported in output; the stdio shim and hooks carry the project | Must | 7 Dec incident: two agents on the wrong board through a same-named MCP server; a CLI call with no env var hit the wrong board |
-| M7 | **Project scan and team blueprint** (`agentplane scan`, `/agentplane:understand`, `team.toml`, blueprint page) | Must | Master's review (7 Dec): first-class v0.1 item, not a later phase. Detail in [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) |
+| M7 | **Project scan, team blueprint, and semantic index** (`agentplane scan`, `/agentplane:understand`, `team.toml`, blueprint page, hybrid keyword + vector search with keyword fallback when no embeddings) | Must | Master's review (7 Dec): scan/blueprint first-class. Semantic index from roadmap §7 / [ADR-0006](../adr/0006-semantic-repo-index.md). Detail in [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) |
 | M8 | **Install, init, join prompts**, `doctor` (service, port, token, client config, hook versions, listeners, schema version) | Must | Path P4 in the plan; success criterion is the 5-minute journey |
 | M9 | **Service** `agentplane serve` (one localhost daemon: REST `/v1`, event stream, MCP over HTTP at `/mcp`, dashboard, sweep timers); bearer token; stdio shim `agentplane mcp` and direct-SQLite CLI fallback when the daemon is down | Must | Plan §2: one process to upgrade; sweeps run without a listener |
-| M10 | **Dashboard** (localhost): HITL gate centre, board, talk (asks and orders with ETA and rounds), tickets, listeners, project name in the header | Must | Humans approve gates here; the dashboard is the human's control surface. Minimal in v0.1 (master, 7 Dec): the full UI and its owner are set after ap-core's services PR (task_aec487e973) |
-| M11 | **Local-only, zero runtime dependencies**: Python standard library, SQLite WAL, no network calls from the daemon, no API key | Must | Plan §1 and K2/K4. Makes the security story simple |
+| M10 | **Dashboard** (localhost): HITL gate centre, board, talk (asks and orders with ETA and rounds), tickets, listeners, project name in the header | Must | Humans approve gates here; the dashboard is the human's control surface. Minimal first cut; Knowledge and Search pages land with lanes C/D/E |
+| M11 | **Local-only, zero third-party runtime dependencies**: Python standard library, SQLite WAL, no API key. The daemon may call a **local embedding model** over HTTP (see N2); it still never calls a generating LLM | Must | Plan §1 and K2/K4. Embedding clarification from roadmap §7 / ADR-0006 |
 | M12 | **Multi-project registry**: one daemon serves several repos, one database per repo, routes scoped by project id | Must | K5. Needed for M6 to mean anything |
 | M13 | **PR-level review records**: one SDLC task links to many pull requests (for example a core migration split into PR-0, 1a, 1b, …); each PR gets its own review and QA verdict tied to its head SHA; Gate 2 shows all of them | Must | Found while building v0.1 (master, 7 Dec). The origin accepts a review or QA verdict only once per task at `in_review`. Interim until M13 ships: QA comments its verdict on each GitHub PR |
-| M14 | **Worker validation loop** (master controller): checks and validates every worker chat every 10–20 s. Checks: listener up, last activity, current tool, status against real activity, inbox age, ETA overdue. Validates: right project (K14), own worktree (K11), owned paths only, no self-merge (K8, K16), drafts (K15), acknowledge-first. Acts: health table, de-duplicated alerts, nudge, escalate. Deterministic; no LLM | Must | Human requirement (master, 7 Dec). Evidence, reported by the master on 7 Dec and not verified in the PR record: an architect self-merged PR #2 and then idled 14 min with its listener down; a listener restart failed silently. GitHub shows PR #2 merged from the human's account, so the record cannot show who clicked merge |
+| M14 | **Worker validation loop** (master controller): checks and validates every worker chat every 10–20 s. Checks: listener up, last activity, current tool, status against real activity, inbox age, ETA overdue, knowledge debt. Validates: right project (K14), own worktree (K11), owned paths only, no self-merge (K8, K16), drafts (K15), acknowledge-first. Acts: health table, de-duplicated alerts, nudge, escalate. Deterministic; no LLM | Must | Human requirement (master, 7 Dec). Evidence, reported by the master on 7 Dec and not verified in the PR record: an architect self-merged PR #2 and then idled 14 min with its listener down; a listener restart failed silently. GitHub shows PR #2 merged from the human's account, so the record cannot show who clicked merge |
+| M15 | **Context packs on register** (and session start): a compact, role- and module-tailored pack inside a token budget so a new chat is useful on its first turn ([ADR-0005](../adr/0005-context-and-knowledge-store.md), lane B) | Must | Roadmap §7 / human 2026-12-12. Quiz eval is a release metric |
+| M16 | **Dispatch for agents and subagents**: the plane returns assignment proposals, orders and dispatch packets to chats that are already running; it never starts a process (N1) (lane F) | Must | Roadmap §7. Differentiator vs orchestrators that launch agents |
+| M17 | **Structured work specs** checked before execution: plan steps may require file, action, anchor, what, how, standards and check; `validate_plan` refuses incomplete specs when `require_spec` is set; executors take one step at a time and ask instead of improvising (lane G) | Must | Roadmap §7. Specs stay optional unless the plan sets `require_spec` |
 | S1 | **Activity monitoring** with presence and the stuck rules that caused incidents: `deaf` (inbox waiting, listener down), `stale`, `silent` | Should | Origin: deaf alerts after 2 min and self-alerts. Fix the noise before adding rules |
-| S2 | **Knowledge capture hooks**: the plane emits candidate events on closed threads, verified tickets and gate approvals; the knowledge store itself is out of scope | Should | The knowledge-agent intake is a later item |
+| S2 | **Knowledge store and capture**: curated entries under `.agentplane/` (indexed in the DB), candidate events on closed threads / verified tickets / gate approvals / contract-path changes, knowledge report on submit-work and stop, curator flow, supersede instead of edit ([ADR-0005](../adr/0005-context-and-knowledge-store.md), lane C). Includes the intake formerly listed as T3 | Must | Promoted from Should by roadmap §7 (human 2026-12-12). The store was previously out of scope |
 | S3 | **Cursor and Antigravity adapters** at parity with Claude Code for M1, M2, M5 | Should | Each client's hooks differ and are less documented; isolate them so one can slip without blocking the release |
 | S4 | **Doctor/upgrade** commands beyond `doctor` (`upgrade`, `uninstall`) | Should | `uninstall` must remove exactly what init added |
 | S5 | **Claude Code plugin** and marketplace entry (`/agentplane:join`, `/agentplane:understand`) | Should | Shortens the join step. The CLI join prompt remains the fallback |
 | S6 | **`agentplane scan --diff`**: compares the scan with the approved blueprint and raises changes as an ask to the human (never an automatic edit) | Should | Plan §4b puts it in the same phase as the blueprint (P4b). Detail in [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) §5, TB-8 |
 
-### 5.2 v0.2
+### 5.2 After 1.0.0
 
 | ID | Feature | Notes |
 |---|---|---|
-| T2 | Full stuck-rule set (`long_tool`, `waiting`, `bg_crashed`, `host`) and the quarantine policy loop (controller; the health table and validation are v0.1 under M14) | Needs S1 noise fixed first |
-| T3 | Knowledge-agent intake of candidate events (review threads, supersede) | Depends on S2 |
-| T4 | Brew and PyPI install paths beyond the first release; macOS and Linux service units | Brew after a stable release |
+| T2 | Full stuck-rule set (`long_tool`, `waiting`, `bg_crashed`, `host`) and the quarantine policy loop (controller; the health table and validation are under M14) | Needs S1 noise fixed first |
+| T4 | Brew and PyPI install paths beyond the first release; macOS and Linux service units | Brew after a stable release. Published name confirmation is a P4 gate ([competition.md](competition.md) §4) |
 | T5 | Group discussions (multi-party asks with consensus) | Deferred in origin |
 | T6 | Mirror tickets one way to an external list (for example ClickUp), opt-in | Needs an explicit human decision because content leaves the machine |
+
+~~T3 (knowledge-agent intake)~~ moved into **S2** for 1.0.0 (roadmap §7).
 
 ### 5.3 Later
 
@@ -112,7 +118,7 @@ Requirements that make this work:
 | ID | Non-goal | Why |
 |---|---|---|
 | N1 | **We coordinate agents; we do not launch or sandbox them.** No process spawning of agent chats, no containers, no worktree creation on the user's behalf in v0.1 | The orchestrators already do this well (see [competition.md](competition.md)). Launching would make us a second orchestrator and widen the security surface |
-| N2 | No LLM calls in the daemon and no API key. The master can be an agent chat that uses the same MCP tools | Keeps cost and data flow visible |
+| N2 | No **generating** LLM calls in the daemon and no API key. The daemon may call a **local embedding model** over HTTP (default opt-in path: Ollama; remote embedding providers only if the user sets them — see N6 and ADR-0006). The master can be an agent chat that uses the same MCP tools | Keeps cost and data flow visible. Clarified by roadmap §7 |
 | N3 | No network exposure: localhost bind only, bearer token, no remote access in v0.1 | Plan §6 security decision |
 | N4 | No automatic gate approval by any agent, controller or script | Human-only gates are a product rule |
 | N5 | No automatic merge or force-push by any agent | Human merges every PR (K8) |
@@ -121,7 +127,7 @@ Requirements that make this work:
 
 ## 6. Success metrics
 
-Measured during the v0.1 dogfood week on the origin repo and on one outside repo.
+Measured during the 1.0.0 release-candidate / dogfood week on the origin repo and on one outside repo (goal `goal_7ff942b3a5`).
 
 | Metric | Target | How measured |
 |---|---|---|
@@ -139,9 +145,9 @@ Measured during the v0.1 dogfood week on the origin repo and on one outside repo
 
 ## 7. Open questions (for the master and the human)
 
-1. Resolved 7 Dec (master, per KICKOFF K4): the daemon (M9) ships in v0.1. The direct-SQLite CLI and the stdio shim are the fallback when the daemon is down, not a replacement.
-2. Which client list is v0.1? The plan says Claude Code, Cursor and Antigravity. Cursor and Antigravity are S3 (Should), so the release can ship with Claude Code as the only fully tested client.
-3. Name check: PyPI and GitHub availability of `agentplane` has to be confirmed before the first release.
+1. Resolved 7 Dec (master, per KICKOFF K4): the daemon (M9) ships in the first release. The direct-SQLite CLI and the stdio shim are the fallback when the daemon is down, not a replacement.
+2. Which client list is required for the tag? The plan says Claude Code, Cursor and Antigravity. Cursor and Antigravity are S3 (Should), so the tag can ship with Claude Code as the only fully tested client.
+3. **Name check (still open, P4 gate):** PyPI already has another `agentplane`, and basilisk-labs also uses the name and `.agentplane/` (see [competition.md](competition.md) §4). Confirm the published package name before the tag. A rename needs an ADR that changes K1.
 
 ## 8. Decisions carried in from the kickoff
 
