@@ -18,6 +18,7 @@ from agentplane.api.errors import (
 from agentplane.cli.project import ResolvedProject, get_project, resolve_project
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.context import pack
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -85,6 +86,21 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {"action": {"type": "string"}},
             "required": ["action"],
+        },
+    },
+    {
+        "name": "plane_context",
+        "description": "Build a budgeted context pack for a module, role, or task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "module": {"type": "string"},
+                "role": {"type": "string"},
+                "task": {"type": "string"},
+                "budget": {"type": "integer"},
+                "agent_id": {"type": "string"},
+                "project_id": {"type": "string"},
+            },
         },
     },
 )
@@ -366,5 +382,19 @@ class McpHttpHandler:
                     now=now,
                     payload={"summary": str(args.get("summary") or "")},
                 )
+
+        if name == "plane_context":
+            budget_raw = args.get("budget", 4000)
+            budget = int(budget_raw) if isinstance(budget_raw, int) else 4000
+            built = pack(
+                actor,
+                module=str(args["module"]) if args.get("module") else None,
+                role=str(args["role"]) if args.get("role") else None,
+                task=str(args["task"]) if args.get("task") else None,
+                budget=budget,
+                root=resolved.repo_path,
+                state_dir=sdir,
+            )
+            return {"text": built.text, "tokens": built.tokens, "omitted": list(built.omitted)}
 
         raise ValueError(f"unsupported tool/action: {name}.{action}")

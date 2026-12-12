@@ -97,6 +97,33 @@
           "action"
         ]
       }
+    },
+    {
+      "name": "plane_context",
+      "description": "Build a budgeted context pack for a module, role, or task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "budget": {
+            "type": "integer"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          }
+        }
+      }
     }
   ],
   "result_envelope": [
