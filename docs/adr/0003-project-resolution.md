@@ -20,7 +20,7 @@ The resolver returns a project and a **source**. It tries these in order and sto
 
 1. **Explicit flag** `--project <path-or-id>`. It takes a registry id or a path to a repository.
 2. **Environment** `AGENT_PLANE_DIR`, which points at a project's `.agentplane` directory. It is kept for compatibility with every existing hook (migration item 4).
-3. **Working directory.** Walk up from the current directory until a directory contains `.agentplane/`.
+3. **Working directory.** Walk up from the current directory until a directory contains `.agentplane/`. A linked git worktree stands for its main checkout: when the main checkout has `.agentplane/`, it wins over the worktree's own copy of the tracked files, unless the registry names the worktree's directory.
 
 If none yields a project, the command **fails with an error** (exit code 66, see `docs/design/cli.md`). It never falls back to another project, and it never guesses from the user's home directory.
 

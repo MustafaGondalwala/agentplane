@@ -33,7 +33,7 @@ The plane database (`.agentplane/plane.db`) is local to one machine and is not i
 
 Rules:
 
-- `init` writes a `.agentplane/.gitignore` that ignores `plane.db*`, `index.db*` and `local/`. Everything else under `.agentplane/` is meant to be committed.
+- `init` writes a `.agentplane/.gitignore` that ignores what is local to one machine: `plane.db*`, `index.db*`, `local/`, `backups/`, `activity/`, `listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md` and `knowledge/.lock`. `backups/` matters most: it holds copies of client config files, which can contain secrets. Everything else under `.agentplane/` is meant to be committed.
 - The database holds an index of entries and checkpoints (ids, scopes, evidence paths, status, content hash) for fast queries and for the dashboard. It is rebuilt from the files when the hash differs, so the files win in any conflict.
 - Entries are **never edited in place**. A change appends a new entry that supersedes the old one. Superseded entries stay in the file and are excluded from packs and search.
 - Every entry has at least one evidence reference (`path` or `path:start-end`) with a hash of the cited lines taken when the entry was verified, and a `verified_at` time. The freshness check compares those hashes after every commit.
@@ -73,7 +73,7 @@ Negative or accepted:
 - A required report adds one step to closing work. The `none` reason keeps it cheap when nothing was learned.
 - Freshness depends on a curator working the `needs_review` queue. The controller alerts when the queue is older than its limit, but a team without a curator role will accumulate flagged entries; packs then shrink rather than mislead.
 - Two branches can both append entries. JSONL with one entry per line merges cleanly in most cases; a conflict is resolved by keeping both lines.
-- This repository's own `.gitignore` ignores the whole `.agentplane/` folder because it holds the team's working instance. That rule changes to the narrower ignore list above when this ADR is accepted.
+- This repository's own `.gitignore` ignores `.agentplane/*` except `modules.toml`, because the folder also holds the team's working instance. Knowledge files are added to that allow-list when the team starts to share them.
 
 ## Alternatives rejected
 

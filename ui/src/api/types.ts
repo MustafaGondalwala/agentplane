@@ -137,10 +137,13 @@ export interface ThreadMessage {
   body: string;
   created_at: string;
   eta_at: string | null;
+  choice: string | null;
 }
 
 export interface ThreadDetail extends ReadMeta {
   thread: ThreadSummary;
+  /** Answers the asker offered; empty for a free-text ask. */
+  options: string[];
   messages: ThreadMessage[];
 }
 
@@ -180,7 +183,7 @@ export interface TicketSummary {
 export type TicketExtraFilter = "mine" | "stale";
 
 /** E1 project health: GET /v1/projects/{project}/health (ap-core ask_eeb12d107e). */
-export type HealthItemKind = "agent" | "thread" | "ticket" | "task";
+export type HealthItemKind = "agent" | "thread" | "ticket" | "task" | "gate";
 export type HealthItemHealth =
   | "ok"
   | "overdue_eta"

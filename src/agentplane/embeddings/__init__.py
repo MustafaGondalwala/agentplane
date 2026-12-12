@@ -8,6 +8,7 @@ from agentplane.embeddings.providers import (
     OpenAICompatibleEmbeddingProvider,
     StubEmbeddingProvider,
     get_provider,
+    ollama_ready,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "OpenAICompatibleEmbeddingProvider",
     "StubEmbeddingProvider",
     "get_provider",
+    "ollama_ready",
 ]

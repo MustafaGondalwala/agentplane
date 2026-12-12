@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
@@ -40,11 +41,20 @@ class BrowserSession:
 class AuthManager:
     """Authenticates CLI/MCP bearer callers and paired browser sessions (ADR-0002)."""
 
-    def __init__(self, bearer_token: str, *, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        bearer_token: str,
+        *,
+        clock: Clock | None = None,
+        token_source: Callable[[], str | None] | None = None,
+    ) -> None:
+        """``token_source`` returns the configured token, so a rotation reaches a live daemon."""
         if not bearer_token:
             raise ValueError("bearer_token is required")
         self._bearer_token = bearer_token
         self._clock = clock or utc_now
+        self._token_source = token_source
+        self._rotation_lock = threading.Lock()
         self._pair_codes: dict[str, datetime] = {}
         self._sessions: dict[str, BrowserSession] = {}
 
@@ -56,8 +66,17 @@ class AuthManager:
         self._pair_codes.clear()
         self._sessions.clear()
 
+    def _apply_rotation(self) -> None:
+        if self._token_source is None:
+            return
+        with self._rotation_lock:
+            current = self._token_source()
+            if current and current != self._bearer_token:
+                self.rotate_bearer_token(current)
+
     def create_pair_code(self) -> str:
         """Issue a single-use 256-bit pair code valid for 10 minutes."""
+        self._apply_rotation()
         now = self._clock()
         self._prune_expired(now)
         code = secrets.token_urlsafe(32)
@@ -66,6 +85,7 @@ class AuthManager:
 
     def exchange_pair_code(self, code: str) -> BrowserSession:
         """Exchange a one-time pair code for a 12-hour ``BrowserSession``."""
+        self._apply_rotation()
         now = self._clock()
         self._prune_expired(now)
         if not code:
@@ -120,6 +140,7 @@ class AuthManager:
         if upper_method in _MUTATING_METHODS:
             self.check_origin(lowered.get("origin"), port=port)
 
+        self._apply_rotation()
         auth_hdr = (lowered.get("authorization") or "").strip()
         if auth_hdr.lower().startswith("bearer "):
             token = auth_hdr[7:].strip()
@@ -147,6 +168,20 @@ class AuthManager:
                 return "session"
 
         raise UnauthorizedError("authentication required")
+
+    def session_csrf(self, headers: Mapping[str, str], *, port: int) -> str:
+        """Return the CSRF token of the caller's browser session.
+
+        A new tab has the session cookie but not the token the pair page received.
+        The daemon sends no CORS headers, so another origin cannot read the answer.
+        """
+        lowered = {k.lower(): v for k, v in headers.items()}
+        self.check_origin(lowered.get("origin"), port=port)
+        if self.authenticate(headers, method="GET", port=port) != "session":
+            raise UnauthorizedError("a browser session cookie is required")
+        cookie = SimpleCookie()
+        cookie.load(lowered.get("cookie") or "")
+        return self._sessions[cookie[SESSION_COOKIE_NAME].value].csrf_token
 
     def _prune_expired(self, now: datetime) -> None:
         expired_codes = [c for c, exp in self._pair_codes.items() if exp <= now]
