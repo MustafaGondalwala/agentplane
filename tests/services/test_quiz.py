@@ -119,3 +119,9 @@ def test_bad_answers_and_unknown_module_are_refused(tmp_path: Path) -> None:
             load_answers(answers)
     with pytest.raises(QuizError, match="no module other"):
         run_quiz(path, root=root, state_dir=tmp_path / "state", module="other")
+
+
+def test_the_shipped_quiz_keys_name_things_their_files_still_say() -> None:
+    repo = Path(__file__).resolve().parents[2]
+    quiz = load_quiz(repo / "tests" / "fixtures" / "quiz" / "agentplane.toml")
+    assert stale_keys(quiz, repo) == []
