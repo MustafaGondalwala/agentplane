@@ -148,7 +148,8 @@ One scenario, two identities, one state directory, two OS processes acting as ch
 Assertions cover the ticket concern `tkt_9c8485d4b6`: step 4 must not reopen the thread. This scenario is the
 regression test for that concern once the fix lands.
 
-The e2e suite runs in CI on Linux and macOS. It must complete in under 60 seconds.
+The e2e suite runs in CI on every PR (the `check` job, Linux, Python 3.11) and in the manual full matrix on Linux and
+macOS. It must complete in under 60 seconds.
 
 ### 9.1 Five-minute journey (A5 / PRD success metric)
 
@@ -160,7 +161,7 @@ Automated in `tests/e2e/test_five_minute_journey.py`:
 4. Two chat identities register, ask, acknowledge with ETA, answer, and close.
 5. Every step's CLI envelope asserts the project **name** (K14). Soft wall-clock budget: 300 s.
 
-CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run; the full matrix runs it on every OS and Python version.
+CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run (Linux, Python 3.11); the `Full matrix` workflow (`full.yml`, manual) runs it on Ubuntu and macOS for Python 3.11, 3.12 and 3.13.
 
 ## 10. Architecture tests
 
@@ -190,6 +191,29 @@ CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run; the full
 `ui/src` has its own gate in `ui/vitest.config.ts`, enforced in CI by `pnpm test:coverage`: statements and lines
 ≥ 55%, branches ≥ 68%, functions ≥ 46%. These are floors just under the first measurement, not targets.
 
+## Retrieval quality (ADR-0006 section 6)
+
+```bash
+uv run agentplane --json search-eval tests/fixtures/repos/search_eval/queries.jsonl \
+  tests/fixtures/repos/search_eval/repo --provider none
+```
+
+The command prints recall@10 for keyword search and, with vectors, for hybrid search. A question
+counts when any expected file is among the first ten hits.
+
+| Query set | Provider | Keyword recall@10 | Hybrid recall@10 |
+|---|---|---|---|
+| fixture, 50 questions, 54 chunks | `none` | 0.94 | not measured |
+
+`tests/services/test_search_eval.py` fails when keyword recall on the fixture drops below the
+baseline. With 54 chunks, ten hits are a large share of the index, so this number guards against
+regressions and says little about quality on a real repository. Vectors of the `stub` provider carry
+no meaning, so its hybrid number only checks the plumbing.
+
+A real hybrid measurement uses `--provider auto` with Ollama ready, one local model job at a time.
+For a repository that must not be written, add `--state-dir` outside it. Query sets about a private
+repository stay outside this one.
+
 ## 12. Flaky-test policy
 
 - A flaky test is one that fails and passes on the same commit. It is a defect, not a fact of life.
@@ -205,8 +229,9 @@ CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run; the full
 Every pull request and push to `main` runs one job, `check`, on Linux with Python 3.11: ruff, format check, mypy,
 pytest with the coverage gate (including architecture, contract and e2e tests), the UI gates and the wheel contents.
 
-macOS and Python 3.12 and 3.13 are covered by the `Full matrix` workflow, which is started by hand and must be green
-before a release tag. Run tests on a Mac locally before asking for review.
+The `Full matrix` workflow (`.github/workflows/full.yml`) runs the tests on Ubuntu and macOS for Python 3.11, 3.12 and
+3.13. It is started by hand (Actions tab or `gh workflow run full.yml`) and must be green before a release tag. Run
+tests on a Mac locally before asking for review.
 
 ## 14. QA verdict process
 

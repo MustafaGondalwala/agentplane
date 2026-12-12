@@ -24,10 +24,8 @@ terminal.
 
 ```sh
 cd path/to/your-repo
-agentplane init 3</dev/null
+agentplane init
 ```
-
-`3</dev/null` works around a known bug: without it, `init` stops with `OSError: [Errno 9] Bad file descriptor`.
 
 `init` shows a diff and asks two questions:
 
@@ -89,30 +87,38 @@ Then alice closes the thread:
 agentplane --as alice thread close --id <id>
 ```
 
-Two things keep a restarted listener from returning at once. After each wake, the chat runs
-`agentplane --as <id> sync --advance` first. And the chat that asked closes the thread once it has the answer: an
-answered, open thread stays in its inbox. The join prompt does not say either yet, so tell the chat if you see it
-restart its listener again and again.
+The join prompt tells each chat the loop: after a wake, `agentplane --as <id> sync --advance` before restarting
+the listener, and the chat that asked closes the thread once it has the answer.
+
+### Open the dashboard
+
+The one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
+The daemon that the login item starts prints none. To get a link, stop the daemon and start it again:
+
+```sh
+kill "$(cat ~/.config/agentplane/daemon.pid)"
+agentplane serve --detach            # add --port if you do not use 8766
+```
 
 ### If port 8766 is taken
 
 `init` has no port option. Start the daemon on another port first, then run `init`, which reuses it:
 
 ```sh
-agentplane serve --detach --port 8800 3</dev/null
-agentplane init 3</dev/null
+agentplane serve --detach --port 8800
+agentplane init
 ```
 
 ### Stop and remove
 
 ```sh
-agentplane uninstall                                 # removes the client config init wrote, and the login item
-kill -9 "$(cat ~/.config/agentplane/daemon.pid)"     # plain kill does not stop the daemon yet (known bug)
+agentplane uninstall                                 # removes the client config init wrote, and an unshared login item
+kill "$(cat ~/.config/agentplane/daemon.pid)"
 ```
 
-The daemon and the login item are shared by all your repositories: if another repository still uses agentplane,
-do not stop the daemon, and run `agentplane init --autostart` there to put the login item back. `.agentplane/`
-with the database stays in place.
+The daemon and the login item are shared by all your repositories. `uninstall` keeps the login item while
+another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
+daemon. `.agentplane/` with the database stays in place.
 
 A git install does not include the web dashboard. The commands above do not need it.
 

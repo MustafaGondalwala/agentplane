@@ -54,7 +54,7 @@ _PAIR_HTML = """<!doctype html>
     sessionStorage.setItem("ap_csrf", data.csrf_token || "");
     window.location.replace("/");
   } else {
-    el.textContent = "Expired or invalid pairing link. Run agentplane serve again.";
+    el.textContent = "Invalid or expired link. In a terminal, run agentplane serve --detach.";
   }
 })();
 </script>
@@ -184,7 +184,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path.startswith("/v1/"):
-                self.server.auth.authenticate(headers, method=method, port=port)
+                auth = self.server.auth.authenticate(headers, method=method, port=port)
                 parts = [p for p in path.split("/") if p]
                 if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "projects":
                     resolved = self.server.router.resolve_project_for_route(parts[2])
@@ -198,7 +198,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                         self._send_sse(resolved.state_dir, since_seq=since_seq)
                         return
                 body = self._read_json_body() if method in ("POST", "PUT", "PATCH") else {}
-                resp = self.server.router.handle(method, path, query=query, body=body)
+                resp = self.server.router.handle(method, path, query=query, body=body, auth=auth)
                 self._send_json(resp.status, resp.body, extra_headers=resp.headers)
                 return
 

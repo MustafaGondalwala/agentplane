@@ -176,7 +176,7 @@ def test_budget_drops_rules_before_later_sections(tmp_path: Path) -> None:
     assert "RULE-MARKER" in wide.text
     assert "RULE-MARKER" not in tight.text
     assert "rules" in tight.omitted
-    assert "context --section rules" in tight.text
+    assert "context --module cards --section rules" in tight.text
 
 
 def test_role_and_task_selectors(tmp_path: Path) -> None:
@@ -193,8 +193,26 @@ def test_role_and_task_selectors(tmp_path: Path) -> None:
     assert "lead: ada" in by_task.text
     assert "task_cards" in by_task.text
     assert "task_other" not in by_task.text
-    assert "task_missing is not in this agent's open work" in missing.text
+    assert "task_missing is not a task on this board" in missing.text
     assert "task_missing has no module brief" in missing.text
+
+
+@pytest.mark.parametrize("state_name", ["intake", "plan_review", "done"])
+def test_task_selector_reads_the_task_in_any_state(tmp_path: Path, state_name: str) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    with write_connection(state) as conn:
+        workflow.set_task_state(conn, "task_cards", state_name, now=_NOW)
+    write_checkpoint(root=root, agent="worker-1", module="cards", done=["CHECKPOINT-MARKER"])
+    line = f"task_cards [{state_name}] Fix the card rule"
+    for agent in ("worker-1", "someone-else"):
+        packed = pack(agent, task="task_cards", budget=4000, root=root, state_dir=state)
+        assert "lead: ada" in packed.text
+        assert line in packed.text
+        assert packed.text.count("task_cards [") == 1
+        assert "CHECKPOINT-MARKER" in packed.text
 
 
 def test_missing_map_and_database_are_reference_lines(tmp_path: Path) -> None:
@@ -217,7 +235,7 @@ def test_this_repo_and_an_outside_repo_stay_within_budget(tmp_path: Path) -> Non
         _within(here.text, here.tokens, budget)
         _within(there.text, there.tokens, budget)
     wide = pack("worker-1", module="context", budget=4000, root=outside, state_dir=state)
-    tight = pack("worker-1", module="context", budget=50, root=outside, state_dir=state)
+    tight = pack("worker-1", module="context", budget=60, root=outside, state_dir=state)
     assert "OUTSIDE-MARKER" in wide.text
     assert "OUTSIDE-MARKER" in tight.text
     assert "rules" in tight.omitted

@@ -43,6 +43,7 @@ from agentplane.storage.db import (
     read_connection,
     write_connection,
 )
+from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
@@ -98,9 +99,9 @@ class _NullKnowledge:
         return None
 
 
-def _write_artifact(directory: Path, filename: str, content: str) -> Path:
+def _write_artifact(state_dir: Path, directory: Path, filename: str, content: str) -> Path:
+    path = require_inside(state_dir, directory / filename)
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / filename
     path.write_text(content, encoding="utf-8")
     return path
 
@@ -110,6 +111,7 @@ def _standards_catalog(root: Path) -> dict[str, list[str]]:
     return {
         f"docs/standards/{path.name}": heading_slugs(path.read_text(encoding="utf-8"))
         for path in (root / "docs" / "standards").glob("*.md")
+        if is_inside(root, path)
     }
 
 
@@ -637,6 +639,7 @@ class WorkflowEngine:
             if plan_dict is None:
                 raise KeyError(f"unknown plan: {pid}")
             art_path = _write_artifact(
+                self.state_dir,
                 self._artifacts_dir_for(task_id),
                 f"plan_v{version}.md",
                 render_plan_markdown(task, plan_dict),
@@ -1069,6 +1072,7 @@ class WorkflowEngine:
             if rev_dict is None:
                 raise KeyError(f"unknown review: {rid}")
             art_path = _write_artifact(
+                self.state_dir,
                 self._artifacts_dir_for(task_id),
                 f"{kind}_{rid}.md",
                 render_review_markdown(task, rev_dict),

@@ -1,0 +1,50 @@
+{"q": "how much does a trip cost", "expect": ["src/rental/pricing.py"]}
+{"q": "is there a maximum I can be charged in one day", "expect": ["src/rental/pricing.py"]}
+{"q": "discount code percentage", "expect": ["src/rental/pricing.py"]}
+{"q": "fee for keeping the bicycle too long", "expect": ["src/rental/pricing.py"]}
+{"q": "do electric bikes cost more per minute", "expect": ["src/rental/pricing.py"]}
+{"q": "when is a bike due for maintenance", "expect": ["src/rental/bikes.py"]}
+{"q": "which frame size fits a tall rider", "expect": ["src/rental/bikes.py"]}
+{"q": "what information do we keep about each bicycle", "expect": ["src/rental/bikes.py"]}
+{"q": "what happens when a dock has no free slot", "expect": ["src/rental/stations.py"]}
+{"q": "moving bikes from crowded stations to empty ones", "expect": ["src/rental/stations.py"]}
+{"q": "releasing a bike from the dock", "expect": ["src/rental/stations.py"]}
+{"q": "can someone rent two bikes at once", "expect": ["src/rental/rides.py"]}
+{"q": "how is the ride duration rounded", "expect": ["src/rental/rides.py"]}
+{"q": "where does a trip begin", "expect": ["src/rental/rides.py"]}
+{"q": "retry when the payment gateway times out", "expect": ["src/rental/payments.py"]}
+{"q": "how do we give money back", "expect": ["src/rental/payments.py"]}
+{"q": "card was refused by the bank", "expect": ["src/rental/payments.py"]}
+{"q": "how are passwords protected", "expect": ["src/rental/accounts.py"]}
+{"q": "minimum age to sign up", "expect": ["src/rental/accounts.py"]}
+{"q": "too many wrong login attempts", "expect": ["src/rental/accounts.py"]}
+{"q": "session cookie value after signing in", "expect": ["src/rental/accounts.py"]}
+{"q": "warning when the battery is nearly empty", "expect": ["src/rental/notifications.py"]}
+{"q": "no messages at night", "expect": ["src/rental/notifications.py"]}
+{"q": "email sent after paying", "expect": ["src/rental/notifications.py"]}
+{"q": "database backup while running", "expect": ["src/rental/storage.py"]}
+{"q": "removing old trip records from the database", "expect": ["src/rental/storage.py"]}
+{"q": "write ahead logging mode", "expect": ["src/rental/storage.py"]}
+{"q": "distance between two coordinates", "expect": ["src/rental/geo.py"]}
+{"q": "where is parking allowed", "expect": ["src/rental/geo.py"]}
+{"q": "find the closest docking station", "expect": ["src/rental/geo.py"]}
+{"q": "money earned per date", "expect": ["src/rental/reports.py"]}
+{"q": "spreadsheet export for accounting", "expect": ["src/rental/reports.py"]}
+{"q": "peak departure time", "expect": ["src/rental/reports.py"]}
+{"q": "too many requests from one client", "expect": ["src/rental/api.py"]}
+{"q": "which URL ends a ride", "expect": ["src/rental/api.py"]}
+{"q": "unknown path returns not found", "expect": ["src/rental/api.py"]}
+{"q": "report a flat tyre", "expect": ["src/rental/issues.py"]}
+{"q": "which faults get repaired first", "expect": ["src/rental/issues.py"]}
+{"q": "taking a damaged bike out of service", "expect": ["src/rental/issues.py"]}
+{"q": "how do I install and start the server", "expect": ["README.md"]}
+{"q": "how to roll back a bad release", "expect": ["docs/deployment.md"]}
+{"q": "which port does it listen on by default", "expect": ["docs/deployment.md"]}
+{"q": "load balancer health endpoint", "expect": ["docs/deployment.md"]}
+{"q": "how long is personal history retained", "expect": ["docs/privacy.md"]}
+{"q": "can a user have their account erased", "expect": ["docs/privacy.md"]}
+{"q": "is GPS tracked during the journey", "expect": ["docs/privacy.md"]}
+{"q": "what happens to the fleet in freezing weather", "expect": ["docs/operations.md"]}
+{"q": "a stolen bicycle", "expect": ["docs/operations.md"]}
+{"q": "student discount", "expect": ["docs/pricing-policy.md"]}
+{"q": "log output format setting", "expect": ["config/settings.toml"]}

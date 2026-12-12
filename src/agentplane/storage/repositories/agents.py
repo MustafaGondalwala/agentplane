@@ -68,7 +68,10 @@ def upsert_agent(
     metadata: dict[str, Any],
     now: str,
 ) -> dict[str, Any]:
-    """Insert or update an agent. ``registered_at`` is kept from the first registration."""
+    """Insert or update an agent. ``registered_at`` is kept from the first registration.
+
+    A quarantined agent stays quarantined: only a release lifts it.
+    """
     existing = conn.execute(
         "SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)
     ).fetchone()
@@ -85,7 +88,8 @@ def upsert_agent(
             parent_agent = COALESCE(excluded.parent_agent, agents.parent_agent),
             runtime = excluded.runtime,
             session_ref = COALESCE(excluded.session_ref, agents.session_ref),
-            status = excluded.status,
+            status = CASE agents.status
+                WHEN 'quarantined' THEN agents.status ELSE excluded.status END,
             owned_paths_json = excluded.owned_paths_json,
             metadata_json = excluded.metadata_json,
             last_seen = excluded.last_seen
@@ -120,7 +124,8 @@ def touch_agent(
     row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
     if not row:
         return None
-    new_status = status or row["status"]
+    held = row["status"] == "quarantined"
+    new_status = row["status"] if held else status or row["status"]
     new_ref = session_ref if session_ref is not None else row["session_ref"]
     conn.execute(
         "UPDATE agents SET status = ?, session_ref = ?, last_seen = ? WHERE agent_id = ?",
@@ -174,8 +179,12 @@ def addresses(conn: sqlite3.Connection, agent_id: str) -> list[str]:
 def set_status_and_metadata(
     conn: sqlite3.Connection, agent_id: str, *, status: str, metadata_json: str, now: str
 ) -> None:
-    """Record a heartbeat status with its metadata and last-seen time."""
+    """Record a heartbeat status with its metadata and last-seen time.
+
+    A quarantined agent stays quarantined: only a release lifts it.
+    """
     conn.execute(
-        "UPDATE agents SET status = ?, metadata_json = ?, last_seen = ? WHERE agent_id = ?",
+        "UPDATE agents SET status = CASE status WHEN 'quarantined' THEN status ELSE ? END, "
+        "metadata_json = ?, last_seen = ? WHERE agent_id = ?",
         (status, metadata_json, now, agent_id),
     )

@@ -6,6 +6,7 @@ import ast
 import inspect
 import textwrap
 
+from agentplane.api.plan_body import plan_arguments
 from agentplane.mcp.http import MCP_TOOLS, McpHttpHandler
 
 _SCHEMAS = {tool["name"]: tool["inputSchema"]["properties"] for tool in MCP_TOOLS}
@@ -58,6 +59,10 @@ def test_schemas_declare_the_actions_and_arguments_the_dispatcher_reads() -> Non
         assert set(props.get("action", {}).get("enum", [])) == actions, name
         assert arguments <= set(props), f"{name}: undeclared {arguments - set(props)}"
         assert "agent_id" in props, name
+
+
+def test_plane_task_declares_every_submit_plan_field() -> None:
+    assert set(plan_arguments({})) <= set(_SCHEMAS["plane_task"])
 
 
 def test_descriptions_name_every_action() -> None:
