@@ -168,6 +168,32 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
         held.close()
 
 
+def test_detached_daemon_does_not_import_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    package = repo / "agentplane" / "cli"
+    package.mkdir(parents=True)
+    (repo / "agentplane" / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    marker = tmp_path / "imported-from-cwd"
+    (package / "serve.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(repo)
+
+    started = start_detached(
+        port=_free_port(),
+        config_path=tmp_path / "cfg" / "config.toml",
+        interval_s=60.0,
+        wait_s=60.0,
+    )
+    try:
+        assert not marker.exists()
+        assert started["ok"] is True, started
+    finally:
+        _stop(started.get("pid"))
+
+
 def test_init_doctor_reports_a_live_daemon(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
