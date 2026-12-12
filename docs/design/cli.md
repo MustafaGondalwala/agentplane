@@ -14,7 +14,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | Option | Meaning |
 |---|---|
 | `--project <path-or-id>` | Explicit project (ADR-0003 step 1) |
-| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID` |
+| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID`. `human` is accepted only at an interactive terminal |
 | `--json` | JSON output on stdout; errors as JSON on stderr |
 | `-v`, `--verbose` | Log to stderr at INFO; never prints library debug output |
 

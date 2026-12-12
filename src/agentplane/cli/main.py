@@ -14,7 +14,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.api.errors import (
+    ApiError,
+    ForbiddenError,
+    InvalidStatusError,
+    ProjectRequiredError,
+)
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -38,6 +43,7 @@ from agentplane.cli.project import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.domain.scan import ScanError
+from agentplane.domain.talk import HUMAN
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
@@ -538,6 +544,10 @@ def _run_command(
     now = iso(clock())
     cfg = args.config
     cmd = args.cmd
+    # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
+    claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+    if claimed == HUMAN and not sys.stdin.isatty():
+        raise ForbiddenError("acting as 'human' needs an interactive terminal")
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
