@@ -65,10 +65,12 @@ def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path
         current = {obj["name"]: obj for obj in _objects(conn)}
         for obj in golden["objects"]:
             live = dict(current[obj["name"]])
+            sql = str(live["sql"])
             if obj["name"] == "plans":
-                live["sql"] = str(live["sql"]).replace(
-                    ", require_spec INTEGER NOT NULL DEFAULT 0", ""
-                )
+                sql = sql.replace(", require_spec INTEGER NOT NULL DEFAULT 0", "")
+            if obj["name"] == "tickets":
+                sql = sql.replace(", short_n INTEGER", "")
+            live["sql"] = sql
             assert live == obj
         columns = _columns(conn)
         for table, expected in golden["columns"].items():
