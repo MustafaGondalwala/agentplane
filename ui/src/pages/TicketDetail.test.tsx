@@ -1,12 +1,11 @@
 import { render } from "preact";
 import { LocationProvider } from "preact-iso";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeTicketDetail } from "../api/normalize";
 import { TicketView } from "./TicketsPage";
 
-function mount(state: string): HTMLDivElement {
+function mount(state: string, onDone: () => Promise<void> = () => Promise.resolve()): HTMLDivElement {
   const container = document.body.appendChild(document.createElement("div"));
-  const noop = () => Promise.resolve();
   const detail = normalizeTicketDetail({ ticket: { ticket_id: "tkt_1", short_id: "T-3", state } });
   render(
     <LocationProvider>
@@ -18,9 +17,9 @@ function mount(state: string): HTMLDivElement {
         error={null}
         asOf={null}
         onRetry={() => {}}
-        onClose={noop}
-        onReject={noop}
-        onVerify={noop}
+        onClose={onDone}
+        onReject={onDone}
+        onVerify={onDone}
       />
     </LocationProvider>,
     container,
@@ -42,5 +41,25 @@ describe("TicketView actions", () => {
     expect(buttons(fixed)).not.toContain("Close");
     expect(fixed.textContent).toContain("T-3");
     expect(buttons(mount("verified"))).toContain("Close");
+  });
+
+  it.each([
+    ["verified", "Close", "Close ticket", "Close T-3"],
+    ["fixed", "Verify", "Record verification", "Verify T-3"],
+    ["fixed", "Reject", "Reject ticket", "Reject T-3"],
+  ])("on a %s ticket runs %s from its dialog", async (state, open, confirm, title) => {
+    const onDone = vi.fn(() => Promise.resolve());
+    const view = mount(state, onDone);
+    const click = (label: string) => [...view.querySelectorAll("button")].find((b) => b.textContent === label)?.click();
+    click(open);
+    await vi.waitFor(() => expect(view.querySelector('[role="dialog"]')?.textContent).toContain(title));
+    const note = view.querySelector("textarea");
+    if (!note) throw new Error("dialog has no note field");
+    note.value = "checked";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => {
+      click(confirm);
+      expect(onDone).toHaveBeenCalled();
+    });
   });
 });
