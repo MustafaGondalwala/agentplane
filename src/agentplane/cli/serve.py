@@ -3,15 +3,81 @@
 from __future__ import annotations
 
 import argparse
+import os
 import signal
+import socket
+import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from agentplane.cli.compose import build_daemon
-from agentplane.cli.project import DEFAULT_PORT
+from agentplane.cli.project import DEFAULT_PORT, default_config_path
 
-__all__ = ["build_parser", "main"]
+__all__ = [
+    "build_parser",
+    "daemon_log_path",
+    "daemon_pid_path",
+    "daemon_runtime_dir",
+    "main",
+    "port_open",
+    "start_detached",
+]
+
+_NEXT_DETACH = "agentplane serve --detach"
+_WAIT_S = 5.0
+
+
+def daemon_runtime_dir(config_path: Path | None) -> Path:
+    """Directory that holds the one machine-wide daemon pidfile and log."""
+    path = default_config_path() if config_path is None else config_path
+    return path.expanduser().resolve().parent
+
+
+def daemon_pid_path(config_path: Path | None) -> Path:
+    """Pidfile for the detached daemon. One per config directory, not per repo."""
+    return daemon_runtime_dir(config_path) / "daemon.pid"
+
+
+def daemon_log_path(config_path: Path | None) -> Path:
+    """Log file the detached daemon writes."""
+    return daemon_runtime_dir(config_path) / "daemon.log"
+
+
+def port_open(port: int) -> bool:
+    """True when something accepts TCP connections on ``127.0.0.1:port``."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.2)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def read_daemon_pid(config_path: Path | None) -> int | None:
+    """Return the pid recorded in the daemon pidfile, or None when it is missing or dead."""
+    path = daemon_pid_path(config_path)
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+        pid = int(raw.splitlines()[0]) if raw else 0
+    except (OSError, ValueError):
+        return None
+    if not _pid_alive(pid):
+        return None
+    return pid
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,12 +106,83 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to user config TOML (defaults to ~/.config/agentplane/config.toml).",
     )
+    parser.add_argument(
+        "--detach",
+        action="store_true",
+        help="Start the daemon in the background (pidfile and log under the config directory).",
+    )
+    parser.add_argument("--detach-child", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for ``agentplane serve``."""
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
+def start_detached(
+    *,
+    port: int,
+    config_path: Path | None = None,
+    interval_s: float = 15.0,
+    rotate: bool = False,
+    wait_s: float = _WAIT_S,
+) -> dict[str, Any]:
+    """Start one background daemon, or report the one already recorded in the pidfile.
+
+    A port held by some other process is refused. The detail string names the next command.
+    """
+    existing = read_daemon_pid(config_path)
+    if existing is not None:
+        return {
+            "ok": True,
+            "already": True,
+            "pid": existing,
+            "detail": f"daemon already running (pid {existing})",
+            "next": None,
+        }
+    if port_open(port):
+        detail = (
+            f"port {port} is in use by another process. "
+            f"next: stop the process on {port}, then {_NEXT_DETACH}"
+        )
+        return {"ok": False, "already": False, "pid": None, "detail": detail, "next": detail}
+    directory = daemon_runtime_dir(config_path)
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    cmd = [
+        sys.executable,
+        "-m",
+        "agentplane.cli.serve",
+        "--detach-child",
+        "--port",
+        str(port),
+        "--interval",
+        str(interval_s),
+    ]
+    if rotate:
+        cmd.append("--rotate")
+    if config_path is not None:
+        cmd.extend(["--config", str(config_path)])
+    subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        pid = read_daemon_pid(config_path)
+        if pid is not None and port_open(port):
+            return {
+                "ok": True,
+                "already": False,
+                "pid": pid,
+                "detail": f"daemon started (pid {pid})",
+                "next": None,
+            }
+        time.sleep(0.05)
+    detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
+    return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
+
+
+def _serve_foreground(args: argparse.Namespace) -> int:
     runtime = build_daemon(
         port=args.port,
         rotate=args.rotate,
@@ -63,3 +200,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_signal)
     runtime.serve_forever()
     return 0
+
+
+def _serve_child(args: argparse.Namespace) -> int:
+    """Redirect the process to the log, record its pid, and serve until signaled."""
+    directory = daemon_runtime_dir(args.config)
+    directory.mkdir(parents=True, exist_ok=True)
+    log_path = daemon_log_path(args.config)
+    pid_path = daemon_pid_path(args.config)
+    with log_path.open("a", encoding="utf-8") as log:
+        os.chmod(log_path, 0o600)
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+    pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    os.chmod(pid_path, 0o600)
+    return _serve_foreground(args)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for ``agentplane serve``."""
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.detach_child:
+        return _serve_child(args)
+    if args.detach:
+        outcome = start_detached(
+            port=args.port,
+            config_path=args.config,
+            interval_s=args.interval,
+            rotate=args.rotate,
+        )
+        stream = sys.stdout if outcome["ok"] else sys.stderr
+        stream.write(str(outcome["detail"]) + "\n")
+        return 0 if outcome["ok"] else 1
+    return _serve_foreground(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
