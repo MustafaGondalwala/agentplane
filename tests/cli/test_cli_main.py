@@ -533,10 +533,14 @@ def test_http_first_client_uses_daemon_when_it_is_up(
 # Minimum argv that parse_args accepts for every subcommand. Global flags are inserted around these.
 _SUBCOMMANDS: list[list[str]] = [
     ["init"],
+    ["scan"],
+    ["index"],
+    ["search", "query"],
     ["project", "list"],
     ["project", "add", "repo"],
     ["project", "remove", "demo"],
     ["whoami"],
+    ["join", "--role", "coding"],
     ["serve"],
     ["upgrade"],
     ["uninstall"],
