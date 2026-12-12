@@ -148,6 +148,20 @@ class AuthManager:
 
         raise UnauthorizedError("authentication required")
 
+    def session_csrf(self, headers: Mapping[str, str], *, port: int) -> str:
+        """Return the CSRF token of the caller's browser session.
+
+        A new tab has the session cookie but not the token the pair page received.
+        The daemon sends no CORS headers, so another origin cannot read the answer.
+        """
+        lowered = {k.lower(): v for k, v in headers.items()}
+        self.check_origin(lowered.get("origin"), port=port)
+        if self.authenticate(headers, method="GET", port=port) != "session":
+            raise UnauthorizedError("a browser session cookie is required")
+        cookie = SimpleCookie()
+        cookie.load(lowered.get("cookie") or "")
+        return self._sessions[cookie[SESSION_COOKIE_NAME].value].csrf_token
+
     def _prune_expired(self, now: datetime) -> None:
         expired_codes = [c for c, exp in self._pair_codes.items() if exp <= now]
         for c in expired_codes:

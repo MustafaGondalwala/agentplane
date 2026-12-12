@@ -9,6 +9,7 @@ import pytest
 from agentplane.domain.gates import (
     _matches_any_glob,
     _paths_overlap,
+    heading_slugs,
     render_plan_markdown,
     render_review_markdown,
     validate_plan,
@@ -350,3 +351,23 @@ def test_review_markdown_shows_kind_and_verdict() -> None:
     text = render_review_markdown(task, review)
     assert text.startswith("# QA_TEST (PASS) — Port domain (`task_1`)")
     assert "- pytest: 12 passed" in text
+
+
+def test_heading_slugs_match_github_anchors_and_skip_code_fences() -> None:
+    markdown = "\n".join(
+        [
+            "# Errors and logging standard",
+            "## 2. Public repository hygiene (K10) ##",
+            "```bash",
+            "# not a heading",
+            "~~~",
+            "```",
+            "#also-not-a-heading",
+            "### `validate_plan` rules",
+        ]
+    )
+    assert heading_slugs(markdown) == [
+        "errors-and-logging-standard",
+        "2-public-repository-hygiene-k10",
+        "validate_plan-rules",
+    ]
