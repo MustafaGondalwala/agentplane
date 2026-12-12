@@ -11,10 +11,17 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
-from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.api.errors import (
+    ApiError,
+    ForbiddenError,
+    InvalidStatusError,
+    ProjectRequiredError,
+)
 from agentplane.cli import task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
@@ -33,14 +40,22 @@ from agentplane.cli.project import (
     load_user_config,
     modules_toml_text,
     read_bearer_token,
+    refuse_symlinked_state_dir,
     remove_project,
     resolve_project,
     set_daemon_autostart,
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
+from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
+from agentplane.embeddings.host import (
+    LOCK_NAME,
+    loads_local_model,
+    memory_pressure,
+    model_slot,
+)
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     MARKER_END,
@@ -61,6 +76,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -113,6 +129,15 @@ def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
     return knowledge_store(resolved.repo_path, resolved.state_dir, clock=clock)
 
 
+def _agent_role(state_dir: Path, agent_id: str) -> str:
+    """Return the registered role of ``agent_id``, or ``coding``."""
+    if not database_file(state_dir).exists():
+        return "coding"
+    with read_connection(state_dir) as conn:
+        row = agents_repo.get_agent(conn, agent_id)
+    return str((row or {}).get("role") or "coding")
+
+
 def _pack_dict(pack: Pack) -> dict[str, Any]:
     return {"text": pack.text, "tokens": pack.tokens, "omitted": list(pack.omitted)}
 
@@ -155,6 +180,24 @@ def _emit_ok(
         sys.stdout.write(result + "\n")
     else:
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+
+
+def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
+    """Write only what the client should read from a hook. There is no project banner.
+
+    Claude Code adds the stdout of ``SessionStart`` and ``UserPromptSubmit`` to the
+    model context, so it gets the pack as plain text, once, and otherwise nothing.
+    Cursor and Antigravity get one JSON object, empty when there is nothing to say.
+    """
+    native = {
+        key: value
+        for key in ("additional_context", "followup_message")
+        if isinstance(value := result.get(key), str) and value
+    }
+    if runtime != "claude":
+        sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
+    elif "additional_context" in native:
+        sys.stdout.write(native["additional_context"])
 
 
 def _emit_err(
@@ -307,9 +350,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_index.add_argument(
         "--provider",
-        default="stub",
-        choices=("stub", "none", "ollama", "openai-compatible"),
-        help="Embedding provider (default stub; use none for keyword-only)",
+        default="auto",
+        choices=("auto", "none", "ollama", "openai-compatible", "stub"),
+        help="Embedding provider (default auto: ollama when ready, else none; stub is for tests)",
     )
     sp_index.add_argument(
         "--force",
@@ -369,7 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
-    sp_un.add_argument("--purge", action="store_true", help="Also delete the project database")
+    sp_un.add_argument("--purge", action="store_true", help="Also delete the project state files")
     add(sub, "self-test", help="Isolated smoke run on a temporary database")
 
     sp_master = add(sub, "master", help="Master intake, scope check, and controller")
@@ -419,6 +462,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ctx.add_argument("--role", default=None)
     sp_ctx.add_argument("--task", default=None)
     sp_ctx.add_argument("--budget", type=int, default=4000)
+    sp_ctx.add_argument(
+        "--section", default=None, help="Print one section whole, e.g. one the pack omitted"
+    )
+
+    sp_quiz = add(sub, "quiz", help="Score a context pack against its onboarding quiz")
+    sp_quiz.add_argument("--module", default=None)
+    sp_quiz.add_argument("--quiz", default=None, help="Quiz file (.agentplane/quiz.toml)")
+    sp_quiz.add_argument("--budget", type=int, default=4000)
+    quiz_mode = sp_quiz.add_mutually_exclusive_group()
+    quiz_mode.add_argument(
+        "--print", action="store_true", dest="show", help="Print pack and questions, no key"
+    )
+    quiz_mode.add_argument("--answers", default=None, help="Grade a JSON answers file")
 
     sp_know = add(sub, "knowledge", help="Knowledge queue and evidence sweep")
     know_sub = sp_know.add_subparsers(dest="know_cmd", required=True)
@@ -541,10 +597,14 @@ def _run_command(
     now = iso(clock())
     cfg = args.config
     cmd = args.cmd
+    # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
+    claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+    require_human_terminal(claimed)
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
         sdir = repo / ".agentplane"
+        refuse_symlinked_state_dir(sdir)
         sdir.mkdir(parents=True, exist_ok=True)
         # Before the database exists, so it is never visible to ``git add``.
         ensure_state_gitignore(sdir)
@@ -584,6 +644,7 @@ def _run_command(
     if cmd == "scan":
         scan_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             scan_resolved = None
         else:
@@ -613,6 +674,7 @@ def _run_command(
     if cmd == "index":
         index_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             index_resolved = None
         else:
@@ -630,20 +692,29 @@ def _run_command(
             )
         except ValueError as err:
             raise ValueError(str(err)) from err
-        try:
-            summary = index_service.sync_index(
-                repo,
-                state_dir=repo / ".agentplane",
-                provider=provider,
-                force=bool(args.force),
-            )
-        except ScanError as err:
-            raise ValueError(str(err)) from err
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        with model_slot(lock_path) if local_model else nullcontext(True) as free:
+            if not free:
+                raise ValueError(
+                    f"another local model job holds {lock_path}; retry later or use --provider none"
+                )
+            try:
+                summary = index_service.sync_index(
+                    repo,
+                    state_dir=repo / ".agentplane",
+                    provider=provider,
+                    force=bool(args.force),
+                    should_pause=memory_pressure if local_model else None,
+                )
+            except (ScanError, RuntimeError) as err:
+                raise ValueError(str(err)) from err
         return 0, summary, index_resolved
 
     if cmd == "search":
         search_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             search_resolved = None
         else:
@@ -834,16 +905,50 @@ def _run_command(
 
     if cmd == "context":
         actor = _identity(args, env)
+        role = args.role
+        if args.section and not (args.module or role or args.task):
+            # A hand-typed --section names no selector, so pick the agent's role.
+            role = _agent_role(sdir, actor)
         ctx_pack = pack(
             actor or "unknown",
             module=args.module,
-            role=args.role,
+            role=role,
             task=args.task,
             budget=args.budget,
+            section=args.section,
             root=resolved.repo_path,
             state_dir=sdir,
         )
         return 0, _pack_dict(ctx_pack), resolved
+
+    if cmd == "quiz":
+        quiz_path = (
+            Path(args.quiz) if args.quiz else resolved.repo_path / ".agentplane" / "quiz.toml"
+        )
+        if args.show:
+            prompts = quiz_prompt(
+                quiz_path,
+                root=resolved.repo_path,
+                state_dir=sdir,
+                module=args.module,
+                budget=args.budget,
+            )
+            return 0, {"modules": prompts}, resolved
+        scores = run_quiz(
+            quiz_path,
+            root=resolved.repo_path,
+            state_dir=sdir,
+            module=args.module,
+            budget=args.budget,
+            answers=load_answers(Path(args.answers)) if args.answers else None,
+        )
+        passed = all(item.passed for item in scores)
+        report = {
+            "mode": "graded" if args.answers else "coverage",
+            "passed": passed,
+            "modules": [{**asdict(item), "passed": item.passed} for item in scores],
+        }
+        return (0 if passed else 1), report, resolved
 
     if cmd == "knowledge":
         store = _knowledge(resolved, clock=clock)
@@ -1372,16 +1477,54 @@ def _init_autostart(
     return outcome
 
 
+_PURGE_FILES = (
+    "plane.db",
+    "plane.db-wal",
+    "plane.db-shm",
+    "plane.db-journal",
+    "index.db",
+    "index.db-wal",
+    "index.db-shm",
+    "index.db-journal",
+    "client.json",
+    "scan.json",
+    "scan.md",
+    "modules.proposed.toml",
+)
+_PURGE_DIRS = ("activity", "artifacts", "backups", "listeners")
+
+
+def _purge_state(state_dir: Path) -> None:
+    """Delete what agentplane generated; keep knowledge, hand-written and unknown files."""
+    if not state_dir.is_dir():
+        return
+    for name in _PURGE_FILES:
+        (state_dir / name).unlink(missing_ok=True)
+    for name in _PURGE_DIRS:
+        path = state_dir / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    if not any(state_dir.iterdir()):
+        state_dir.rmdir()
+
+
 def _uninstall(
     resolved: ResolvedProject, config_path: Path | None, *, purge: bool
 ) -> dict[str, Any]:
+    # Checked before anything changes; symlinks were already refused at resolution.
+    if purge and resolved.state_dir != resolved.repo_path / ".agentplane":
+        raise ForbiddenError(
+            f"--purge only removes {resolved.repo_path / '.agentplane'}; "
+            f"this project's state is in {resolved.state_dir}"
+        )
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
     auto = uninstall_autostart()
     set_daemon_autostart(False, config_path)
     purged = False
     if purge:
-        if resolved.state_dir.exists():
-            shutil.rmtree(resolved.state_dir)
+        _purge_state(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
     return {**outcome, "autostart": auto, "purged": purged}
@@ -1470,15 +1613,8 @@ def main(
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
-            # Cursor hooks read a small JSON object from stdout (no project banner).
-            native: dict[str, Any] = {}
-            if isinstance(result.get("additional_context"), str) and result["additional_context"]:
-                native["additional_context"] = result["additional_context"]
-            if isinstance(result.get("followup_message"), str) and result["followup_message"]:
-                native["followup_message"] = result["followup_message"]
-            if native and args.runtime == "cursor":
-                sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
-                return rc
+            _emit_hook(args.runtime, result)
+            return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc

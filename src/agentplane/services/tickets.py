@@ -45,6 +45,19 @@ def _require_path(state_dir: Path) -> Path:
     return state_dir
 
 
+def _who_was_told(qa: str | None, raised_by: str) -> dict[str, str | None]:
+    if qa is None:
+        notice = (
+            "No QA agent is set, so nobody was told. "
+            "Set one with: agentplane settings set qa_agent <id>"
+        )
+    elif qa == raised_by:
+        notice = "You are the QA agent, so no message was sent."
+    else:
+        return {"notified": qa, "notice": f"Told the QA agent {qa!r}."}
+    return {"notified": None, "notice": notice}
+
+
 class TicketDesk:
     """Ticket and concern lifecycle over one plane database."""
 
@@ -295,6 +308,11 @@ class TicketDesk:
         module: str | None = None,
         severity_hint: str | None = None,
     ) -> dict[str, Any]:
+        """Record a concern for QA.
+
+        The result adds ``notified`` (the agent told, or None) and ``notice``, a sentence
+        that says who was told or what to do so that someone is.
+        """
         raised_by = (raised_by or "").strip()
         if not raised_by or not (title or "").strip():
             raise ValueError("raised_by and title are required")
@@ -329,7 +347,8 @@ class TicketDesk:
                     },
                     now=self._now(),
                 )
-            return self._concern(conn, concern_id)
+            concern = self._concern(conn, concern_id)
+        return {**concern, **_who_was_told(qa, raised_by)}
 
     def accept_concern(
         self,

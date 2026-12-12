@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import socketserver
 import subprocess
@@ -14,7 +16,7 @@ import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -24,7 +26,9 @@ from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
 from agentplane.storage.migrations import LATEST_VERSION
+from agentplane.storage.repositories import workflow as workflow_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -389,6 +393,30 @@ def test_register_pack_session_start_and_checkpoint(
     )
     assert rc_ctx == 0
     assert "lead: ada" in ctx["result"]["text"]
+    quiz = repo / ".agentplane" / "quiz.toml"
+    quiz.write_text(
+        "".join(
+            f'[[modules.cards.questions]]\nid = "q{n}"\nask = "Who leads?"\n'
+            f'expect = ["ada"]\nsource = ".agentplane/modules.toml"\n'
+            for n in range(10)
+        ),
+        encoding="utf-8",
+    )
+    base = ["--config", str(cfg), "quiz"]
+    rc_quiz, scored = _run_json(base, env=env, cwd=repo, capsys=capsys)
+    assert rc_quiz == 0
+    assert scored["result"]["mode"] == "coverage"
+    assert scored["result"]["modules"][0]["score"] == 10
+    rc_show, shown = _run_json([*base, "--print"], env=env, cwd=repo, capsys=capsys)
+    assert rc_show == 0
+    assert "expect" not in shown["result"]["modules"][0]["questions"][0]
+    answers = repo / "answers.json"
+    answers.write_text('{"cards": {"q0": "ada"}}', encoding="utf-8")
+    # A failed score is a result on stdout with exit code 1, not an error.
+    graded_argv = ["--json", *base, "--quiz", str(quiz), "--answers", str(answers)]
+    assert main(graded_argv, env=env, cwd=repo, clock=lambda: START) == 1
+    graded = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert graded["result"]["modules"][0]["score"] == 1
     rc_cp, cp = _run_json(
         [
             "--config",
@@ -1281,7 +1309,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
     )
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
-    wf.assign_task(task, "planner")
+    wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/alpha/a.py",
         "action": "modify",
@@ -1323,7 +1351,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         )
 
     try:
-        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead")):
+        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead"), ("planner", "lead")):
             rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
             assert rc == 0
         pidfile = listener_pid_path(state, "alpha-lead")
@@ -1347,6 +1375,107 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         assert blocked["result"]["planner"] == "planner"
     finally:
         runtime.stop()
+
+
+def test_context_section_prints_what_the_pack_omitted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    rules = "\n".join(f"rule number {n}" for n in range(200))
+    (repo / "AGENTS.md").write_text(rules + "\n", encoding="utf-8")
+
+    def context(*argv: str) -> tuple[int, dict[str, Any]]:
+        full = ["--config", str(cfg), "--as", "worker-1", "context", *argv]
+        return _run_json(full, env={}, cwd=repo, capsys=capsys)
+
+    rc, packed = context("--role", "coding", "--budget", "100")
+    assert "rules" in packed["result"]["omitted"]
+    rc, section = context("--section", "rules", "--budget", "100")
+    assert rc == 0
+    assert section["result"]["text"] == f"## rules\n\n{rules}\n"
+    rc, empty = context("--section", "knowledge", "--module", "cards")
+    assert (rc, empty["result"]["text"]) == (0, "")
+    rc, error = context("--section", "nope")
+    assert rc != 0
+    assert "unknown section" in error["error"]["message"]
+
+
+@pytest.mark.parametrize("selector", [("--module", "cards"), ("--task", "task_cards")])
+def test_the_omitted_hint_returns_the_omitted_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], selector: tuple[str, str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    knowledge = repo / ".agentplane" / "knowledge"
+    knowledge.mkdir(parents=True)
+    modules = "".join(
+        f'[modules.{name}]\ntitle = "{name}"\nrole = "{role}"\nlead = "ada"\n'
+        f'summary = "About {name}.{" filler" * 80}"\npaths = ["src/{name}.py"]\n'
+        f'tests = ["tests/test_{name}.py"]\nscopes = ["{name}"]\n'
+        for name, role in (("cards", "qa"), ("other", "coding"))
+    )
+    (repo / ".agentplane" / "modules.toml").write_text(modules, encoding="utf-8")
+    entries = "".join(
+        json.dumps(
+            {
+                "id": f"entry-{name}",
+                "kind": "gotcha",
+                "scopes": [name],
+                "title": f"Title {name}",
+                "summary": "filler " * 80,
+                "evidence": [f"src/{name}.py:1-2"],
+                "author": "ada",
+                "status": "active",
+                "verified_at": "2026-01-01T00:00:00Z",
+            }
+        )
+        + "\n"
+        for name in ("cards", "other")
+    )
+    (knowledge / "entries.jsonl").write_text(entries, encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        workflow_repo.insert_task(
+            conn,
+            task_id="task_cards",
+            goal_id=None,
+            title="Fix cards",
+            description="d",
+            role="coding",
+            module="cards",
+            priority=1,
+            owned_paths_json="[]",
+            artifacts_dir="a",
+            created_by="human",
+            now="2026-01-01T00:00:00Z",
+        )
+        workflow_repo.assign_task(
+            conn,
+            "task_cards",
+            assignee="worker-1",
+            reviewer=None,
+            qa_agent=None,
+            state="in_progress",
+            now="2026-01-01T00:00:00Z",
+        )
+
+    def context(*argv: str) -> dict[str, Any]:
+        full = ["--config", str(cfg), "--as", "worker-1", "context", *argv]
+        rc, out = _run_json(full, env={}, cwd=repo, capsys=capsys)
+        assert rc == 0
+        return cast("dict[str, Any]", out["result"])
+
+    packed = context(*selector, "--budget", "100")
+    assert {"module", "knowledge"} <= set(packed["omitted"])
+    hint = packed["text"].split("Omitted: ", 1)[1].strip()
+    printed = re.findall(r"context ((?:--\w+ \S+ )?--section [a-z-]+)", hint)
+    followed = {shlex.split(args)[-1]: context(*shlex.split(args))["text"] for args in printed}
+
+    assert set(followed) == set(packed["omitted"])
+    assert "About cards." in followed["module"]
+    assert "entry-cards" in followed["knowledge"]
+    assert "other" not in followed["module"] + followed["knowledge"]
 
 
 def test_nothing_init_backs_up_lets_the_token_into_git(

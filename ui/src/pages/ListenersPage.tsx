@@ -163,8 +163,8 @@ export function ListenersView({
                       </td>
                       <td data-label="Heavy">{row.heavy_job ? "heavy" : "—"}</td>
                       <td data-label="Inbox">
-                        {row.inbox.count === 0
-                          ? "0"
+                        {row.inbox.oldest_at === null
+                          ? row.inbox.count
                           : `${row.inbox.count} · ${ageBetween(row.inbox.oldest_at, now)}`}
                       </td>
                       <td data-label="Rules violated">

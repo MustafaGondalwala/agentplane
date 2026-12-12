@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -112,3 +113,31 @@ def test_scheduler_reconciles_controller_with_apply(tmp_path: Path) -> None:
     healths = {item["health"] for item in st["items"]}
     assert "wrong_worktree" in healths
     assert "wrong_project" in healths
+
+
+def test_scheduler_sweeps_knowledge_evidence_after_a_commit(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    knowledge = repo / ".agentplane" / "knowledge"
+    knowledge.mkdir(parents=True)
+    with write_connection(repo / ".agentplane"):
+        pass
+    (knowledge / "entries.jsonl").write_text(
+        '{"id":"gone-v1","status":"active","evidence":["src/gone.py"]}\n', encoding="utf-8"
+    )
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"]):
+        subprocess.run(["git", "-C", str(repo), *identity, *args], check=True)  # noqa: S603, S607
+    add_project(repo, project_id="demo", config_path=cfg)
+    clock = Clock()
+    hook_calls: list[Path] = []
+
+    sched = DaemonScheduler(config_path=cfg, clock=clock, controller_tick=hook_calls.append)
+    assert sched.tick_once()["projects"]["demo"]["knowledge_flagged"] == 1
+    clock.advance(2)
+    assert sched.tick_once()["projects"]["demo"]["knowledge_flagged"] == 0
+
+    injected = DaemonScheduler(
+        config_path=cfg, clock=clock, knowledge=_NullKnowledge(), controller_tick=hook_calls.append
+    )
+    assert injected.tick_once()["projects"]["demo"]["knowledge_flagged"] == 0
