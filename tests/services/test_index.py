@@ -29,6 +29,36 @@ def test_get_provider_stub_and_none() -> None:
     assert get_provider("none").dim == 0
 
 
+def test_openai_compatible_requires_allow_remote() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match=r"index\.allow_remote"):
+        get_provider(
+            "openai-compatible",
+            openai_base_url="https://api.openai.com/v1",
+            allow_remote=False,
+        )
+    ok = get_provider(
+        "openai-compatible",
+        openai_base_url="https://api.openai.com/v1",
+        allow_remote=True,
+    )
+    assert ok.name == "openai-compatible"
+
+
+def test_index_reads_allow_remote_from_project_config(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "config.toml").write_text("[index]\nallow_remote = true\n", encoding="utf-8")
+    # Remote host without --allow-remote must succeed via config.toml (N6).
+    # We only construct the provider path; stub sync still uses stub.
+    from agentplane.cli.main import _index_allow_remote
+
+    assert _index_allow_remote(repo, None, flag=False) is True
+    assert _index_allow_remote(tmp_path / "empty", None, flag=False) is False
+
+
 def test_sync_index_stub_and_incremental(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"

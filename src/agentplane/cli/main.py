@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -58,6 +59,35 @@ from agentplane.storage.repositories import settings as settings_repo
 __all__ = ["build_parser", "main"]
 
 _DECLARED_STATUSES = ("idle", "busy", "blocked")
+
+
+def _truthy(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _index_allow_remote(
+    repo: Path,
+    resolved: ResolvedProject | None,
+    *,
+    flag: bool,
+) -> bool:
+    """CLI flag, then plane setting ``index.allow_remote``, then repo config.toml (N6)."""
+    if flag:
+        return True
+    if resolved is not None and resolved.db_path.is_file():
+        with read_connection(resolved.db_path) as conn:
+            if _truthy(settings_repo.get_setting(conn, "index.allow_remote")):
+                return True
+    cfg_path = repo / ".agentplane" / "config.toml"
+    if cfg_path.is_file():
+        with cfg_path.open("rb") as fh:
+            data = tomllib.load(fh)
+        index_cfg = data.get("index")
+        if isinstance(index_cfg, Mapping) and _truthy(index_cfg.get("allow_remote")):
+            return True
+    return False
 
 
 class _NullKnowledge:
@@ -503,10 +533,11 @@ def _run_command(
                 project_arg=args.project, env=env, cwd=cwd, config_path=cfg
             )
             repo = index_resolved.repo_path
+        allow_remote = _index_allow_remote(repo, index_resolved, flag=bool(args.allow_remote))
         try:
             provider = get_provider(
                 args.provider,
-                allow_remote=bool(args.allow_remote),
+                allow_remote=allow_remote,
                 openai_base_url=str(args.openai_base_url or ""),
                 openai_api_key=str(args.openai_api_key or ""),
             )

@@ -120,7 +120,10 @@ class OpenAICompatibleEmbeddingProvider:
         self._dim = dim
         host = urlparse(self._url).hostname or ""
         if host not in {"127.0.0.1", "localhost", "::1"} and not allow_remote:
-            raise ValueError("remote embedding endpoint requires index.allow_remote = true (N6)")
+            raise ValueError(
+                "remote embedding endpoint requires index.allow_remote = true "
+                "(or pass agentplane index --allow-remote; N6)"
+            )
 
     @property
     def name(self) -> str:
