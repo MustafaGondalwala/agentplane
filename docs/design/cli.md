@@ -36,7 +36,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
 | `agentplane sync` | Unread events, actionable tasks, pending gates, inbox. `--format hook` for hooks | F15, F25 |
 | `agentplane listen` | Block until a wake for the agent arrives, then exit (see §5) | F16 |
-| `agentplane ask` | Ask or order another agent; `--wait` blocks for the reply | F4 |
+| `agentplane ask` | Ask or order another agent; `--wait` blocks for the reply. Sender and recipient must be registered ids, `human`, or the master address | F4 |
 | `agentplane reply` | Reply in a thread: `--status` and `--body` required; `working` needs `--eta` | F4 |
 | `agentplane thread show \| list \| close \| extend` | Thread lifecycle; `extend` is master or human only after the 20-round stop | F4 |
 | `agentplane status` | Declared status (`idle`, `busy`, `blocked`) and observed activity | F6, ADR-0004 |

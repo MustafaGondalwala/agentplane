@@ -1323,7 +1323,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         )
 
     try:
-        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead")):
+        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead"), ("planner", "lead")):
             rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
             assert rc == 0
         pidfile = listener_pid_path(state, "alpha-lead")
