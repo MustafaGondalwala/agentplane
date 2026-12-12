@@ -1,0 +1,11 @@
+[server]
+port = 8080
+workers = 4
+
+[limits]
+requests_per_minute = 60
+max_ride_hours = 24
+
+[logging]
+level = "info"
+format = "json"
