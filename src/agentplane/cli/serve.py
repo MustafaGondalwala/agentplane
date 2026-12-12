@@ -27,7 +27,8 @@ __all__ = [
 ]
 
 _NEXT_DETACH = "agentplane serve --detach"
-_WAIT_S = 5.0
+# Cold import of the daemon stack on GHA macOS regularly exceeds 5s.
+_WAIT_S = 20.0
 
 
 def daemon_runtime_dir(config_path: Path | None) -> Path:
@@ -187,6 +188,19 @@ def start_detached(
                 "next": None,
             }
         time.sleep(0.05)
+    # Timed out or child exited: stop a lingering child so the next attempt is clean.
+    if proc.poll() is None:
+        try:
+            os.kill(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            try:
+                os.kill(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
     excerpt = _log_excerpt(log_path)
     if excerpt:
@@ -221,11 +235,14 @@ def _daemon_child_env() -> dict[str, str]:
     the child on macOS when two processes share one data file. The daemon is not
     part of the test measurement.
     """
-    return {
+    env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith("COVERAGE_") and not key.startswith("COV_")
     }
+    # Line-buffer the listen banner into daemon.log (empty logs hid GHA failures).
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
 
 
 def _log_excerpt(path: Path, *, limit: int = 300) -> str:
@@ -244,6 +261,9 @@ def _serve_child(args: argparse.Namespace) -> int:
     pid_path = daemon_pid_path(args.config)
     pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
     os.chmod(pid_path, 0o600)
+    # Early breadcrumb so a crash during build_daemon still leaves a log line.
+    sys.stdout.write(f"agentplane detach-child pid={os.getpid()} port={args.port}\n")
+    sys.stdout.flush()
     return _serve_foreground(args)
 
 
