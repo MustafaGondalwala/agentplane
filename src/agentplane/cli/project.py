@@ -28,6 +28,7 @@ __all__ = [
     "get_project",
     "list_projects",
     "load_user_config",
+    "modules_toml_text",
     "read_bearer_token",
     "remove_project",
     "resolve_project",
