@@ -1298,3 +1298,28 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         assert blocked["result"]["planner"] == "planner"
     finally:
         runtime.stop()
+
+
+def test_context_section_prints_what_the_pack_omitted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    rules = "\n".join(f"rule number {n}" for n in range(200))
+    (repo / "AGENTS.md").write_text(rules + "\n", encoding="utf-8")
+
+    def context(*argv: str) -> tuple[int, dict[str, Any]]:
+        full = ["--config", str(cfg), "--as", "worker-1", "context", *argv]
+        return _run_json(full, env={}, cwd=repo, capsys=capsys)
+
+    rc, packed = context("--role", "coding", "--budget", "100")
+    assert "rules" in packed["result"]["omitted"]
+    rc, section = context("--section", "rules", "--budget", "100")
+    assert rc == 0
+    assert section["result"]["text"] == f"## rules\n\n{rules}\n"
+    rc, empty = context("--section", "knowledge", "--module", "cards")
+    assert (rc, empty["result"]["text"]) == (0, "")
+    rc, error = context("--section", "nope")
+    assert rc != 0
+    assert "unknown section" in error["error"]["message"]

@@ -75,6 +75,7 @@ def pack(
     role: str | None = None,
     task: str | None = None,
     budget: int = _DEFAULT_BUDGET,
+    section: str | None = None,
     root: Path,
     state_dir: Path,
 ) -> Pack:
@@ -83,6 +84,8 @@ def pack(
     Pass exactly one of ``module``, ``role``, or ``task``. ``budget`` is a token
     ceiling (default 4000). A missing ``.agentplane/modules.toml`` is one line in
     the module section, not an error. A missing database is one line in open work.
+    ``section`` returns that one section whole, whatever the budget; it is how an
+    omitted section is read.
     """
     if not isinstance(agent, str) or not agent.strip():
         raise ContextError("agent is required")
@@ -90,6 +93,8 @@ def pack(
     state_dir = _require_path(state_dir, "state_dir")
     if type(budget) is not int or budget < 0:
         raise ContextError("budget must be a non-negative int")
+    if section is not None and section not in _DISPLAY:
+        raise ContextError(f"unknown section {section!r}; expected one of {', '.join(_DISPLAY)}")
     kind, value = _one_selector(module, role, task)
     tasks, tickets, threads, others, database_missing = _open_rows(state_dir, agent)
     loaded = _read_modules(root)
@@ -102,6 +107,10 @@ def pack(
         "handoffs": _handoffs(root, kind, value, tasks),
         "active": _active(agent, others),
     }
+    if section is not None:
+        body = bodies[section].strip()
+        text = f"## {section}\n\n{body}\n" if body else ""
+        return Pack(text=text, tokens=est_tokens(text), omitted=())
     return _fit(bodies, budget)
 
 
