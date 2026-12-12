@@ -10,7 +10,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
 from agentplane.cli.daemon_client import execute_over_http
@@ -133,25 +133,83 @@ def _emit_err(
         sys.stderr.write(f"error [{code}]: {message}\n")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level ``agentplane`` argument parser."""
-    p = argparse.ArgumentParser(prog="agentplane", description="AgentPlane coordination CLI.")
-    p.add_argument("--project", dest="project", default=None, help="Project id or path")
-    p.add_argument("--as", dest="as_agent", default=None, help="Acting agent id")
-    p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
-    p.add_argument(
+def _global_parent() -> argparse.ArgumentParser:
+    """Options accepted before or after the subcommand.
+
+    Defaults are ``SUPPRESS`` so a subparser does not wipe a flag that was set
+    on the parent. ``_apply_global_defaults`` fills anything the user omitted.
+    """
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument(
+        "--project", dest="project", default=argparse.SUPPRESS, help="Project id or path"
+    )
+    parent.add_argument("--as", dest="as_agent", default=argparse.SUPPRESS, help="Acting agent id")
+    parent.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Emit JSON output",
+    )
+    parent.add_argument(
         "--no-fallback",
         dest="no_fallback",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="Exit 67 when the daemon is unreachable instead of opening the database",
     )
-    p.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
-    p.add_argument("--config", type=Path, default=None, help="Override user config TOML path")
+    parent.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Verbose logging",
+    )
+    parent.add_argument(
+        "--config",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Override user config TOML path",
+    )
+    return parent
+
+
+def _apply_global_defaults(args: argparse.Namespace) -> None:
+    """Fill global options the user did not pass."""
+    defaults: dict[str, Any] = {
+        "project": None,
+        "as_agent": None,
+        "as_json": False,
+        "no_fallback": False,
+        "verbose": False,
+        "config": None,
+    }
+    for key, value in defaults.items():
+        if not hasattr(args, key):
+            setattr(args, key, value)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level ``agentplane`` argument parser."""
+    shared = _global_parent()
+    p = argparse.ArgumentParser(
+        prog="agentplane",
+        description="AgentPlane coordination CLI.",
+        parents=[shared],
+    )
+
+    def add(sub: Any, name: str, **kwargs: Any) -> argparse.ArgumentParser:
+        extra = list(kwargs.pop("parents", []))
+        parser = cast(
+            argparse.ArgumentParser,
+            sub.add_parser(name, parents=[shared, *extra], **kwargs),
+        )
+        return parser
 
     sub = p.add_subparsers(dest="cmd", required=True)
 
     # init
-    sp = sub.add_parser("init", help="Initialize .agentplane/ and register project")
+    sp = add(sub, "init", help="Initialize .agentplane/ and register project")
     sp.add_argument("path", nargs="?", default=".", help="Repository path")
     sp.add_argument("--id", dest="project_id", default=None)
     sp.add_argument("--name", default=None)
@@ -169,135 +227,135 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # project
-    sp_proj = sub.add_parser("project", help="Manage project registry")
+    sp_proj = add(sub, "project", help="Manage project registry")
     proj_sub = sp_proj.add_subparsers(dest="proj_cmd", required=True)
-    proj_sub.add_parser("list")
-    sp_padd = proj_sub.add_parser("add")
+    add(proj_sub, "list")
+    sp_padd = add(proj_sub, "add")
     sp_padd.add_argument("path")
     sp_padd.add_argument("--id", dest="project_id", default=None)
     sp_padd.add_argument("--name", default=None)
-    sp_prem = proj_sub.add_parser("remove")
+    sp_prem = add(proj_sub, "remove")
     sp_prem.add_argument("project_id")
 
-    sub.add_parser("whoami", help="Show resolved project, source, and identity")
+    add(sub, "whoami", help="Show resolved project, source, and identity")
 
-    sp_serve = sub.add_parser("serve", help="Run the local daemon")
+    sp_serve = add(sub, "serve", help="Run the local daemon")
     sp_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     sp_serve.add_argument("--rotate", action="store_true")
     sp_serve.add_argument("--interval", type=float, default=15.0)
 
-    sub.add_parser("upgrade", help="Apply database migrations")
-    sp_un = sub.add_parser("uninstall", help="Remove hook and MCP config written by init")
+    add(sub, "upgrade", help="Apply database migrations")
+    sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
     sp_un.add_argument("--purge", action="store_true", help="Also delete the project database")
-    sub.add_parser("self-test", help="Isolated smoke run on a temporary database")
+    add(sub, "self-test", help="Isolated smoke run on a temporary database")
 
-    sp_master = sub.add_parser("master", help="Master intake, scope check, and controller")
+    sp_master = add(sub, "master", help="Master intake, scope check, and controller")
     master_sub = sp_master.add_subparsers(dest="master_cmd", required=True)
-    master_sub.add_parser("intake")
-    master_sub.add_parser("scope-check")
-    master_sub.add_parser("tick")
-    master_sub.add_parser("controller")
+    add(master_sub, "intake")
+    add(master_sub, "scope-check")
+    add(master_sub, "tick")
+    add(master_sub, "controller")
 
-    sp_bind = sub.add_parser("bind", help="Bind session id to agent id")
+    sp_bind = add(sub, "bind", help="Bind session id to agent id")
     sp_bind.add_argument("--agent", required=True)
     sp_bind.add_argument("--session", required=True)
     sp_bind.add_argument("--runtime", default="cli")
 
     # agent
-    sp_ag = sub.add_parser("agent", help="Agent registry and heartbeat")
+    sp_ag = add(sub, "agent", help="Agent registry and heartbeat")
     ag_sub = sp_ag.add_subparsers(dest="ag_cmd", required=True)
-    sp_ag_reg = ag_sub.add_parser("register")
+    sp_ag_reg = add(ag_sub, "register")
     sp_ag_reg.add_argument("--id", required=True)
     sp_ag_reg.add_argument("--role", default="coding")
     sp_ag_reg.add_argument("--tier", default="worker")
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
-    ag_sub.add_parser("list")
-    sp_ag_hb = ag_sub.add_parser("heartbeat")
+    add(ag_sub, "list")
+    sp_ag_hb = add(ag_sub, "heartbeat")
     sp_ag_hb.add_argument("--status", required=True)
     sp_ag_hb.add_argument("--note", default="")
 
     # sync & listen & status
-    sp_sync = sub.add_parser("sync", help="Sync unread events, tasks, gates, and inbox")
+    sp_sync = add(sub, "sync", help="Sync unread events, tasks, gates, and inbox")
     sp_sync.add_argument("--advance", action="store_true")
     sp_sync.add_argument("--limit", type=int, default=20)
 
-    sp_listen = sub.add_parser("listen", help="Block until a wake arrives for --as")
+    sp_listen = add(sub, "listen", help="Block until a wake arrives for --as")
     sp_listen.add_argument("--timeout", type=float, default=600.0)
 
-    sub.add_parser("status", help="Show agent declared status and observed activity")
+    add(sub, "status", help="Show agent declared status and observed activity")
 
     # ask / reply / thread
-    sp_ask = sub.add_parser("ask", help="Ask or order another agent")
+    sp_ask = add(sub, "ask", help="Ask or order another agent")
     sp_ask.add_argument("--to", required=True)
     sp_ask.add_argument("--question", required=True)
     sp_ask.add_argument("--order", action="store_true")
     sp_ask.add_argument("--deadline", type=float, default=30.0)
 
-    sp_rep = sub.add_parser("reply", help="Reply in a thread")
+    sp_rep = add(sub, "reply", help="Reply in a thread")
     sp_rep.add_argument("--thread", required=True)
     sp_rep.add_argument("--status", required=True)
     sp_rep.add_argument("--body", required=True)
     sp_rep.add_argument("--eta", type=float, default=None)
 
-    sp_th = sub.add_parser("thread", help="Thread commands")
+    sp_th = add(sub, "thread", help="Thread commands")
     th_sub = sp_th.add_subparsers(dest="th_cmd", required=True)
-    sp_th_list = th_sub.add_parser("list")
+    sp_th_list = add(th_sub, "list")
     sp_th_list.add_argument("--status", default=None)
-    sp_th_show = th_sub.add_parser("show")
+    sp_th_show = add(th_sub, "show")
     sp_th_show.add_argument("--id", required=True)
-    sp_th_close = th_sub.add_parser("close")
+    sp_th_close = add(th_sub, "close")
     sp_th_close.add_argument("--id", required=True)
     sp_th_close.add_argument("--note", default="")
 
     # ticket
-    sp_tk = sub.add_parser("ticket", help="Ticket commands")
+    sp_tk = add(sub, "ticket", help="Ticket commands")
     tk_sub = sp_tk.add_subparsers(dest="tk_cmd", required=True)
-    sp_tk_list = tk_sub.add_parser("list")
+    sp_tk_list = add(tk_sub, "list")
     sp_tk_list.add_argument("--state", default=None)
-    sp_tk_show = tk_sub.add_parser("show")
+    sp_tk_show = add(tk_sub, "show")
     sp_tk_show.add_argument("--id", required=True)
-    sp_tk_rc = tk_sub.add_parser("raise-concern")
+    sp_tk_rc = add(tk_sub, "raise-concern")
     sp_tk_rc.add_argument("--title", required=True)
     sp_tk_rc.add_argument("--body", default="")
     sp_tk_rc.add_argument("--module", default=None)
     sp_tk_rc.add_argument("--evidence", nargs="*", default=[])
 
     # task
-    sp_ts = sub.add_parser("task", help="Task & gate commands")
+    sp_ts = add(sub, "task", help="Task & gate commands")
     ts_sub = sp_ts.add_subparsers(dest="ts_cmd", required=True)
-    sp_ts_list = ts_sub.add_parser("list")
+    sp_ts_list = add(ts_sub, "list")
     sp_ts_list.add_argument("--state", default=None)
     sp_ts_list.add_argument("--assignee", default=None)
-    sp_ts_show = ts_sub.add_parser("show")
+    sp_ts_show = add(ts_sub, "show")
     sp_ts_show.add_argument("--id", required=True)
-    ts_sub.add_parser("pending-gates")
-    ts_sub.add_parser("board")
+    add(ts_sub, "pending-gates")
+    add(ts_sub, "board")
 
     # bus
-    sp_bus = sub.add_parser("bus", help="Event bus commands")
+    sp_bus = add(sub, "bus", help="Event bus commands")
     bus_sub = sp_bus.add_subparsers(dest="bus_cmd", required=True)
-    sp_bp = bus_sub.add_parser("publish")
+    sp_bp = add(bus_sub, "publish")
     sp_bp.add_argument("--to", required=True)
     sp_bp.add_argument("--kind", required=True)
     sp_bp.add_argument("--summary", required=True)
     sp_bp.add_argument("--channel", default="chat")
 
     # settings
-    sp_set = sub.add_parser("settings", help="Project settings")
+    sp_set = add(sub, "settings", help="Project settings")
     set_sub = sp_set.add_subparsers(dest="set_cmd", required=True)
-    set_sub.add_parser("show")
-    sp_ss = set_sub.add_parser("set")
+    add(set_sub, "show")
+    sp_ss = add(set_sub, "set")
     sp_ss.add_argument("key")
     sp_ss.add_argument("value")
 
     # hook / mcp / doctor
-    sp_hk = sub.add_parser("hook", help="Record a runtime hook event from stdin")
+    sp_hk = add(sub, "hook", help="Record a runtime hook event from stdin")
     sp_hk.add_argument("runtime", choices=("claude", "cursor", "antigravity"))
     sp_hk.add_argument("event")
 
-    sub.add_parser("mcp", help="Run stdio MCP shim bound to the resolved project")
-    sub.add_parser("doctor", help="Check project, database, and user token config")
+    add(sub, "mcp", help="Run stdio MCP shim bound to the resolved project")
+    add(sub, "doctor", help="Check project, database, and user token config")
     return p
 
 
@@ -683,6 +741,7 @@ def main(
         code = exc.code if isinstance(exc.code, int) else 64
         return 0 if code == 0 else 64
 
+    _apply_global_defaults(args)
     as_json = bool(args.as_json)
     resolved: ResolvedProject | None = None
     try:
