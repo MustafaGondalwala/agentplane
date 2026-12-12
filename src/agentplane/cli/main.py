@@ -308,9 +308,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_index.add_argument(
         "--provider",
-        default="stub",
-        choices=("stub", "none", "ollama", "openai-compatible"),
-        help="Embedding provider (default stub; use none for keyword-only)",
+        default="auto",
+        choices=("auto", "none", "ollama", "openai-compatible", "stub"),
+        help="Embedding provider (default auto: ollama when ready, else none; stub is for tests)",
     )
     sp_index.add_argument(
         "--force",
@@ -635,7 +635,7 @@ def _run_command(
                 provider=provider,
                 force=bool(args.force),
             )
-        except ScanError as err:
+        except (ScanError, RuntimeError) as err:
             raise ValueError(str(err)) from err
         return 0, summary, index_resolved
 
