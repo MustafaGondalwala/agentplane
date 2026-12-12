@@ -24,6 +24,7 @@ import { useProject } from "../project-context";
 
 const FILTERS: Array<{ id: ThreadStatus; label: string }> = [
   { id: "open", label: "Open" },
+  { id: "answered", label: "Answered" },
   { id: "escalated", label: "Escalated" },
   { id: "closed", label: "Closed" },
 ];

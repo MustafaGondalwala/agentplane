@@ -142,7 +142,7 @@ Refresh: `agent.*`, `listener.*`, `task.*` for that agent, `ask.*` addressed to 
 
 ### 3.5 Talk
 
-**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | escalated | closed`.
+**`ThreadList`**: `items[]`: `{thread_id, kind (ask | order), from_agent, to_agent, subject, status (open | answered | escalated | closed), eta_at, eta_late, round, max_rounds, updated_at}`. Filters: `open | answered | escalated | closed`, one per thread status.
 
 Thread statuses are the code's `THREAD_STATUSES` (`talk.py`): `open`, `answered`, `escalated`, `closed`. Reply statuses are a different set and appear only on messages: `working`, `blocked`, `done`, `answered`, `declined` (`REPLY_STATUSES`). `working` and `done` are never a thread status.
 
