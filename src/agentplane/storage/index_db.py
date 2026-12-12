@@ -1,9 +1,16 @@
-"""``.agentplane/index.db`` — vectors + FTS5, separate from ``plane.db`` (ADR-0006 §4)."""
+"""``.agentplane/index.db``: vectors and keywords, separate from ``plane.db`` (ADR-0006 §4).
+
+Keywords go to SQLite FTS5 when this Python has it, else to a plain inverted index table.
+"""
 
 from __future__ import annotations
 
+import logging
+import math
+import re
 import sqlite3
 import struct
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +21,8 @@ __all__ = [
     "floats_to_blob",
     "index_database_file",
 ]
+
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -36,6 +45,9 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_path ON chunks(path);
 CREATE INDEX IF NOT EXISTS idx_chunks_hash ON chunks(content_hash);
+"""
+
+_FTS_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
   chunk_id UNINDEXED,
   path,
@@ -44,6 +56,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
   body
 );
 """
+
+# Terms come from the path, symbol name and body, which do not change while a chunk id lives.
+_TERMS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS chunk_terms (
+  term TEXT NOT NULL,
+  chunk_id TEXT NOT NULL,
+  tf INTEGER NOT NULL,
+  PRIMARY KEY (term, chunk_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_chunk_terms_chunk ON chunk_terms(chunk_id);
+"""
+
+_TERM = re.compile(r"[^\W_]+")
 
 
 def index_database_file(state_dir: Path) -> Path:
@@ -64,6 +89,33 @@ def blob_to_floats(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{n}f", blob[: n * 4]))
 
 
+def _hit(row: sqlite3.Row, score: float) -> dict[str, Any]:
+    return {
+        "chunk_id": str(row["chunk_id"]),
+        "path": str(row["path"]),
+        "start_line": int(row["start_line"]),
+        "end_line": int(row["end_line"]),
+        "symbol": str(row["symbol"]),
+        "module": str(row["module"]),
+        "score": score,
+        "source": "keyword",
+        "embedding": blob_to_floats(bytes(row["embedding"])),
+    }
+
+
+def _has_fts5(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("CREATE VIRTUAL TABLE temp.fts5_probe USING fts5(x)")
+    except sqlite3.OperationalError:
+        return False
+    conn.execute("DROP TABLE temp.fts5_probe")
+    return True
+
+
+def _terms(text: str) -> list[str]:
+    return _TERM.findall(text.lower())
+
+
 class IndexStore:
     """SQLite store for chunk embeddings and keyword FTS."""
 
@@ -74,8 +126,29 @@ class IndexStore:
         self._conn = sqlite3.connect(self.path)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(_SCHEMA)
+        self._fts = _has_fts5(self._conn)
+        self._conn.executescript(_SCHEMA + (_FTS_SCHEMA if self._fts else _TERMS_SCHEMA))
+        self._match_backend("fts5" if self._fts else "terms")
         self._conn.commit()
+
+    def _match_backend(self, backend: str) -> None:
+        """Empty an index whose keywords another SQLite build wrote; the next sync refills it."""
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'keywords'").fetchone()
+        # An index without the marker was written by the FTS5-only version.
+        previous = str(row["value"]) if row else ("fts5" if self.count() else backend)
+        if previous != backend:
+            log.warning("keyword backend changed from %s to %s; clearing index", previous, backend)
+            self._conn.execute("DELETE FROM chunks")
+            # A virtual table cannot be touched without its module, so chunks_fts is only
+            # emptied when FTS5 is present; the plain table is dropped or emptied.
+            if self._fts:
+                self._conn.execute("DELETE FROM chunks_fts")
+                self._conn.execute("DROP TABLE IF EXISTS chunk_terms")
+            else:
+                self._conn.execute("DELETE FROM chunk_terms")
+        self._conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('keywords', ?)", (backend,)
+        )
 
     def close(self) -> None:
         """Close the underlying connection."""
@@ -111,10 +184,11 @@ class IndexStore:
             """,
             (start_line, end_line, symbol, module, file_hash, chunk_id),
         )
-        self._conn.execute(
-            "UPDATE chunks_fts SET symbol = ?, module = ? WHERE chunk_id = ?",
-            (symbol, module, chunk_id),
-        )
+        if self._fts:
+            self._conn.execute(
+                "UPDATE chunks_fts SET symbol = ?, module = ? WHERE chunk_id = ?",
+                (symbol, module, chunk_id),
+            )
 
     def upsert_chunk(
         self,
@@ -168,24 +242,37 @@ class IndexStore:
                 len(embedding),
             ),
         )
-        self._conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk_id,))
-        self._conn.execute(
-            "INSERT INTO chunks_fts (chunk_id, path, symbol, module, body) VALUES (?, ?, ?, ?, ?)",
-            (chunk_id, path, symbol, module, body),
+        self._delete_keywords(chunk_id)
+        if self._fts:
+            self._conn.execute(
+                "INSERT INTO chunks_fts (chunk_id, path, symbol, module, body) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (chunk_id, path, symbol, module, body),
+            )
+            return
+        name = "" if symbol.startswith("lines:") else symbol
+        counts = Counter(_terms(f"{path} {name} {body}"))
+        self._conn.executemany(
+            "INSERT INTO chunk_terms (term, chunk_id, tf) VALUES (?, ?, ?)",
+            [(term, chunk_id, tf) for term, tf in counts.items()],
         )
 
+    def _delete_keywords(self, chunk_id: str) -> None:
+        table = "chunks_fts" if self._fts else "chunk_terms"
+        self._conn.execute(f"DELETE FROM {table} WHERE chunk_id = ?", (chunk_id,))  # noqa: S608
+
     def delete_ids(self, chunk_ids: Iterable[str]) -> None:
-        """Remove chunks and FTS rows by id."""
+        """Remove chunks and keyword rows by id."""
         for cid in chunk_ids:
             self._conn.execute("DELETE FROM chunks WHERE chunk_id = ?", (cid,))
-            self._conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (cid,))
+            self._delete_keywords(cid)
 
     def commit(self) -> None:
         """Commit the current transaction."""
         self._conn.commit()
 
     def keyword_search(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        """BM25-ish FTS5 search; returns chunk metadata + rank."""
+        """Chunks holding every query word, best BM25 score first."""
         q = query.strip()
         if not q:
             return []
@@ -193,6 +280,8 @@ class IndexStore:
         tokens = [t for t in q.replace('"', " ").split() if t]
         if not tokens:
             return []
+        if not self._fts:
+            return self._term_search(q, limit=limit)
         match = " ".join(f'"{t}"' for t in tokens)
         rows = self._conn.execute(
             """
@@ -206,21 +295,33 @@ class IndexStore:
             """,
             (match, limit),
         ).fetchall()
+        # bm25: lower is better, so flip the sign.
+        return [_hit(r, -float(r["rank"])) for r in rows]
+
+    def _term_search(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+        """Same contract without FTS5: AND over the inverted index, BM25-style weights."""
+        words = set(_terms(query))
+        total = self.count()
+        scores: dict[str, float] = {}
+        matched: Counter[str] = Counter()
+        for word in words:
+            postings = self._conn.execute(
+                "SELECT chunk_id, tf FROM chunk_terms WHERE term = ?", (word,)
+            ).fetchall()
+            idf = math.log(1 + (total - len(postings) + 0.5) / (len(postings) + 0.5))
+            for row in postings:
+                tf = int(row["tf"])
+                cid = str(row["chunk_id"])
+                scores[cid] = scores.get(cid, 0.0) + idf * tf / (tf + 1.2)
+                matched[cid] += 1
+        best = sorted(
+            (cid for cid, n in matched.items() if n == len(words)),
+            key=lambda cid: (-scores[cid], cid),
+        )[:limit]
         out: list[dict[str, Any]] = []
-        for r in rows:
-            out.append(
-                {
-                    "chunk_id": str(r["chunk_id"]),
-                    "path": str(r["path"]),
-                    "start_line": int(r["start_line"]),
-                    "end_line": int(r["end_line"]),
-                    "symbol": str(r["symbol"]),
-                    "module": str(r["module"]),
-                    "score": -float(r["rank"]),  # bm25: lower is better → flip
-                    "source": "keyword",
-                    "embedding": blob_to_floats(bytes(r["embedding"])),
-                }
-            )
+        for cid in best:
+            row = self._conn.execute("SELECT * FROM chunks WHERE chunk_id = ?", (cid,)).fetchone()
+            out.append(_hit(row, scores[cid]))
         return out
 
     def all_chunks(self) -> list[dict[str, Any]]:
