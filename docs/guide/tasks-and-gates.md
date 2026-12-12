@@ -18,7 +18,8 @@ agentplane task pending-gates
 ```
 
 `create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act
-as the agent named by `--as`, and accept `--as human` only at an interactive terminal.
+as the agent named by `--as`. Only a `master` or the human can assign a task. This command, like every
+other, accepts `--as human` only at an interactive terminal.
 
 There is no command to decide a gate: you do that on the [dashboard](dashboard.md).
 

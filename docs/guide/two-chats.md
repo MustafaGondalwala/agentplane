@@ -10,7 +10,7 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
-The `master` tier may triage and assign tickets. Ids are not checked when you send a message, so type
+The `master` tier may assign tasks, and triage and assign tickets. Ids are not checked when you send a message, so type
 them exactly.
 
 ## Start the second chat
@@ -95,6 +95,6 @@ A Claude Code chat can use these tools instead of the command line:
 | `plane_knowledge` | `propose` |
 | `plane_health`, `plane_context` | (no action) |
 
-Register the agent first, and pass `agent_id` in the arguments of every call. Without it the call fails
-with `agent identity is required`. The other arguments have the names used above: `to_agent`,
+Register the agent first, and pass `agent_id` in the arguments of every call, unless the session is bound
+to an agent. Without either the call fails with `agent identity is required`. The other arguments have the names used above: `to_agent`,
 `question`, `thread_id`, `status`, `body`, `eta_minutes`. The listener is still a command line job.
