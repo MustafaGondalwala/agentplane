@@ -151,6 +151,8 @@ def start_detached(
     cmd = [
         sys.executable,
         "-u",
+        # Keep the caller's directory, often an untrusted checkout, off sys.path.
+        "-P",
         "-m",
         "agentplane.cli.serve",
         "--detach-child",
