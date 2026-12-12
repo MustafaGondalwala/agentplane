@@ -1,6 +1,6 @@
 # ADR-0008: role grants need the human
 
-Status: accepted (owner: ap-architect). The human reviewed it: each of the five choices takes the proposed answer. · Date: 2026-12-12 · Concerns: cnc_f05eadc616, cnc_370b4270c2
+Status: accepted (owner: ap-architect). The human looked at PR #152, said it "looks fine", and did not object to it being merged with the recommended choices; the five choices were not confirmed one by one. · Date: 2026-12-12 · Concerns: cnc_f05eadc616, cnc_370b4270c2
 
 Related: ADR-0002 (dashboard session), ADR-0005, `services/roles.py`.
 
