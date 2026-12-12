@@ -141,7 +141,7 @@ def start_detached(
             f"port {port} is in use by another process. "
             f"next: stop the process on {port}, then {_NEXT_DETACH}"
         )
-        return {"ok": False, "already": False, "pid": None, "detail": detail, "next": detail}
+        return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
     directory = daemon_runtime_dir(config_path)
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import signal
 import socket
 import subprocess
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +18,26 @@ from agentplane.cli.serve import read_daemon_pid
 
 PROJECT_ID = "five-min"
 PROJECT_NAME = "Five Minute Demo"
+
+
+def _stop_daemon(pid: int | None) -> None:
+    """SIGTERM the detached daemon and wait until the pid is gone."""
+    if pid is None:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
 
 
 @pytest.fixture
@@ -65,7 +85,4 @@ def e2e_daemon(e2e_workspace: dict[str, object]) -> Iterator[StartedDaemon]:
     try:
         yield StartedDaemon(port=port)
     finally:
-        pid = read_daemon_pid(cfg)
-        if pid is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
+        _stop_daemon(read_daemon_pid(cfg))

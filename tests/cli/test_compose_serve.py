@@ -100,6 +100,7 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
     try:
         blocked = start_detached(port=busy, config_path=other, interval_s=60.0, wait_s=1.0)
         assert blocked["ok"] is False
+        assert blocked["next"] == "agentplane serve --detach"
         assert "agentplane serve --detach" in blocked["detail"]
     finally:
         held.close()

@@ -721,7 +721,7 @@ def _doctor_port(config_path: Path | None) -> dict[str, Any]:
             f"port {port} is in use by another process. "
             f"next: stop the process on {port}, then {_NEXT_DETACH}"
         )
-        return _check("port", False, detail, detail)
+        return _check("port", False, detail, _NEXT_DETACH)
     return _check("port", False, f"port {port} is closed. next: {_NEXT_DETACH}", _NEXT_DETACH)
 
 
