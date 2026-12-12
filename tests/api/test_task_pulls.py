@@ -32,7 +32,7 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
     add_project(repo, project_id="demo", config_path=cfg)
     flow = WorkflowEngine(state, clock=lambda: START)
     task = str(flow.create_task("Ship it", "One change")["task_id"])
-    flow.assign_task(task, "worker", reviewer="arch", qa_agent="qa")
+    flow.assign_task(task, "worker", reviewer="arch", qa_agent="qa", assigned_by="human")
     gate1 = flow.submit_plan(
         task,
         "worker",

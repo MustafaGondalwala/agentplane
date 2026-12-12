@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, json_list, json_object, require_human_terminal
+from agentplane.cli.verbs import AddParser, json_list, json_object
 from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS
 from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services.pulls import PullService
@@ -78,7 +78,6 @@ def add_parsers(add: AddParser, sub: Any) -> None:
 def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, actor: str) -> Any:
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
-    require_human_terminal(actor)
     if verb == "link-pr":
         return pulls.link(
             args.id,

@@ -11,6 +11,7 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ConflictError,
     ForbiddenError,
     InvalidStatusError,
     InvalidTransitionError,
@@ -18,6 +19,7 @@ from agentplane.api.errors import (
     RateLimitedError,
 )
 from agentplane.cli.project import (
+    ProjectIdInUseError,
     ResolvedProject,
     add_project,
     get_project,
@@ -196,12 +198,17 @@ class ApiRouter:
         repo_path = str(payload.get("repo_path") or "").strip()
         if not repo_path:
             raise InvalidTransitionError("repo_path is required")
-        rec = add_project(
-            repo_path,
-            project_id=str(payload["project_id"]) if payload.get("project_id") else None,
-            name=str(payload["name"]) if payload.get("name") else None,
-            config_path=self._config_path,
-        )
+        try:
+            rec = add_project(
+                repo_path,
+                project_id=str(payload["project_id"]) if payload.get("project_id") else None,
+                name=str(payload["name"]) if payload.get("name") else None,
+                config_path=self._config_path,
+            )
+        except ProjectIdInUseError as exc:
+            raise ConflictError(str(exc)) from exc
+        except ValueError as exc:
+            raise InvalidTransitionError(str(exc)) from exc
         if database_file(rec.state_dir).exists():
             now = iso(self._clock())
             with write_connection(rec.state_dir) as conn:

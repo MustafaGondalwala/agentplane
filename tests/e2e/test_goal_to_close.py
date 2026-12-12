@@ -103,7 +103,7 @@ def test_goal_is_planned_dispatched_and_closed(
         "POST",
         project,
         f"tasks/{task_id}/actions/assign",
-        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa"},
+        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa", "assigned_by": "human"},
     )
     submitted = plane.api(
         "POST",
