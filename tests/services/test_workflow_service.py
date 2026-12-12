@@ -375,3 +375,69 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     assert validate_plan(structured["plan"])["valid"] is True
     assert free_text["plan"]["require_spec"] is True
     assert validate_plan(free_text["plan"])["valid"] is False
+
+
+def _submit_spec(
+    wf: WorkflowEngine, task_id: str, ref: str, standards_root: Path | None = None
+) -> dict[str, Any]:
+    steps = _spec_steps()
+    steps[0]["standards"] = [ref]
+    return wf.submit_plan(
+        task_id,
+        "ap-core",
+        summary="Implement feature X with a work spec",
+        steps=steps,
+        inputs=["docs/spec.md"],
+        outputs=["src/x.py"],
+        test_plan=["uv run pytest tests/test_x.py"],
+        files_to_touch=["src/x.py", "tests/test_x.py"],
+        require_spec=True,
+        standards_root=standards_root,
+    )
+
+
+def _write_standard(root: Path) -> None:
+    directory = root / "docs" / "standards"
+    directory.mkdir(parents=True)
+    (directory / "style.md").write_text("# Style\n\n## 1. Runtime and typing\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["docs/standards/style.md#no-such-heading", "docs/standards/missing.md#style"],
+)
+def test_require_spec_rejects_a_standards_ref_that_does_not_resolve(
+    tmp_path: Path, ref: str
+) -> None:
+    _setup(tmp_path)
+    _write_standard(tmp_path / "repo")
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    wf.assign_task(task_id, "ap-core")
+
+    bad = _submit_spec(wf, task_id, ref, tmp_path / "repo")
+
+    assert bad["plan"]["status"] == "validation_failed"
+    assert bad["gate"] is None
+    assert any("standards" in error for error in bad["validation"]["errors"])
+
+    good = _submit_spec(
+        wf, task_id, "docs/standards/style.md#1-runtime-and-typing", tmp_path / "repo"
+    )
+
+    assert good["plan"]["status"] == "pending_approval"
+
+
+def test_require_spec_reads_standards_from_the_repo_holding_the_state_dir(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / ".agentplane"
+    _setup(state)
+    _write_standard(tmp_path)
+    wf = WorkflowEngine(state, clock=Clock())
+    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    wf.assign_task(task_id, "ap-core")
+
+    result = _submit_spec(wf, task_id, "docs/standards/style.md#1-runtime-and-typing")
+
+    assert result["validation"]["errors"] == []

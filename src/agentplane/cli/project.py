@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.api.errors import NotFoundError, ProjectMismatchError, ProjectRequiredError
+from agentplane.services.clock import Clock, utc_now
+from agentplane.services.knowledge import KnowledgeStore
 
 __all__ = [
     "DEFAULT_PORT",
@@ -29,6 +31,7 @@ __all__ = [
     "format_project_banner",
     "get_project",
     "is_registered",
+    "knowledge_store",
     "list_projects",
     "load_user_config",
     "modules_toml_text",
@@ -447,6 +450,11 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
         separator = "\n" if text and not text.endswith("\n") else ""
         path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
     return path
+
+
+def knowledge_store(repo_path: Path, state_dir: Path, *, clock: Clock = utc_now) -> KnowledgeStore:
+    """Return a project's knowledge sink: the git-tracked directory, indexed in its database."""
+    return KnowledgeStore(repo_path / ".agentplane" / "knowledge", state_dir, clock=clock)
 
 
 def modules_toml_text(resolved: ResolvedProject) -> str | None:
