@@ -7,6 +7,7 @@ import contextlib
 import os
 import signal
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -237,11 +238,12 @@ def _stop_spawned(pid: int) -> None:
 def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
     """Start ``cmd`` as a session leader with stdout and stderr on ``log_path``.
 
-    ``posix_spawn`` is used instead of ``fork`` + ``start_new_session``. On the
-    macOS CI runners a forked child never reached ``serve_forever`` and left an
-    empty log. Spawn sets the session id in the new process.
+    Prefer ``posix_spawn(..., setsid=True)`` (works on macOS CI where fork left
+    an empty log). Linux runners raise ``NotImplementedError`` for setsid, so
+    fall back to ``Popen(start_new_session=True)``.
     """
     fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    spawned: int | None = None
     try:
         os.chmod(log_path, 0o600)
         actions = [
@@ -252,9 +254,29 @@ def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
             (os.POSIX_SPAWN_DUP2, fd_log, 2),
             (os.POSIX_SPAWN_CLOSE, fd_log),
         ]
-        return os.posix_spawn(cmd[0], cmd, env, file_actions=actions, setsid=True)
+        try:
+            spawned = os.posix_spawn(cmd[0], cmd, env, file_actions=actions, setsid=True)
+        except NotImplementedError:
+            spawned = None
     finally:
         os.close(fd_log)
+    if spawned is not None:
+        return spawned
+
+    log_handle = log_path.open("ab")
+    try:
+        os.chmod(log_path, 0o600)
+        proc = subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=env,
+        )
+    finally:
+        log_handle.close()
+    return int(proc.pid)
 
 
 def _child_status(pid: int) -> str:
