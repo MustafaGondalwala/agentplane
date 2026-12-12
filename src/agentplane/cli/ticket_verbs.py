@@ -10,10 +10,8 @@ from typing import Any
 
 from agentplane.cli.verbs import AddParser, json_object, require_human_terminal
 from agentplane.domain.tickets import CONCERN_STATUSES, SEVERITIES
-from agentplane.services.roles import is_moderator
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import write_connection
 
 __all__ = ["add_parsers", "run"]
 
@@ -92,11 +90,7 @@ def add_parsers(add: AddParser, sub: Any) -> None:
 
 
 def _promote(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, actor: str) -> Any:
-    # Check before creating the task, so a refusal leaves no orphan task behind.
-    with write_connection(desk.state_dir) as conn:
-        if not is_moderator(conn, actor):
-            raise PermissionError("only a master or a human can promote a ticket to a task")
-    ticket = desk.show(args.id)
+    ticket = desk.check_promotable(args.id, actor)
     task = wf.create_task(
         f"[{args.id}] {ticket['title']}",
         f"{ticket.get('body') or ''}\n\nRoot cause: {ticket.get('root_cause') or '-'}\n"
