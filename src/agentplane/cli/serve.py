@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import socket
@@ -190,17 +191,13 @@ def start_detached(
         time.sleep(0.05)
     # Timed out or child exited: stop a lingering child so the next attempt is clean.
     if proc.poll() is None:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
         try:
             proc.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
     excerpt = _log_excerpt(log_path)
     if excerpt:
