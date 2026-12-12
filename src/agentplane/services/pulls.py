@@ -63,6 +63,7 @@ class PullService:
         """Link a pull request, or update one. A field left out keeps its value.
 
         A new link without a state is a draft, so it cannot pass Gate 2 by omission.
+        A new head has not been built yet: its CI is ``pending`` unless ``ci`` is given.
         """
         if number <= 0:
             raise ValueError("pull request number must be positive")
@@ -74,14 +75,16 @@ class PullService:
         with write_connection(self.state_dir) as conn:
             _task(conn, task_id)
             old = pulls_repo.get_pull(conn, task_id, number) or {}
+            head = (head_sha or "").strip() or old.get("head_sha") or ""
+            kept_ci = old.get("ci_status") if head == old.get("head_sha") else None
             pulls_repo.upsert_pull(
                 conn,
                 task_id=task_id,
                 number=number,
                 title=title or old.get("title") or f"PR #{number}",
-                head_sha=(head_sha or old.get("head_sha") or "").strip(),
+                head_sha=head,
                 state=state or old.get("state") or "draft",
-                ci_status=ci or old.get("ci_status") or "pending",
+                ci_status=ci or kept_ci or "pending",
                 linked_by=by,
                 now=now,
             )

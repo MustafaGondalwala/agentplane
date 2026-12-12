@@ -77,8 +77,11 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     assert cleared["prs"][0]["title"] == "Core"
 
     # The head moves: the verdict is stale and the gate closes again.
+    same = call("POST", base, number=20, head_sha=HEAD)
+    assert same["prs"][0]["ci"]["status"] == "pass"
     moved = call("POST", base, number=20, head_sha="8e0d1b3")
     assert moved["prs"][0]["stale"] is True
+    assert moved["prs"][0]["ci"]["status"] == "pending"
     assert moved["gate2_blockers"] == ["#20 has a stale QA verdict"]
     call("POST", f"{base}/20/actions/verdict", verdict="PASS", head_sha="8e0d1b3", actor="qa")
 
