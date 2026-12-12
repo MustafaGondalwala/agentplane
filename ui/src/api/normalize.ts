@@ -51,7 +51,7 @@ import type {
   TimelineEntry,
 } from "./types";
 
-const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task"];
+const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
 const KNOWLEDGE_STATUSES: readonly KnowledgeStatus[] = [
   "proposed",
   "active",
