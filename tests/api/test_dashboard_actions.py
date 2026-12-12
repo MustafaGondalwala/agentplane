@@ -53,7 +53,8 @@ def _router(tmp_path: Path) -> tuple[ApiRouter, Path, _Clock]:
 
 def _post(router: ApiRouter, action: str, **body: Any) -> dict[str, Any]:
     body = {"agent_id": "worker", **body}
-    return router.handle("POST", f"{BASE}/controller/actions/{action}", body=body).body
+    path = f"{BASE}/controller/actions/{action}"
+    return router.handle("POST", path, body=body, auth="session").body
 
 
 def _row(router: ApiRouter) -> dict[str, Any]:

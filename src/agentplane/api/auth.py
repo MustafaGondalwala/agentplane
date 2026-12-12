@@ -16,6 +16,7 @@ from agentplane.services.clock import Clock, utc_now
 __all__ = [
     "PAIR_CODE_TTL",
     "SESSION_COOKIE_NAME",
+    "SESSION_IDLE_TTL",
     "SESSION_TTL",
     "AuthManager",
     "BrowserSession",
@@ -25,6 +26,7 @@ SESSION_COOKIE_NAME = "ap_session"
 CSRF_HEADER_NAME = "X-AgentPlane-CSRF"
 PAIR_CODE_TTL = timedelta(minutes=10)
 SESSION_TTL = timedelta(hours=12)
+SESSION_IDLE_TTL = timedelta(hours=2)
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -101,6 +103,12 @@ class AuthManager:
         )
         self._sessions[session.session_id] = session
         return session
+
+    def register_pair_code(self, code: str) -> None:
+        """Accept a pair code made by the process that started the daemon (ADR-0002 §8)."""
+        self._apply_rotation()
+        if code:
+            self._pair_codes[code] = self._clock() + PAIR_CODE_TTL
 
     def session_cookie_header(self, session: BrowserSession) -> str:
         """Build the ``Set-Cookie`` header value for ``session``."""
@@ -188,7 +196,10 @@ class AuthManager:
         for c in expired_codes:
             del self._pair_codes[c]
         expired_sessions = [
-            sid for sid, sess in self._sessions.items() if (now - sess.created_at) >= SESSION_TTL
+            sid
+            for sid, sess in self._sessions.items()
+            if (now - sess.created_at) >= SESSION_TTL
+            or (now - sess.last_seen_at) >= SESSION_IDLE_TTL
         ]
         for sid in expired_sessions:
             del self._sessions[sid]
