@@ -124,4 +124,4 @@ Settings that name an agent (QA agent, knowledge agent) have **no built-in defau
 - Subprocess tests against a temporary state directory (`docs/testing.md` section 8).
 - Each exit code has a test. The `project` field is asserted in every JSON output.
 - Hook commands finish within the hook budget on an empty plane.
-- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it in every job of the `test` matrix.
+- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it in the `check` job on every PR, and the manual `Full matrix` workflow runs it on every OS and Python version.
