@@ -353,8 +353,18 @@ def _spec_steps() -> list[dict[str, Any]]:
     ]
 
 
+def _write_sources(root: Path) -> None:
+    """The files ``_spec_steps`` anchors into."""
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "tests").mkdir(exist_ok=True)
+    body = "LIMIT = 3\n\n\ndef main() -> None:\n    pass\n"
+    (root / "src" / "x.py").write_text(body, encoding="utf-8")
+    (root / "tests" / "test_x.py").write_text(body, encoding="utf-8")
+
+
 def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: Path) -> None:
     _setup(tmp_path)
+    _write_sources(tmp_path / "repo")
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task = wf.create_task(
         "Spec the change",
@@ -383,6 +393,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
         test_plan=["uv run pytest tests/test_x.py"],
         files_to_touch=["src/x.py", "tests/test_x.py"],
         require_spec=True,
+        repo_root=tmp_path / "repo",
     )
     assert structured["validation"]["valid"] is True
     assert structured["plan"]["status"] == "pending_approval"
@@ -395,7 +406,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
 
 
 def _submit_spec(
-    wf: WorkflowEngine, task_id: str, ref: str, standards_root: Path | None = None
+    wf: WorkflowEngine, task_id: str, ref: str, repo_root: Path | None = None
 ) -> dict[str, Any]:
     steps = _spec_steps()
     steps[0]["standards"] = [ref]
@@ -409,7 +420,7 @@ def _submit_spec(
         test_plan=["uv run pytest tests/test_x.py"],
         files_to_touch=["src/x.py", "tests/test_x.py"],
         require_spec=True,
-        standards_root=standards_root,
+        repo_root=repo_root,
     )
 
 
@@ -428,6 +439,7 @@ def test_require_spec_rejects_a_standards_ref_that_does_not_resolve(
 ) -> None:
     _setup(tmp_path)
     _write_standard(tmp_path / "repo")
+    _write_sources(tmp_path / "repo")
     wf = WorkflowEngine(tmp_path, clock=Clock())
     task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
     wf.assign_task(task_id, "ap-core")
@@ -451,6 +463,7 @@ def test_require_spec_reads_standards_from_the_repo_holding_the_state_dir(
     state = tmp_path / ".agentplane"
     _setup(state)
     _write_standard(tmp_path)
+    _write_sources(tmp_path)
     wf = WorkflowEngine(state, clock=Clock())
     task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
     wf.assign_task(task_id, "ap-core")
@@ -458,3 +471,96 @@ def test_require_spec_reads_standards_from_the_repo_holding_the_state_dir(
     result = _submit_spec(wf, task_id, "docs/standards/style.md#1-runtime-and-typing")
 
     assert result["validation"]["errors"] == []
+
+
+def _spec_task(tmp_path: Path) -> tuple[WorkflowEngine, str, Path]:
+    repo = tmp_path / "repo"
+    _setup(repo / ".agentplane")
+    _write_sources(repo)
+    wf = WorkflowEngine(repo / ".agentplane", clock=Clock())
+    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    wf.assign_task(task_id, "ap-core")
+    return wf, task_id, repo
+
+
+def _submit_steps(
+    wf: WorkflowEngine, task_id: str, steps: list[dict[str, Any]], *, require_spec: bool = True
+) -> dict[str, Any]:
+    return wf.submit_plan(
+        task_id,
+        "ap-core",
+        summary="Implement feature X with a work spec",
+        steps=steps,
+        inputs=["docs/spec.md"],
+        outputs=["src/x.py"],
+        test_plan=["uv run pytest tests/test_x.py"],
+        files_to_touch=[step["file"] for step in steps],
+        require_spec=require_spec,
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "refusal"),
+    [
+        ({"where": "after `missing`"}, "where anchor not in the symbol map: missing"),
+        ({"how": "src/x.py:1-99"}, "how range 1-99 is outside src/x.py (5 lines)"),
+        ({"how": "src/gone.py:1-2"}, "how file src/gone.py is not in the line map"),
+        ({"how": "../secret.py:1-1"}, "../secret.py resolves outside the repository"),
+        ({"how": "link.py:1-1"}, "link.py resolves outside the repository"),
+        ({"file": "link.py"}, "link.py resolves outside the repository"),
+        ({"file": "src/gone.py"}, "modify needs an existing file: src/gone.py"),
+        ({"file": "src/gone.py", "action": "delete"}, "delete needs an existing file"),
+        ({"file": "src"}, "modify needs an existing file: src"),
+        ({"how": "a" * 5000 + ":1-1"}, "is not in the line map"),
+    ],
+)
+def test_require_spec_refuses_an_anchor_the_repository_lacks(
+    tmp_path: Path, overrides: dict[str, str], refusal: str
+) -> None:
+    wf, task_id, repo = _spec_task(tmp_path)
+    (tmp_path / "secret.py").write_text("main = 1\n", encoding="utf-8")
+    (repo / "link.py").symlink_to(tmp_path / "secret.py")
+    steps = _spec_steps()
+    steps[0].update(overrides)
+
+    result = _submit_steps(wf, task_id, steps)
+
+    assert result["plan"]["status"] == "validation_failed"
+    assert result["gate"] is None
+    assert any(refusal in error for error in result["validation"]["errors"]), result["validation"]
+
+
+def test_require_spec_accepts_anchors_that_are_there_or_come_from_earlier_steps(
+    tmp_path: Path,
+) -> None:
+    wf, task_id, repo = _spec_task(tmp_path)
+    (repo / "src" / "broken.py").write_text("def (:\n", encoding="utf-8")
+    steps = _spec_steps()
+    steps[0]["where"] = "after `LIMIT`, e.g. near `main()` in x.py"
+    extra = [
+        {"file": "src/new.py", "action": "create", "where": "new module"},
+        {"file": "src/new.py", "action": "modify", "where": "after `later`"},
+        {"file": "src/broken.py", "action": "modify", "where": "after `unknown_name`"},
+    ]
+    steps.extend({**steps[0], **step} for step in extra)
+
+    result = _submit_steps(wf, task_id, steps)
+
+    assert result["validation"]["errors"] == []
+
+
+def test_a_plan_without_require_spec_reads_no_repository_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wf, task_id, _ = _spec_task(tmp_path)
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("the repository must not be read")
+
+    monkeypatch.setattr("agentplane.services.workflow._read_anchors", refuse)
+    steps = _spec_steps()
+    steps[0]["where"] = "after `missing`"
+
+    result = _submit_steps(wf, task_id, steps, require_spec=False)
+
+    assert result["plan"]["status"] == "pending_approval"
