@@ -178,3 +178,79 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
         assert b_eta["error"]["code"] == "ack_required"
     finally:
         srv.stop()
+
+
+class _UpListeners:
+    def state(self, agent_id: str) -> dict[str, object]:
+        return {"health": "up", "down_since": None}
+
+
+class _LocalMlJobs:
+    def crashed_jobs(self) -> dict[str, list[str]]:
+        return {}
+
+    def local_ml_agents(self) -> set[str]:
+        return {"master"}
+
+
+def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
+    listeners = _UpListeners()
+    jobs = _LocalMlJobs()
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coding",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    srv = DaemonServer(
+        port=0,
+        auth=AuthManager("tok", clock=lambda: START),
+        router=ApiRouter(
+            config_path=cfg,
+            clock=lambda: START,
+            listener_health=listeners,
+            background_jobs=jobs,
+        ),
+        mcp_handler=McpHttpHandler(
+            config_path=cfg,
+            clock=lambda: START,
+            listener_health=listeners,
+            background_jobs=jobs,
+        ),
+    )
+    srv.start_background()
+    try:
+        http_conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        http_conn.request(
+            "GET", "/v1/projects/demo/health", headers={"Authorization": "Bearer tok"}
+        )
+        http_resp = http_conn.getresponse()
+        http_body = json.loads(http_resp.read().decode("utf-8"))
+        http_conn.close()
+        assert http_resp.status == 200
+        st_health, b_health = _post_mcp(
+            srv.port,
+            "/mcp/demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "health"}},
+            agent="master",
+        )
+        assert st_health == 200
+        mcp_health = json.loads(b_health["result"]["content"][0]["text"])["result"]
+        assert mcp_health["agents"] == http_body["health"]["agents"]
+        master = next(a for a in mcp_health["agents"] if a["agent_id"] == "master")
+        assert master["listener"] == "up"
+        assert master["heavy_job"] is True
+    finally:
+        srv.stop()
