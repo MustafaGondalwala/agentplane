@@ -279,6 +279,25 @@ def test_packet_returns_one_step_json_for_a_subagent(tmp_path: Path) -> None:
     assert packet["standards"][0]["ref"].endswith("#1-runtime-and-typing")
 
 
+def test_block_asks_the_planner_and_does_not_launch(tmp_path: Path) -> None:
+    service, item_id = _alpha(tmp_path)
+    _register(tmp_path, "planner-1", tier="lead", parent="master-1")
+    blocked = service.block(
+        item_id,
+        by="alpha-lead",
+        reason="where anchor MissingThing is gone",
+        planner="planner-1",
+    )
+    assert blocked["planner"] == "planner-1"
+    talk = Talk(tmp_path, knowledge=_Sink(), clock=lambda: START)
+    asks = talk.list(kind="ask")
+    assert len(asks) == 1
+    assert asks[0]["thread_id"] == blocked["thread_id"]
+    assert "Blocked on work item" in str(asks[0]["subject"])
+    # Item stays ready so a revised packet can be issued.
+    assert any(row["item_id"] == item_id for row in service.ready())
+
+
 def test_materialize_requires_an_approved_plan(tmp_path: Path) -> None:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
     task = wf.create_task("Not approved", "Still planning")
