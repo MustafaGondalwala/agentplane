@@ -25,7 +25,7 @@ Use **one tab** for decisions. A second tab can read, but its actions fail with
 
 | Page | State today |
 |---|---|
-| Gate centre | Gate 1 works. Gate 2 can request changes or reject, not [approve](tasks-and-gates.md) |
+| Gate centre | Gate 1 works. Gate 2 approval is not available yet |
 | Board | Tasks by state |
 | Talk | Threads; ask, reply and close as the human |
 | Tickets | Live ticket list. Stale, task, pull request and knowledge details are sample data. Concerns cannot be listed |

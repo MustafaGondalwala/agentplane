@@ -28,10 +28,6 @@ API=http://127.0.0.1:8766/v1/projects/<project_id>
 post() { curl -sS -X POST "$API$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$2"; echo; }
 ```
 
-The token can do everything, **including deciding gates**. The daemon takes `decided_by` on trust, and
-the token is in `.mcp.json`, where your agents can read it. The gates are a process your agents agree to
-follow, not a security boundary.
-
 ## One task from start to end
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).
@@ -66,16 +62,6 @@ post /tasks/<task_id>/actions/submit-review '{"reviewer":"qa-1","kind":"code_rev
 post /tasks/<task_id>/actions/submit-review '{"reviewer":"qa-1","kind":"qa_test","verdict":"pass","summary":"Ran the tests"}'
 ```
 
-**Gate 2:** the dashboard can request changes or reject, but its Approve button stays disabled with
-`Gate 2 needs at least one pull request`, because the daemon does not serve pull request records yet.
-Check the work and the pull request yourself, then approve from your own terminal:
-
-```sh
-agentplane task pending-gates          # shows the gate_id
-post /gates/<gate_id>/actions/decide '{"decision":"approved","decided_by":"human","note":""}'
-```
-
-`decision` is `approved`, `changes_requested` or `rejected`. Approving Gate 2 marks the task `done`; it
-does not merge anything.
+**Gate 2:** approval from the dashboard is not available yet.
 
 Related routes under `/tasks/<task_id>/actions/`: `block`, `unblock` and `cancel`.
