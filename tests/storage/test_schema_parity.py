@@ -52,11 +52,20 @@ def test_migration_1_matches_golden_schema(tmp_path: Path) -> None:
     conn.close()
 
 
-def test_latest_migration_adds_the_knowledge_index(tmp_path: Path) -> None:
+def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path) -> None:
+    """v1 objects stay identical. Later migrations add tables; they must not rewrite v1."""
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == LATEST_VERSION == 3
+        assert schema_version(conn) == LATEST_VERSION
         names = {
             str(row[0])
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert {"knowledge_sources", "knowledge_records", "knowledge_record_scopes"} <= names
+        assert {"knowledge_sources", "knowledge_records", "knowledge_record_scopes"} <= names
+        current = {obj["name"]: obj for obj in _objects(conn)}
+        for obj in golden["objects"]:
+            assert current[obj["name"]] == obj
+        columns = _columns(conn)
+        for table, expected in golden["columns"].items():
+            assert columns[table] == expected
+        assert any(column[1] == "acceptance" for column in columns["work_items"])

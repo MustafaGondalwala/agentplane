@@ -18,6 +18,7 @@ from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_lis
 from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.storage.migrations import LATEST_VERSION
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -330,7 +331,7 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     assert rc == 0
     rc_up, upgraded = _run_json(["--config", str(cfg), "upgrade"], env={}, cwd=repo, capsys=capsys)
     assert rc_up == 0
-    assert upgraded["result"]["schema_version"] == 3
+    assert upgraded["result"]["schema_version"] == LATEST_VERSION
 
     rc_self, self_test = _run_json(["self-test"], env={}, cwd=tmp_path, capsys=capsys)
     assert rc_self == 0
