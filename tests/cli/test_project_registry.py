@@ -13,6 +13,7 @@ from agentplane.cli.project import (
     ensure_bearer_token,
     format_project_banner,
     get_project,
+    is_registered,
     list_projects,
     read_bearer_token,
     remove_project,
@@ -96,3 +97,50 @@ def test_resolve_project_order_and_mismatch_refusal(tmp_path: Path) -> None:
         resolve_project(env={}, cwd=empty, config_path=cfg)
     assert req_exc.value.cli_exit == 66
     assert req_exc.value.http_status == 400
+
+
+def test_same_directory_name_never_borrows_another_projects_id(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    first, second, stranger = (tmp_path / name / "app" for name in ("x", "y", "z"))
+    for repo in (first, second, stranger):
+        (repo / ".agentplane").mkdir(parents=True)
+    add_project(first, project_id="app", config_path=cfg)
+    add_project(second, project_id="app-two", name="Second", config_path=cfg)
+
+    for found in (
+        resolve_project(env={}, cwd=second, config_path=cfg),
+        resolve_project(
+            env={"AGENT_PLANE_DIR": str(second / ".agentplane")}, cwd=first, config_path=cfg
+        ),
+        resolve_project(project_arg=str(second), env={}, cwd=first, config_path=cfg),
+    ):
+        assert (found.id, found.name) == ("app-two", "Second")
+
+    unregistered = resolve_project(env={}, cwd=stranger, config_path=cfg)
+    assert unregistered.id.startswith("app-")
+    assert unregistered.id not in {"app", "app-two"}
+    assert is_registered(unregistered, cfg) is False
+    assert add_project(stranger, config_path=cfg).id == unregistered.id
+
+
+def test_add_project_keeps_ids_and_refuses_to_repoint_one(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    first, second = tmp_path / "x" / "app", tmp_path / "y" / "app"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+
+    assert add_project(first, config_path=cfg).id == "app"
+    other = add_project(second, config_path=cfg)
+    assert other.id != "app"
+    assert get_project("app", cfg).repo_path == first.resolve()
+    # A second init keeps the id and the name.
+    add_project(second, project_id="app-two", name="Second", config_path=cfg)
+    assert remove_project(other.id, cfg)
+    again = add_project(second, config_path=cfg)
+    assert (again.id, again.name) == ("app-two", "Second")
+
+    with pytest.raises(ValueError, match="agentplane project remove app"):
+        add_project(second, project_id="app", config_path=cfg)
+    # A repository that moved away may give its id to the new location.
+    first.rmdir()
+    assert add_project(second, project_id="app", config_path=cfg).repo_path == second.resolve()
