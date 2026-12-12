@@ -293,6 +293,23 @@ def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
     assert cancelled["state"] == "cancelled"
 
 
+def test_unblock_returns_only_to_the_state_the_task_was_blocked_in(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = wf.create_task("Task", "Desc")["task_id"]
+    wf.assign_task(tid, "ap-core")
+    wf.block_task(tid, "waiting", actor="master")
+
+    with pytest.raises(ValueError, match="already blocked"):
+        wf.block_task(tid, "still waiting", actor="master")
+    for target in ("in_progress", "final_gate", "done"):
+        with pytest.raises(ValueError, match="can only be unblocked to 'planning'"):
+            wf.unblock_task(tid, actor="ap-core", target_state=target)
+    assert wf.get_task(tid)["state"] == "blocked"
+
+    assert wf.unblock_task(tid, target_state="planning")["state"] == "planning"
+
+
 def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())

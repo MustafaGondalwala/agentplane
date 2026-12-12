@@ -14,12 +14,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from agentplane.api.errors import (
-    ApiError,
-    ForbiddenError,
-    InvalidStatusError,
-    ProjectRequiredError,
-)
+from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli import task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -30,6 +26,7 @@ from agentplane.cli.project import (
     add_project,
     default_config_path,
     ensure_bearer_token,
+    ensure_state_gitignore,
     format_project_banner,
     knowledge_store,
     list_projects,
@@ -42,8 +39,8 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
+from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
-from agentplane.domain.talk import HUMAN
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
@@ -506,6 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    task_verbs.add_parsers(add, ts_sub)
 
     # bus
     sp_bus = add(sub, "bus", help="Event bus commands")
@@ -546,13 +544,14 @@ def _run_command(
     cmd = args.cmd
     # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
     claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
-    if claimed == HUMAN and not sys.stdin.isatty():
-        raise ForbiddenError("acting as 'human' needs an interactive terminal")
+    require_human_terminal(claimed)
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
         sdir = repo / ".agentplane"
         sdir.mkdir(parents=True, exist_ok=True)
+        # Before the database exists, so it is never visible to ``git add``.
+        ensure_state_gitignore(sdir)
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
@@ -1012,6 +1011,7 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        return 0, task_verbs.run(args, wf, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)

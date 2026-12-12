@@ -53,3 +53,15 @@ def test_human_identity_is_accepted_at_a_terminal(
     monkeypatch.setattr(sys, "stdin", _Terminal())
 
     assert main([*base, "--as", "human", *_ORDER], env={}, cwd=repo) == 0
+
+
+def test_task_verbs_are_covered_by_the_same_rule(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base = _repo(tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    capsys.readouterr()
+
+    command = [*base, "--as", "human", "task", "create", "--title", "t"]
+    assert main(command, env={}, cwd=repo) != 0
+    assert "interactive terminal" in capsys.readouterr().err

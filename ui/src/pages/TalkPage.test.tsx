@@ -22,6 +22,7 @@ const DETAIL: ThreadDetail = {
     max_rounds: 20,
     updated_at: "",
   },
+  options: [],
   messages: [],
 };
 
