@@ -133,7 +133,7 @@ These are the most important alternatives for users who do not want a separate t
 
 ## 4. The name `agentplane` is taken
 
-Checked on 2026-12-12. This answers PRD open question 3 ([prd.md](prd.md) §7): the name is not available.
+Checked on 2026-12-12 (re-confirmed later the same day against PyPI JSON and GitHub). This answers PRD open question 3 ([prd.md](prd.md) §7): the name is not available. Our GitHub repo `MustafaGondalwala/agentplane` exists; the conflicts are the PyPI/npm package names and the TheAgentPlane organisation brand.
 
 | Where | Holder | What it is |
 |---|---|---|
