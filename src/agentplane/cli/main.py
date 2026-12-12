@@ -28,6 +28,7 @@ from agentplane.cli.project import (
     format_project_banner,
     list_projects,
     load_user_config,
+    modules_toml_text,
     read_bearer_token,
     remove_project,
     resolve_project,
@@ -55,6 +56,7 @@ from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
+from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -469,6 +471,27 @@ def build_parser() -> argparse.ArgumentParser:
     sp_tk_rc.add_argument("--body", default="")
     sp_tk_rc.add_argument("--module", default=None)
     sp_tk_rc.add_argument("--evidence", nargs="*", default=[])
+
+    # work (dispatch: materialize, ready queue, assign, one-step packet, blocked ask)
+    sp_work = add(sub, "work", help="Work items from approved plans, owners and dispatch packets")
+    work_sub = sp_work.add_subparsers(dest="work_cmd", required=True)
+    sp_work_mat = add(work_sub, "materialize", help="Create items from an approved plan")
+    sp_work_mat.add_argument("--task", required=True)
+    sp_work_assign = add(
+        work_sub, "assign", help="Propose an owner; with --owner, confirm and send the order"
+    )
+    sp_work_assign.add_argument("--item", required=True)
+    sp_work_assign.add_argument("--owner", default=None)
+    sp_work_ready = add(work_sub, "ready", help="List ready work items")
+    sp_work_ready.add_argument("--module", default=None)
+    sp_work_packet = add(work_sub, "packet", help="Build one subagent packet (does not launch)")
+    sp_work_packet.add_argument("--item", required=True)
+    sp_work_packet.add_argument("--plane-id", required=True)
+    sp_work_packet.add_argument("--objective", default=None)
+    sp_work_block = add(work_sub, "block", help="Ask the planner when a step cannot be followed")
+    sp_work_block.add_argument("--item", required=True)
+    sp_work_block.add_argument("--reason", required=True)
+    sp_work_block.add_argument("--planner", default=None)
 
     # task
     sp_ts = add(sub, "task", help="Task & gate commands")
@@ -931,6 +954,46 @@ def _run_command(
                 evidence=list(args.evidence),
             )
             return 0, res, resolved
+
+    if cmd == "work":
+        dispatch = DispatchService(
+            sdir,
+            clock=clock,
+            modules_toml=modules_toml_text(resolved),
+            listener_health=FileListenerHealth(sdir),
+        )
+        if args.work_cmd == "materialize":
+            return 0, {"items": dispatch.materialize(args.task)}, resolved
+        if args.work_cmd == "assign":
+            if not args.owner:
+                return 0, {"proposal": dispatch.propose(args.item)}, resolved
+            item = dispatch.confirm(args.item, args.owner, by=_identity(args, env))
+            return 0, {"item": item}, resolved
+        if args.work_cmd == "ready":
+            return 0, {"items": dispatch.ready(module=args.module)}, resolved
+        if args.work_cmd == "packet":
+            return (
+                0,
+                {
+                    "packet": dispatch.packet(
+                        args.item,
+                        plane_id=args.plane_id,
+                        objective=args.objective,
+                    )
+                },
+                resolved,
+            )
+        if args.work_cmd == "block":
+            return (
+                0,
+                dispatch.block(
+                    args.item,
+                    by=_identity(args, env),
+                    reason=args.reason,
+                    planner=args.planner,
+                ),
+                resolved,
+            )
 
     if cmd == "task":
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)

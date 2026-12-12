@@ -345,3 +345,14 @@ def resolve_project(
 def format_project_banner(resolved: ResolvedProject) -> str:
     """Format the human-readable project banner line required by ADR-0003 §4."""
     return f"project: {resolved.name} (source: {resolved.source})"
+
+
+def modules_toml_text(resolved: ResolvedProject) -> str | None:
+    """Return the project's ``modules.toml`` text, or ``None`` when it has no module map."""
+    for path in (
+        resolved.repo_path / ".agentplane" / "modules.toml",
+        resolved.state_dir / "modules.toml",
+    ):
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return None
