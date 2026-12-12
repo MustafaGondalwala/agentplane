@@ -43,6 +43,21 @@ def _request(
         conn.close()
 
 
+def _register(
+    port: int, auth: AuthManager, project: str, agents: tuple[tuple[str, str], ...]
+) -> None:
+    """Register agents from a dashboard session: only the human may make a master."""
+    session = auth.exchange_pair_code(auth.create_pair_code())
+    headers = {
+        "Cookie": f"ap_session={session.session_id}",
+        "X-AgentPlane-CSRF": session.csrf_token,
+    }
+    for aid, tier in agents:
+        body = {"agent_id": aid, "role": "coding", "tier": tier}
+        path = f"/v1/projects/{project}/agents"
+        assert _request(port, "POST", path, body=body, headers=headers)[0] == 200
+
+
 @pytest.fixture()
 def daemon(tmp_path: Path) -> Any:
     cfg = tmp_path / "config.toml"
@@ -114,7 +129,7 @@ def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
 
 
 def test_rest_v1_end_to_end_flows(daemon: Any) -> None:
-    srv, _, _ = daemon
+    srv, auth, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}
 
     # Unauthenticated -> 401
@@ -122,16 +137,7 @@ def test_rest_v1_end_to_end_flows(daemon: Any) -> None:
     assert st_401 == 401
     assert b_401["error"]["code"] == "unauthorized"
 
-    # Register agents
-    for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
-        st, _, _ = _request(
-            srv.port,
-            "POST",
-            "/v1/projects/demo/agents",
-            body={"agent_id": aid, "role": "coding", "tier": tier},
-            headers=auth_hdr,
-        )
-        assert st == 200
+    _register(srv.port, auth, "demo", (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")))
 
     # Heartbeat validation (ADR-0004)
     st_bad_hb, _, b_bad_hb = _request(
@@ -226,15 +232,9 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         assert _request(srv.port, "GET", "/v1/projects", headers=auth_hdr)[0] == 200
         assert _request(srv.port, "GET", "/v1/projects/proj", headers=auth_hdr)[0] == 200
 
-        # Register agents
-        for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
-            _request(
-                srv.port,
-                "POST",
-                "/v1/projects/proj/agents",
-                body={"agent_id": aid, "role": "coding", "tier": tier},
-                headers=auth_hdr,
-            )
+        _register(
+            srv.port, auth, "proj", (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa"))
+        )
 
         assert _request(srv.port, "GET", "/v1/projects/proj/agents", headers=auth_hdr)[0] == 200
 
@@ -430,17 +430,9 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
 
 
 def test_controller_status_and_quarantine(daemon: Any) -> None:
-    srv, _, _ = daemon
+    srv, auth, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}
-    for aid, tier in (("master", "master"), ("ap-core", "lead")):
-        st, _, _ = _request(
-            srv.port,
-            "POST",
-            "/v1/projects/demo/agents",
-            body={"agent_id": aid, "role": "coding", "tier": tier},
-            headers=auth_hdr,
-        )
-        assert st == 200
+    _register(srv.port, auth, "demo", (("master", "master"), ("ap-core", "lead")))
 
     st_get, _, body = _request(srv.port, "GET", "/v1/projects/demo/controller", headers=auth_hdr)
     assert st_get == 200

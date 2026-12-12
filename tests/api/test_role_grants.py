@@ -1,10 +1,10 @@
-"""ADR-0008: only the human changes the settings that grant rights."""
+"""ADR-0008: only the human changes master tiers and the settings that grant rights."""
 
 from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +14,13 @@ from agentplane.api.errors import ApiError
 from agentplane.api.routes import ApiRouter
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project
+from agentplane.mcp.http import MCP_TOOLS
 from agentplane.services.roles import HUMAN_ONLY_SETTINGS
 from agentplane.storage.db import read_connection, write_connection
-from agentplane.storage.repositories import events, settings
+from agentplane.storage.repositories import agents, events, settings
 
 SETTINGS = "/v1/projects/demo/settings"
+AGENTS = "/v1/projects/demo/agents"
 
 
 class _Project:
@@ -40,6 +42,21 @@ class _Project:
     def setting(self, key: str) -> str:
         with read_connection(self.state) as conn:
             return settings.get_setting(conn, key)
+
+    def agent(self, agent_id: str) -> dict[str, Any] | None:
+        with read_connection(self.state) as conn:
+            return agents.get_agent(conn, agent_id)
+
+    def tier(self, agent_id: str) -> str | None:
+        row = self.agent(agent_id)
+        return None if row is None else str(row["tier"])
+
+    def register(self, agent_id: str, *, auth: str | None = None, **body: Any) -> None:
+        self.router.handle("POST", AGENTS, body={"agent_id": agent_id, **body}, auth=auth)
+
+    def grant(self, agent_id: str, tier: str, *, auth: str | None = None) -> None:
+        path = f"{AGENTS}/{agent_id}/actions/grant"
+        self.router.handle("POST", path, body={"tier": tier}, auth=auth)
 
     def published(self, kind: str) -> list[dict[str, Any]]:
         with read_connection(self.state) as conn:
@@ -136,3 +153,106 @@ def test_doctor_lists_the_settings_that_grant_rights(
     text = captured.out + captured.err
     assert "master_address=master" in text
     assert "qa_agent=" in text
+
+
+def _forbidden(call: Callable[[], object]) -> None:
+    with pytest.raises(ApiError) as refused:
+        call()
+    assert (refused.value.http_status, refused.value.code) == (403, "forbidden")
+
+
+def test_a_bearer_call_cannot_give_or_remove_master(project: _Project) -> None:
+    project.register("lead", tier="master", auth="session")
+    project.register("worker")
+    _forbidden(lambda: project.register("worker", tier="master"))
+    _forbidden(lambda: project.register("new", tier="master"))
+    _forbidden(lambda: project.register("lead", tier="worker"))
+    _forbidden(lambda: project.grant("worker", "master"))
+    _forbidden(lambda: project.grant("lead", "worker"))
+    assert (project.tier("lead"), project.tier("worker"), project.tier("new")) == (
+        "master",
+        "worker",
+        None,
+    )
+
+
+def test_cli_without_the_human_cannot_give_or_remove_master(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.register("lead", tier="master", auth="session")
+    project.register("worker")
+    attempts = (
+        ("agent", "register", "--id", "worker", "--tier", "master"),
+        ("agent", "register", "--id", "new", "--tier", "master"),
+        ("agent", "register", "--id", "lead", "--tier", "worker"),
+        ("agent", "grant", "worker", "--tier", "master"),
+        ("agent", "grant", "lead", "--tier", "worker"),
+    )
+    _terminal(monkeypatch, attached=False)
+    for argv in attempts:
+        assert project.cli(*argv) != 0
+    _terminal(monkeypatch, attached=True)
+    for argv in attempts:
+        assert project.cli("--as", "worker", *argv) != 0
+    assert (project.tier("lead"), project.tier("worker"), project.tier("new")) == (
+        "master",
+        "worker",
+        None,
+    )
+
+
+@pytest.mark.parametrize("again", [{}, {"tier": "master"}])
+def test_registering_again_keeps_a_master_and_its_parent(
+    project: _Project, monkeypatch: pytest.MonkeyPatch, again: dict[str, str]
+) -> None:
+    project.register("lead", tier="master", parent_agent="boss", auth="session")
+    project.register("lead", **again)
+    _terminal(monkeypatch, attached=False)
+    flags = [part for key, value in again.items() for part in (f"--{key}", value)]
+    assert project.cli("agent", "register", "--id", "lead", *flags) == 0
+    row = project.agent("lead")
+    assert row is not None
+    assert (row["tier"], row["parent_agent"]) == ("master", "boss")
+    assert len(project.published("role.tier_changed")) == 1
+
+
+def test_the_terminal_and_the_dashboard_grant_and_publish(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.register("lead")
+    _terminal(monkeypatch, attached=True)
+    assert project.cli("agent", "grant", "lead", "--tier", "master") == 0
+    assert project.tier("lead") == "master"
+    project.grant("lead", "worker", auth="session")
+
+    assert project.published("role.tier_changed") == [
+        {"agent_id": "lead", "old": "worker", "new": "master", "via": "terminal"},
+        {"agent_id": "lead", "old": "master", "new": "worker", "via": "dashboard"},
+    ]
+
+
+def test_a_grant_needs_a_registered_agent(project: _Project) -> None:
+    with pytest.raises(ApiError) as missing:
+        project.grant("ghost", "master", auth="session")
+    assert missing.value.http_status == 404
+
+
+def test_mcp_offers_no_way_to_register_grant_or_set() -> None:
+    declared = json.dumps(MCP_TOOLS)
+    for word in ("register", "grant", "settings", '"tier"'):
+        assert word not in declared
+
+
+def test_doctor_lists_masters_and_an_address_without_the_tier(
+    project: _Project, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project.register("lead", tier="master", auth="session")
+    project.register("old")
+    project.router.handle(
+        "POST", SETTINGS, body={"key": "master_address", "value": "old"}, auth="session"
+    )
+    project.cli("doctor")
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    assert "tier master: lead" in text
+    assert "agentplane agent grant old --tier master" in text

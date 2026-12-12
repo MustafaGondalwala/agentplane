@@ -50,6 +50,7 @@ from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal, terminal_human
 from agentplane.domain.bus import is_reserved_event
+from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.embeddings.host import (
@@ -80,7 +81,13 @@ from agentplane.services.context import Pack, for_registration, for_session_star
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
-from agentplane.services.roles import HUMAN_ONLY_SETTINGS, change_setting
+from agentplane.services.roles import (
+    HUMAN_ONLY_SETTINGS,
+    change_setting,
+    grant_tier,
+    master_address,
+    register_agent,
+)
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -448,11 +455,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg = add(ag_sub, "register")
     sp_ag_reg.add_argument("--id", required=True)
     sp_ag_reg.add_argument("--role", default="coding")
-    sp_ag_reg.add_argument("--tier", default="worker")
+    sp_ag_reg.add_argument(
+        "--tier", default=None, help="Kept when omitted (new agent: worker); master needs the human"
+    )
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
     sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
     add(ag_sub, "list")
+    sp_ag_grant = add(ag_sub, "grant", help="Human only: set a registered agent's tier")
+    sp_ag_grant.add_argument("id")
+    sp_ag_grant.add_argument("--tier", required=True, choices=PLANE_TIERS)
     sp_ag_hb = add(ag_sub, "heartbeat")
     sp_ag_hb.add_argument("--status", required=True)
     sp_ag_hb.add_argument("--note", default="")
@@ -976,9 +988,17 @@ def _run_command(
             return 0, store.sweep_evidence(resolved.repo_path), resolved
 
     if cmd == "agent":
-        if args.ag_cmd == "register":
+        if args.ag_cmd == "grant":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
             with write_connection(sdir) as conn:
-                agents_repo.upsert_agent(
+                granted = grant_tier(
+                    conn, args.id, args.tier, human_via=terminal_human(actor.strip()), now=now
+                )
+            return 0, granted, resolved
+        if args.ag_cmd == "register":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
+            with write_connection(sdir) as conn:
+                register_agent(
                     conn,
                     agent_id=args.id,
                     role=args.role,
@@ -989,6 +1009,7 @@ def _run_command(
                     status="idle",
                     owned_paths=[],
                     metadata={},
+                    human_via=terminal_human(actor.strip()),
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
@@ -1408,6 +1429,15 @@ def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
         return _check("roles", True, "no project database", None)
     with read_connection(resolved.state_dir) as conn:
         held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
+        address = master_address(conn)
+        tiers = {str(agent["agent_id"]): agent["tier"] for agent in agents_repo.list_agents(conn)}
+    masters = [agent_id for agent_id, tier in tiers.items() if tier == "master"]
+    held.append(f"tier master: {', '.join(masters) or 'none'}")
+    if address in tiers and address not in masters:
+        held.append(
+            f"{address} is master_address without tier master; "
+            f"to make it a moderator: agentplane agent grant {address} --tier master"
+        )
     return _check("roles", True, ", ".join(held), None)
 
 
