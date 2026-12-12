@@ -161,6 +161,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/v1/auth/session" and method == "GET":
+                token = self.server.auth.session_csrf(headers, port=port)
+                self._send_json(200, {"csrf_token": token})
+                return
+
             if path.startswith("/v1/"):
                 auth = self.server.auth.authenticate(headers, method=method, port=port)
                 parts = [p for p in path.split("/") if p]
