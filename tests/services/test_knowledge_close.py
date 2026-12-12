@@ -137,3 +137,19 @@ def test_retry_after_a_rolled_back_close_does_not_duplicate_lines(tmp_path: Path
     fixed = desk.mark_fixed(ticket_id, "worker", note="patched", knowledge=_REPORT)
     assert fixed["state"] == "fixed"
     _assert_recorded_once(store)
+
+
+@pytest.mark.parametrize("name", ["entries.jsonl", "candidates.jsonl"])
+def test_a_merge_marker_does_not_block_the_close(tmp_path: Path, name: str) -> None:
+    state, store = _setup(tmp_path)
+    with (store.knowledge_dir / name).open("a", encoding="utf-8") as handle:
+        handle.write("<<<<<<< HEAD\n[1]\n")
+    desk = TicketDesk(state, knowledge=store)
+    ticket_id = _fixed_ready_ticket(desk)
+    fixed = desk.mark_fixed(ticket_id, "worker", note="patched", knowledge=_REPORT)
+    assert fixed["state"] == "fixed"
+    text = store.candidates_path.read_text(encoding="utf-8")
+    assert text.count("Close inside one transaction") == 1
+    # A broken entries file takes no status event; it stays as it was for a person to repair.
+    flagged = store.entries_path.read_text(encoding="utf-8").count('"needs_review"')
+    assert flagged == (0 if name == "entries.jsonl" else 1)
