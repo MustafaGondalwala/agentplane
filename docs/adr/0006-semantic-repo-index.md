@@ -1,6 +1,6 @@
 # ADR-0006: semantic repository index
 
-Status: proposed (owner: ap-architect). The human decides through the PR. · Date: 2026-12-12
+Status: accepted (2026-12-12, with the 1.0.0 roadmap). Owner: ap-architect. · Date: 2026-12-12
 
 Related: [roadmap-v0.2.md](../product/roadmap-v0.2.md) lane D, PRD M7, K2 (standard library only), N2 (no LLM calls in the daemon), N6 (no content to external services without a human decision).
 
