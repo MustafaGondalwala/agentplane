@@ -184,6 +184,27 @@ def test_accept_report_appends_candidates_and_flags_wrong(tmp_path: Path) -> Non
     assert events[-1]["id"] == "gotcha-v1"
 
 
+def test_sweep_evidence_flags_changed_hash(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    root = tmp_path / "repo"
+    root.mkdir()
+    cited = root / "src"
+    cited.mkdir()
+    (cited / "x.py").write_text("line-one\nline-two\n", encoding="utf-8")
+    from agentplane.domain.knowledge import evidence_line_hash
+
+    digest = evidence_line_hash("line-one\nline-two\n", 1, 2)
+    store.append_entry(
+        _entry(evidence=[{"path": "src/x.py", "start_line": 1, "end_line": 2, "line_hash": digest}])
+    )
+    (cited / "x.py").write_text("changed\nline-two\n", encoding="utf-8")
+    flagged = store.sweep_evidence(root)
+    assert flagged and flagged[0]["id"] == "gotcha-v1"
+    assert "hash changed" in flagged[0]["reason"]
+    assert store.active() == []
+    assert len(store.needs_review_queue()) == 1
+
+
 def test_accept_report_skips_unknown_used_id(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.append_entry(_entry())
@@ -223,3 +244,31 @@ def test_two_threads_append_two_lines(tmp_path: Path) -> None:
     assert errors == []
     ids = {item["id"] for item in _objects(store.entries_path)}
     assert ids == {"gotcha-1", "gotcha-2"}
+
+
+def test_reads_follow_the_file_when_the_index_is_stale(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.import_lines(_origin_file(tmp_path))
+    fresh = KnowledgeStore(store.knowledge_dir, tmp_path / "clone-state")
+    assert len(fresh.active()) == 3
+    event = {
+        "type": "status",
+        "id": "bench-v1",
+        "status": "needs_review",
+        "at": "2026-12-12T06:00:00Z",
+        "by": "ada",
+        "reason": "arrived with a git pull",
+    }
+    with store.entries_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event) + "\n")
+    assert [item["record_id"] for item in fresh.needs_review_queue()] == ["bench-v1"]
+    assert len(fresh.active()) == 2
+
+
+def test_sweep_flags_entries_on_a_database_that_never_indexed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    fresh = KnowledgeStore(store.knowledge_dir, tmp_path / "clone-state")
+    root = tmp_path / "empty-repo"
+    root.mkdir()
+    assert len(fresh.sweep_evidence(root)) == 1

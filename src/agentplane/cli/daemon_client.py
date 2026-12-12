@@ -7,9 +7,10 @@ from collections.abc import Mapping
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from agentplane.api.errors import ApiError, DaemonUnreachableError
-from agentplane.cli.project import ResolvedProject, load_user_config
+from agentplane.cli.project import ResolvedProject, is_registered, load_user_config
 
 __all__ = ["execute_over_http"]
 
@@ -24,6 +25,7 @@ _DB_COMMANDS = frozenset(
         "thread",
         "ticket",
         "task",
+        "work",
         "bus",
         "settings",
         "hook",
@@ -159,6 +161,52 @@ def _http_command(
         status, body = _request("GET", f"/v1/projects/{pid}/tasks", port=port, token=token)
         _raise_for_status(status, body)
         return 0, body.get("tasks", body)
+    if cmd == "work" and args.work_cmd == "ready":
+        query = urlencode({"module": args.module}) if args.module else ""
+        path = f"/v1/projects/{pid}/work/ready" + (f"?{query}" if query else "")
+        status, body = _request("GET", path, port=port, token=token)
+        _raise_for_status(status, body)
+        return 0, {"items": body.get("items", [])}
+    if cmd == "work" and args.work_cmd == "materialize":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work",
+            port=port,
+            token=token,
+            body={"task_id": args.task},
+        )
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "assign":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/assign",
+            port=port,
+            token=token,
+            body={"owner": args.owner, "actor": actor or ""},
+        )
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "packet":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/packet",
+            port=port,
+            token=token,
+            body={"plane_id": args.plane_id, "objective": args.objective},
+        )
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "block":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/block",
+            port=port,
+            token=token,
+            body={"actor": actor or "", "reason": args.reason, "planner": args.planner},
+        )
+        _raise_for_status(status, body)
+        return 0, body
     if cmd == "agent" and args.ag_cmd == "list":
         status, body = _request("GET", f"/v1/projects/{pid}/agents", port=port, token=token)
         _raise_for_status(status, body)
@@ -188,6 +236,14 @@ def execute_over_http(
         if getattr(args, "no_fallback", False):
             raise DaemonUnreachableError(
                 "daemon unreachable and --no-fallback forbids the direct database path"
+            )
+        return None
+    # The daemon addresses projects by registry id, so only send one it maps to this path.
+    if not is_registered(resolved, config_path):
+        if getattr(args, "no_fallback", False):
+            raise DaemonUnreachableError(
+                f"{resolved.repo_path} is not registered with the daemon; "
+                f"run: agentplane project add {resolved.repo_path}"
             )
         return None
     try:

@@ -18,7 +18,13 @@ from agentplane.api.errors import (
 from agentplane.cli.project import ResolvedProject, get_project, resolve_project
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealth
+from agentplane.services.context import pack
+from agentplane.services.ports import (
+    BackgroundJobs,
+    KnowledgeSink,
+    ListenerHealth,
+    ListenerHealthFactory,
+)
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -85,6 +91,21 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {"action": {"type": "string"}},
             "required": ["action"],
+        },
+    },
+    {
+        "name": "plane_context",
+        "description": "Build a budgeted context pack for a module, role, or task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "module": {"type": "string"},
+                "role": {"type": "string"},
+                "task": {"type": "string"},
+                "budget": {"type": "integer"},
+                "agent_id": {"type": "string"},
+                "project_id": {"type": "string"},
+            },
         },
     },
 )
@@ -154,16 +175,19 @@ class McpHttpHandler:
         config_path: Path | None = None,
         clock: Clock | None = None,
         knowledge: KnowledgeSink | None = None,
-        listener_health: ListenerHealth | None = None,
+        listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
         version: str = "0.1.0",
     ) -> None:
         self._config_path = config_path
         self._clock = clock or utc_now
         self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
-        self._listener_health = listener_health
+        self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
+
+    def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
+        return None if self._listeners is None else self._listeners(state_dir)
 
     def handle_http(
         self,
@@ -347,11 +371,16 @@ class McpHttpHandler:
             return controller.status(
                 sdir,
                 clock=self._clock,
-                listener_health=self._listener_health,
+                listener_health=self._listener_health(sdir),
                 background_jobs=self._background_jobs,
             )
         if name == "plane_master" and action == "status":
-            return monitor.status(state_dir=sdir, clock=self._clock)
+            return monitor.status(
+                state_dir=sdir,
+                clock=self._clock,
+                listener_health=self._listener_health(sdir),
+                background_jobs=self._background_jobs,
+            )
 
         if name == "plane_knowledge" and action == "propose":
             now = iso(self._clock())
@@ -366,5 +395,19 @@ class McpHttpHandler:
                     now=now,
                     payload={"summary": str(args.get("summary") or "")},
                 )
+
+        if name == "plane_context":
+            budget_raw = args.get("budget", 4000)
+            budget = int(budget_raw) if isinstance(budget_raw, int) else 4000
+            built = pack(
+                actor,
+                module=str(args["module"]) if args.get("module") else None,
+                role=str(args["role"]) if args.get("role") else None,
+                task=str(args["task"]) if args.get("task") else None,
+                budget=budget,
+                root=resolved.repo_path,
+                state_dir=sdir,
+            )
+            return {"text": built.text, "tokens": built.tokens, "omitted": list(built.omitted)}
 
         raise ValueError(f"unsupported tool/action: {name}.{action}")

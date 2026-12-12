@@ -89,6 +89,7 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
             "plane_master",
             "plane_knowledge",
             "plane_health",
+            "plane_context",
         }
         st_health, b_health = _post_mcp(
             srv.port,
@@ -220,13 +221,13 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         router=ApiRouter(
             config_path=cfg,
             clock=lambda: START,
-            listener_health=listeners,
+            listeners=lambda _state: listeners,
             background_jobs=jobs,
         ),
         mcp_handler=McpHttpHandler(
             config_path=cfg,
             clock=lambda: START,
-            listener_health=listeners,
+            listeners=lambda _state: listeners,
             background_jobs=jobs,
         ),
     )

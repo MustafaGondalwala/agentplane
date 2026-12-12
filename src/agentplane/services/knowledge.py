@@ -22,6 +22,7 @@ from typing import Any
 from agentplane.domain.knowledge import (
     KnowledgeEntry,
     KnowledgeError,
+    evidence_line_hash,
     fold_jsonl,
     validate_entry,
     validate_report,
@@ -127,8 +128,60 @@ class KnowledgeStore:
 
     def active(self, *, scope: str | None = None) -> list[dict[str, Any]]:
         """Return indexed entries whose folded status is ``active``."""
+        self.reindex()
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="active", scope=scope)
+
+    def needs_review_queue(self) -> list[dict[str, Any]]:
+        """Return indexed entries whose folded status is ``needs_review`` (curator queue)."""
+        self.reindex()
+        with read_connection(self.state_dir) as conn:
+            return repo.list_records(conn, path=_ENTRIES, status="needs_review")
+
+    def sweep_evidence(self, root: Path) -> list[dict[str, Any]]:
+        """Flag active entries whose evidence file is missing or whose line hash drifted.
+
+        Stub for lane C3: the daemon only appends ``needs_review`` events. It never
+        rewrites an entry. Returns one row per flagged id.
+        """
+        root = _require_path(root, "root")
+        self.reindex()
+        flagged: list[dict[str, Any]] = []
+        for entry_id, body in self._entry_bodies().items():
+            reason = _evidence_drift(root, body.get("evidence"))
+            if reason is None:
+                continue
+            at = iso(self._clock())
+            self._mark_needs_review(entry_id, by="sweep", reason=reason, at=at)
+            flagged.append({"id": entry_id, "reason": reason, "at": at})
+        return flagged
+
+    def _entry_bodies(self) -> dict[str, dict[str, Any]]:
+        """Latest entry object per id from ``entries.jsonl`` (ignores status event lines)."""
+        path = self.entries_path
+        if not path.is_file():
+            return {}
+        found: dict[str, dict[str, Any]] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError as exc:
+                _log.warning("skip bad knowledge line: %s", exc)
+                continue
+            if not isinstance(raw, dict) or raw.get("type") == "status":
+                continue
+            entry_id = raw.get("id")
+            if isinstance(entry_id, str) and entry_id.strip():
+                found[entry_id.strip()] = raw
+        # Apply folded status from the index so we only sweep currently active ids.
+        with read_connection(self.state_dir) as conn:
+            active_ids = {
+                str(row["record_id"])
+                for row in repo.list_records(conn, path=_ENTRIES, status="active")
+            }
+        return {key: value for key, value in found.items() if key in active_ids}
 
     def note_changed(
         self,
@@ -274,6 +327,42 @@ class KnowledgeStore:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
                 os.close(fd)
+
+
+def _evidence_drift(root: Path, evidence: object) -> str | None:
+    """Return a reason when any evidence item is missing or its hash no longer matches."""
+    if not isinstance(evidence, list) or not evidence:
+        return "evidence is missing"
+    for item in evidence:
+        path_text: str | None = None
+        start: int | None = None
+        end: int | None = None
+        expected: str | None = None
+        if isinstance(item, str):
+            path_text = item.split(":", 1)[0]
+        elif isinstance(item, Mapping):
+            path_text = item.get("path") if isinstance(item.get("path"), str) else None
+            if path_text is None and isinstance(item.get("ref"), str):
+                path_text = str(item["ref"]).split(":", 1)[0]
+            start = item.get("start_line") if isinstance(item.get("start_line"), int) else None
+            end = item.get("end_line") if isinstance(item.get("end_line"), int) else None
+            raw_hash = item.get("line_hash")
+            expected = raw_hash.lower() if isinstance(raw_hash, str) else None
+        if not path_text:
+            return "evidence path is missing"
+        file_path = root / path_text
+        if not file_path.is_file():
+            return f"evidence file missing: {path_text}"
+        if expected is None:
+            continue
+        try:
+            text = file_path.read_text(encoding="utf-8")
+            actual = evidence_line_hash(text, start, end)
+        except (OSError, UnicodeError, KnowledgeError) as exc:
+            return f"evidence unreadable: {path_text} ({exc})"
+        if actual != expected:
+            return f"evidence hash changed: {path_text}"
+    return None
 
 
 def _dumps(body: Mapping[str, Any]) -> str:

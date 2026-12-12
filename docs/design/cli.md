@@ -20,6 +20,8 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
+This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `task` has only `list`, `show`, `pending-gates` and `board`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+
 | Command | Purpose | Feature |
 |---|---|---|
 | `agentplane init [--yes] [--autostart\|--no-autostart]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes`. `--yes` / `--autostart` also installs a login item (launchd) or systemd user unit so `serve --detach` runs after reboot; `uninstall` removes it | F25, M6, lane A |
@@ -27,7 +29,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | `agentplane doctor` | Check daemon, port, token mode, client MCP + `AGENTS.md`, hook commands, autostart unit (when enabled), listeners, and schema. Each failure names the next command: `serve --detach`, `init --yes`, `init --autostart`, `upgrade`, or `listen --as <id>` | new |
 | `agentplane upgrade` | Apply database migrations for the installed version | F1 |
 | `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, `AGENTS.md` block, and login/user autostart unit that `init` wrote. Keeps the database unless `--purge` | new |
-| `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |
+| `agentplane project list \| add \| remove` | Manage the user-level registry (K5). A project's id comes from the registry entry for its path, never from the directory name alone; a second directory of the same name gets a suffixed id, and `--id` cannot repoint another repository's id. The CLI uses the daemon only for a registered path | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
@@ -40,6 +42,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | `agentplane status` | Declared status (`idle`, `busy`, `blocked`) and observed activity | F6, ADR-0004 |
 | `agentplane ticket list \| show \| concerns \| raise-concern \| accept-concern \| decline-concern \| report \| triage \| assign \| start \| eta \| fixed \| verify \| close \| reject \| duplicate \| promote` | QA-gated tickets | F7, F8 |
 | `agentplane task create \| list \| show \| assign \| submit-plan \| submit-work \| submit-review \| submit-qa \| gate-decide \| pending-gates \| board` | SDLC tasks and gates. `gate-decide` is human only | F9, F10, F11 |
+| `agentplane work materialize \| ready \| assign \| packet \| block` | Work items from an approved plan, their owner and one-step dispatch packets. `assign` only proposes until `--owner` is given. Nothing is launched (N1) | lanes F, G |
 | `agentplane bus publish \| poll \| recent \| stats` | Event bus for diagnostics | F2 |
 | `agentplane settings show \| set` | Project and user settings | F26 |
 | `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |

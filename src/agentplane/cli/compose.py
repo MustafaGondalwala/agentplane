@@ -9,6 +9,7 @@ from pathlib import Path
 from agentplane.api.auth import AuthManager
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
+from agentplane.cli.listen import FileListenerHealth
 from agentplane.cli.project import DEFAULT_PORT, ensure_bearer_token
 from agentplane.mcp.http import McpHttpHandler
 from agentplane.scheduler.loop import DaemonScheduler
@@ -77,18 +78,17 @@ def build_daemon(
     auth = AuthManager(token, clock=clk)
     pair_code = auth.create_pair_code()
     _trace("router")
-    listener_health = None
     background_jobs = None
     router = ApiRouter(
         config_path=config_path,
         clock=clk,
-        listener_health=listener_health,
+        listeners=FileListenerHealth,
         background_jobs=background_jobs,
     )
     mcp_handler = McpHttpHandler(
         config_path=config_path,
         clock=clk,
-        listener_health=listener_health,
+        listeners=FileListenerHealth,
         background_jobs=background_jobs,
     )
     _trace("bind")
@@ -103,7 +103,7 @@ def build_daemon(
         config_path=config_path,
         interval_s=interval_s,
         clock=clk,
-        listener_health=listener_health,
+        listeners=FileListenerHealth,
         background_jobs=background_jobs,
     )
     return DaemonRuntime(server=server, scheduler=scheduler, auth=auth, pair_code=pair_code)

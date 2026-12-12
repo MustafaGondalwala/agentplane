@@ -11,6 +11,12 @@ Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP, stdio sh
 
 `agentplane init --yes` writes the Claude Code HTTP entry as `http://127.0.0.1:<port>/mcp/<project-id>` and the stdio fallback as `agentplane mcp --project <project-id>`. Neither value is a filesystem path.
 
+**No token in the repository.** `.mcp.json` is a file that gets committed, so the HTTP entry carries `"headersHelper": "agentplane mcp-headers"` and no `headers` (ticket `tkt_bbdf248c0b`). Claude Code runs the helper on each connection, after the user has trusted the folder. The helper reads the user config and prints `{"Authorization": "Bearer <token>"}`.
+
+The URL in `.mcp.json` comes from the repository, so the helper must not trust it. It prints the token only when `CLAUDE_CODE_MCP_SERVER_URL` is `http`, its host is `127.0.0.1` and its port is the daemon's port from the user config. In every other case it prints nothing on stdout, names the reason on stderr and exits non-zero.
+
+`init` replaces a static `Authorization` header that an earlier version wrote. Because that token may already be in git history, `init` then tells the user to run `agentplane serve --rotate`.
+
 Both transports refuse requests that do not name a resolvable project (ADR-0003 §5). The bare `/mcp` path is answered with an error that names the per-project form; K4's wording is refined by ADR-0003 and needs the master's and human's agreement to amend K4.
 
 Standard output is the protocol channel for the stdio shim. Nothing else may be written to stdout; logs go to stderr (`docs/standards/errors-and-logging.md`).
@@ -18,6 +24,8 @@ Standard output is the protocol channel for the stdio shim. Nothing else may be 
 ## 2. Tool catalogue (v0.1)
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
+
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`; `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
 
 | Tool | Purpose | Origin tool |
 |---|---|---|
@@ -28,6 +36,7 @@ Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*`
 | `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
 | `plane_health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
 | `plane_knowledge` | Publish and propose entries; events only (F22) | `demon_plane_knowledge` |
+| `plane_context` | Context pack for one `module`, `role` or `task` inside a token `budget` ([ADR-0005](../adr/0005-context-and-knowledge-store.md)) | — |
 
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).
 

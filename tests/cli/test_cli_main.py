@@ -5,8 +5,10 @@ from __future__ import annotations
 import io
 import json
 import os
+import socketserver
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,10 +16,12 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import ensure_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -374,6 +378,15 @@ def test_register_pack_session_start_and_checkpoint(
     assert rc_start == 0
     assert start["result"]["recorded"] is True
     assert "text" in start["result"]["pack"]
+    assert start["result"]["additional_context"] == start["result"]["pack"]["text"]
+    rc_ctx, ctx = _run_json(
+        ["--config", str(cfg), "--as", "worker-1", "context", "--module", "cards"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_ctx == 0
+    assert "lead: ada" in ctx["result"]["text"]
     rc_cp, cp = _run_json(
         [
             "--config",
@@ -427,6 +440,12 @@ def test_file_listener_health_and_run_listener(tmp_path: Path) -> None:
     rc, msg = run_listener(sdir, "ap-core", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
     assert rc == 2
     assert "timeout" in msg
+
+    # down_since is when the listener exited, not when it started
+    started = time.time()
+    rc, _ = run_listener(sdir, "ap-core", timeout_s=0.3, poll_s=0.01, clock=lambda: START)
+    assert rc == 2
+    assert pidfile.stat().st_mtime >= started + 0.25
 
     # handle_hook direct check
     assert handle_hook("cursor", "preToolUse", {"toolName": "Bash"}, state_dir=sdir) is True
@@ -578,10 +597,17 @@ class _StubDaemon(BaseHTTPRequestHandler):
         return
 
 
+class _StubServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Skip the slow ``socket.getfqdn`` lookup ``HTTPServer`` does on some macOS hosts."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", int(self.server_address[1])
+
+
 def test_http_first_client_uses_daemon_when_it_is_up(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _StubDaemon)
+    httpd = _StubServer(("127.0.0.1", 0), _StubDaemon)
     httpd.posts = []  # type: ignore[attr-defined]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -681,6 +707,9 @@ _SUBCOMMANDS: list[list[str]] = [
     ["agent", "heartbeat", "--status", "idle"],
     ["checkpoint", "--module", "cards", "--done", "x"],
     ["resume", "--module", "cards"],
+    ["context", "--module", "cards"],
+    ["knowledge", "needs-review"],
+    ["knowledge", "sweep-evidence"],
     ["sync"],
     ["listen"],
     ["status"],
@@ -1155,3 +1184,117 @@ def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert result["agent_id"] == "ap-qa"
     assert result["module"] is None
     assert "agentplane --as ap-qa listen" in result["prompt"]
+
+
+def test_daemon_client_stays_in_the_project_of_the_current_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    first, second, stranger = (tmp_path / name / "app" for name in ("x", "y", "z"))
+    for repo, title in ((first, "first task"), (second, "second task"), (stranger, "third")):
+        (repo / ".agentplane").mkdir(parents=True)
+        WorkflowEngine(repo / ".agentplane", clock=lambda: START).create_task(title, "d")
+    add_project(first, project_id="app", config_path=cfg)
+    add_project(second, project_id="app-two", config_path=cfg)
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
+    ensure_bearer_token(cfg, port=runtime.port)
+    runtime.server.start_background()
+
+    def titles(repo: Path, *flags: str) -> tuple[int, Any]:
+        rc, body = _run_json(
+            ["--config", str(cfg), *flags, "task", "list"], env={}, cwd=repo, capsys=capsys
+        )
+        return rc, [row["title"] for row in body["result"]] if rc == 0 else body
+
+    try:
+        assert titles(first, "--no-fallback") == (0, ["first task"])
+        assert titles(second, "--no-fallback") == (0, ["second task"])
+        # Unregistered: read its own database, never the daemon's "app".
+        assert titles(stranger) == (0, ["third"])
+        rc, error = titles(stranger, "--no-fallback")
+        assert rc == 67
+        assert "agentplane project add" in error["error"]["message"]
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("over_http", [False, True], ids=["sqlite", "daemon"])
+def test_work_commands_take_a_plan_to_an_ordered_packet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], over_http: bool
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    (state / "modules.toml").write_text(
+        '[modules.alpha]\npaths = ["src/alpha/**"]\nrole = "coding"\nlead = "alpha-lead"\n',
+        encoding="utf-8",
+    )
+    wf = WorkflowEngine(state, clock=lambda: START)
+    task = wf.create_task("Split the goal", "One step")["task_id"]
+    wf.assign_task(task, "planner")
+    step = {
+        "file": "src/alpha/a.py",
+        "action": "modify",
+        "where": "new module",
+        "what": "Add the step.",
+        "how": "src/agentplane/domain/workflow.py:11-26",
+        "check": "uv run pytest -q",
+        "standards": [],
+        "depends_on": [],
+    }
+    submitted = wf.submit_plan(
+        task,
+        "planner",
+        summary="Turn the goal into one work item",
+        steps=[step],
+        inputs=["docs/a.md"],
+        outputs=["src/alpha/a.py"],
+        test_plan=["uv run pytest -q"],
+        files_to_touch=["src/alpha/a.py"],
+    )
+    assert submitted["validation"]["valid"] is True, submitted["validation"]
+    gate = submitted["gate"]["gate_id"]
+    wf.decide_gate(gate, decision="approved", decided_by="human")
+
+    env = {"AGENTPLANE_PROJECT": str(repo)}
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
+    if over_http:
+        ensure_bearer_token(cfg, port=runtime.port)
+        runtime.server.start_background()
+    flags = ["--no-fallback"] if over_http else []
+
+    def run(*argv: str, actor: str = "master-1") -> tuple[int, dict[str, Any]]:
+        return _run_json(
+            ["--config", str(cfg), "--as", actor, *flags, *argv],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )
+
+    try:
+        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead")):
+            rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
+            assert rc == 0
+        pidfile = listener_pid_path(state, "alpha-lead")
+        pidfile.parent.mkdir(parents=True)
+        pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+        rc, made = run("work", "materialize", "--task", task)
+        assert rc == 0
+        item = made["result"]["items"][0]["item_id"]
+        rc, ready = run("work", "ready", "--module", "alpha")
+        assert [row["item_id"] for row in ready["result"]["items"]] == [item]
+        rc, proposed = run("work", "assign", "--item", item)
+        assert proposed["result"]["proposal"]["owner"] == "alpha-lead"
+        rc, ordered = run("work", "assign", "--item", item, "--owner", "alpha-lead")
+        assert ordered["result"]["item"]["order_thread_id"]
+        rc, built = run("work", "packet", "--item", item, "--plane-id", "sub-1")
+        assert built["result"]["packet"]["files"] == ["src/alpha/a.py"]
+        rc, blocked = run(
+            "work", "block", "--item", item, "--reason", "anchor missing", actor="alpha-lead"
+        )
+        assert blocked["result"]["planner"] == "planner"
+    finally:
+        runtime.stop()
