@@ -264,3 +264,64 @@ def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
     assert len(sync["actionable_tasks"]) == 1
     assert sync["unread_count"] >= 1
     assert wf.sync_agent("ap-core", advance_cursor=False)["unread_count"] == 0
+
+
+def _spec_steps() -> list[dict[str, Any]]:
+    return [
+        {
+            "file": "src/x.py",
+            "action": "modify",
+            "where": "after main",
+            "what": "Add the helper.",
+            "how": "src/x.py:1-4",
+            "check": "uv run pytest tests/test_x.py -q",
+            "standards": [],
+            "depends_on": [],
+        },
+        {
+            "file": "tests/test_x.py",
+            "action": "test",
+            "where": "new module",
+            "what": "Cover the helper.",
+            "how": "tests/test_x.py:1-4",
+            "check": "uv run pytest tests/test_x.py -q",
+            "standards": [],
+            "depends_on": [1],
+        },
+    ]
+
+
+def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    task = wf.create_task(
+        "Spec the change",
+        "Require a work spec",
+        owned_paths=["src/**", "tests/**"],
+    )
+    wf.assign_task(task["task_id"], "ap-core")
+
+    free_text = wf.submit_plan(
+        task["task_id"],
+        "ap-core",
+        **_valid_plan_kwargs(),
+        require_spec=True,
+    )
+    assert free_text["validation"]["valid"] is False
+    assert free_text["gate"] is None
+    assert any("step must be an object" in error for error in free_text["validation"]["errors"])
+
+    structured = wf.submit_plan(
+        task["task_id"],
+        "ap-core",
+        summary="Implement feature X with a work spec",
+        steps=_spec_steps(),
+        inputs=["docs/spec.md"],
+        outputs=["src/x.py"],
+        test_plan=["uv run pytest tests/test_x.py"],
+        files_to_touch=["src/x.py", "tests/test_x.py"],
+        require_spec=True,
+    )
+    assert structured["validation"]["valid"] is True
+    assert structured["plan"]["status"] == "pending_approval"
+    assert structured["task"]["state"] == "plan_review"
