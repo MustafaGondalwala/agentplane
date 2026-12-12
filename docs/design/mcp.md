@@ -60,7 +60,7 @@ Each tool result is JSON text with:
 
 ## 4. Identity and project binding
 
-- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7).
+- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7). `human` is refused on every MCP call (`forbidden`).
 - **Binding.** One MCP session is bound to one project for its lifetime. A tool call that names a different project id gets `project_mismatch` and is not executed.
 - **No silent fallback.** An unbound session with no identity gets `unauthorized`, not a default agent. The F3 env fallback is kept only as an explicit, reported source.
 

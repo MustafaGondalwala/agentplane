@@ -10,6 +10,7 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ForbiddenError,
     ProjectMismatchError,
     ProjectRequiredError,
     UnauthorizedError,
@@ -20,6 +21,7 @@ from agentplane.cli.project import (
     knowledge_store,
     resolve_project,
 )
+from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -218,8 +220,11 @@ class McpHttpHandler:
         if not actor:
             raise UnauthorizedError("agent identity is required for MCP tool calls")
 
+        if actor == HUMAN:
+            raise ForbiddenError("an MCP call cannot act as 'human'; use the dashboard")
+
         with read_connection(resolved.state_dir) as conn:
-            if agents_repo.get_agent(conn, actor) is None and actor != "human":
+            if agents_repo.get_agent(conn, actor) is None:
                 raise UnauthorizedError(
                     f"agent {actor!r} is not registered in project {resolved.id!r}"
                 )

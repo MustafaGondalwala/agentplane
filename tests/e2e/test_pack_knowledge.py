@@ -59,9 +59,8 @@ def _seed(plane: Plane) -> str:
     store.append_entry(_entry("know-doubt", WITHDRAWN[1]))
     store.append_entry(_entry("know-new", WITHDRAWN[2], status="proposed"))
 
-    task_id = plane.api("POST", project, "tasks", {"title": "t", "description": "d"})["task"][
-        "task_id"
-    ]
+    task = {"title": "t", "description": "d", "created_by": AGENT}
+    task_id = plane.api("POST", project, "tasks", task)["task"]["task_id"]
     plane.api("POST", project, f"tasks/{task_id}/actions/assign", {"assignee": AGENT})
     _doubt(plane, project, "know-doubt")
     return project

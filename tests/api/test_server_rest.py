@@ -328,7 +328,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
             srv.port,
             "POST",
             "/v1/projects/proj/tasks",
-            body={"title": "Build API", "description": "REST"},
+            body={"title": "Build API", "description": "REST", "created_by": "ap-core"},
             headers=auth_hdr,
         )
         assert st_t == 200
