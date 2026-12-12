@@ -17,7 +17,13 @@ from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.scan import run_scan
 from agentplane.storage.index_db import IndexStore
 
-__all__ = ["reciprocal_rank_fusion", "search", "stored_providers", "sync_index"]
+__all__ = [
+    "indexed_paths",
+    "reciprocal_rank_fusion",
+    "search",
+    "stored_providers",
+    "sync_index",
+]
 
 
 log = logging.getLogger(__name__)
@@ -119,6 +125,12 @@ def stored_providers(state_dir: Path) -> set[str]:
     """Providers that produced the vectors in the index."""
     with IndexStore(state_dir) as store:
         return set(store.stored_chunks().values())
+
+
+def indexed_paths(state_dir: Path) -> set[str]:
+    """Files that have at least one chunk in the index."""
+    with IndexStore(state_dir) as store:
+        return {str(row["path"]) for row in store.all_chunks()}
 
 
 def search(

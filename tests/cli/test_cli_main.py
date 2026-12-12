@@ -688,6 +688,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["scan"],
     ["index"],
     ["search", "query"],
+    ["search-eval", "queries.jsonl"],
     ["project", "list"],
     ["project", "add", "repo"],
     ["project", "remove", "demo"],
