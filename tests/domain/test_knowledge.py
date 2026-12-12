@@ -5,6 +5,9 @@ from __future__ import annotations
 from agentplane.domain.knowledge import (
     CHANNEL,
     SUMMARY_MAX,
+    KnowledgeError,
+    evidence_line_hash,
+    fold_jsonl,
     match_contract,
     rel_path,
     validate_entry,
@@ -212,6 +215,40 @@ def test_entry_may_name_the_entry_it_replaces() -> None:
         "different entry" in error
         for error in validate_entry(_entry(id="gotcha-v1", supersedes="gotcha-v1")).errors
     )
+
+
+def test_evidence_hash_changes_when_a_cited_line_changes() -> None:
+    original = "alpha\nbeta\ngamma\n"
+    edited = "alpha\nBETA\ngamma\n"
+    assert evidence_line_hash(original, 2, 2) != evidence_line_hash(edited, 2, 2)
+    assert evidence_line_hash(original, 1, 1) == evidence_line_hash("alpha\n", 1, 1)
+    try:
+        evidence_line_hash(original, 1, 9)
+    except KnowledgeError as exc:
+        assert "outside" in str(exc)
+    else:
+        raise AssertionError("expected KnowledgeError")
+
+
+def test_fold_applies_a_status_event_and_keeps_unknown_keys_out_of_the_index_id() -> None:
+    body = "\n".join(
+        [
+            '{"id":"old","kind":"gotcha","status":"active","scope":["api"],"extra":1}',
+            '{"id":"new","kind":"gotcha","status":"active","scopes":["api"],"supersedes":"old"}',
+            '{"type":"status","id":"old","status":"superseded","at":"2026-12-12T00:00:00Z","by":"ap-context","reason":"replaced"}',
+        ]
+    )
+    folded = fold_jsonl(body)
+    by_id = {item.record_id: item for item in folded}
+    assert by_id["old"].status == "superseded"
+    assert by_id["old"].scopes == ("api",)
+    assert by_id["new"].status == "active"
+    try:
+        fold_jsonl('{"id":"a","status":"active"}\n{"id":"a","status":"active"}\n')
+    except KnowledgeError as exc:
+        assert "repeated" in str(exc)
+    else:
+        raise AssertionError("expected KnowledgeError")
 
 
 def test_status_event_is_an_appended_line() -> None:

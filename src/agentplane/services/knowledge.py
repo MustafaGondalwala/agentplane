@@ -1,0 +1,185 @@
+"""Append-only knowledge store. The JSONL files win; the database is an index.
+
+New writes go through the domain validators. An import copies origin lines
+unchanged and does not call ``validate_entry``. Status changes are appended
+event lines. This module never rewrites an existing line.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import logging
+import os
+import threading
+from collections.abc import Iterator, Mapping
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from agentplane.domain.knowledge import (
+    KnowledgeEntry,
+    KnowledgeError,
+    fold_jsonl,
+    validate_entry,
+    validate_status_event,
+)
+from agentplane.services.clock import Clock, iso, new_id, utc_now
+from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import knowledge as repo
+
+__all__ = ["KnowledgeStore"]
+
+_log = logging.getLogger(__name__)
+_ENTRIES = "entries.jsonl"
+_CANDIDATES = "candidates.jsonl"
+_locks_guard = threading.Lock()
+_thread_locks: dict[str, threading.Lock] = {}
+
+
+def _require_path(value: object, label: str) -> Path:
+    if not isinstance(value, Path):
+        raise TypeError(f"{label} must be an explicit pathlib.Path, got {type(value).__name__}")
+    return value
+
+
+def _thread_lock(key: str) -> threading.Lock:
+    with _locks_guard:
+        lock = _thread_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _thread_locks[key] = lock
+        return lock
+
+
+class KnowledgeStore:
+    """One knowledge directory plus the plane database that indexes it."""
+
+    def __init__(self, knowledge_dir: Path, state_dir: Path, *, clock: Clock = utc_now) -> None:
+        self.knowledge_dir = _require_path(knowledge_dir, "knowledge_dir")
+        self.state_dir = _require_path(state_dir, "state_dir")
+        self._clock = clock
+
+    @property
+    def entries_path(self) -> Path:
+        """Path of the append-only entries file."""
+        return self.knowledge_dir / _ENTRIES
+
+    @property
+    def candidates_path(self) -> Path:
+        """Path of the append-only candidates file."""
+        return self.knowledge_dir / _CANDIDATES
+
+    def append_entry(self, raw: Mapping[str, Any]) -> KnowledgeEntry:
+        """Validate and append one new entry. Assign an id when the caller omitted one."""
+        entry = self._require_entry(raw)
+        if entry.id is None:
+            entry = replace(entry, id=new_id("know"))
+        self._append_both(_ENTRIES, _dumps(entry.as_dict()))
+        return entry
+
+    def supersede(self, raw: Mapping[str, Any], *, by: str, reason: str) -> KnowledgeEntry:
+        """Append a replacement entry and a status event for the entry it replaces.
+
+        The replaced line is left byte-for-byte as it was.
+        """
+        entry = self._require_entry(raw)
+        if entry.supersedes is None:
+            raise KnowledgeError("supersedes is required")
+        if entry.id is None:
+            entry = replace(entry, id=new_id("know"))
+        event = validate_status_event(
+            {
+                "type": "status",
+                "id": entry.supersedes,
+                "status": "superseded",
+                "at": iso(self._clock()),
+                "by": by,
+                "reason": reason,
+            }
+        )
+        if not event.ok or event.event is None:
+            raise KnowledgeError("; ".join(event.errors))
+        self._append_both(_ENTRIES, _dumps(entry.as_dict()), _dumps(event.event.as_dict()))
+        return entry
+
+    def append_candidate(self, raw: Mapping[str, Any]) -> None:
+        """Append one candidate line. This does not rewrite ``entries.jsonl``."""
+        with self._locked():
+            _append_line(self.candidates_path, _dumps(dict(raw)))
+
+    def import_lines(self, source: Path, *, name: str = _ENTRIES) -> int:
+        """Copy each source line unchanged, then rebuild the index. Return the count."""
+        source = _require_path(source, "source")
+        lines = [line for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
+        with self._locked():
+            for line in lines:
+                _append_line(self.knowledge_dir / name, line)
+            self._reindex_unlocked(name)
+        return len(lines)
+
+    def reindex(self, name: str = _ENTRIES) -> bool:
+        """Rebuild the index when the file hash differs. Return True when rows were replaced."""
+        with self._locked():
+            return self._reindex_unlocked(name)
+
+    def active(self, *, scope: str | None = None) -> list[dict[str, Any]]:
+        """Return indexed entries whose folded status is ``active``."""
+        with read_connection(self.state_dir) as conn:
+            return repo.list_records(conn, path=_ENTRIES, status="active", scope=scope)
+
+    def _require_entry(self, raw: Mapping[str, Any]) -> KnowledgeEntry:
+        checked = validate_entry(raw)
+        if not checked.ok or checked.entry is None:
+            raise KnowledgeError("; ".join(checked.errors))
+        return checked.entry
+
+    def _append_both(self, name: str, *lines: str) -> None:
+        with self._locked():
+            path = self.knowledge_dir / name
+            for line in lines:
+                _append_line(path, line)
+            self._reindex_unlocked(name)
+
+    def _reindex_unlocked(self, name: str) -> bool:
+        path = self.knowledge_dir / name
+        data = path.read_bytes() if path.is_file() else b""
+        digest = hashlib.sha256(data).hexdigest()
+        records = fold_jsonl(data.decode("utf-8"))
+        with write_connection(self.state_dir) as conn:
+            replaced = repo.replace_source(conn, name, digest, records, now=iso(self._clock()))
+        if replaced:
+            _log.info("reindexed %s (%d records)", name, len(records))
+        return replaced
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Hold the in-process lock and an exclusive file lock for this directory."""
+        self.knowledge_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.knowledge_dir / ".lock"
+        key = str(lock_path.resolve())
+        with _thread_lock(key):
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+
+def _dumps(body: Mapping[str, Any]) -> str:
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _append_line(path: Path, line: str) -> None:
+    """Append one JSONL line. The file is opened append-only, so earlier bytes stay put."""
+    payload = line if line.endswith("\n") else line + "\n"
+    fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o644)
+    try:
+        os.write(fd, payload.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
