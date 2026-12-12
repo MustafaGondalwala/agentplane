@@ -36,6 +36,19 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch) -> None:
             "next": None,
         },
     )
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart",
+        lambda **_kwargs: {
+            "ok": True,
+            "kind": "test",
+            "skipped": True,
+            "detail": "autostart skipped in unit tests",
+        },
+    )
+    monkeypatch.setattr(
+        "agentplane.cli.main.uninstall_autostart",
+        lambda **_kwargs: {"ok": True, "kind": "test", "removed": []},
+    )
 
 
 def _run_json(

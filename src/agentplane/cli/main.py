@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli.autostart import install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
@@ -262,6 +263,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Write Claude Code client files without prompting",
     )
+    sp.add_argument(
+        "--autostart",
+        action="store_true",
+        help="Install a login/user service so the daemon starts after reboot",
+    )
+    sp.add_argument(
+        "--no-autostart",
+        action="store_true",
+        help="Skip the login/user service even with --yes",
+    )
 
     # scan (lane D1): local filesystem only; does not require the daemon
     sp_scan = add(
@@ -505,6 +516,12 @@ def _run_command(
         summary["daemon"] = daemon
         if not daemon["ok"]:
             return 1, summary, resolved
+        summary["autostart"] = _init_autostart(
+            config_path=cfg,
+            yes=bool(args.yes),
+            force=bool(args.autostart),
+            skip=bool(args.no_autostart),
+        )
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -1067,17 +1084,48 @@ def _init_claude(
     return {"detected": True, "applied": applied, "skipped": False, "next": None}
 
 
+def _init_autostart(
+    *,
+    config_path: Path | None,
+    yes: bool,
+    force: bool,
+    skip: bool,
+) -> dict[str, Any]:
+    """Offer or install the login/user service that restarts the daemon after reboot."""
+    if skip:
+        return {"ok": True, "skipped": True, "detail": "autostart skipped (--no-autostart)"}
+    if force or yes:
+        return install_autostart(config_path=config_path)
+    if not sys.stdin.isatty():
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": "autostart not installed. next: agentplane init --autostart",
+            "next": "agentplane init --autostart",
+        }
+    answer = input("Install a login item so the daemon starts after reboot? [y/N] ").strip().lower()
+    if answer not in {"y", "yes"}:
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": "autostart not installed. next: agentplane init --autostart",
+            "next": "agentplane init --autostart",
+        }
+    return install_autostart(config_path=config_path)
+
+
 def _uninstall(
     resolved: ResolvedProject, config_path: Path | None, *, purge: bool
 ) -> dict[str, Any]:
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
+    auto = uninstall_autostart()
     purged = False
     if purge:
         if resolved.state_dir.exists():
             shutil.rmtree(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
-    return {**outcome, "purged": purged}
+    return {**outcome, "autostart": auto, "purged": purged}
 
 
 def _run_self_test(clock: Clock) -> dict[str, Any]:
