@@ -1,5 +1,6 @@
-# Local control-plane instance used to coordinate the agents building this repo (machine-specific)
-.agentplane/
+# The local control-plane instance is machine-specific. Only the shared module map is tracked (ADR-0005).
+.agentplane/*
+!.agentplane/modules.toml
 .mcp.json
 .claude/settings.local.json
 # Python
