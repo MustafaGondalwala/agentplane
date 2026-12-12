@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.api.auth import SESSION_COOKIE_NAME
 from agentplane.cli.compose import DaemonRuntime
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project, read_bearer_token
@@ -108,6 +109,24 @@ class Plane:
         assert status in (200, 201), f"{method} {path}: {status} {payload}"
         assert payload["project"]["id"] == project
         return payload
+
+    def decide_gate(self, project: str, gate_id: str) -> None:
+        """Approve a gate the way the human does: from a dashboard session."""
+        auth = self.runtime.auth
+        session = auth.exchange_pair_code(auth.create_pair_code())
+        headers = {
+            "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
+            "X-AgentPlane-CSRF": session.csrf_token,
+        }
+        conn = HTTPConnection("127.0.0.1", self.runtime.port, timeout=10)
+        try:
+            path = f"/v1/projects/{project}/gates/{gate_id}/actions/decide"
+            conn.request("POST", path, body=json.dumps({"decision": "approved"}), headers=headers)
+            response = conn.getresponse()
+            payload = response.read()
+            assert response.status == 200, payload
+        finally:
+            conn.close()
 
     def mcp(
         self, project: str, agent: str, tool: str, **arguments: Any
