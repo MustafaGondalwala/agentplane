@@ -29,6 +29,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.domain.scan import ScanError
+from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     ClaudeCodeWriter,
@@ -39,6 +40,7 @@ from agentplane.runtimes.client_config import (
 )
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services import bus, controller, monitor
+from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.talk import Talk
@@ -239,6 +241,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repository root (default: resolved project or cwd)",
     )
 
+    # index (lane D2-D4): local; stub/none by default for CI
+    sp_index = sub.add_parser(
+        "index",
+        help="Build or refresh .agentplane/index.db from a scan (embeddings + FTS)",
+    )
+    sp_index.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
+    sp_index.add_argument(
+        "--provider",
+        default="stub",
+        choices=("stub", "none", "ollama", "openai-compatible"),
+        help="Embedding provider (default stub; use none for keyword-only)",
+    )
+    sp_index.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-embed every chunk even when content hashes match",
+    )
+    sp_index.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Permit non-loopback openai-compatible endpoints (N6)",
+    )
+    sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
+    sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
+
+    sp_search = sub.add_parser("search", help="Keyword search over .agentplane/index.db (FTS5)")
+    sp_search.add_argument("query", help="Search query")
+    sp_search.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
+    sp_search.add_argument("--limit", type=int, default=20)
+
     # project
     sp_proj = add(sub, "project", help="Manage project registry")
     proj_sub = sp_proj.add_subparsers(dest="proj_cmd", required=True)
@@ -438,6 +480,53 @@ def _run_command(
             "written": written,
         }
         return 0, summary, scan_resolved
+
+    if cmd == "index":
+        index_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            index_resolved = None
+        else:
+            index_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = index_resolved.repo_path
+        try:
+            provider = get_provider(
+                args.provider,
+                allow_remote=bool(args.allow_remote),
+                openai_base_url=str(args.openai_base_url or ""),
+                openai_api_key=str(args.openai_api_key or ""),
+            )
+        except ValueError as err:
+            raise ValueError(str(err)) from err
+        try:
+            summary = index_service.sync_index(
+                repo,
+                state_dir=repo / ".agentplane",
+                provider=provider,
+                force=bool(args.force),
+            )
+        except ScanError as err:
+            raise ValueError(str(err)) from err
+        return 0, summary, index_resolved
+
+    if cmd == "search":
+        search_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            search_resolved = None
+        else:
+            search_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = search_resolved.repo_path
+        hits = index_service.keyword_search(
+            repo / ".agentplane",
+            args.query,
+            limit=int(args.limit),
+        )
+        return 0, {"query": args.query, "hits": hits}, search_resolved
 
     if cmd == "project":
         if args.proj_cmd == "list":
