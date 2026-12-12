@@ -113,9 +113,9 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 ## Pull request records (M13)
 
 - `GET /v1/projects/{id}/tasks/{t}/pulls` returns `{prs, gate2_ready, gate2_blockers}`.
-- `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; a field left out keeps its value, and a new link without a state is a draft. A new `head_sha` without `ci` resets CI to `pending`.
+- `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; `actor` defaults to `human` for a browser session only, and a bearer call must name itself. A field left out keeps its value, and a new link without a state is a draft. A new `head_sha` without `ci` resets CI to `pending`.
 - `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
-- Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR is not blocked by the server.
+- Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR reads `gate2_ready: true` and can be approved from the dashboard or the API.
 
 ## 8. Dispatch packet
 

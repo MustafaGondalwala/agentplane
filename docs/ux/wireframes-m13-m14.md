@@ -67,10 +67,10 @@ Rules shown in the table:
 ```
 │ GATE 2 · PULL REQUESTS (0)                                                   │
 │ No pull request is linked to this task. Link a PR with `agentplane task      │
-│ link-pr` or ask the author to open one. Gate 2 needs at least one PR.       │
+│ link-pr` or ask the author to open one. Gate 2 can be approved without one. │
 ```
 
-- Gate 2 for a task with zero PRs is refused by the server; the UI shows the same reason text.
+- A task with zero PRs can be approved at Gate 2: "Approve Gate 2" is enabled and the decision panel notes that no pull request is linked. Linked PRs that are not cleared still block.
 
 ### 1.4 Loading and error
 
@@ -207,4 +207,4 @@ Rows become cards: agent and listener on the first line, activity and tool on th
 1. M14 wording: confirm the rule names (`deaf`, `declared busy but observed quiet or offline`, `ETA passed`, `start without ETA`); the status vocabulary is proposed (with ap-architect) and thresholds with ap-product; they are the controller's rules, so ap-architect should confirm they are deterministic (no LLM, K4).
 2. Nudge rate limit (one per agent per 10 min): proposal, needs ap-qa to agree.
 3. Whether Escalate to the human also needs a note: proposal says yes, matching the destructive rule.
-4. For M13: should a task with zero PRs be allowed at Gate 1 (plan) but refused at Gate 2 only? Proposal: yes, that is what §1.3 shows.
+4. M13, decided by the human: a task with zero PRs is allowed at Gate 2 as well as Gate 1 (§1.3).

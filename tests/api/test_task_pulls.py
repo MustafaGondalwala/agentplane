@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
-from agentplane.api.errors import InvalidTransitionError
+from agentplane.api.errors import ForbiddenError, InvalidTransitionError
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.main import main
@@ -19,6 +19,8 @@ from agentplane.cli.project import add_project
 from agentplane.domain.pulls import gate2_blockers
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection
+from agentplane.storage.repositories import pulls as pulls_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 HEAD = "4bd7a10"
@@ -88,10 +90,10 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     decide = f"/v1/projects/demo/gates/{gate2}/actions/decide"
 
     def call(method: str, path: str, **body: Any) -> dict[str, Any]:
-        return router.handle(method, path, body=body or None).body
+        return router.handle(method, path, body=body or None, auth="session").body
 
     empty = call("GET", base)
-    assert (empty["prs"], empty["gate2_ready"]) == ([], False)
+    assert (empty["prs"], empty["gate2_ready"], empty["gate2_blockers"]) == ([], True, [])
 
     # What the dashboard sends: only the number. It is a draft until someone says more.
     linked = call("POST", base, number=20, task_id=task)
@@ -164,8 +166,31 @@ def test_wrong_input_types_are_refused_and_nothing_is_linked(
     cfg, repo, task, _ = _task_at_gate2(tmp_path)
     router = ApiRouter(config_path=cfg, clock=lambda: START)
     with pytest.raises(InvalidTransitionError):
-        router.handle("POST", f"/v1/projects/demo/tasks/{task}/pulls{suffix}", body=body)
+        router.handle(
+            "POST", f"/v1/projects/demo/tasks/{task}/pulls{suffix}", body=body, auth="session"
+        )
     assert PullService(repo / ".agentplane").records(task)["prs"] == []
+
+
+def test_only_a_dashboard_session_links_a_pull_request_as_human(tmp_path: Path) -> None:
+    cfg, repo, task, _ = _task_at_gate2(tmp_path)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    path = f"/v1/projects/demo/tasks/{task}/pulls"
+    state = repo / ".agentplane"
+
+    def linked_by(number: int) -> str | None:
+        with read_connection(state) as conn:
+            row = pulls_repo.get_pull(conn, task, number)
+        return None if row is None else str(row["linked_by"])
+
+    for body in ({"number": 20}, {"number": 20, "actor": "  "}, {"number": 20, "actor": "human"}):
+        with pytest.raises(ForbiddenError):
+            router.handle("POST", path, body=body, auth="bearer")
+    assert linked_by(20) is None
+
+    router.handle("POST", path, body={"number": 20, "actor": "worker"}, auth="bearer")
+    router.handle("POST", path, body={"number": 21}, auth="session")
+    assert (linked_by(20), linked_by(21)) == ("worker", "human")
 
 
 def test_closed_pulls_do_not_count_and_failures_block() -> None:
@@ -179,8 +204,21 @@ def test_closed_pulls_do_not_count_and_failures_block() -> None:
     }
     assert gate2_blockers([record]) == ["#1 has failing CI", "#1 failed QA"]
     assert gate2_blockers([{**record, "state": "closed"}]) == [
-        "Gate 2 needs at least one pull request."
+        "every linked pull request is closed"
     ]
+    assert gate2_blockers([]) == []
+
+
+def test_a_task_with_no_linked_pull_request_is_ready_and_approved(tmp_path: Path) -> None:
+    cfg, repo, task, gate2 = _task_at_gate2(tmp_path)
+    assert PullService(repo / ".agentplane").records(task)["gate2_ready"] is True
+
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    status, approved = _decide_in_dashboard(
+        router, f"/v1/projects/demo/gates/{gate2}/actions/decide"
+    )
+    assert status == 200
+    assert approved["task"]["state"] == "done"
 
 
 def test_cli_links_a_pull_request_and_records_the_verdict(

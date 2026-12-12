@@ -18,14 +18,18 @@ def is_stale(record: Mapping[str, Any]) -> bool:
 
 
 def gate2_blockers(records: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Return why Gate 2 cannot be approved; empty means every PR is cleared.
+    """Return why Gate 2 cannot be approved; empty means nothing stands in the way.
 
-    Closed pull requests do not count. Every other one needs a QA PASS on its
-    current head, must not be a draft and must not have failing CI.
+    A task with no linked pull request is not blocked. Closed pull requests do not
+    count, but when pull requests are linked at least one must be open or merged.
+    Each of those needs a QA PASS on its current head, must not be a draft and
+    must not have failing CI.
     """
+    if not records:
+        return []
     counted = [record for record in records if record["state"] != "closed"]
     if not counted:
-        return ["Gate 2 needs at least one pull request."]
+        return ["every linked pull request is closed"]
     blockers: list[str] = []
     for record in counted:
         name = f"#{record['number']}"

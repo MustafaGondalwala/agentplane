@@ -647,7 +647,7 @@ class ApiRouter:
             return {"task": svc.get_task(tail[1])}
         if len(tail) >= 3 and tail[2] == "pulls":
             return self._handle_pulls(
-                PullService(svc.state_dir, clock=self._clock), method, tail, body
+                PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
             )
         if len(tail) == 4 and tail[2] == "actions" and method == "POST":
             tid, action = tail[1], tail[3]
@@ -711,7 +711,12 @@ class ApiRouter:
         raise NotFoundError(f"unknown tasks route: {method} /{'/'.join(tail)}")
 
     def _handle_pulls(
-        self, svc: PullService, method: str, tail: list[str], body: dict[str, Any]
+        self,
+        svc: PullService,
+        method: str,
+        tail: list[str],
+        body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         tid = tail[1]
         for key in ("actor", "title", "head_sha", "state", "ci", "verdict"):
@@ -726,7 +731,7 @@ class ApiRouter:
             return svc.link(
                 tid,
                 number,
-                by=str(body.get("actor") or "human"),
+                by=_caller(body, "actor", auth),
                 title=body.get("title"),
                 head_sha=body.get("head_sha"),
                 state=body.get("state"),

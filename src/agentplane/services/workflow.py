@@ -875,9 +875,8 @@ class WorkflowEngine:
     ) -> None:
         task_id = task["task_id"]
         if decision == "approved":
-            # A task with linked pull requests is approved only when each is cleared (M13).
-            linked = pulls_repo.list_for_task(conn, task_id)
-            blockers = gate2_blockers(linked) if linked else []
+            # Linked pull requests must all be cleared; a task without one is allowed (M13).
+            blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
             if blockers:
                 raise ValueError(f"Gate 2 cannot be approved: {'; '.join(blockers)}")
             repo.set_task_state_and_lease(
