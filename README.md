@@ -87,10 +87,8 @@ Then alice closes the thread:
 agentplane --as alice thread close --id <id>
 ```
 
-Two things keep a restarted listener from returning at once. After each wake, the chat runs
-`agentplane --as <id> sync --advance` first. And the chat that asked closes the thread once it has the answer: an
-answered, open thread stays in its inbox. The join prompt does not say either yet, so tell the chat if you see it
-restart its listener again and again.
+The join prompt tells each chat the loop: after a wake, `agentplane --as <id> sync --advance` before restarting
+the listener, and the chat that asked closes the thread once it has the answer.
 
 ### If port 8766 is taken
 
@@ -104,13 +102,13 @@ agentplane init
 ### Stop and remove
 
 ```sh
-agentplane uninstall                                 # removes the client config init wrote, and the login item
+agentplane uninstall                                 # removes the client config init wrote, and an unshared login item
 kill "$(cat ~/.config/agentplane/daemon.pid)"
 ```
 
-The daemon and the login item are shared by all your repositories: if another repository still uses agentplane,
-do not stop the daemon, and run `agentplane init --autostart` there to put the login item back. `.agentplane/`
-with the database stays in place.
+The daemon and the login item are shared by all your repositories. `uninstall` keeps the login item while
+another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
+daemon. `.agentplane/` with the database stays in place.
 
 A git install does not include the web dashboard. The commands above do not need it.
 
