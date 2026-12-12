@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from agentplane.runtimes.hook_events import EVENT_MAP
 from agentplane.services.clock import Clock, iso
+from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "AGENTS_BLOCK",
@@ -171,6 +172,11 @@ def apply_planned(
     stamp = iso(clock()).replace(":", "-")
     backup_root = state_dir / "backups" / stamp
     try:
+        # Every destination is checked before the first write.
+        require_inside(state_dir, state_dir / CLIENT_MANIFEST)
+        for item in planned:
+            require_inside(repo, repo / item.relative)
+            require_inside(state_dir, backup_root / item.relative)
         for item in planned:
             path = repo / item.relative
             if item.before is not None and path.is_file():
@@ -269,7 +275,7 @@ def _plan_json(
     kind: str,
     merge: Any,
 ) -> PlannedFile:
-    path = repo / relative
+    path = _client_file(repo, relative)
     before: str | None = None
     data: dict[str, Any] = {}
     if path.is_file():
@@ -294,6 +300,18 @@ def _plan_json(
     )
 
 
+def _client_file(repo: Path, relative: str) -> Path:
+    """``repo / relative``, refused before any write when it leads outside ``repo``."""
+    path = repo / relative
+    if not is_inside(repo, path):
+        raise ClientConfigError(
+            f"{relative} is a link that leads outside the repository. "
+            "next: replace it with a regular file, then agentplane init --yes",
+            written=[],
+        )
+    return path
+
+
 def _kind_for(relative: str) -> str:
     name = Path(relative).name
     if name == "AGENTS.md":
@@ -304,7 +322,7 @@ def _kind_for(relative: str) -> str:
 
 
 def _plan_agents(repo: Path, relative: str) -> PlannedFile:
-    path = repo / relative
+    path = _client_file(repo, relative)
     before = path.read_text(encoding="utf-8") if path.is_file() else None
     if before is None:
         after = AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n"

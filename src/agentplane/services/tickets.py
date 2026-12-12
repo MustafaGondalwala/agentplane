@@ -25,6 +25,7 @@ from agentplane.services.clock import Clock, clip, hhmm, iso, new_id, parse_iso,
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import tickets as repo
 from agentplane.storage.repositories.settings import get_setting
 
@@ -162,7 +163,7 @@ class TicketDesk:
 
     def _load_module_map(self) -> ModuleMap | None:
         for path in self._module_map_paths():
-            if not path.is_file():
+            if not path.is_file() or not is_inside(path.parent, path):
                 continue
             try:
                 return parse_modules(path.read_text(encoding="utf-8"))

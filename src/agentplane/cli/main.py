@@ -66,6 +66,7 @@ from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -1132,7 +1133,7 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         return _check("client", True, "Claude Code was not detected", None)
     mcp_path = resolved.repo_path / ".mcp.json"
     url = ""
-    if mcp_path.is_file():
+    if mcp_path.is_file() and is_inside(resolved.repo_path, mcp_path):
         try:
             loaded = json.loads(mcp_path.read_text(encoding="utf-8"))
         except ValueError:
@@ -1142,7 +1143,8 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         if isinstance(http, dict):
             url = str(http.get("url") or "")
     agents = resolved.repo_path / "AGENTS.md"
-    agents_text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    readable = agents.is_file() and is_inside(resolved.repo_path, agents)
+    agents_text = agents.read_text(encoding="utf-8") if readable else ""
     has_agents = MARKER_START in agents_text and MARKER_END in agents_text
     if f"/mcp/{resolved.id}" in url and has_agents:
         return _check("client", True, "Claude Code MCP entry and AGENTS.md block are present", None)
@@ -1162,7 +1164,7 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
 def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
     settings = resolved.repo_path / ".claude" / "settings.json"
     detected = _CLAUDE.detect(resolved.repo_path)
-    if not settings.is_file():
+    if not settings.is_file() or not is_inside(resolved.repo_path, settings):
         if not detected:
             return _check("hooks", True, "Claude Code was not detected", None)
         return _check(

@@ -26,6 +26,7 @@ from agentplane.domain.scan import (
     is_excluded_path,
     language_for_path,
 )
+from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
     "render_modules_toml",
@@ -57,8 +58,11 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
     tracked = _git_ls_files(repo)
     files: list[FileRecord] = []
     for rel in tracked:
-        excluded = is_excluded_path(rel, extra_dir_names=extra or None)
         abs_path = repo / rel
+        # A link is never read: its target may be outside the repository or ignored.
+        # A target that is tracked is listed, and scanned, under its own name.
+        linked = not _is_plain(abs_path)
+        excluded = linked or is_excluded_path(rel, extra_dir_names=extra or None)
         size = 0
         lines = 0
         if abs_path.is_file() and not excluded:
@@ -121,6 +125,8 @@ def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
         "scan_md": state_dir / "scan.md",
         "modules_toml": state_dir / "modules.proposed.toml",
     }
+    for path in paths.values():
+        require_inside(state_dir, path)
     paths["scan_json"].write_text(render_scan_json(result), encoding="utf-8")
     paths["scan_md"].write_text(render_scan_md(result), encoding="utf-8")
     paths["modules_toml"].write_text(render_modules_toml(result.modules), encoding="utf-8")
@@ -252,6 +258,14 @@ def _git_ls_files(repo: Path) -> list[str]:
     paths = [p.decode("utf-8", errors="surrogateescape") for p in raw if p]
     paths.sort()
     return paths
+
+
+def _is_plain(path: Path) -> bool:
+    """True when no part of ``path`` below its resolved repository is a link."""
+    try:
+        return path.resolve() == path
+    except (OSError, RuntimeError):  # a link loop
+        return False
 
 
 def _top_area(rel_path: str) -> str:
