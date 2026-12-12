@@ -26,7 +26,12 @@ from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address
-from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.db import (
+    DatabaseNotFoundError,
+    database_file,
+    read_connection,
+    write_connection,
+)
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as repo
@@ -106,6 +111,18 @@ class WorkflowEngine:
 
     def _now(self) -> str:
         return iso(self._clock())
+
+    def _owned_paths(self, task_id: str) -> list[str] | None:
+        """Owned paths of the task, used as the executor scope when a spec is required."""
+        try:
+            with read_connection(self.state_dir) as conn:
+                task = repo.get_task(conn, task_id)
+        except DatabaseNotFoundError:
+            return None
+        if task is None:
+            return None
+        owned = [str(path) for path in task.get("owned_paths") or [] if str(path).strip()]
+        return owned or None
 
     def _artifacts_dir_for(self, task_id: str) -> Path:
         return self.state_dir / "artifacts" / task_id
@@ -468,6 +485,8 @@ class WorkflowEngine:
         allowed_paths: list[str] | None = None,
         strict_scope: bool = False,
         no_code_changes: bool = False,
+        require_spec: bool = False,
+        executor_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         plan_input = {
             "summary": summary,
@@ -479,11 +498,16 @@ class WorkflowEngine:
             "risks": risks or [],
             "no_code_changes": no_code_changes,
         }
+        paths = executor_paths
+        if require_spec and paths is None:
+            paths = self._owned_paths(task_id)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
             allowed_paths=allowed_paths,
             strict_scope=strict_scope,
+            require_spec=require_spec,
+            executor_paths=paths,
         )
         now = self._now()
         pid = new_id("plan")
