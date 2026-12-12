@@ -1,8 +1,9 @@
 """Context pack: rules, module, knowledge, open work, handoffs, and who is active.
 
 The estimator is ``len(text) // 4``. Anything that does not fit is named
-``context --section <name>``; that list is part of the text and counts toward
-the budget. Rules and knowledge keep the whole lines that fit. Rules give way
+``context --<module|role|task> <value> --section <name>``, with the pack's own
+selector so the command reads back the same content; that list is part of the
+text and counts toward the budget. Rules and knowledge keep the whole lines that fit. Rules give way
 first, down to a quarter of the budget, then the active list and knowledge, so
 neither a long rules file nor a large knowledge bank crowds out the other.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,6 +77,7 @@ def pack(
     role: str | None = None,
     task: str | None = None,
     budget: int = _DEFAULT_BUDGET,
+    section: str | None = None,
     root: Path,
     state_dir: Path,
 ) -> Pack:
@@ -83,6 +86,8 @@ def pack(
     Pass exactly one of ``module``, ``role``, or ``task``. ``budget`` is a token
     ceiling (default 4000). A missing ``.agentplane/modules.toml`` is one line in
     the module section, not an error. A missing database is one line in open work.
+    ``section`` returns that one section whole, whatever the budget; it is how an
+    omitted section is read.
     """
     if not isinstance(agent, str) or not agent.strip():
         raise ContextError("agent is required")
@@ -90,6 +95,8 @@ def pack(
     state_dir = _require_path(state_dir, "state_dir")
     if type(budget) is not int or budget < 0:
         raise ContextError("budget must be a non-negative int")
+    if section is not None and section not in _DISPLAY:
+        raise ContextError(f"unknown section {section!r}; expected one of {', '.join(_DISPLAY)}")
     kind, value = _one_selector(module, role, task)
     tasks, tickets, threads, others, database_missing = _open_rows(state_dir, agent)
     loaded = _read_modules(root)
@@ -102,7 +109,11 @@ def pack(
         "handoffs": _handoffs(root, kind, value, tasks),
         "active": _active(agent, others),
     }
-    return _fit(bodies, budget)
+    if section is not None:
+        body = bodies[section].strip()
+        text = f"## {section}\n\n{body}\n" if body else ""
+        return Pack(text=text, tokens=est_tokens(text), omitted=())
+    return _fit(bodies, budget, f"--{kind} {shlex.quote(value)}")
 
 
 def for_registration(
@@ -405,7 +416,7 @@ def _handoff_module(kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -
     return None
 
 
-def _render(parts: Mapping[str, Sequence[str]], kept: Mapping[str, int]) -> str:
+def _render(parts: Mapping[str, Sequence[str]], kept: Mapping[str, int], selector: str) -> str:
     chunks: list[str] = []
     refs: list[str] = []
     for name in _DISPLAY:
@@ -417,7 +428,7 @@ def _render(parts: Mapping[str, Sequence[str]], kept: Mapping[str, int]) -> str:
         missing = len(parts[name]) - kept[name]
         if missing:
             count = f" ({missing} more {_TRIMMABLE[name]})" if name in _TRIMMABLE else ""
-            refs.append(f"context --section {name}{count}")
+            refs.append(f"context {selector} --section {name}{count}")
     if refs:
         chunks.append(f"Omitted: {', '.join(refs)}\n")
     return "\n".join(chunks)
@@ -433,7 +444,7 @@ def _head_lines(lines: Sequence[str], chars: int) -> int:
     return len(lines)
 
 
-def _fit(bodies: Mapping[str, str], budget: int) -> Pack:
+def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
     parts = {
         name: bodies[name].strip().splitlines() for name in _DISPLAY if bodies.get(name, "").strip()
     }
@@ -452,7 +463,7 @@ def _fit(bodies: Mapping[str, str], budget: int) -> Pack:
         ("open-work", 0),
     )
     for name, floor in steps:
-        if len(_render(parts, kept)) <= limit:
+        if len(_render(parts, kept, selector)) <= limit:
             break
         if name not in parts:
             continue
@@ -460,11 +471,11 @@ def _fit(bodies: Mapping[str, str], budget: int) -> Pack:
         while low < high:
             middle = (low + high + 1) // 2
             kept[name] = middle
-            if len(_render(parts, kept)) <= limit:
+            if len(_render(parts, kept, selector)) <= limit:
                 low = middle
             else:
                 high = middle - 1
         kept[name] = low
-    text = _render(parts, kept)[:limit]
+    text = _render(parts, kept, selector)[:limit]
     omitted = tuple(name for name, lines in parts.items() if kept[name] < len(lines))
     return Pack(text=text, tokens=est_tokens(text), omitted=omitted)

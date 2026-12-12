@@ -33,6 +33,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
 | `agentplane quiz [--module <m>] [--quiz <path>] [--budget 4000] [--print \\| --answers <json>]` | Score the context pack against 10 questions per module; exit 1 unless every module scores 9 within budget. `--print` shows pack and questions without the key; `--answers` grades them | B |
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
+| `agentplane context [--module \| --role \| --task] [--budget n] [--section <name>]` | Print the context pack. `--section` prints one section whole, such as one the pack listed as omitted (the pack prints the command with its selector); without a selector it uses the agent's role | lane B |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
 | `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
 | `agentplane sync` | Unread events, actionable tasks, pending gates, inbox. `--format hook` for hooks | F15, F25 |

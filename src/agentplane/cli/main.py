@@ -123,6 +123,15 @@ def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
     return knowledge_store(resolved.repo_path, resolved.state_dir, clock=clock)
 
 
+def _agent_role(state_dir: Path, agent_id: str) -> str:
+    """Return the registered role of ``agent_id``, or ``coding``."""
+    if not database_file(state_dir).exists():
+        return "coding"
+    with read_connection(state_dir) as conn:
+        row = agents_repo.get_agent(conn, agent_id)
+    return str((row or {}).get("role") or "coding")
+
+
 def _pack_dict(pack: Pack) -> dict[str, Any]:
     return {"text": pack.text, "tokens": pack.tokens, "omitted": list(pack.omitted)}
 
@@ -447,6 +456,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ctx.add_argument("--role", default=None)
     sp_ctx.add_argument("--task", default=None)
     sp_ctx.add_argument("--budget", type=int, default=4000)
+    sp_ctx.add_argument(
+        "--section", default=None, help="Print one section whole, e.g. one the pack omitted"
+    )
 
     sp_quiz = add(sub, "quiz", help="Score a context pack against its onboarding quiz")
     sp_quiz.add_argument("--module", default=None)
@@ -883,12 +895,17 @@ def _run_command(
 
     if cmd == "context":
         actor = _identity(args, env)
+        role = args.role
+        if args.section and not (args.module or role or args.task):
+            # A hand-typed --section names no selector, so pick the agent's role.
+            role = _agent_role(sdir, actor)
         ctx_pack = pack(
             actor or "unknown",
             module=args.module,
-            role=args.role,
+            role=role,
             task=args.task,
             budget=args.budget,
+            section=args.section,
             root=resolved.repo_path,
             state_dir=sdir,
         )
