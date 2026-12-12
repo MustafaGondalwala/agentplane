@@ -31,6 +31,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, `AGENTS.md` block, and login/user autostart unit that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5). A project's id comes from the registry entry for its path, never from the directory name alone; a second directory of the same name gets a suffixed id, and `--id` cannot repoint another repository's id. The CLI uses the daemon only for a registered path | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
+| `agentplane quiz [--module <m>] [--quiz <path>] [--budget 4000] [--print \\| --answers <json>]` | Score the context pack against 10 questions per module; exit 1 unless every module scores 9 within budget. `--print` shows pack and questions without the key; `--answers` grades them | B |
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
 | `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
