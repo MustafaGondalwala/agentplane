@@ -121,6 +121,8 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 **`health.items[]`** (work items feeding overdue ETA and policy findings):
 - `item_id`, `kind` (`agent` | `thread` | `ticket` | `task`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
+- The page lists every item whose `health` is not `ok`, with `next_step` and `details`
+- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
 - Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (paths in `details`)
 
