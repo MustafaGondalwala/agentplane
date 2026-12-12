@@ -50,6 +50,19 @@ class _NullKnowledge:
     ) -> None:
         return None
 
+    def accept_report(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Any,
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        return None
+
 
 class DaemonScheduler:
     """Runs periodic deterministic sweeps across every registered project."""

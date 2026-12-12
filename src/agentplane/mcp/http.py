@@ -118,6 +118,19 @@ class _NullKnowledge:
     ) -> None:
         return None
 
+    def accept_report(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Any,
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        return None
+
 
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}

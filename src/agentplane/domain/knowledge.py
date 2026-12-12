@@ -42,6 +42,7 @@ __all__ = [
     "StatusEvent",
     "StatusEventValidation",
     "UsedEntry",
+    "closing_report",
     "evidence_line_hash",
     "fold_jsonl",
     "match_contract",
@@ -50,6 +51,9 @@ __all__ = [
     "validate_report",
     "validate_status_event",
 ]
+
+REQUIRE_REPORT_MODES: Final[tuple[str, ...]] = ("on", "warn", "off")
+DEFAULT_REQUIRE_REPORT: Final = "on"
 
 _HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SUBJECT_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
@@ -337,6 +341,40 @@ def validate_report(raw: Mapping[str, Any]) -> ReportValidation:
         KnowledgeReport(candidates=candidates, none_reason=none_reason, used=used),
         (),
     )
+
+
+def closing_report(
+    raw: Mapping[str, Any] | None,
+    *,
+    require: str = DEFAULT_REQUIRE_REPORT,
+) -> tuple[KnowledgeReport | None, str | None]:
+    """Resolve a closing knowledge report under ``knowledge.require_report``.
+
+    Returns ``(report, warning)``. ``warning`` is set when the mode is ``warn``
+    and the report is missing. Raises ``ValueError`` when the mode is ``on`` and
+    the report is missing or invalid, or when a present report fails validation
+    under any mode other than ``off`` (``off`` ignores a missing report; a
+    present report is still validated).
+    """
+    mode = (require or DEFAULT_REQUIRE_REPORT).strip().lower()
+    if mode not in REQUIRE_REPORT_MODES:
+        mode = DEFAULT_REQUIRE_REPORT
+    if raw is None:
+        if mode == "off":
+            return None, None
+        if mode == "warn":
+            return None, (
+                "knowledge report missing (knowledge.require_report=warn); "
+                "closing work without candidates or a none_reason"
+            )
+        raise ValueError(
+            "knowledge report required (knowledge.require_report=on): "
+            "pass knowledge={candidates, none_reason, used}"
+        )
+    checked = validate_report(raw)
+    if not checked.ok or checked.report is None:
+        raise ValueError("invalid knowledge report: " + "; ".join(checked.errors))
+    return checked.report, None
 
 
 def rel_path(path: str, roots: Sequence[str] | None = None) -> str:

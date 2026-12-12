@@ -74,3 +74,16 @@ class KnowledgeSink(Protocol):
         now: str,
     ) -> None:
         """Propose a knowledge entry (for example the lesson from a verified fix)."""
+
+    def accept_report(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Mapping[str, Any],
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        """Record a closing knowledge report (candidates + used verdicts)."""

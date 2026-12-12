@@ -50,6 +50,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "controller_knowledge_dir": "",
     # N6: allow openai-compatible embedding hosts that are not loopback (ADR-0006).
     "index.allow_remote": "false",
+    # ADR-0005: refuse (on), alert (warn), or skip (off) closing work without a knowledge report.
+    "knowledge.require_report": "on",
 }
 
 

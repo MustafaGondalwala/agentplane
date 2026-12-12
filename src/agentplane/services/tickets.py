@@ -16,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.knowledge import closing_report
 from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.tickets import SEVERITIES, TERMINAL_STATES, TICKET_STATES
@@ -544,7 +545,13 @@ class TicketDesk:
             return self._ticket(conn, ticket_id)
 
     def mark_fixed(
-        self, ticket_id: str, actor: str, *, note: str, changed_files: list[str] | None = None
+        self,
+        ticket_id: str,
+        actor: str,
+        *,
+        note: str,
+        changed_files: list[str] | None = None,
+        knowledge: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not (note or "").strip():
             raise ValueError("note is required: say what changed and how it was checked")
@@ -552,6 +559,24 @@ class TicketDesk:
             tk = self._ticket(conn, ticket_id)
             if actor != tk["owner"]:
                 raise PermissionError(f"only the owner ({tk['owner']}) can mark {ticket_id} fixed")
+            mode = get_setting(conn, "knowledge.require_report")
+            report, warn = closing_report(knowledge, require=mode)
+            if warn:
+                bus.publish(
+                    conn,
+                    channel="alert",
+                    from_agent="agent_plane",
+                    to_agent=master_address(conn),
+                    kind="knowledge.report.missing",
+                    summary=f"{actor} fixed {ticket_id} without a knowledge report",
+                    now=self._now(),
+                    payload={
+                        "warning": warn,
+                        "source": "ticket",
+                        "ref_id": ticket_id,
+                        "ticket_id": ticket_id,
+                    },
+                )
             files = _norm_list(changed_files)
             full_note = note.strip() + (f" | files: {', '.join(files)}" if files else "")
             self._move(
@@ -575,6 +600,16 @@ class TicketDesk:
             self._knowledge.note_changed(
                 conn, actor=actor, files=files, source="ticket", ref_id=ticket_id, now=self._now()
             )
+            if report is not None:
+                self._knowledge.accept_report(
+                    conn,
+                    actor=actor,
+                    source="ticket",
+                    ref_id=ticket_id,
+                    report=report.as_dict(),
+                    parent_agent=None,
+                    now=self._now(),
+                )
             return self._ticket(conn, ticket_id)
 
     def verify(self, ticket_id: str, actor: str, *, passed: bool, note: str) -> dict[str, Any]:

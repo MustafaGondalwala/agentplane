@@ -120,6 +120,19 @@ class _NullKnowledge:
     ) -> None:
         return None
 
+    def accept_report(
+        self,
+        conn: Any,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Any,
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        return None
+
 
 def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
     actor = getattr(args, "as_agent", None) or env.get("AGENT_PLANE_AGENT_ID") or ""

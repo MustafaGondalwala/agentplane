@@ -69,6 +69,19 @@ class _NullKnowledge:
     ) -> None:
         return None
 
+    def accept_report(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Any,
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class RouteResponse:
@@ -480,12 +493,14 @@ class ApiRouter:
                     )
                 }
             if action == "fixed":
+                knowledge = body.get("knowledge")
                 return {
                     "ticket": svc.mark_fixed(
                         tid,
                         actor,
                         note=str(body.get("note") or ""),
                         changed_files=list(body.get("changed_files") or []),
+                        knowledge=knowledge if isinstance(knowledge, dict) else None,
                     )
                 }
             if action == "verify":
@@ -562,12 +577,14 @@ class ApiRouter:
                     risks=list(body.get("risks") or []),
                 )
             if action == "submit-work":
+                knowledge = body.get("knowledge")
                 return svc.submit_work(
                     tid,
                     str(body.get("author") or ""),
                     summary=str(body.get("summary") or ""),
                     changed_files=list(body.get("changed_files") or []),
                     test_summary=str(body.get("test_summary") or ""),
+                    knowledge=knowledge if isinstance(knowledge, dict) else None,
                 )
             if action == "submit-review":
                 return svc.submit_review(

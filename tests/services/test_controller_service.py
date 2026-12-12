@@ -36,6 +36,9 @@ class _NullKnowledge:
     def propose(self, conn: object, **kwargs: Any) -> None:
         return None
 
+    def accept_report(self, conn: object, **kwargs: Any) -> None:
+        return None
+
 
 class _StubListenerHealth:
     def __init__(self, states: dict[str, dict[str, Any]] | None = None) -> None:
