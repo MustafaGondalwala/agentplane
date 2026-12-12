@@ -576,6 +576,7 @@ function mapMessage(row: Record<string, unknown>): ThreadMessage | null {
     body: str(row.body),
     created_at: str(row.created_at),
     eta_at: strOrNull(row.eta_at),
+    choice: strOrNull(row.choice),
   };
 }
 
@@ -589,7 +590,8 @@ export function normalizeThreadDetail(body: unknown): ThreadDetail {
   const messages = asRows(threadRow.messages ?? row.messages)
     .map(mapMessage)
     .filter((item): item is ThreadMessage => item !== null);
-  return { ...meta(row), thread, messages };
+  const options = arr(threadRow.options ?? row.options).map((item) => str(item)).filter(Boolean);
+  return { ...meta(row), thread, options, messages };
 }
 
 function mapTicket(row: Record<string, unknown>): TicketSummary | null {
