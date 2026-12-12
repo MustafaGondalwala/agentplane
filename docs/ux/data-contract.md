@@ -154,12 +154,12 @@ Writes: `send_ask(to, text, options?, order: bool, request_id)` (order only for 
 
 **`TicketList`**: `items[]`: `{ticket_id, severity, title, owner, state, qa_agent, updated_at, module, short_id, eta_at, stale, task_id, pr_numbers[], knowledge_ids[]}`, where `state` is one of the code's `TICKET_STATES` (`tickets.py`): `reported`, `triaged`, `assigned`, `fixing`, `fixed`, `verified`, `closed`, `rejected`, `duplicate`. `closed`, `rejected` and `duplicate` are terminal (`TERMINAL_STATES`).
 
-Lane E additions (U2; mocked in the UI until the API ships them):
-- `module` (string or null → UI group **unassigned**)
-- `short_id` (display id such as `T-12`; fall back to `ticket_id` when absent)
-- `eta_at` (ISO time or null)
-- `stale` (bool; severity age limit crossed)
-- `task_id`, `pr_numbers[]`, `knowledge_ids[]` (links shown on the list)
+Lane E additions (U2 / U2b):
+- `module` — **live from the API** (string or null → UI group **unassigned**). The UI must not invent or overlay `module`.
+- `short_id` (display id such as `T-12`; fall back to `ticket_id` when absent) — may be UI-overlay until the server field exists
+- `eta_at` (ISO time or null) — live when present
+- `stale` (bool; severity age limit crossed) — may be UI-overlay until the server field exists
+- `task_id`, `pr_numbers[]`, `knowledge_ids[]` (links shown on the list) — may be UI-overlay until the server fields exist
 
 Filter groups (UI only, derived from the states above):
 - **Open:** `reported`, `triaged`, `assigned`, `fixing`

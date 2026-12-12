@@ -6,35 +6,34 @@ export function mockTicketsEmpty(): TicketSummary[] {
   return [];
 }
 
-type MockExtras = Pick<
+type OverlayExtras = Pick<
   TicketSummary,
-  "module" | "short_id" | "eta_at" | "stale" | "task_id" | "pr_numbers" | "knowledge_ids"
+  "short_id" | "stale" | "task_id" | "pr_numbers" | "knowledge_ids"
 >;
 
 /**
- * Fill lane-E fields the live ticket list does not return yet.
- * Never replaces the live list; only overlays missing optional fields by ticket_id.
+ * Overlay only fields the API does not return yet (short_id, stale, task/PR/knowledge links).
+ * Never replaces the live list. Never overlays `module` — that comes from the live ticket only.
  */
 export function enrichTicketsWithMockFields(tickets: TicketSummary[]): TicketSummary[] {
   const byId = new Map(mockTickets().map((ticket) => [ticket.ticket_id, ticket]));
   return tickets.map((ticket) => {
     const extra = byId.get(ticket.ticket_id);
     if (!extra) return ticket;
-    return mergeMissingExtras(ticket, extra);
+    return mergeOverlayExtras(ticket, extra);
   });
 }
 
-function mergeMissingExtras(ticket: TicketSummary, extra: TicketSummary): TicketSummary {
-  const patch: MockExtras = {
-    module: ticket.module ?? extra.module,
+function mergeOverlayExtras(ticket: TicketSummary, extra: TicketSummary): TicketSummary {
+  const patch: OverlayExtras = {
     short_id: ticket.short_id ?? extra.short_id,
-    eta_at: ticket.eta_at ?? extra.eta_at,
     stale: ticket.stale || extra.stale,
     task_id: ticket.task_id ?? extra.task_id,
     pr_numbers: ticket.pr_numbers.length > 0 ? ticket.pr_numbers : extra.pr_numbers,
     knowledge_ids: ticket.knowledge_ids.length > 0 ? ticket.knowledge_ids : extra.knowledge_ids,
   };
-  return { ...ticket, ...patch };
+  // Keep live module (including null → unassigned). Do not take module from fixtures.
+  return { ...ticket, ...patch, module: ticket.module };
 }
 
 /** Tickets with module, short id, ETA, stale, and link fields for U2. */

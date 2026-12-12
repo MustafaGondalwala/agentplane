@@ -6,7 +6,7 @@ import { normalizeController, normalizeProjectHealth, normalizeThreads } from ".
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
 import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
-import { mockTickets } from "./api/mocks/tickets";
+import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
 import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
@@ -516,6 +516,49 @@ describe("dashboard pages", () => {
     expect(health.textContent).toContain("Open alerts");
     expect(health.textContent).not.toContain("Knowledge health");
     expect(health.querySelectorAll("[style]").length).toBe(0);
+  });
+
+  it("keeps live module and only overlays short_id/stale/links", () => {
+    const live = [
+      {
+        ticket_id: "ticket_ui_health",
+        severity: "major",
+        title: "Live title",
+        owner: "ap-ux",
+        state: "fixing" as const,
+        qa_agent: "ap-qa",
+        updated_at: "2026-12-12T04:00:00.000Z",
+        module: "live-module",
+        short_id: null,
+        eta_at: null,
+        stale: false,
+        task_id: null,
+        pr_numbers: [] as number[],
+        knowledge_ids: [] as string[],
+      },
+      {
+        ticket_id: "unknown_ticket",
+        severity: "minor",
+        title: "No fixture",
+        owner: "ap-ux",
+        state: "reported" as const,
+        qa_agent: "ap-qa",
+        updated_at: "2026-12-12T04:00:00.000Z",
+        module: null,
+        short_id: null,
+        eta_at: null,
+        stale: false,
+        task_id: null,
+        pr_numbers: [] as number[],
+        knowledge_ids: [] as string[],
+      },
+    ];
+    const enriched = enrichTicketsWithMockFields(live);
+    expect(enriched[0]?.module).toBe("live-module");
+    expect(enriched[0]?.short_id).toBe("T-12");
+    expect(enriched[0]?.pr_numbers).toEqual([42]);
+    expect(enriched[1]?.module).toBeNull();
+    expect(enriched[1]?.short_id).toBeNull();
   });
 
   it("groups tickets by module and applies mine and stale filters", () => {
