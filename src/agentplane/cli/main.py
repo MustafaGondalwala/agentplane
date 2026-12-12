@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli import task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -500,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    task_verbs.add_parsers(add, ts_sub)
 
     # bus
     sp_bus = add(sub, "bus", help="Event bus commands")
@@ -1002,6 +1004,7 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        return 0, task_verbs.run(args, wf, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)
