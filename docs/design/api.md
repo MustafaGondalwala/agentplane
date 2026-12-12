@@ -24,6 +24,8 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 
 State changes are **actions** (`POST …/tickets/{id}/actions/start`), not generic PATCH, so each transition has one validation rule and one event.
 
+`POST …/tasks/{id}/actions/assign` takes `{assignee, reviewer?, qa_agent?, assigned_by}`. `assigned_by` must name the human or a master-tier agent; any other value, or none, is `403 forbidden`.
+
 ## 2. Authentication
 
 - **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).

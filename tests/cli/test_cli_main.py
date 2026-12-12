@@ -1281,7 +1281,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
     )
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
-    wf.assign_task(task, "planner")
+    wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/alpha/a.py",
         "action": "modify",

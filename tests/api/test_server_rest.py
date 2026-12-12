@@ -344,7 +344,12 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 srv.port,
                 "POST",
                 f"/v1/projects/proj/tasks/{task_id}/actions/assign",
-                body={"assignee": "ap-core", "reviewer": "ap-architect", "qa_agent": "ap-qa"},
+                body={
+                    "assignee": "ap-core",
+                    "reviewer": "ap-architect",
+                    "qa_agent": "ap-qa",
+                    "assigned_by": "human",
+                },
                 headers=auth_hdr,
             )[0]
             == 200
