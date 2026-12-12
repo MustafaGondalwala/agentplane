@@ -57,7 +57,7 @@ Make the five-minute journey in [prd.md](prd.md) §4 real.
 
 Give every chat the right context without anyone pasting it.
 
-- **Module map** `.agentplane/modules.toml`: for each module, the paths, docs, tests, outputs, lead agent and knowledge scopes. Format ported from `demon:knowledge/modules.toml`. The first version is proposed by the scan (lane D) and approved by the human.
+- **Module map** `.agentplane/modules.toml`: for each module, the paths, docs, tests, outputs, lead agent and knowledge scopes. Format ported from `demon:knowledge/modules.toml`. The scan writes a draft at `.agentplane/modules.proposed.toml` and does not overwrite an approved map. The human promotes that draft to `modules.toml`.
 - **Context pack.** One function `context.pack(agent, module | role | task)` returns a brief inside a token budget (default 4,000 tokens):
   1. the rules in force (from `AGENTS.md` and the plane settings);
   2. the module: summary, owned paths, entry points, tests, the symbol map of its key files;
@@ -144,7 +144,8 @@ Know the repository the way Cursor does: a map of the code, and search by meanin
   - modules from manifests and layout (`pyproject.toml`, `package.json`, `go.mod`, `Cargo.toml`, top-level packages, test folders);
   - symbol map: Python through `ast` (classes, functions, signatures, docstrings, argparse commands); other languages by pattern rules first, with tree-sitter as a later optional extra;
   - docs index (title, kind, links, broken links) and test-to-source mapping;
-  - output: `scan.json`, `scan.md`, a proposed `modules.toml` and a team blueprint (PRD M7).
+  - output: `.agentplane/scan.json`, `.agentplane/scan.md`, and a draft `.agentplane/modules.proposed.toml`. The human copies that draft to `modules.toml` to approve it. D1 does not emit a team blueprint (`team.toml`); that stays later.
+- D1 is the inventory, layout modules, the symbol map, and the docs and test mapping. The import graph, git co-change, and domain clustering are not in D1.
 - **Semantic index** per [ADR-0006](../adr/0006-semantic-repo-index.md):
   - chunks follow the symbol map (one function or class per chunk; long files in windows of about 60 lines);
   - embeddings come from a local provider over HTTP (Ollama with `nomic-embed-text` by default); a remote provider is opt-in only (N6);

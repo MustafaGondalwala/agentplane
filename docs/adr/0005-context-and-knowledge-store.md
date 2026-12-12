@@ -22,7 +22,7 @@ The plane database (`.agentplane/plane.db`) is local to one machine and is not i
 
 | Store | Path | In git | Written by |
 |---|---|---|---|
-| Module map | `.agentplane/modules.toml` | yes | `scan` proposes; the human approves |
+| Module map | `.agentplane/modules.toml` | yes | `scan` writes `.agentplane/modules.proposed.toml`; the human promotes it |
 | Knowledge entries | `.agentplane/knowledge/entries.jsonl` | yes | `knowledge` service after curator acceptance |
 | Knowledge candidates | `.agentplane/knowledge/candidates.jsonl` | yes | agents and automatic capture |
 | Checkpoints | `.agentplane/knowledge/checkpoints/<date>-<module>-<agent>.md` | yes | `checkpoint` |
