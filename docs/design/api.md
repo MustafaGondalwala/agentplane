@@ -101,6 +101,11 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - The event stream test replays a sequence and checks resume and gap detection.
 - The CLI fallback path and the daemon path return identical results for the same scenario (`docs/testing.md` section 6).
 
+## Dashboard actions
+
+- `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
+- `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human`. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
+
 ## 8. Dispatch packet
 
 Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side.

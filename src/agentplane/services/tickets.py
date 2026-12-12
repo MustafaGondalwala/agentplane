@@ -280,6 +280,11 @@ class TicketDesk:
 
     # -- concerns -------------------------------------------------------------------------------
 
+    def concerns(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """Return concerns, newest first, optionally with one status."""
+        with read_connection(self.state_dir) as conn:
+            return repo.concerns_by_status(conn, status=status, limit=limit)
+
     def raise_concern(
         self,
         raised_by: str,
