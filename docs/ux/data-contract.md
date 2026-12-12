@@ -105,7 +105,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 **Read:** `GET /v1/projects/{project}/health` (E1; confirmed by ap-core). Daemon `GET /v1/health` stays liveness-only and is not this page.
 
-**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}` (UI also accepts the inner `health` object at the top level after normalize).
+**Envelope:** `{project: {id, name, source}, health: {generated_at, lease | null, items[], agents[], alerts[]}}`. `normalizeProjectHealth` accepts that envelope or a bare top-level / inner `health` object.
 
 **`health.agents[]`** (controller table rows):
 - `agent_id`, `role`, `tier`, `parent`, `runtime`

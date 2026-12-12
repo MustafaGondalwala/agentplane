@@ -8,6 +8,7 @@ import {
   normalizeHealth,
   normalizeHome,
   normalizeProject,
+  normalizeProjectHealth,
   normalizeProjectList,
   normalizePulls,
   normalizeTaskCards,
@@ -18,6 +19,9 @@ import {
   normalizeTickets,
   projectIdOf,
 } from "./normalize";
+import { USE_READ_MOCKS } from "./mocks/mode";
+import { mockProjectHealth } from "./mocks/health";
+import { enrichTicketsWithMockFields } from "./mocks/tickets";
 import type {
   AgentListItem,
   Concern,
@@ -27,6 +31,7 @@ import type {
   GateDecisionName,
   GateItem,
   HomeModel,
+  ProjectHealthModel,
   ProjectSummary,
   PullRequestRecords,
   ReplyStatus,
@@ -192,8 +197,19 @@ export async function loadThread(projectId: string, threadId: string): Promise<T
 }
 
 export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
-  return normalizeTickets(
+  const tickets = normalizeTickets(
     await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
+  );
+  // Live list always; overlay only fills lane-E fields the API does not return yet.
+  return USE_READ_MOCKS ? enrichTicketsWithMockFields(tickets) : tickets;
+}
+
+export async function loadProjectHealth(projectId: string, projectName?: string): Promise<ProjectHealthModel> {
+  if (USE_READ_MOCKS) {
+    return mockProjectHealth(projectId, projectName ?? projectId);
+  }
+  return normalizeProjectHealth(
+    await requestJson(projectPath(projectId, "health"), { projectId }),
   );
 }
 

@@ -1,5 +1,6 @@
 /**
- * U1 builds against mocks until E1 /health and ticket module fields ship.
- * Flip to false when the live routes return the contract in data-contract.md.
+ * When true, project Health reads the E1 mock (GET /v1/projects/{p}/health is not live yet).
+ * Tickets always use live list/concerns routes; mock overlays only fill missing lane-E fields.
+ * Flip to false when E1 /health ships.
  */
 export const USE_READ_MOCKS = true;

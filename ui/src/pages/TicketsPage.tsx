@@ -1,7 +1,5 @@
 import { useState } from "preact/hooks";
 import { loadConcerns, loadTicket, loadTickets, ticketAction } from "../api/client";
-import { USE_READ_MOCKS } from "../api/mocks/mode";
-import { mockTickets, mockTicketsAsOf } from "../api/mocks/tickets";
 import type { Concern, LoadPhase, TicketDetail, TicketFilter, TicketState, TicketSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { Dialog } from "../components/Dialog";
@@ -224,17 +222,8 @@ export function TicketsView({
 
 export function TicketsPage() {
   const { id, name } = useProject();
-  const read = useRead(
-    `tickets:${id}`,
-    async () => {
-      if (USE_READ_MOCKS) return mockTickets();
-      return loadTickets(id);
-    },
-    () => (USE_READ_MOCKS ? mockTicketsAsOf() : null),
-  );
-  const concerns = useRead(`concerns:${id}`, () =>
-    USE_READ_MOCKS ? Promise.resolve([]) : loadConcerns(id),
-  );
+  const read = useRead(`tickets:${id}`, () => loadTickets(id));
+  const concerns = useRead(`concerns:${id}`, () => loadConcerns(id));
   return (
     <TicketsView
       projectId={id}

@@ -146,7 +146,7 @@ export function mockProjectHealth(
         next_step: "Move to .worktrees/ap-ux",
         next_actor: "ap-ux",
         auto_action: null,
-        details: "cwd=/Users/mustafa-p/agentplane (shared)",
+        details: "cwd=. (shared checkout; expected .worktrees/ap-ux)",
         updated_at: "2026-12-12T05:50:00.000Z",
       },
       {

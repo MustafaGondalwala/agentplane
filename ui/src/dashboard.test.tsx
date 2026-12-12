@@ -2,7 +2,7 @@ import { render, type VNode } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, requestJson } from "./api/client";
-import { normalizeController, normalizeThreads } from "./api/normalize";
+import { normalizeController, normalizeProjectHealth, normalizeThreads } from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
 import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
@@ -98,6 +98,39 @@ describe("read-model normalisation", () => {
       ["ap-ux", "busy", "active", "up"],
     ]);
     expect(model.rows[0]?.violations[0]?.rule).toBe("deaf");
+  });
+
+  it("normalizes the E1 project health envelope and a bare health object", () => {
+    const wrapped = normalizeProjectHealth({
+      project: { id: "core", name: "Core", source: "repo" },
+      health: {
+        generated_at: "2026-12-12T06:00:00Z",
+        lease: null,
+        agents: [{ agent_id: "ap-ux", declared_status: "busy", observed_activity: "active", listener: "up", inbox: 1 }],
+        items: [{ item_id: "ask_1", kind: "thread", owner: "ap-ux", health: "overdue_eta", eta_at: "2026-12-12T05:00:00Z" }],
+        alerts: [{ id: "a1", agent_id: "ap-ux", rule: "deaf", detail: "down", opened_at: "2026-12-12T05:01:00Z" }],
+      },
+    });
+    expect(wrapped.project.id).toBe("core");
+    expect(wrapped.agents[0]?.inbox).toBe(1);
+    expect(wrapped.items[0]?.health).toBe("overdue_eta");
+    expect(wrapped.alerts[0]?.rule).toBe("deaf");
+
+    const bare = normalizeProjectHealth({
+      generated_at: "2026-12-12T06:00:00Z",
+      agents: [{ agent_id: "ap-qa", listener: { state: "down" }, inbox: { count: 2 } }],
+      items: [],
+      alerts: [],
+    });
+    expect(bare.agents[0]?.listener).toBe("down");
+    expect(bare.agents[0]?.inbox).toBe(2);
+  });
+
+  it("keeps mock health details free of personal home paths", () => {
+    const model = mockProjectHealth("core", "Core");
+    const blob = JSON.stringify(model);
+    expect(blob).not.toMatch(/\/Users\//);
+    expect(blob).not.toMatch(/mustafa-p/);
   });
 
   it("maps thread rounds and a late ETA", () => {

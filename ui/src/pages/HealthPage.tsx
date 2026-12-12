@@ -1,4 +1,4 @@
-import { mockProjectHealth } from "../api/mocks/health";
+import { loadProjectHealth } from "../api/client";
 import type { HealthAgent, HealthAlert, HealthItem, LoadPhase, ProjectHealthModel } from "../api/types";
 import { useRead } from "../api/useRead";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
@@ -234,7 +234,7 @@ export function HealthPage() {
   const { id, name } = useProject();
   const read = useRead(
     `project-health:${id}`,
-    async () => mockProjectHealth(id, name),
+    () => loadProjectHealth(id, name),
     (model) => model.generated_at || model.as_of,
   );
   return (
