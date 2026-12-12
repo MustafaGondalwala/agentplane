@@ -298,3 +298,24 @@ def test_ticket_gets_a_module_and_a_short_id(tmp_path: Path) -> None:
     (tmp_path / "modules.toml").unlink()
     after = desk.report("ap-qa", "five", severity="minor", evidence=["e"])
     assert after["short_id"] == "T-5"
+
+
+@pytest.mark.parametrize(
+    ("qa", "raised_by", "notified", "notice"),
+    [
+        ("", "dev", None, "agentplane settings set qa_agent"),
+        ("ap-qa", "dev", "ap-qa", "Told the QA agent 'ap-qa'"),
+        ("ap-qa", "ap-qa", None, "You are the QA agent"),
+    ],
+)
+def test_raise_concern_says_who_was_told(
+    tmp_path: Path, qa: str, raised_by: str, notified: str | None, notice: str
+) -> None:
+    with write_connection(tmp_path) as conn:
+        settings.set_setting(conn, "qa_agent", qa, now="t")
+    desk = TicketDesk(tmp_path, knowledge=RecordingKnowledge(), clock=Clock())  # type: ignore[arg-type]
+
+    concern = desk.raise_concern(raised_by, "HALF coupon untested")
+
+    assert concern["notified"] == notified
+    assert notice in concern["notice"]

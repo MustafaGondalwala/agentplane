@@ -29,6 +29,7 @@ from agentplane.domain.scan import (
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
+    "file_symbols",
     "render_modules_toml",
     "render_scan_json",
     "render_scan_md",
@@ -334,6 +335,50 @@ def _python_symbols(repo: Path, files: Sequence[FileRecord]) -> list[SymbolRecor
         symbols.extend(_symbols_from_ast(f.path, tree, text))
     symbols.sort(key=lambda s: (s.path, s.start_line, s.name, s.kind))
     return symbols
+
+
+def file_symbols(repo: Path, path: str) -> list[SymbolRecord] | None:
+    """Symbols of one Python file, with names assigned at module or class level.
+
+    ``None`` when the file cannot be read or parsed, so a caller can tell that
+    apart from a file that defines nothing.
+    """
+    try:
+        text = (repo / path).read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(text, filename=path)
+    except (OSError, SyntaxError, ValueError):
+        return None
+    return _symbols_from_ast(path, tree, text) + _assigned_symbols(path, tree)
+
+
+def _assigned_symbols(path: str, tree: ast.Module) -> list[SymbolRecord]:
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    scopes: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
+    scopes.extend((node.name, node.body) for node in classes)
+    out: list[SymbolRecord] = []
+    for parent, body in scopes:
+        for node in body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            out.extend(
+                SymbolRecord(
+                    path=path,
+                    name=target.id,
+                    kind="variable",
+                    start_line=node.lineno,
+                    end_line=node.end_lineno or node.lineno,
+                    signature=target.id,
+                    docstring="",
+                    parent=parent,
+                )
+                for target in targets
+                if isinstance(target, ast.Name)
+            )
+    return out
 
 
 def _parse_python(text: str, path: str) -> ast.AST | None:

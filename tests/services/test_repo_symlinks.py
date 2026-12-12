@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from agentplane.domain.knowledge import evidence_line_hash
 from agentplane.runtimes.client_config import (
     ClaudeCodeWriter,
     ClientConfigError,
@@ -114,7 +116,7 @@ def test_init_plans_nothing_through_a_link(
     (repo / link).symlink_to(outside / target)
 
     with pytest.raises(ClientConfigError, match="leads outside"):
-        ClaudeCodeWriter().plan(repo, project_id="demo", port=1, token="t")  # noqa: S106
+        ClaudeCodeWriter().plan(repo, project_id="demo", port=1)
 
 
 @pytest.mark.parametrize("link", ["AGENTS.md", ".agentplane/client.json", ".agentplane/backups"])
@@ -123,7 +125,7 @@ def test_init_writes_nothing_when_a_link_appears_after_the_plan(
 ) -> None:
     (repo / "AGENTS.md").write_text("mine\n", encoding="utf-8")
     writer = ClaudeCodeWriter()
-    planned = writer.plan(repo, project_id="demo", port=1, token="t")  # noqa: S106
+    planned = writer.plan(repo, project_id="demo", port=1)
     if link == "AGENTS.md":
         (repo / link).unlink()
     (repo / link).symlink_to(outside / ("note.md" if "." in link[1:] else ""))
@@ -167,6 +169,91 @@ def test_knowledge_is_not_written_through_a_link(repo: Path, outside: Path, link
         )
     assert sorted(outside.iterdir()) == before
     assert (outside / "note.md").read_text(encoding="utf-8") == f"# {MARKER}\n"
+
+
+def test_the_pack_reads_no_linked_knowledge(repo: Path, outside: Path) -> None:
+    state = repo / ".agentplane"
+    (state / "modules.toml").write_text(
+        """[modules.core]
+title = "Core"
+role = "coding"
+lead = "a1"
+summary = "s"
+paths = ["src/**"]
+scopes = ["core"]
+""",
+        encoding="utf-8",
+    )
+    entry = {
+        "id": "kn_1",
+        "kind": "gotcha",
+        "title": MARKER,
+        "summary": "s",
+        "scopes": ["core"],
+        "status": "active",
+        "evidence": [{"path": "src/a.py", "start_line": 1, "end_line": 1, "line_hash": "0" * 64}],
+        "author": "a1",
+        "verified_at": NOW.isoformat(),
+    }
+    (outside / "entries.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    (state / "knowledge").mkdir()
+    (state / "knowledge" / "entries.jsonl").symlink_to(outside / "entries.jsonl")
+
+    text = pack("a1", module="core", root=repo, state_dir=state).text
+
+    assert MARKER not in text
+    assert "knowledge entries could not be read" in text
+
+
+def test_an_automatic_candidate_is_not_written_through_a_link(repo: Path, outside: Path) -> None:
+    state = repo / ".agentplane"
+    (state / "knowledge").mkdir()
+    (state / "knowledge" / "candidates.jsonl").symlink_to(outside / "note.md")
+
+    KnowledgeStore(state / "knowledge", state, clock=lambda: NOW).propose(
+        None,
+        source="ticket",
+        ref_id="tkt_1",
+        author="a1",
+        title="A verified fix",
+        summary="What was fixed",
+        kind_hint="fix",
+        evidence=["src/a.py:1"],
+        now=NOW.isoformat(),
+    )
+
+    assert (outside / "note.md").read_text(encoding="utf-8") == f"# {MARKER}\n"
+
+
+def test_the_sweep_does_not_read_evidence_through_a_link(repo: Path, outside: Path) -> None:
+    (repo / "cited.md").symlink_to(outside / "note.md")
+    state = repo / ".agentplane"
+    store = KnowledgeStore(state / "knowledge", state, clock=lambda: NOW)
+    store.append_entry(
+        {
+            "id": "kn_1",
+            "kind": "gotcha",
+            "title": "t",
+            "summary": "s",
+            "scopes": ["general"],
+            "status": "active",
+            # The hash matches the outside file, so reading it would flag nothing.
+            "evidence": [
+                {
+                    "path": "cited.md",
+                    "start_line": 1,
+                    "end_line": 1,
+                    "line_hash": evidence_line_hash(f"# {MARKER}\n", 1, 1),
+                }
+            ],
+            "author": "a1",
+            "verified_at": NOW.isoformat(),
+        }
+    )
+
+    assert [row["reason"] for row in store.sweep_evidence(repo)] == [
+        "evidence file missing: cited.md"
+    ]
 
 
 def test_the_database_is_not_opened_through_a_link(repo: Path, outside: Path) -> None:

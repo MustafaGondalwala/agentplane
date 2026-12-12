@@ -1,20 +1,31 @@
-"""Context pack: rules, the module brief, open work, and handoffs inside a budget.
+"""Context pack: rules, module, knowledge, open work, handoffs, and who is active.
 
-The estimator is ``len(text) // 4``. A section that does not fit is dropped and
-named ``context --section <name>``. That omitted list is part of the text and
-counts toward the budget. Rules are dropped before the module brief, handoffs
-before open work, so a long rules file does not crowd out the work.
+The estimator is ``len(text) // 4``. Anything that does not fit is named
+``context --<module|role|task> <value> --section <name>``, with the pack's own
+selector so the command reads back the same content; that list is part of the
+text and counts toward the budget. Rules and knowledge keep the whole lines that fit. Rules give way
+first, down to a quarter of the budget, then the active list and knowledge, so
+neither a long rules file nor a large knowledge bank crowds out the other.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.modules import Module, ModuleMap, ModuleMapError, parse_modules
+from agentplane.domain.knowledge import KnowledgeError, fold_jsonl, rel_path
+from agentplane.domain.modules import (
+    Module,
+    ModuleMap,
+    ModuleMapError,
+    parse_modules,
+    path_matches,
+)
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
@@ -35,8 +46,9 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-_DISPLAY: tuple[str, ...] = ("rules", "module", "open-work", "handoffs")
-_DROP_FIRST: tuple[str, ...] = ("rules", "module", "handoffs", "open-work")
+_DISPLAY: tuple[str, ...] = ("rules", "module", "knowledge", "open-work", "handoffs", "active")
+_TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries"}
+_INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 
@@ -66,6 +78,7 @@ def pack(
     role: str | None = None,
     task: str | None = None,
     budget: int = _DEFAULT_BUDGET,
+    section: str | None = None,
     root: Path,
     state_dir: Path,
 ) -> Pack:
@@ -74,6 +87,8 @@ def pack(
     Pass exactly one of ``module``, ``role``, or ``task``. ``budget`` is a token
     ceiling (default 4000). A missing ``.agentplane/modules.toml`` is one line in
     the module section, not an error. A missing database is one line in open work.
+    ``section`` returns that one section whole, whatever the budget; it is how an
+    omitted section is read.
     """
     if not isinstance(agent, str) or not agent.strip():
         raise ContextError("agent is required")
@@ -81,15 +96,25 @@ def pack(
     state_dir = _require_path(state_dir, "state_dir")
     if type(budget) is not int or budget < 0:
         raise ContextError("budget must be a non-negative int")
+    if section is not None and section not in _DISPLAY:
+        raise ContextError(f"unknown section {section!r}; expected one of {', '.join(_DISPLAY)}")
     kind, value = _one_selector(module, role, task)
-    tasks, tickets, threads, database_missing = _open_rows(state_dir, agent)
+    tasks, tickets, threads, others, database_missing = _open_rows(state_dir, agent)
+    loaded = _read_modules(root)
+    modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
     bodies = {
         "rules": _rules(root),
-        "module": _module_body(root, kind, value, tasks),
+        "module": _module_body(loaded, modules, kind, value, tasks),
+        "knowledge": _knowledge(root, modules),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
+        "active": _active(agent, others),
     }
-    return _fit(bodies, budget)
+    if section is not None:
+        body = bodies[section].strip()
+        text = f"## {section}\n\n{body}\n" if body else ""
+        return Pack(text=text, tokens=est_tokens(text), omitted=())
+    return _fit(bodies, budget, f"--{kind} {shlex.quote(value)}")
 
 
 def for_registration(
@@ -214,42 +239,133 @@ def _brief(module: Module) -> str:
     )
 
 
-def _module_body(root: Path, kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -> str:
-    loaded = _read_modules(root)
+def _selected(
+    loaded: ModuleMap, kind: str, value: str, tasks: Sequence[Mapping[str, Any]]
+) -> tuple[Module, ...]:
+    """The modules a selector names: one module, a role's modules, or a task's module."""
+    if kind == "role":
+        return tuple(item for item in loaded.modules if item.role == value)
+    name = value if kind == "module" else _task_module(value, tasks)
+    found = loaded.get(name) if name else None
+    return () if found is None else (found,)
+
+
+def _task_module(task_id: str, tasks: Sequence[Mapping[str, Any]]) -> str:
+    hit = next((row for row in tasks if str(row["task_id"]) == task_id), None)
+    return "" if hit is None else str(hit.get("module") or "").strip()
+
+
+def _module_body(
+    loaded: ModuleMap | str,
+    modules: Sequence[Module],
+    kind: str,
+    value: str,
+    tasks: Sequence[Mapping[str, Any]],
+) -> str:
     if isinstance(loaded, str):
         return loaded
+    if modules:
+        return "\n\n".join(_brief(item) for item in modules)
     if kind == "role":
-        matched = [item for item in loaded.modules if item.role == value]
-        if not matched:
-            return f"modules.toml has no module for role {value}"
-        return "\n\n".join(_brief(item) for item in matched)
-    name = value
-    if kind == "task":
-        hit = next((row for row in tasks if str(row["task_id"]) == value), None)
-        module_name = "" if hit is None else str(hit.get("module") or "").strip()
-        if not module_name:
-            return f"{value} has no module brief"
-        name = module_name
-    found = loaded.get(name)
-    if found is None:
-        return f"modules.toml has no module {name}"
-    return _brief(found)
+        return f"modules.toml has no module for role {value}"
+    name = value if kind == "module" else _task_module(value, tasks)
+    if not name:
+        return f"{value} has no module brief"
+    return f"modules.toml has no module {name}"
+
+
+def _knowledge(root: Path, modules: Sequence[Module]) -> str:
+    """One line per active entry that shares a scope or cites a file of the modules.
+
+    The entries file is read directly, so a pack is never behind it and never
+    writes the database. When it cannot be folded nothing is listed, because a
+    later line may have withdrawn an entry.
+    """
+    path = root / ".agentplane" / "knowledge" / "entries.jsonl"
+    if not modules or not path.is_file():
+        return ""
+    if not is_inside(root, path):
+        _log.warning("knowledge entries at %s lead outside the repository; not read", path)
+        return "knowledge entries could not be read: .agentplane/knowledge/entries.jsonl"
+    try:
+        text = path.read_text(encoding="utf-8")
+        records = fold_jsonl(text)
+    except (OSError, UnicodeError, KnowledgeError) as exc:
+        _log.warning("knowledge unreadable at %s: %s", path, exc)
+        return "knowledge entries could not be read: .agentplane/knowledge/entries.jsonl"
+    lines = text.splitlines()
+    scopes = {scope for item in modules for scope in item.scopes}
+    patterns = [pattern for item in modules for pattern in item.paths]
+    found: list[tuple[str, str]] = []
+    for record in records:
+        if record.status != "active":
+            continue
+        raw = json.loads(lines[record.line_no - 1])
+        cited = _cited(raw.get("evidence"))
+        files = [rel_path(item.split(":", 1)[0]) for item in cited]
+        if not scopes.intersection(record.scopes) and not any(
+            path_matches(file, pattern) for file in files for pattern in patterns
+        ):
+            continue
+        when = str(raw.get("verified_at") or raw.get("updated_at") or "")
+        line = (
+            f"- {record.record_id} [{record.kind}] {raw.get('title', '')}: {raw.get('summary', '')}"
+        )
+        if cited:
+            line += f" (evidence: {', '.join(cited)})"
+        found.append((when, " ".join(line.split())))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return "\n".join(line for _, line in found)
+
+
+def _cited(evidence: object) -> list[str]:
+    """Evidence as ``path`` or ``path:start-end`` from any of the stored shapes."""
+    if not isinstance(evidence, list):
+        return []
+    out: list[str] = []
+    for item in evidence:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            ref = item.get("path") or item.get("ref")
+            if not isinstance(ref, str):
+                continue
+            start, end = item.get("start_line"), item.get("end_line")
+            out.append(f"{ref}:{start}-{end}" if start and end else ref)
+    return out
+
+
+def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
+    lines: list[str] = []
+    for row in others:
+        if row["agent_id"] == agent or row["status"] in _INACTIVE:
+            continue
+        owned = ", ".join(str(item) for item in row["owned_paths"]) or "no owned paths"
+        lines.append(f"{row['agent_id']} [{row['role']}] {row['status']}: {owned}")
+    return "\n".join(lines)
 
 
 def _open_rows(
     state_dir: Path, agent: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], bool]:
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    bool,
+]:
     try:
         with read_connection(state_dir) as conn:
             return (
                 workflow_repo.tasks_for_agent_sync(conn, agent),
                 ticket_repo.inbox_tickets(conn, agent),
                 talk_repo.inbox_threads(conn, agent),
+                agent_repo.list_agents(conn),
                 False,
             )
     except DatabaseNotFoundError:
         _log.info("plane database is missing in %s", state_dir)
-        return [], [], [], True
+        return [], [], [], [], True
 
 
 def _task_matches(row: Mapping[str, Any], kind: str, value: str) -> bool:
@@ -310,31 +426,66 @@ def _handoff_module(kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -
     return None
 
 
-def _render(bodies: Mapping[str, str], included: Sequence[str], omitted: Sequence[str]) -> str:
-    kept = set(included)
+def _render(parts: Mapping[str, Sequence[str]], kept: Mapping[str, int], selector: str) -> str:
     chunks: list[str] = []
+    refs: list[str] = []
     for name in _DISPLAY:
-        if name not in kept:
+        if name not in parts:
             continue
-        chunks.append(f"## {name}\n\n{bodies[name].strip()}\n")
-    if omitted:
-        refs = ", ".join(f"context --section {name}" for name in omitted)
-        chunks.append(f"Omitted: {refs}\n")
+        if kept[name]:
+            body = "\n".join(parts[name][: kept[name]]).strip()
+            chunks.append(f"## {name}\n\n{body}\n")
+        missing = len(parts[name]) - kept[name]
+        if missing:
+            count = f" ({missing} more {_TRIMMABLE[name]})" if name in _TRIMMABLE else ""
+            refs.append(f"context {selector} --section {name}{count}")
+    if refs:
+        chunks.append(f"Omitted: {', '.join(refs)}\n")
     return "\n".join(chunks)
 
 
-def _fit(bodies: Mapping[str, str], budget: int) -> Pack:
-    present = [name for name in _DROP_FIRST if bodies.get(name, "").strip()]
-    if budget < 1 or not present:
-        return Pack(text="", tokens=0, omitted=tuple(present))
+def _head_lines(lines: Sequence[str], chars: int) -> int:
+    """How many leading lines fit in ``chars``."""
+    used = 0
+    for count, line in enumerate(lines):
+        used += len(line) + 1
+        if used > chars:
+            return count
+    return len(lines)
+
+
+def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
+    parts = {
+        name: bodies[name].strip().splitlines() for name in _DISPLAY if bodies.get(name, "").strip()
+    }
+    if budget < 1 or not parts:
+        return Pack(text="", tokens=0, omitted=tuple(parts))
     limit = budget * 4
-    included = list(present)
-    while True:
-        omitted = tuple(name for name in _DISPLAY if name in present and name not in included)
-        text = _render(bodies, included, omitted)
-        if len(text) <= limit:
-            return Pack(text=text, tokens=est_tokens(text), omitted=omitted)
-        if not included:
-            text = text[:limit]
-            return Pack(text=text, tokens=est_tokens(text), omitted=omitted)
-        included.pop(0)
+    kept = {name: len(lines) for name, lines in parts.items()}
+    # What gives way, in order, and how many lines each step must leave.
+    steps = (
+        ("rules", _head_lines(parts.get("rules", []), limit // 4)),
+        ("active", 0),
+        ("knowledge", 0),
+        ("rules", 0),
+        ("module", 0),
+        ("handoffs", 0),
+        ("open-work", 0),
+    )
+    for name, floor in steps:
+        if len(_render(parts, kept, selector)) <= limit:
+            break
+        if name not in parts:
+            continue
+        low, high = floor, kept[name] if name in _TRIMMABLE else floor
+        while low < high:
+            middle = (low + high + 1) // 2
+            kept[name] = middle
+            if len(_render(parts, kept, selector)) <= limit:
+                low = middle
+            else:
+                high = middle - 1
+        kept[name] = low
+    text = _render(parts, kept, selector)[:limit]
+    omitted = tuple(name for name, lines in parts.items() if kept[name] < len(lines))
+    return Pack(text=text, tokens=est_tokens(text), omitted=omitted)

@@ -62,7 +62,12 @@ def _seed(plane: Plane) -> str:
     task_id = plane.api("POST", project, "tasks", {"title": "t", "description": "d"})["task"][
         "task_id"
     ]
-    plane.api("POST", project, f"tasks/{task_id}/actions/assign", {"assignee": AGENT})
+    plane.api(
+        "POST",
+        project,
+        f"tasks/{task_id}/actions/assign",
+        {"assignee": AGENT, "assigned_by": "human"},
+    )
     _doubt(plane, project, "know-doubt")
     return project
 
