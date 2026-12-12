@@ -1,0 +1,201 @@
+"""Embedding providers: stub, none, ollama, openai-compatible (ADR-0006 §1)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
+from typing import Any
+from urllib.parse import urlparse
+
+__all__ = [
+    "NoneEmbeddingProvider",
+    "OllamaEmbeddingProvider",
+    "OpenAICompatibleEmbeddingProvider",
+    "StubEmbeddingProvider",
+    "get_provider",
+]
+
+_STUB_DIM = 32
+_OLLAMA_DIM = 768
+_OLLAMA_URL = "http://127.0.0.1:11434/api/embeddings"
+_OLLAMA_MODEL = "nomic-embed-text"
+
+
+class StubEmbeddingProvider:
+    """Deterministic hash-derived vectors for tests (never touches the network)."""
+
+    @property
+    def name(self) -> str:
+        return "stub"
+
+    @property
+    def dim(self) -> int:
+        return _STUB_DIM
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        return [_stub_vec(text) for text in texts]
+
+
+class NoneEmbeddingProvider:
+    """Keyword-only mode: embed returns empty vectors of length 0."""
+
+    @property
+    def name(self) -> str:
+        return "none"
+
+    @property
+    def dim(self) -> int:
+        return 0
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        return [() for _ in texts]
+
+
+class OllamaEmbeddingProvider:
+    """Local Ollama ``nomic-embed-text`` via stdlib ``urllib`` (127.0.0.1 only)."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str = "http://127.0.0.1:11434",
+        model: str = _OLLAMA_MODEL,
+        timeout_s: float = 60.0,
+    ) -> None:
+        self._url = base_url.rstrip("/") + "/api/embeddings"
+        self._model = model
+        self._timeout = timeout_s
+        _assert_loopback(self._url)
+
+    @property
+    def name(self) -> str:
+        return "ollama"
+
+    @property
+    def dim(self) -> int:
+        return _OLLAMA_DIM
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        out: list[list[float]] = []
+        for text in texts:
+            payload = json.dumps({"model": self._model, "prompt": text}).encode("utf-8")
+            req = urllib.request.Request(
+                self._url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+                raise RuntimeError(f"ollama embed failed: {exc}") from exc
+            vec = body.get("embedding")
+            if not isinstance(vec, list) or not vec:
+                raise RuntimeError("ollama embed returned no embedding")
+            out.append([float(x) for x in vec])
+        return out
+
+
+class OpenAICompatibleEmbeddingProvider:
+    """OpenAI-compatible embeddings HTTP API. Remote hosts need ``allow_remote``."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str = "",
+        model: str = "text-embedding-3-small",
+        allow_remote: bool = False,
+        timeout_s: float = 60.0,
+        dim: int = 1536,
+    ) -> None:
+        self._url = base_url.rstrip("/") + "/embeddings"
+        self._api_key = api_key
+        self._model = model
+        self._timeout = timeout_s
+        self._dim = dim
+        host = urlparse(self._url).hostname or ""
+        if host not in {"127.0.0.1", "localhost", "::1"} and not allow_remote:
+            raise ValueError("remote embedding endpoint requires index.allow_remote = true (N6)")
+
+    @property
+    def name(self) -> str:
+        return "openai-compatible"
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        payload = json.dumps({"model": self._model, "input": list(texts)}).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        req = urllib.request.Request(self._url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            raise RuntimeError(f"openai-compatible embed failed: {exc}") from exc
+        data = body.get("data")
+        if not isinstance(data, list) or len(data) != len(texts):
+            raise RuntimeError("openai-compatible embed size mismatch")
+        out: list[list[float]] = []
+        for item in data:
+            if not isinstance(item, dict):
+                raise RuntimeError("openai-compatible embed bad item")
+            vec = item.get("embedding")
+            if not isinstance(vec, list):
+                raise RuntimeError("openai-compatible embed missing vector")
+            out.append([float(x) for x in vec])
+        return out
+
+
+def get_provider(
+    name: str,
+    *,
+    allow_remote: bool = False,
+    openai_base_url: str = "",
+    openai_api_key: str = "",
+) -> Any:
+    """Build a provider by name (``stub``, ``none``, ``ollama``, ``openai-compatible``)."""
+    key = name.strip().lower()
+    if key == "stub":
+        return StubEmbeddingProvider()
+    if key == "none":
+        return NoneEmbeddingProvider()
+    if key == "ollama":
+        return OllamaEmbeddingProvider()
+    if key in {"openai-compatible", "openai"}:
+        if not openai_base_url:
+            raise ValueError("openai-compatible provider needs a base_url")
+        return OpenAICompatibleEmbeddingProvider(
+            base_url=openai_base_url,
+            api_key=openai_api_key,
+            allow_remote=allow_remote,
+        )
+    raise ValueError(f"unknown embedding provider: {name}")
+
+
+def _stub_vec(text: str) -> list[float]:
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    # Expand digest into dim floats in [-1, 1]
+    vals: list[float] = []
+    while len(vals) < _STUB_DIM:
+        for i in range(0, len(digest) - 3, 4):
+            raw = struct.unpack_from(">I", digest, i)[0]
+            vals.append((raw / 0xFFFFFFFF) * 2.0 - 1.0)
+            if len(vals) >= _STUB_DIM:
+                break
+        digest = hashlib.sha256(digest).digest()
+    return vals[:_STUB_DIM]
+
+
+def _assert_loopback(url: str) -> None:
+    host = urlparse(url).hostname or ""
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("ollama provider must target loopback")

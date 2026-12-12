@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
-__all__ = ["BackgroundJobs", "KnowledgeSink", "ListenerHealth"]
+__all__ = ["BackgroundJobs", "EmbeddingProvider", "KnowledgeSink", "ListenerHealth"]
 
 
 class ListenerHealth(Protocol):
@@ -28,6 +28,21 @@ class BackgroundJobs(Protocol):
 
     def local_ml_agents(self) -> set[str]:
         """Return agent ids currently holding a ``local-ml`` resource lease."""
+
+
+class EmbeddingProvider(Protocol):
+    """Embeds text chunks over HTTP or locally; implemented outside ``services`` (ADR-0006)."""
+
+    @property
+    def name(self) -> str:
+        """Provider id such as ``stub``, ``ollama``, ``none``."""
+
+    @property
+    def dim(self) -> int:
+        """Embedding dimensionality."""
+
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        """Return one float vector per input string, same order and length."""
 
 
 class KnowledgeSink(Protocol):
