@@ -15,6 +15,8 @@ from agentplane.cli.project import (
 )
 from agentplane.services import controller, monitor
 from agentplane.services.clock import Clock, utc_now
+from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.knowledge_freshness import FreshnessSweeper
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealthFactory
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -48,6 +50,7 @@ class DaemonScheduler:
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
         self._index_refresh = index_refresh
+        self._freshness: dict[str, FreshnessSweeper] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -92,7 +95,14 @@ class DaemonScheduler:
                         project_id=rec.id,
                         repo_path=rec.repo_path,
                     )
+                flagged: list[dict[str, Any]] = []
+                if isinstance(sink, KnowledgeStore):
+                    sweeper = self._freshness.setdefault(
+                        rec.id, FreshnessSweeper(clock=self._clock)
+                    )
+                    flagged = sweeper.tick(sink, rec.repo_path)
                 summary["projects"][rec.id] = {
+                    "knowledge_flagged": len(flagged),
                     "overdue": overdue,
                     "talk_nudges": talk_nudges,
                     "ticket_nudges": tk_nudges,

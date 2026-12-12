@@ -56,7 +56,7 @@ Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a sub
 - `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
 - The project setting `knowledge.require_report` is `on` (refuse the call), `warn` (accept and alert) or `off`. Default `on`.
 - Candidates go to `candidates.jsonl` with the reporting agent, its parent (for subagents) and the task or ticket id.
-- Context packs (`services/context.py`) read only through the index and the module map. They never read raw chat exports.
+- Context packs (`services/context.py`) read knowledge entries straight from `entries.jsonl` and modules from the module map. They do not go through the database index, which holds no title or summary, so a pack is never behind the file and building one never writes the database. They never read raw chat exports.
 
 ## Consequences
 
