@@ -97,6 +97,10 @@
       "path": "/v1/projects/{project}/agents/{agent}/actions/heartbeat"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project}/agents/{agent}/actions/grant"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project}/threads"
     },

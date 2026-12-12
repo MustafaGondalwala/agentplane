@@ -110,8 +110,8 @@ class Plane:
         assert payload["project"]["id"] == project
         return payload
 
-    def decide_gate(self, project: str, gate_id: str) -> None:
-        """Approve a gate the way the human does: from a dashboard session."""
+    def as_human(self, method: str, path: str, body: Mapping[str, Any]) -> tuple[int, bytes]:
+        """One request from a dashboard session, the way the human acts."""
         auth = self.runtime.auth
         session = auth.exchange_pair_code(auth.create_pair_code())
         headers = {
@@ -120,13 +120,23 @@ class Plane:
         }
         conn = HTTPConnection("127.0.0.1", self.runtime.port, timeout=10)
         try:
-            path = f"/v1/projects/{project}/gates/{gate_id}/actions/decide"
-            conn.request("POST", path, body=json.dumps({"decision": "approved"}), headers=headers)
+            conn.request(method, path, body=json.dumps(body), headers=headers)
             response = conn.getresponse()
-            payload = response.read()
-            assert response.status == 200, payload
+            return response.status, response.read()
         finally:
             conn.close()
+
+    def decide_gate(self, project: str, gate_id: str) -> None:
+        """Approve a gate from a dashboard session."""
+        path = f"/v1/projects/{project}/gates/{gate_id}/actions/decide"
+        status, payload = self.as_human("POST", path, {"decision": "approved"})
+        assert status == 200, payload
+
+    def set_setting(self, project: str, key: str, value: str) -> None:
+        """Change a project setting from a dashboard session."""
+        body = {"key": key, "value": value}
+        status, payload = self.as_human("POST", f"/v1/projects/{project}/settings", body)
+        assert status == 200, payload
 
     def mcp(
         self, project: str, agent: str, tool: str, **arguments: Any
@@ -146,7 +156,11 @@ class Plane:
         body: dict[str, Any] = {"agent_id": agent, "tier": tier, "role": "coding"}
         if parent:
             body["parent_agent"] = parent
-        self.api("POST", project, "agents", body)
+        if tier != "master":
+            self.api("POST", project, "agents", body)
+            return
+        status, payload = self.as_human("POST", f"/v1/projects/{project}/agents", body)
+        assert status == 200, payload
 
     def tick(self) -> dict[str, Any]:
         """One scheduler pass over every registered project."""

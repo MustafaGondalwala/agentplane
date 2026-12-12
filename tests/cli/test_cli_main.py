@@ -134,14 +134,17 @@ def test_cli_end_to_end_commands(
     assert "agentplane serve --detach" in doc["error"]["message"]
     assert _run_json(["--config", str(cfg), "whoami"], env=env, cwd=repo, capsys=capsys)[0] == 0
 
-    for aid, tier in (("master", "master"), ("ap-core", "lead")):
-        rc_r, _ = _run_json(
-            ["--config", str(cfg), "agent", "register", "--id", aid, "--tier", tier],
-            env=env,
-            cwd=repo,
-            capsys=capsys,
-        )
-        assert rc_r == 0
+    # Only the human may make a master: these two run as at an interactive terminal.
+    with monkeypatch.context() as patch:
+        patch.setattr(sys.stdin, "isatty", lambda: True)
+        for aid, tier in (("master", "master"), ("ap-core", "lead")):
+            rc_r, _ = _run_json(
+                ["--config", str(cfg), "agent", "register", "--id", aid, "--tier", tier],
+                env=env,
+                cwd=repo,
+                capsys=capsys,
+            )
+            assert rc_r == 0
 
     rc_hb_bad, _ = _run_json(
         ["--config", str(cfg), "--as", "ap-core", "agent", "heartbeat", "--status", "done"],
@@ -729,6 +732,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["scan"],
     ["index"],
     ["search", "query"],
+    ["search-eval", "queries.jsonl"],
     ["project", "list"],
     ["project", "add", "repo"],
     ["project", "remove", "demo"],
@@ -1335,7 +1339,10 @@ def test_human_commands_use_the_database_while_the_daemon_is_up(
 
 @pytest.mark.parametrize("over_http", [False, True], ids=["sqlite", "daemon"])
 def test_work_commands_take_a_plan_to_an_ordered_packet(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], over_http: bool
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    over_http: bool,
 ) -> None:
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
@@ -1390,9 +1397,13 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         )
 
     try:
-        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead"), ("planner", "lead")):
-            rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
+        for agent in ("master-1", "alpha-lead", "planner"):
+            rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", "lead")
             assert rc == 0
+        with monkeypatch.context() as patch:
+            patch.setattr(sys.stdin, "isatty", lambda: True)
+            grant = ["--config", str(cfg), "agent", "grant", "master-1", "--tier", "master"]
+            assert _run_json(grant, env=env, cwd=repo, capsys=capsys)[0] == 0
         pidfile = listener_pid_path(state, "alpha-lead")
         pidfile.parent.mkdir(parents=True)
         pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")

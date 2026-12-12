@@ -12,13 +12,13 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 |---|---|---|
 | Projects | `/v1/projects` | Registry: list, register (`project.registered`), show |
 | Health | `/v1/health` | Daemon version, uptime, database status per project |
-| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
+| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004). Re-registering without `tier` keeps it. Giving or removing tier `master` needs a browser session: `POST …/agents/{agent}/actions/grant` with `{"tier": …}` (ADR-0008) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
 | Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
-| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
+| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
 | Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
 

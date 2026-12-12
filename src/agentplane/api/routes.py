@@ -39,6 +39,12 @@ from agentplane.services.ports import (
     ListenerHealth,
     ListenerHealthFactory,
 )
+from agentplane.services.roles import (
+    HumanVia,
+    change_setting,
+    grant_tier,
+    register_agent,
+)
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -262,7 +268,7 @@ class ApiRouter:
         del routes
 
         if tail == ["agents"]:
-            return self._handle_agents(resolved, method, body)
+            return self._handle_agents(resolved, method, body, auth)
         if (
             len(tail) == 4
             and tail[0] == "agents"
@@ -278,6 +284,23 @@ class ApiRouter:
             return {
                 "agent": talk_svc.post_status(tail[1], status_val, note=str(body.get("note") or ""))
             }
+
+        if (
+            len(tail) == 4
+            and tail[0] == "agents"
+            and tail[2:] == ["actions", "grant"]
+            and method == "POST"
+        ):
+            with write_connection(sdir) as conn:
+                return {
+                    "agent": grant_tier(
+                        conn,
+                        tail[1],
+                        str(body.get("tier") or ""),
+                        human_via=_human_via(auth),
+                        now=iso(self._clock()),
+                    )
+                }
 
         if tail == ["threads"]:
             if method == "GET":
@@ -345,7 +368,7 @@ class ApiRouter:
         if tail[0] == "gates":
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
-            return self._handle_settings(sdir, method, body)
+            return self._handle_settings(sdir, method, body, auth)
         if tail == ["health"] and method == "GET":
             return {
                 "health": controller.status(
@@ -408,7 +431,7 @@ class ApiRouter:
         raise NotFoundError(f"unknown controller action: {action}")
 
     def _handle_agents(
-        self, resolved: ResolvedProject, method: str, body: dict[str, Any]
+        self, resolved: ResolvedProject, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
         if method == "GET":
@@ -425,17 +448,18 @@ class ApiRouter:
                 raise InvalidTransitionError("agent_id is required")
             now = iso(self._clock())
             with write_connection(sdir) as conn:
-                agents_repo.upsert_agent(
+                register_agent(
                     conn,
                     agent_id=aid,
                     role=str(body.get("role") or "coding"),
-                    tier=str(body.get("tier") or "worker"),
-                    parent_agent=body.get("parent_agent"),
+                    tier=str(body.get("tier") or "") or None,
+                    parent_agent=body.get("parent_agent") or None,
                     runtime=str(body.get("runtime") or "cli"),
                     session_ref=body.get("session_ref"),
                     status=str(body.get("status") or "idle"),
                     owned_paths=list(body.get("owned_paths") or []),
                     metadata=dict(body.get("metadata") or {}),
+                    human_via=_human_via(auth),
                     now=now,
                 )
                 row = agents_repo.get_agent(conn, aid)
@@ -728,7 +752,7 @@ class ApiRouter:
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
 
     def _handle_settings(
-        self, state_dir: Path, method: str, body: dict[str, Any]
+        self, state_dir: Path, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
         if method == "GET":
             if not database_file(state_dir).exists():
@@ -747,9 +771,14 @@ class ApiRouter:
                 raise InvalidTransitionError("setting key is required")
             now = iso(self._clock())
             with write_connection(state_dir) as conn:
-                settings_repo.set_setting(conn, key, value, now=now)
+                change_setting(conn, key, value, human_via=_human_via(auth), now=now)
             return {"key": key, "value": value}
         raise NotFoundError(f"unknown settings method: {method}")
+
+
+def _human_via(auth: str | None) -> HumanVia | None:
+    """Only a dashboard session is the human over HTTP."""
+    return "dashboard" if auth == "session" else None
 
 
 def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:

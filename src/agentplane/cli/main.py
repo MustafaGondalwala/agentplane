@@ -59,7 +59,8 @@ from agentplane.cli.serve import (
     read_daemon_pid,
     start_detached,
 )
-from agentplane.cli.verbs import require_human_terminal
+from agentplane.cli.verbs import require_human_terminal, terminal_human
+from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider, ollama_ready
@@ -82,7 +83,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor
+from agentplane.services import bus, controller, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
@@ -92,6 +93,13 @@ from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
+from agentplane.services.roles import (
+    HUMAN_ONLY_SETTINGS,
+    change_setting,
+    grant_tier,
+    master_address,
+    register_agent,
+)
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -449,6 +457,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
+    sp_eval = add(sub, "search-eval", help="Measure recall@10 of search on a query set")
+    sp_eval.add_argument("queries", help='JSONL lines of {"q": ..., "expect": [paths]}')
+    sp_eval.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
+    sp_eval.add_argument(
+        "--state-dir",
+        dest="eval_state_dir",
+        default=None,
+        help="Write index.db here instead of <repo>/.agentplane (a temporary dir for a fixture)",
+    )
+    sp_eval.add_argument("--provider", default="auto", choices=("auto", "none", "stub"))
+
     # project
     sp_proj = add(sub, "project", help="Manage project registry")
     proj_sub = sp_proj.add_subparsers(dest="proj_cmd", required=True)
@@ -505,11 +529,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg = add(ag_sub, "register")
     sp_ag_reg.add_argument("--id", required=True)
     sp_ag_reg.add_argument("--role", default="coding")
-    sp_ag_reg.add_argument("--tier", default="worker")
+    sp_ag_reg.add_argument(
+        "--tier", default=None, help="Kept when omitted (new agent: worker); master needs the human"
+    )
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
     sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
     add(ag_sub, "list")
+    sp_ag_grant = add(ag_sub, "grant", help="Human only: set a registered agent's tier")
+    sp_ag_grant.add_argument("id")
+    sp_ag_grant.add_argument("--tier", required=True, choices=PLANE_TIERS)
     sp_ag_hb = add(ag_sub, "heartbeat")
     sp_ag_hb.add_argument("--status", required=True)
     sp_ag_hb.add_argument("--note", default="")
@@ -826,6 +855,36 @@ def _run_command(
         found = [hit.as_dict() for hit in hits]
         return 0, {"query": args.query, "hits": found}, search_resolved
 
+    if cmd == "search-eval":
+        eval_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            eval_resolved = None
+        else:
+            eval_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = eval_resolved.repo_path
+        eval_dir = Path(args.eval_state_dir).expanduser().resolve() if args.eval_state_dir else None
+        provider = get_provider(args.provider)
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        try:
+            queries = search_eval.load_queries(cwd / args.queries)
+            with model_slot(lock_path) if local_model else nullcontext(True) as free:
+                if not free:
+                    raise ValueError(f"another local model job holds {lock_path}; retry later")
+                report = search_eval.evaluate(
+                    repo,
+                    queries,
+                    state_dir=eval_dir,
+                    provider=provider,
+                    should_pause=memory_pressure if local_model else None,
+                )
+        except (OSError, ScanError, RuntimeError) as err:
+            raise ValueError(str(err)) from err
+        return 0, report, eval_resolved
+
     if cmd == "project":
         if args.proj_cmd == "list":
             return 0, [r.to_summary() for r in list_projects(cfg)], None
@@ -1056,9 +1115,17 @@ def _run_command(
             return 0, store.sweep_evidence(resolved.repo_path), resolved
 
     if cmd == "agent":
-        if args.ag_cmd == "register":
+        if args.ag_cmd == "grant":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
             with write_connection(sdir) as conn:
-                agents_repo.upsert_agent(
+                granted = grant_tier(
+                    conn, args.id, args.tier, human_via=terminal_human(actor.strip()), now=now
+                )
+            return 0, granted, resolved
+        if args.ag_cmd == "register":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
+            with write_connection(sdir) as conn:
+                register_agent(
                     conn,
                     agent_id=args.id,
                     role=args.role,
@@ -1069,6 +1136,7 @@ def _run_command(
                     status="idle",
                     owned_paths=[],
                     metadata={},
+                    human_via=terminal_human(actor.strip()),
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
@@ -1241,8 +1309,11 @@ def _run_command(
             with read_connection(sdir) as conn:
                 return 0, settings_repo.all_settings(conn), resolved
         if args.set_cmd == "set":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
             with write_connection(sdir) as conn:
-                settings_repo.set_setting(conn, args.key, args.value, now=now)
+                change_setting(
+                    conn, args.key, args.value, human_via=terminal_human(actor.strip()), now=now
+                )
             return 0, {"key": args.key, "value": args.value}, resolved
 
     return 64, None, resolved
@@ -1285,6 +1356,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
         _doctor_autostart(config_path),
         _doctor_listeners(resolved),
         _doctor_schema(resolved),
+        _doctor_roles(resolved),
     ]
     failed = [item for item in checks if not item["ok"]]
     message = "\n".join(str(item["detail"]) for item in failed)
@@ -1474,6 +1546,24 @@ def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
             _NEXT_UPGRADE,
         )
     return _check("schema", True, f"schema version {version}", None)
+
+
+def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
+    """List who holds rights, so the human can check it. Never fails."""
+    if not database_file(resolved.state_dir).exists():
+        return _check("roles", True, "no project database", None)
+    with read_connection(resolved.state_dir) as conn:
+        held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
+        address = master_address(conn)
+        tiers = {str(agent["agent_id"]): agent["tier"] for agent in agents_repo.list_agents(conn)}
+    masters = [agent_id for agent_id, tier in tiers.items() if tier == "master"]
+    held.append(f"tier master: {', '.join(masters) or 'none'}")
+    if address in tiers and address not in masters:
+        held.append(
+            f"{address} is master_address without tier master; "
+            f"to make it a moderator: agentplane agent grant {address} --tier master"
+        )
+    return _check("roles", True, ", ".join(held), None)
 
 
 def _run_master(
@@ -1713,7 +1803,6 @@ def _run_self_test(clock: Clock) -> dict[str, Any]:
         state = Path(raw)
         now = iso(clock())
         with write_connection(state) as conn:
-            settings_repo.set_setting(conn, "master_address", "master", now=now)
             for aid, tier in (("master", "master"), ("ap-core", "lead")):
                 agents_repo.upsert_agent(
                     conn,
