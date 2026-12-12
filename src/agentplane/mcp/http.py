@@ -89,7 +89,7 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
         },
     },
     {
-        "name": "context_pack",
+        "name": "plane_context",
         "description": "Build a budgeted context pack for a module, role, or task.",
         "inputSchema": {
             "type": "object",
@@ -383,7 +383,7 @@ class McpHttpHandler:
                     payload={"summary": str(args.get("summary") or "")},
                 )
 
-        if name == "context_pack":
+        if name == "plane_context":
             budget_raw = args.get("budget", 4000)
             budget = int(budget_raw) if isinstance(budget_raw, int) else 4000
             built = pack(

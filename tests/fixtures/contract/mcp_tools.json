@@ -99,7 +99,7 @@
       }
     },
     {
-      "name": "context_pack",
+      "name": "plane_context",
       "description": "Build a budgeted context pack for a module, role, or task.",
       "inputSchema": {
         "type": "object",
