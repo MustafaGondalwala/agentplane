@@ -104,8 +104,6 @@ def _apply_v6(conn: sqlite3.Connection) -> None:
     _ensure_columns(conn, "plans", {"require_spec": "INTEGER NOT NULL DEFAULT 0"})
 
 
-
-
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
