@@ -1,0 +1,100 @@
+# Run two chats
+
+One chat hands out work (`master`), a second one does it (`core-1`). Run all commands from the repository.
+
+## Register the agents
+
+```sh
+agentplane agent register --id master --role master --tier master
+agentplane agent register --id core-1 --role core
+agentplane agent list
+```
+
+The `master` tier may assign tasks, and triage and assign tickets. `ask` refuses an id that is not registered.
+
+## Start the second chat
+
+Print a prompt and paste it into the new chat:
+
+```sh
+agentplane join --role core
+```
+
+The default id is `<role>-1`; use `--id` for another one. The prompt tells the chat to register, keep a
+listener running and acknowledge every message first.
+
+Restart Claude Code chats after `init`, so they load the MCP servers and hooks, and approve the project's
+MCP servers when asked.
+
+## Listen
+
+Each chat runs its listener as a background command:
+
+```sh
+agentplane --as core-1 listen
+```
+
+It exits when something arrives, and that exit is what wakes the chat.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Something arrived; the report is on stdout |
+| 2 | Timed out (`--timeout` seconds, default 600) |
+| 3 | A newer listener for the same agent took over |
+
+After a wake, mark the events read **before** you restart the listener, or it exits again at once:
+
+```sh
+agentplane --as core-1 sync --advance
+agentplane --as core-1 listen
+```
+
+## Ask, acknowledge, answer
+
+```sh
+# master
+agentplane --as master ask --to core-1 --question "Can you take the parser?"
+
+# core-1: read it, acknowledge with an ETA in minutes, then answer
+agentplane --as core-1 sync
+agentplane --as core-1 reply --thread <thread_id> --status working --eta 20 --body "On it"
+agentplane --as core-1 reply --thread <thread_id> --status done --body "Parser is in"
+
+# master: read the answer and close the thread
+agentplane thread show --id <thread_id>
+agentplane --as master thread close --id <thread_id> --note "ok"
+```
+
+- `ask` prints the `thread_id`. `agentplane thread list` shows all threads.
+- Add `--order` for an order instead of a question.
+- Reply statuses are `working`, `blocked`, `done`, `answered` and `declined`. `working` needs `--eta`.
+
+## Status and handoffs
+
+```sh
+agentplane --as core-1 agent heartbeat --status busy --note "parser"   # idle, busy or blocked
+agentplane status
+agentplane --as core-1 checkpoint --module parser --done "wrote parser" --next "add tests"
+agentplane resume --module parser
+```
+
+A checkpoint is a handoff note for the next chat that works on the same module.
+
+## From MCP
+
+A Claude Code chat can use these tools instead of the command line:
+
+| Tool | Actions |
+|---|---|
+| `plane_ask` | `ask`, `reply`, `list`, `close` |
+| `plane_bus` | `sync`, `publish` |
+| `plane_ticket` | `list`, `raise_concern` |
+| `plane_task` | `list`, `board`, `submit_plan` |
+| `plane_master` | `status` |
+| `plane_knowledge` | `propose` |
+| `plane_health`, `plane_context` | (no action) |
+
+Register the agent first, and pass `agent_id` in the arguments of every call, unless the session is bound
+to an agent. Without either the call fails with `agent identity is required`. A bound session cannot act
+under another id. The other arguments have the names used above: `to_agent`,
+`question`, `thread_id`, `status`, `body`, `eta_minutes`. The listener is still a command line job.

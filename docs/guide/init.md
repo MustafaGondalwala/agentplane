@@ -1,0 +1,109 @@
+# Set up a project
+
+agentplane has one local daemon per machine and one database per project, in
+`<repo>/.agentplane/plane.db`.
+
+## Initialise
+
+Run this in the repository:
+
+```sh
+cd path/to/your/repo
+agentplane init --no-autostart
+```
+
+- `--no-autostart` skips the login item that would start the daemon after a reboot.
+- `--yes` writes the Claude Code files without asking. **Without `--no-autostart`, `--yes` also installs
+  the login item.**
+
+`init` does the following:
+
+1. Creates `.agentplane/` and registers the project in `~/.config/agentplane/config.toml`. The id comes
+   from the directory name.
+2. Creates the daemon's bearer token in that file, if there is none.
+3. If it finds Claude Code, shows a diff and asks before it writes:
+   - `.mcp.json`: the `agentplane` (HTTP) and `agentplane-stdio` MCP servers
+   - `.claude/settings.json`: hooks that run `agentplane hook claude <Event>`
+   - `AGENTS.md`: a short block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`
+4. Starts the daemon on `127.0.0.1:8766`.
+
+In a script or any other non-interactive shell, client files are written only with `--yes`.
+
+## Keep local state out of git
+
+The daemon token is not written into the repository. `.mcp.json` names `agentplane mcp-headers` as its
+`headersHelper`, and Claude Code runs that command to get the token from your user config. So `agentplane`
+must be on the `PATH` of the program that runs the chat.
+
+`.mcp.json` still names your daemon port and project id. Ignore it if your team does not share those:
+
+```sh
+echo .mcp.json >> .gitignore
+git status
+```
+
+An older build wrote the token into `.mcp.json` in clear text. If yours has a token in it, run `init`
+again. If that file was ever committed, also [change the token](troubleshooting.md#change-the-token).
+
+`init` writes `.agentplane/.gitignore`, which keeps the machine-local files (database, index, client
+file backups, listeners and scan output) out of git. Do not ignore the whole `.agentplane/` folder: that
+`.gitignore` and files such as `modules.toml` and `knowledge/` are meant to be committed so that your team
+shares them ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
+
+## Check it
+
+```sh
+agentplane doctor
+agentplane whoami
+agentplane project list
+```
+
+Every command finds its project from `--project <id-or-path>`, then the `AGENT_PLANE_DIR` variable,
+then the nearest parent directory that has `.agentplane/`. There is no default project. In a git worktree,
+the main checkout's project is used, unless the worktree is registered as a project of its own.
+
+## Using another port
+
+Port 8766 is the default. To use another one, put it in the config file **before** `init`:
+
+```toml
+# ~/.config/agentplane/config.toml
+[daemon]
+port = 9000
+```
+
+`serve` does not read that setting: always pass `--port 9000` to `agentplane serve`, or it moves the
+daemon back to 8766 and records that in the file.
+
+## Remove it
+
+```sh
+agentplane uninstall          # removes the client file entries; keeps the data
+agentplane uninstall --purge  # also deletes the database and index, and removes the project from the registry
+```
+
+`uninstall` does not stop the daemon.
+
+`--purge` deletes the database and index files, `client.json`, the scan output, and the `backups`,
+`activity`, `artifacts` and `listeners` folders in `.agentplane/`. It keeps `.agentplane/.gitignore`,
+`knowledge/`, `modules.toml` and any other file, so the folder stays while one of them is left. It does not
+touch your repository's other files.
+
+There is one login item per user account, shared by all projects. `uninstall` removes it only when it
+starts the daemon with your current config and no other registered project needs it. Otherwise it keeps
+it and says why.
+
+## Try it without touching your setup
+
+`init`, `serve` and `uninstall` write under your home directory. To experiment, give them a temporary one,
+in a shell you close afterwards:
+
+```sh
+export HOME="$(mktemp -d)"
+```
+
+`--config` alone is not enough: the login item path still comes from `HOME`. A temporary `HOME` does not
+separate the port, so [choose another one](#using-another-port) if your real daemon is running. Installed
+commands stay on your `PATH`.
+
+Next: [run two chats](two-chats.md).
