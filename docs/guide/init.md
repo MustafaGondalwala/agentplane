@@ -32,16 +32,27 @@ agentplane init --no-autostart 3</dev/null
 
 In a script or any other non-interactive shell, client files are written only with `--yes`.
 
-## Keep the token out of git
+## Keep the token and local state out of git
 
-`.mcp.json` contains the daemon token in clear text, and `.agentplane/` holds the database and backups of
-your client files. `init` adds no ignore rules, so do it yourself before you commit:
+`.mcp.json` contains the daemon token in clear text. Do not commit it.
+
+Do not ignore the whole `.agentplane/` folder. Only the state files that belong to one machine stay out of
+git: `plane.db*`, `index.db*`, `local/`, `backups/` (copies of your client files, which can contain
+secrets), `activity/`, `listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md` and
+`knowledge/.lock`. The rest, such as `modules.toml` and `knowledge/`, is meant to be committed so that your
+team shares it ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
+
+`init` adds no ignore rules, so do it yourself before you commit:
 
 ```sh
-printf '.mcp.json\n.agentplane/\n' >> .gitignore
+printf '%s\n' .mcp.json '.agentplane/plane.db*' '.agentplane/index.db*' .agentplane/local/ \
+  .agentplane/backups/ .agentplane/activity/ .agentplane/listeners/ .agentplane/artifacts/ \
+  .agentplane/client.json .agentplane/scan.json .agentplane/scan.md .agentplane/knowledge/.lock >> .gitignore
+git status
 ```
 
-If `.mcp.json` is already tracked, an ignore rule does nothing. Do not commit the token.
+If `.mcp.json` is already tracked, an ignore rule does nothing: move the token out before you commit
+that file.
 
 ## Check it
 
@@ -75,6 +86,9 @@ agentplane uninstall --purge  # also deletes .agentplane/ and the registry entry
 ```
 
 `uninstall` does not stop the daemon.
+
+`--purge` deletes the whole folder, including `modules.toml` and `knowledge/`. Commit anything there that
+you want to keep first.
 
 **`uninstall` removes the machine-wide login item**, `~/Library/LaunchAgents/com.agentplane.daemon.plist`,
 whichever project you run it in. `--project` and `--config` do not limit that. If another project or

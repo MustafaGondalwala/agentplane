@@ -33,7 +33,7 @@ A daemon started in the foreground has no pid file; stop it with `kill -9` and i
 | MCP call fails with `agent identity is required` or `is not registered` | Register the agent and pass `agent_id` in the arguments |
 | Dashboard answers `not found` at `/` | The UI was not built. [Build and reinstall](install.md) |
 | `Expired or invalid pairing link` | The link was used or is older than 10 minutes. Restart the daemon and take the new link from the log |
-| `missing or invalid CSRF token` | Use one dashboard tab, or pair again |
+| `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
 
 ## The daemon is down
 

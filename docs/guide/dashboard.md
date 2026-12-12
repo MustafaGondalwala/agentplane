@@ -18,8 +18,7 @@ Open the link. It works **once**, for **10 minutes** after the daemon starts. A 
 
 To get a new link, [restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
 
-Use **one tab** for decisions. A second tab can read, but its actions fail with
-`missing or invalid CSRF token`.
+A second tab in the same browser can act too.
 
 ## Pages
 
