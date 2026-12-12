@@ -1,20 +1,15 @@
-"""``agentplane task`` write verbs over ``WorkflowEngine`` (docs/design/cli.md)."""
+"""``agentplane task`` write verbs over ``WorkflowEngine`` (docs/design/cli.md).
+
+Gate decisions are deliberately not here: the CLI cannot prove who runs it.
+"""
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
 from typing import Any
 
-from agentplane.cli.verbs import (
-    AddParser,
-    confirm_human,
-    json_list,
-    json_object,
-    require_human_terminal,
-)
-from agentplane.domain.talk import HUMAN
-from agentplane.domain.workflow import GATE_DECISIONS, REVIEW_VERDICTS
+from agentplane.cli.verbs import AddParser, json_list, json_object, require_human_terminal
+from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services.workflow import WorkflowEngine
 
 __all__ = ["add_parsers", "run"]
@@ -64,30 +59,10 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         sp.add_argument("--findings-json", type=json_list, default=[])
         sp.add_argument("--tests-json", type=json_list, default=[])
 
-    sp = add(sub, "gate-decide", help="Decide a pending gate (human only, interactive)")
-    sp.add_argument("--gate", required=True)
-    sp.add_argument("--decision", required=True, choices=GATE_DECISIONS)
-    sp.add_argument("--note", default="")
 
-
-def run(
-    args: argparse.Namespace,
-    wf: WorkflowEngine,
-    *,
-    actor: str,
-    env: Mapping[str, str],
-) -> Any:
-    """Run one write verb. ``actor`` is empty only for ``gate-decide``."""
+def run(args: argparse.Namespace, wf: WorkflowEngine, *, actor: str) -> Any:
+    """Run one write verb as ``actor``."""
     verb = args.ts_cmd
-    if verb == "gate-decide":
-        confirm_human(
-            args.as_agent,
-            env,
-            confirm=args.gate,
-            prompt=f"Record '{args.decision}' on gate {args.gate}.",
-        )
-        return wf.decide_gate(args.gate, decision=args.decision, decided_by=HUMAN, note=args.note)
-
     require_human_terminal(actor)
     if verb == "create":
         return wf.create_task(
