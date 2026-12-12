@@ -324,6 +324,19 @@ def remove_project(project_id: str, config_path: Path | None = None) -> bool:
     return True
 
 
+def _resolved_from_record(record: ProjectRecord, source: str) -> ResolvedProject:
+    """Resolve a registered project, refusing one whose ``.agentplane`` became a symlink."""
+    refuse_symlinked_state_dir(record.repo_path / ".agentplane")
+    return ResolvedProject(
+        id=record.id,
+        name=record.name,
+        repo_path=record.repo_path,
+        state_dir=record.state_dir,
+        db_path=record.db_path,
+        source=source,
+    )
+
+
 def _resolve_path_candidate(
     raw: Path | str, *, source: str, config_path: Path | None
 ) -> ResolvedProject:
@@ -339,14 +352,7 @@ def _resolve_path_candidate(
     # AGENT_PLANE_DIR may name a registered state directory with any folder name.
     record = _state_dir_record(candidate, projects) or _state_dir_record(state_dir, projects)
     if record:
-        return ResolvedProject(
-            id=record.id,
-            name=record.name,
-            repo_path=record.repo_path,
-            state_dir=record.state_dir,
-            db_path=record.db_path,
-            source=source,
-        )
+        return _resolved_from_record(record, source)
     return ResolvedProject(
         id=_unused_id(repo, projects),
         name=repo.name or "project",
@@ -385,14 +391,8 @@ def resolve_project(
             doc = load_user_config(config_path)
             entry = (doc.get("projects") or {}).get(raw_arg)
             if isinstance(entry, Mapping):
-                rec = _record_from_entry(raw_arg, entry)
-                flag_resolved = ResolvedProject(
-                    id=rec.id,
-                    name=rec.name,
-                    repo_path=rec.repo_path,
-                    state_dir=rec.state_dir,
-                    db_path=rec.db_path,
-                    source=f"--project {raw_arg}",
+                flag_resolved = _resolved_from_record(
+                    _record_from_entry(raw_arg, entry), f"--project {raw_arg}"
                 )
             else:
                 flag_resolved = _resolve_path_candidate(

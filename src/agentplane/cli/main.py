@@ -14,7 +14,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.api.errors import (
+    ApiError,
+    ForbiddenError,
+    InvalidStatusError,
+    ProjectRequiredError,
+)
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -368,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
-    sp_un.add_argument("--purge", action="store_true", help="Also delete the project database")
+    sp_un.add_argument("--purge", action="store_true", help="Also delete the project state files")
     add(sub, "self-test", help="Isolated smoke run on a temporary database")
 
     sp_master = add(sub, "master", help="Master intake, scope check, and controller")
@@ -581,6 +586,7 @@ def _run_command(
     if cmd == "scan":
         scan_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             scan_resolved = None
         else:
@@ -610,6 +616,7 @@ def _run_command(
     if cmd == "index":
         index_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             index_resolved = None
         else:
@@ -641,6 +648,7 @@ def _run_command(
     if cmd == "search":
         search_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             search_resolved = None
         else:
@@ -1368,19 +1376,54 @@ def _init_autostart(
     return outcome
 
 
+_PURGE_FILES = (
+    "plane.db",
+    "plane.db-wal",
+    "plane.db-shm",
+    "plane.db-journal",
+    "index.db",
+    "index.db-wal",
+    "index.db-shm",
+    "index.db-journal",
+    "client.json",
+    "scan.json",
+    "scan.md",
+    "modules.proposed.toml",
+)
+_PURGE_DIRS = ("activity", "artifacts", "backups", "listeners")
+
+
+def _purge_state(state_dir: Path) -> None:
+    """Delete what agentplane generated; keep knowledge, hand-written and unknown files."""
+    if not state_dir.is_dir():
+        return
+    for name in _PURGE_FILES:
+        (state_dir / name).unlink(missing_ok=True)
+    for name in _PURGE_DIRS:
+        path = state_dir / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    if not any(state_dir.iterdir()):
+        state_dir.rmdir()
+
+
 def _uninstall(
     resolved: ResolvedProject, config_path: Path | None, *, purge: bool
 ) -> dict[str, Any]:
-    if purge:
-        # A registered project was resolved through any link; check before changing anything.
-        refuse_symlinked_state_dir(resolved.repo_path / ".agentplane")
+    # Checked before anything changes; symlinks were already refused at resolution.
+    if purge and resolved.state_dir != resolved.repo_path / ".agentplane":
+        raise ForbiddenError(
+            f"--purge only removes {resolved.repo_path / '.agentplane'}; "
+            f"this project's state is in {resolved.state_dir}"
+        )
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
     auto = uninstall_autostart()
     set_daemon_autostart(False, config_path)
     purged = False
     if purge:
-        if resolved.state_dir.exists():
-            shutil.rmtree(resolved.state_dir)
+        _purge_state(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
     return {**outcome, "autostart": auto, "purged": purged}
