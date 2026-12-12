@@ -8,12 +8,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentplane.api.auth import AuthManager
+from agentplane.api.errors import ForbiddenError
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -255,3 +258,49 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         assert master["heavy_job"] is True
     finally:
         srv.stop()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"agent_id": "master"},
+        {"channel": "gate", "kind": "note"},
+        {"channel": "system", "kind": "note"},
+        {"channel": "chat", "kind": "gate.approved"},
+        {"channel": "chat", "kind": " Task.assigned"},
+    ],
+    ids=["other-identity", "gate", "system", "gate-kind", "task-kind"],
+)
+def test_mcp_publish_cannot_impersonate(tmp_path: Path, arguments: dict[str, str]) -> None:
+    cfg = tmp_path / "config.toml"
+    state = tmp_path / "demo" / ".agentplane"
+    state.mkdir(parents=True)
+    with write_connection(state) as conn:
+        for aid in ("master", "ap-core"):
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=aid,
+                role="coding",
+                tier="lead",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=START.isoformat(),
+            )
+    add_project(tmp_path / "demo", project_id="demo", config_path=cfg)
+    call = {
+        "name": "plane_bus",
+        "arguments": {"action": "publish", "summary": "s", **arguments},
+    }
+
+    with pytest.raises(ForbiddenError):
+        McpHttpHandler(config_path=cfg, clock=lambda: START).handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+    with read_connection(state) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
