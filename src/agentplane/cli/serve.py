@@ -7,7 +7,6 @@ import contextlib
 import os
 import signal
 import socket
-import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -193,14 +192,22 @@ def start_detached(
 
 
 def _serve_foreground(args: argparse.Namespace) -> int:
+    if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
+        os.write(1, b"daemon: import compose\n")
     from agentplane.cli.compose import build_daemon
 
+    if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
+        os.write(1, b"daemon: build\n")
     runtime = build_daemon(
         port=args.port,
         rotate=args.rotate,
         interval_s=args.interval,
         config_path=args.config,
     )
+    # Bind while still in the caller's session. Becoming a session leader first
+    # left the macOS CI child running with the port closed.
+    with contextlib.suppress(OSError):
+        os.setsid()
     sys.stdout.write(f"agentplane daemon listening on http://127.0.0.1:{runtime.port}\n")
     sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
     sys.stdout.flush()
@@ -228,6 +235,7 @@ def _daemon_child_env() -> dict[str, str]:
         if not key.startswith(skipped) and key != "__PYVENV_LAUNCHER__"
     }
     env["PYTHONUNBUFFERED"] = "1"
+    env["AGENTPLANE_DETACH_TRACE"] = "1"
     return env
 
 
@@ -244,14 +252,13 @@ def _stop_spawned(pid: int) -> None:
 
 
 def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
-    """Start ``cmd`` as a session leader with stdout and stderr on ``log_path``.
+    """Start ``cmd`` with stdout and stderr on ``log_path``.
 
-    Prefer ``posix_spawn(..., setsid=True)`` (works on macOS CI where fork left
-    an empty log). Linux runners raise ``NotImplementedError`` for setsid, so
-    fall back to ``Popen(start_new_session=True)``.
+    ``posix_spawn`` avoids ``fork`` from the calling process. The child becomes
+    a session leader only after the port is open. ``setsid`` at spawn time is
+    missing on Linux and left the macOS child running with the port closed.
     """
     fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    spawned: int | None = None
     try:
         os.chmod(log_path, 0o600)
         actions = [
@@ -262,29 +269,9 @@ def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
             (os.POSIX_SPAWN_DUP2, fd_log, 2),
             (os.POSIX_SPAWN_CLOSE, fd_log),
         ]
-        try:
-            spawned = os.posix_spawn(cmd[0], cmd, env, file_actions=actions, setsid=True)
-        except NotImplementedError:
-            spawned = None
+        return os.posix_spawn(cmd[0], cmd, env, file_actions=actions)
     finally:
         os.close(fd_log)
-    if spawned is not None:
-        return spawned
-
-    log_handle = log_path.open("ab")
-    try:
-        os.chmod(log_path, 0o600)
-        proc = subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            env=env,
-        )
-    finally:
-        log_handle.close()
-    return int(proc.pid)
 
 
 def _child_status(pid: int) -> str:
