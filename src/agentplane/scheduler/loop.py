@@ -40,6 +40,7 @@ class DaemonScheduler:
         listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
         controller_tick: Callable[[Path], None] | None = None,
+        index_refresh: Callable[[Path], None] | None = None,
     ) -> None:
         self._config_path = config_path
         self._interval_s = max(0.1, float(interval_s))
@@ -48,6 +49,7 @@ class DaemonScheduler:
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
+        self._index_refresh = index_refresh
         self._freshness: dict[str, FreshnessSweeper] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -59,6 +61,8 @@ class DaemonScheduler:
             if not database_file(rec.state_dir).exists():
                 continue
             try:
+                if self._index_refresh is not None:
+                    self._index_refresh(rec.repo_path)
                 sink = self._knowledge or knowledge_store(
                     rec.repo_path, rec.state_dir, clock=self._clock
                 )

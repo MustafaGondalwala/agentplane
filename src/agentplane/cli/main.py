@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -43,6 +44,12 @@ from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
+from agentplane.embeddings.host import (
+    LOCK_NAME,
+    loads_local_model,
+    memory_pressure,
+    model_slot,
+)
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     MARKER_END,
@@ -125,6 +132,15 @@ def _json_object(text: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise argparse.ArgumentTypeError("expected a JSON object")
     return value
+
+
+def _agent_role(state_dir: Path, agent_id: str) -> str:
+    """Return the registered role of ``agent_id``, or ``coding``."""
+    if not database_file(state_dir).exists():
+        return "coding"
+    with read_connection(state_dir) as conn:
+        row = agents_repo.get_agent(conn, agent_id)
+    return str((row or {}).get("role") or "coding")
 
 
 def _pack_dict(pack: Pack) -> dict[str, Any]:
@@ -451,6 +467,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ctx.add_argument("--role", default=None)
     sp_ctx.add_argument("--task", default=None)
     sp_ctx.add_argument("--budget", type=int, default=4000)
+    sp_ctx.add_argument(
+        "--section", default=None, help="Print one section whole, e.g. one the pack omitted"
+    )
 
     sp_quiz = add(sub, "quiz", help="Score a context pack against its onboarding quiz")
     sp_quiz.add_argument("--module", default=None)
@@ -678,15 +697,23 @@ def _run_command(
             )
         except ValueError as err:
             raise ValueError(str(err)) from err
-        try:
-            summary = index_service.sync_index(
-                repo,
-                state_dir=repo / ".agentplane",
-                provider=provider,
-                force=bool(args.force),
-            )
-        except (ScanError, RuntimeError) as err:
-            raise ValueError(str(err)) from err
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        with model_slot(lock_path) if local_model else nullcontext(True) as free:
+            if not free:
+                raise ValueError(
+                    f"another local model job holds {lock_path}; retry later or use --provider none"
+                )
+            try:
+                summary = index_service.sync_index(
+                    repo,
+                    state_dir=repo / ".agentplane",
+                    provider=provider,
+                    force=bool(args.force),
+                    should_pause=memory_pressure if local_model else None,
+                )
+            except (ScanError, RuntimeError) as err:
+                raise ValueError(str(err)) from err
         return 0, summary, index_resolved
 
     if cmd == "search":
@@ -882,12 +909,17 @@ def _run_command(
 
     if cmd == "context":
         actor = _identity(args, env)
+        role = args.role
+        if args.section and not (args.module or role or args.task):
+            # A hand-typed --section names no selector, so pick the agent's role.
+            role = _agent_role(sdir, actor)
         ctx_pack = pack(
             actor or "unknown",
             module=args.module,
-            role=args.role,
+            role=role,
             task=args.task,
             budget=args.budget,
+            section=args.section,
             root=resolved.repo_path,
             state_dir=sdir,
         )
