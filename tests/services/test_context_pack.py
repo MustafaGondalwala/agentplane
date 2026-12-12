@@ -19,6 +19,7 @@ role = "coding"
 lead = "ada"
 summary = "Card rules."
 paths = ["src/cards.py"]
+docs = ["docs/cards.md"]
 entry = ["src/cards.py"]
 tests = ["tests/test_cards.py"]
 outputs = ["src/cards.py"]
@@ -144,6 +145,7 @@ def test_module_pack_names_the_brief_and_open_work(tmp_path: Path) -> None:
     assert packed.omitted == ()
     assert "lead: ada" in packed.text
     assert "paths: src/cards.py" in packed.text
+    assert "docs: docs/cards.md" in packed.text
     assert "tests: tests/test_cards.py" in packed.text
     assert "symbols: lane D" in packed.text
     assert "task_cards" in packed.text

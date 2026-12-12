@@ -133,6 +133,7 @@ def _brief(module: Module) -> str:
             f"lead: {module.lead}",
             f"summary: {module.summary}",
             f"paths: {', '.join(module.paths)}",
+            f"docs: {', '.join(module.docs)}",
             f"entry: {', '.join(module.entry)}",
             f"tests: {', '.join(module.tests)}",
             f"outputs: {', '.join(module.outputs)}",
