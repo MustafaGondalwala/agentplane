@@ -8,6 +8,7 @@ import {
   normalizeHealth,
   normalizeHome,
   normalizeProject,
+  normalizeKnowledge,
   normalizeProjectHealth,
   normalizeProjectList,
   normalizePulls,
@@ -19,8 +20,9 @@ import {
   normalizeTickets,
   projectIdOf,
 } from "./normalize";
-import { USE_READ_MOCKS } from "./mocks/mode";
+import { USE_HEALTH_MOCKS, USE_KNOWLEDGE_MOCKS, USE_TICKET_MOCK_OVERLAY } from "./mocks/mode";
 import { mockProjectHealth } from "./mocks/health";
+import { mockKnowledge } from "./mocks/knowledge";
 import { enrichTicketsWithMockFields } from "./mocks/tickets";
 import type {
   AgentListItem,
@@ -31,6 +33,7 @@ import type {
   GateDecisionName,
   GateItem,
   HomeModel,
+  KnowledgeModel,
   ProjectHealthModel,
   ProjectSummary,
   PullRequestRecords,
@@ -200,16 +203,26 @@ export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
   const tickets = normalizeTickets(
     await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
   );
-  // Live list always (including module). Overlay fills short_id/stale/links only when USE_READ_MOCKS.
-  return USE_READ_MOCKS ? enrichTicketsWithMockFields(tickets) : tickets;
+  // Live list always (including module). Overlay fills short_id/stale/links only.
+  return USE_TICKET_MOCK_OVERLAY ? enrichTicketsWithMockFields(tickets) : tickets;
 }
 
 export async function loadProjectHealth(projectId: string, projectName?: string): Promise<ProjectHealthModel> {
-  if (USE_READ_MOCKS) {
+  if (USE_HEALTH_MOCKS) {
     return mockProjectHealth(projectId, projectName ?? projectId);
   }
   return normalizeProjectHealth(
     await requestJson(projectPath(projectId, "health"), { projectId }),
+  );
+}
+
+export async function loadKnowledge(projectId: string, projectName?: string): Promise<KnowledgeModel> {
+  // No GET /v1/projects/{p}/knowledge yet (ap-context). Mock until that route ships.
+  if (USE_KNOWLEDGE_MOCKS) {
+    return mockKnowledge(projectId, projectName ?? projectId);
+  }
+  return normalizeKnowledge(
+    await requestJson(projectPath(projectId, "knowledge"), { projectId }),
   );
 }
 

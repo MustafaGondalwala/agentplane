@@ -18,6 +18,12 @@ import type {
   HealthItemKind,
   HealthLease,
   HomeModel,
+  KnowledgeCandidate,
+  KnowledgeEntry,
+  KnowledgeEvidence,
+  KnowledgeKind,
+  KnowledgeModel,
+  KnowledgeStatus,
   ListenerState,
   ObservedState,
   PlanValidation,
@@ -46,6 +52,19 @@ import type {
 } from "./types";
 
 const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task"];
+const KNOWLEDGE_STATUSES: readonly KnowledgeStatus[] = [
+  "proposed",
+  "active",
+  "needs_review",
+  "superseded",
+];
+const KNOWLEDGE_KINDS: readonly KnowledgeKind[] = [
+  "gotcha",
+  "invariant",
+  "decision",
+  "contract",
+  "benchmark",
+];
 
 const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "answered", "escalated", "closed"];
 const TICKET_STATES: readonly TicketState[] = [
@@ -828,4 +847,65 @@ export function normalizeGates(body: unknown, now = Date.now()): GateItem[] {
     });
   }
   return items;
+}
+
+function mapKnowledgeEvidence(row: Record<string, unknown>): KnowledgeEvidence {
+  return {
+    path: str(row.path),
+    start_line: numOrNull(row.start_line),
+    end_line: numOrNull(row.end_line),
+    line_hash: strOrNull(row.line_hash),
+  };
+}
+
+function mapKnowledgeEntry(row: Record<string, unknown>): KnowledgeEntry | null {
+  const title = str(row.title);
+  if (!title) return null;
+  const scopes = Array.isArray(row.scopes)
+    ? row.scopes.map((value) => str(value)).filter((value) => value.length > 0)
+    : [];
+  return {
+    id: str(row.id, title),
+    kind: oneOf<KnowledgeKind>(row.kind, KNOWLEDGE_KINDS, "gotcha"),
+    scopes,
+    title,
+    summary: str(row.summary),
+    evidence: asRows(row.evidence).map(mapKnowledgeEvidence),
+    author: str(row.author),
+    status: oneOf<KnowledgeStatus>(row.status, KNOWLEDGE_STATUSES, "proposed"),
+    verified_at: strOrNull(row.verified_at),
+    subject: strOrNull(row.subject),
+    supersedes: strOrNull(row.supersedes),
+  };
+}
+
+function mapKnowledgeCandidate(row: Record<string, unknown>): KnowledgeCandidate | null {
+  const title = str(row.title);
+  if (!title) return null;
+  const scopes = Array.isArray(row.scopes)
+    ? row.scopes.map((value) => str(value)).filter((value) => value.length > 0)
+    : [];
+  return {
+    kind: oneOf<KnowledgeKind>(row.kind, KNOWLEDGE_KINDS, "gotcha"),
+    scopes,
+    title,
+    summary: str(row.summary),
+    evidence: asRows(row.evidence).map(mapKnowledgeEvidence),
+  };
+}
+
+/** Accepts `{entries, candidates}` or nested `{knowledge:{…}}` (future route). */
+export function normalizeKnowledge(body: unknown): KnowledgeModel {
+  const row = isRecord(body) ? body : {};
+  const nested = isRecord(row.knowledge) ? row.knowledge : row;
+  return {
+    ...meta(row),
+    as_of: str(row.as_of, str(nested.as_of, str(nested.generated_at))),
+    entries: asRows(nested.entries ?? row.entries)
+      .map(mapKnowledgeEntry)
+      .filter((item): item is KnowledgeEntry => item !== null),
+    candidates: asRows(nested.candidates ?? row.candidates)
+      .map(mapKnowledgeCandidate)
+      .filter((item): item is KnowledgeCandidate => item !== null),
+  };
 }

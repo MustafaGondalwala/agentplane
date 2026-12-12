@@ -10,6 +10,7 @@ const NAV = [
   ["tasks", "Board"],
   ["talk", "Talk"],
   ["tickets", "Tickets"],
+  ["knowledge", "Knowledge"],
   ["health", "Health"],
   ["listeners", "Listeners"],
 ] as const;

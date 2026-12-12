@@ -176,6 +176,26 @@ Extra chips (client-side until query params exist): **Mine** (`owner` equals the
 
 Writes: `close(ticket, note)`, `reject(ticket, reason)`, `triage/assign` (master/human), `verify(ticket, passed, note)` (QA only).
 
+### 3.6b Knowledge (v0.2 U3 / lane C)
+
+**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of `USE_HEALTH_MOCKS` / E1).
+
+**`KnowledgeModel`:** `{entries[], candidates[], as_of, seq, project_id, project_name}`
+
+**`entries[]` (`KnowledgeEntry`):**
+- `id`, `kind` (`gotcha` | `invariant` | `decision` | `contract` | `benchmark`)
+- `scopes[]` (UI module group = first scope, or **unscoped**)
+- `title`, `summary` (max 600 chars)
+- `evidence[]`: `{path, start_line, end_line, line_hash}` (range/hash optional)
+- `author`, `status` (`proposed` | `active` | `needs_review` | `superseded`)
+- optional: `verified_at`, `subject`, `supersedes`
+
+**`candidates[]`:** `{kind, scopes, title, summary, evidence[]}` — at most three per report; append-only queue with no pagination yet.
+
+UI layout: group entries by module (first scope) then status; separate Candidates section with evidence links. Refresh (when live): `knowledge.*`.
+
+Packs show only `active` entries; the Knowledge page shows all statuses.
+
 ### 3.7 Tasks and gates (SDLC board)
 
 **`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, state, next_action, updated_at}`, where `state` is one of the code's `TASK_STATES` (`workflow.py`): `intake`, `assigned`, `planning`, `plan_review`, `in_progress`, `in_review`, `final_gate`, `done`, `blocked`, `cancelled`.
