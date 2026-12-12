@@ -1,0 +1,90 @@
+# ADR-0005: context and knowledge store
+
+Status: proposed (owner: ap-architect). The human decides through the PR. · Date: 2026-12-12
+
+Related: [roadmap-v0.2.md](../product/roadmap-v0.2.md) lanes B and C, PRD M7 and S2, `demon:docs/context-management.md`.
+
+## Context
+
+The human's goal (2026-12-12): **a new chat should have context.** Today a chat that registers gets a database row and nothing else. The origin build kept context in git-tracked files (`knowledge/modules.toml`, `entries.jsonl`, `goals.jsonl`, `sessions/`) read by two scripts outside the plane. That worked for one repository and one person but was never part of the product.
+
+Three kinds of context need a home:
+
+1. **Module map:** which paths, docs, tests and owners make up each part of the repository.
+2. **Knowledge entries:** gotchas, invariants, decisions, contracts and benchmarks, each with evidence.
+3. **Checkpoints:** handoffs that one chat leaves for the next.
+
+The plane database (`.agentplane/plane.db`) is local to one machine and is not in git. If knowledge lives only there, a teammate's chats never see it, and a lost database loses it.
+
+## Decision
+
+**Curated context is stored as files in git. The database indexes it. Raw material stays out of git.**
+
+| Store | Path | In git | Written by |
+|---|---|---|---|
+| Module map | `.agentplane/modules.toml` | yes | `scan` writes `.agentplane/modules.proposed.toml`; the human promotes it |
+| Knowledge entries | `.agentplane/knowledge/entries.jsonl` | yes | `knowledge` service after curator acceptance |
+| Knowledge candidates | `.agentplane/knowledge/candidates.jsonl` | yes | agents and automatic capture |
+| Checkpoints | `.agentplane/knowledge/checkpoints/<date>-<module>-<agent>.md` | yes | `checkpoint` |
+| Generated views | `.agentplane/knowledge/KNOWLEDGE.md`, `MODULES.md` | yes, generated | `knowledge render` |
+| Plane state | `.agentplane/plane.db` | no | services |
+| Search index | `.agentplane/index.db` | no | indexer ([ADR-0006](0006-semantic-repo-index.md)) |
+| Raw chat exports | `.agentplane/local/sessions/` | no | `sessions export` |
+
+Rules:
+
+- `init` writes a `.agentplane/.gitignore` that ignores `plane.db*`, `index.db*` and `local/`. Everything else under `.agentplane/` is meant to be committed.
+- The database holds an index of entries and checkpoints (ids, scopes, evidence paths, status, content hash) for fast queries and for the dashboard. It is rebuilt from the files when the hash differs, so the files win in any conflict.
+- Entries are **never edited in place**. A change appends a new entry that supersedes the old one. Superseded entries stay in the file and are excluded from packs and search.
+- Every entry has at least one evidence reference (`path` or `path:start-end`) with a hash of the cited lines taken when the entry was verified, and a `verified_at` time. The freshness check compares those hashes after every commit.
+- Status is `proposed`, `active`, `needs_review` or `superseded`. Only the curator (or the human) moves an entry to `active` or `superseded`. The daemon may move an entry only to `needs_review`, and it records why (evidence changed, file missing, review age passed, reported `wrong`). The status change is appended as an event line, not written over the entry.
+- Writes go through the service layer and are appended with a file lock, so two chats cannot interleave lines.
+
+### Knowledge reports
+
+Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a subagent's result, a chat's stop) carries a knowledge report:
+
+```json
+{
+  "candidates": [{"kind": "gotcha", "scopes": ["api"], "title": "…", "summary": "…", "evidence": ["src/x.py:40-52"]}],
+  "none_reason": null,
+  "used": [{"id": "entry-id", "verdict": "held"}]
+}
+```
+
+- `candidates` holds at most three entries; when it is empty, `none_reason` is required.
+- `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
+- The project setting `knowledge.require_report` is `on` (refuse the call), `warn` (accept and alert) or `off`. Default `on`.
+- Candidates go to `candidates.jsonl` with the reporting agent, its parent (for subagents) and the task or ticket id.
+- Context packs (`services/context.py`) read only through the index and the module map. They never read raw chat exports.
+
+## Consequences
+
+Positive:
+
+- A teammate who pulls the repository gets the module map, knowledge and handoffs, so their chats start with the same context.
+- Knowledge changes are reviewed in pull requests like code, and `git blame` shows who added what.
+- Losing the database loses no knowledge: `agentplane knowledge reindex` rebuilds it.
+- Import from `demon` is a format conversion, not a migration of live state.
+
+Negative or accepted:
+
+- Agents writing knowledge create diffs in the working tree. Agents must commit them with their change or in a separate `docs(knowledge)` commit. The curator role keeps the volume down.
+- A required report adds one step to closing work. The `none` reason keeps it cheap when nothing was learned.
+- Freshness depends on a curator working the `needs_review` queue. The controller alerts when the queue is older than its limit, but a team without a curator role will accumulate flagged entries; packs then shrink rather than mislead.
+- Two branches can both append entries. JSONL with one entry per line merges cleanly in most cases; a conflict is resolved by keeping both lines.
+- This repository's own `.gitignore` ignores the whole `.agentplane/` folder because it holds the team's working instance. That rule changes to the narrower ignore list above when this ADR is accepted.
+
+## Alternatives rejected
+
+- **Database only:** simplest to build, but context does not travel with the repository and is lost with the machine.
+- **Files only, no index:** packs and search would re-read and parse every file on every request; the dashboard could not query by scope or status.
+- **A separate knowledge repository:** an extra thing to clone and keep in step; knowledge would drift from the code it describes.
+- **The daemon rewrites stale entries itself:** deciding whether a claim is still true needs judgement, and N2 keeps generating models out of the daemon. The daemon flags; the curator decides.
+- **Optional knowledge reports:** the origin build started with agents remembering to run `knowledge add` and later added publish reminders and a distill step. Optional capture depends on the agent's memory at the end of a long chat, which is when context is weakest.
+
+## Owners
+
+- `ap-architect`: this ADR and the schemas for `modules.toml` and entries.
+- `ap-context`: knowledge and context services, import from `demon`.
+- `ap-qa`: reindex round-trip tests, supersede rules, staleness sweep.
