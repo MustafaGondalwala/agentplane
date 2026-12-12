@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from agentplane.cli import autostart as autostart_mod
 from agentplane.cli.autostart import (
+    autostart_config,
     autostart_label,
     install_autostart,
     uninstall_autostart,
@@ -61,3 +64,28 @@ def test_install_systemd_writes_unit(tmp_path: Path, monkeypatch: object) -> Non
     text = path.read_text(encoding="utf-8")
     assert "ExecStart=/opt/agentplane/bin/agentplane serve --detach" in text
     assert "WantedBy=default.target" in text
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+@pytest.mark.parametrize("name", [None, "my config.toml"])
+def test_a_written_unit_names_its_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, name: str | None
+) -> None:
+    monkeypatch.setattr(
+        autostart_mod,
+        "autostart_paths",
+        lambda: {"launchd": tmp_path / "a.plist", "systemd": tmp_path / "a.service"},
+    )
+    cfg = tmp_path / name if name else None
+
+    outcome = install_autostart(config_path=cfg, system=system, bin_path="/bin/ap", run=False)
+
+    assert autostart_config(Path(outcome["path"])) == (cfg.resolve() if cfg else None)
+
+
+def test_a_unit_without_a_command_is_refused(tmp_path: Path) -> None:
+    unit = tmp_path / "a.service"
+    unit.write_text("[Unit]\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="cannot read"):
+        autostart_config(unit)

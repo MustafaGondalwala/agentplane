@@ -24,7 +24,12 @@ from agentplane.api.errors import (
     ProjectRequiredError,
 )
 from agentplane.cli import task_verbs
-from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
+from agentplane.cli.autostart import (
+    autostart_config,
+    autostart_paths,
+    install_autostart,
+    uninstall_autostart,
+)
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
@@ -1581,14 +1586,49 @@ def _uninstall(
             f"this project's state is in {resolved.state_dir}"
         )
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
-    auto = uninstall_autostart()
-    set_daemon_autostart(False, config_path)
+    auto = _uninstall_autostart(resolved, config_path)
     purged = False
     if purge:
         _purge_state(resolved.state_dir)
         remove_project(resolved.id, config_path)
         purged = True
     return {**outcome, "autostart": auto, "purged": purged}
+
+
+def _uninstall_autostart(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    """Remove the login item only when it starts this config and no other project needs it.
+
+    There is one login item per user account, shared by every registered project.
+    """
+    unit = autostart_paths().get("launchd" if platform.system() == "Darwin" else "systemd")
+    if unit is not None and unit.is_file():
+        ours = (config_path or default_config_path()).expanduser().resolve()
+        try:
+            theirs = (autostart_config(unit) or default_config_path()).expanduser().resolve()
+        except ValueError as err:
+            return _kept_autostart(str(err))
+        if theirs != ours:
+            set_daemon_autostart(False, config_path)
+            return _kept_autostart(
+                f"the login item starts the daemon with another config: {theirs}"
+            )
+        others = sorted(
+            project.id
+            for project in list_projects(config_path)
+            if project.state_dir != resolved.state_dir and project.repo_path.is_dir()
+        )
+        if others:
+            return _kept_autostart(
+                f"other registered projects need the login item: {', '.join(others)}. "
+                "Drop one with: agentplane project remove <id>"
+            )
+    result = uninstall_autostart()
+    set_daemon_autostart(False, config_path)
+    return result
+
+
+def _kept_autostart(detail: str) -> dict[str, Any]:
+    return {"ok": True, "removed": [], "kept": True, "detail": detail}
 
 
 def _run_self_test(clock: Clock) -> dict[str, Any]:

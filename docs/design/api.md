@@ -16,7 +16,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
-| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. This is an HTTP rule, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
@@ -164,3 +164,11 @@ Lane D returns hits from hybrid search. The same shape is what a context pack ci
 ```
 
 `source` is `vector`, `keyword`, or `both`. `start_line` is at least 1. `end_line` is at least `start_line`. `score` is a finite number; a higher score ranks first. `symbol` and `module` are strings or null.
+
+## 9. Plan submission
+
+`POST /v1/projects/{p}/tasks/{id}/actions/submit-plan` takes `author`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The two flags default to `false` and must be JSON booleans.
+
+With `require_spec`, each step must be a work step ([ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md)), and the daemon reads the registered repository: standards refs must exist, `how` must be a line range of a file in it, a symbol named in `where` must be in the step's Python file, and `modify` and `delete` need an existing file or an earlier step that creates it. A symbol is named by one identifier in backticks, or by a snake_case, two-hump CamelCase or dotted name. A path that leaves the repository is refused and not read.
+
+A refused plan still answers `200`: the plan is stored with status `validation_failed`, `gate` is `null` and `validation.errors` lists the reasons.
