@@ -16,6 +16,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
@@ -258,6 +259,71 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         assert master["heavy_job"] is True
     finally:
         srv.stop()
+
+
+def test_mcp_submit_plan_enforces_require_spec_as_the_calling_agent(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    flow = WorkflowEngine(repo / ".agentplane", clock=lambda: START)
+    task_id = flow.create_task("Spec", "d")["task_id"]
+    flow.assign_task(task_id, "ap-core", assigned_by="human")
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def submit(**overrides: Any) -> dict[str, Any]:
+        step = {
+            "file": "mod.py",
+            "action": "test",
+            "where": "after `main`",
+            "what": "Cover it.",
+            "how": "mod.py:1-2",
+            "check": "pytest",
+        }
+        args: dict[str, Any] = {
+            "action": "submit_plan",
+            "task_id": task_id,
+            "author": "somebody-else",
+            "summary": "Cover the main function",
+            "steps": [step],
+            "inputs": ["mod.py"],
+            "outputs": ["test"],
+            "test_plan": ["pytest"],
+            "files_to_touch": ["mod.py"],
+            "require_spec": True,
+        }
+        args.update(overrides)
+        call = {"name": "plane_task", "arguments": args}
+        _, body = handler.handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+        return body
+
+    refused = json.loads(submit(steps=["free text"])["result"]["content"][0]["text"])["result"]
+    assert refused["gate"] is None
+    assert any("step must be an object" in e for e in refused["validation"]["errors"])
+
+    accepted = json.loads(submit()["result"]["content"][0]["text"])["result"]
+    assert accepted["validation"]["errors"] == []
+    assert accepted["plan"]["author"] == "ap-core"
+    assert accepted["plan"]["require_spec"] is True
 
 
 @pytest.mark.parametrize(

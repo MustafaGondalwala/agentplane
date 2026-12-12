@@ -124,7 +124,7 @@ export function HomeView({
                 {model.daemon.schema_version === null ? "" : ` · schema ${model.daemon.schema_version}`}
                 {model.daemon.doctor.length === 0
                   ? ""
-                  : ` · doctor: ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
+                  : ` · ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
               </p>
             ) : (
               <p>Daemon status was not returned.</p>

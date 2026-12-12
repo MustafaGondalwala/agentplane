@@ -25,7 +25,7 @@ Standard output is the protocol channel for the stdio shim. Nothing else may be 
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
 
-The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`; `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`; `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
 
 | Tool | Purpose | Origin tool |
 |---|---|---|
@@ -41,6 +41,8 @@ The table is the design. The actions implemented today are: `plane_ask` `ask`, `
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).
 
 Every tool accepts the same identity rules (§4) and returns the same envelope (§3).
+
+`plane_task` `submit_plan` takes `task_id`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The author is the calling agent. The flags must be JSON booleans. The checks are those of `POST …/tasks/{id}/actions/submit-plan` (`docs/design/api.md` §9).
 
 ## 3. Result envelope
 
@@ -75,6 +77,7 @@ These are enforced in the tool layer and tested there (`docs/testing.md` section
 
 ## 6. Schemas and snapshots
 
+- Each input schema declares the tool's actions as an `enum` and every argument it reads; `agent_id` is declared on every tool. A test compares the schemas with the dispatcher.
 - Tool names, input schemas and output envelopes are snapshotted in `tests/fixtures/contract/mcp_tools.json`.
 - A change to a snapshot is reviewed like an API change (`docs/design/api.md` §6): additive changes are allowed; a removed or renamed field is breaking and needs a version note.
 - JSON-RPC errors are JSON-RPC error objects. A traceback never goes to stdout.
