@@ -1,16 +1,20 @@
-"""A fresh migrated database matches the origin plane schema exactly (schema-diff test).
+"""A migration-1 database matches the origin plane schema exactly (schema-diff test).
 
 The golden fixture is the sqlite_master text and the full PRAGMA table_info of a
 database created by the origin plane's ``init_schema``. It contains no data.
+Migration 2 adds the knowledge index and is checked separately, so the golden
+file stays the origin schema.
 """
 
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from agentplane.storage.db import write_connection
+from agentplane.storage.migrations import LATEST_VERSION, MIGRATIONS, schema_version
 
 GOLDEN = Path(__file__).parent / "golden_schema_v1.json"
 
@@ -35,8 +39,24 @@ def _columns(conn: Any) -> dict[str, list[list[Any]]]:
     return out
 
 
-def test_fresh_database_matches_golden_schema(tmp_path: Path) -> None:
+def test_migration_1_matches_golden_schema(tmp_path: Path) -> None:
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    conn = sqlite3.connect(tmp_path / "v1.db")
+    conn.row_factory = sqlite3.Row
+    MIGRATIONS[0].apply(conn)
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    assert schema_version(conn) == 1
+    assert _objects(conn) == golden["objects"]
+    assert _columns(conn) == golden["columns"]
+    conn.close()
+
+
+def test_latest_migration_adds_the_knowledge_index(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
-        assert _objects(conn) == golden["objects"]
-        assert _columns(conn) == golden["columns"]
+        assert schema_version(conn) == LATEST_VERSION == 2
+        names = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert {"knowledge_sources", "knowledge_records", "knowledge_record_scopes"} <= names

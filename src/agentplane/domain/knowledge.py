@@ -9,6 +9,8 @@ files or store entries. Database reads and the sweep stay in
 from __future__ import annotations
 
 import fnmatch
+import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -31,13 +33,17 @@ __all__ = [
     "VERDICTS",
     "EntryValidation",
     "Evidence",
+    "IndexedRecord",
     "KnowledgeCandidate",
     "KnowledgeEntry",
+    "KnowledgeError",
     "KnowledgeReport",
     "ReportValidation",
     "StatusEvent",
     "StatusEventValidation",
     "UsedEntry",
+    "evidence_line_hash",
+    "fold_jsonl",
     "match_contract",
     "rel_path",
     "validate_entry",
@@ -634,3 +640,119 @@ def _repo_path(path: str, label: str) -> tuple[str | None, str | None]:
 
 def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+class KnowledgeError(ValueError):
+    """A knowledge line or a new write breaks the store rules."""
+
+
+@dataclass(frozen=True, slots=True)
+class IndexedRecord:
+    """One entry line after status events. The file line itself is not rewritten."""
+
+    line_no: int
+    record_id: str
+    status: str
+    kind: str | None
+    subject: str | None
+    scopes: tuple[str, ...]
+    payload_sha256: str
+
+
+def evidence_line_hash(
+    text: str, start_line: int | None = None, end_line: int | None = None
+) -> str:
+    """Return the sha256 of the cited lines, joined by newlines.
+
+    Lines are 1-based and inclusive. Both ends of the range hash the whole text.
+    """
+    lines = text.splitlines()
+    if start_line is None and end_line is None:
+        chosen = lines
+    else:
+        if start_line is None or end_line is None:
+            raise KnowledgeError("line range needs both start_line and end_line")
+        if start_line < 1 or end_line < start_line or end_line > len(lines):
+            raise KnowledgeError("line range is outside the file")
+        chosen = lines[start_line - 1 : end_line]
+    return hashlib.sha256("\n".join(chosen).encode("utf-8")).hexdigest()
+
+
+def fold_jsonl(text: str) -> tuple[IndexedRecord, ...]:
+    """Fold entry lines and later status events into current index rows.
+
+    A repeated entry id is an error. A status event for an unknown id is an
+    error. Entry lines are not passed through :func:`validate_entry`, so an
+    imported origin line keeps its own keys and status.
+    """
+    entries: dict[str, IndexedRecord] = {}
+    order: list[str] = []
+    events: list[tuple[str, str]] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        raw = _object(line, line_no)
+        if raw.get("type") == "status":
+            checked = validate_status_event(raw)
+            if not checked.ok or checked.event is None:
+                detail = "; ".join(checked.errors)
+                raise KnowledgeError(f"line {line_no}: {detail}")
+            events.append((checked.event.id, checked.event.status))
+            continue
+        record_id = _record_id(raw, line_no)
+        if record_id in entries:
+            raise KnowledgeError(f"id {record_id} is repeated")
+        entries[record_id] = IndexedRecord(
+            line_no=line_no,
+            record_id=record_id,
+            status=_text(raw.get("status")) or "proposed",
+            kind=_text(raw.get("kind")),
+            subject=_text(raw.get("subject")),
+            scopes=_scope_list(raw),
+            payload_sha256=hashlib.sha256(line.strip().encode("utf-8")).hexdigest(),
+        )
+        order.append(record_id)
+    for record_id, status in events:
+        current = entries.get(record_id)
+        if current is None:
+            raise KnowledgeError(f"status event names unknown id {record_id}")
+        entries[record_id] = IndexedRecord(
+            line_no=current.line_no,
+            record_id=current.record_id,
+            status=status,
+            kind=current.kind,
+            subject=current.subject,
+            scopes=current.scopes,
+            payload_sha256=current.payload_sha256,
+        )
+    return tuple(entries[record_id] for record_id in order)
+
+
+def _object(line: str, line_no: int) -> dict[str, Any]:
+    try:
+        parsed: Any = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise KnowledgeError(f"line {line_no} is not JSON") from exc
+    if not isinstance(parsed, dict):
+        raise KnowledgeError(f"line {line_no} must be an object")
+    return {str(key): value for key, value in parsed.items()}
+
+
+def _record_id(raw: Mapping[str, Any], line_no: int) -> str:
+    value = raw.get("id")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return f"line-{line_no}"
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _scope_list(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    value = raw.get("scopes", raw.get("scope"))
+    if not isinstance(value, list):
+        return ()
+    return tuple(item.strip() for item in value if isinstance(item, str) and item.strip())

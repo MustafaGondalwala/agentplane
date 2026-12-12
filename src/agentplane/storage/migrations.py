@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from agentplane.storage.schema import ENSURE_COLUMNS_V1, SCHEMA_V1_SQL
+from agentplane.storage.schema import ENSURE_COLUMNS_V1, KNOWLEDGE_INDEX_SQL, SCHEMA_V1_SQL
 
 __all__ = ["LATEST_VERSION", "MIGRATIONS", "migrate", "schema_version"]
 
@@ -48,7 +48,16 @@ def _apply_v1(conn: sqlite3.Connection) -> None:
         _ensure_columns(conn, table, cols)
 
 
-MIGRATIONS: Final[tuple[Migration, ...]] = (Migration(version=1, apply=_apply_v1),)
+def _apply_v2(conn: sqlite3.Connection) -> None:
+    """Add the knowledge index. Rows are rebuilt from files, so there is no backfill."""
+    for statement in _statements(KNOWLEDGE_INDEX_SQL):
+        conn.execute(statement)
+
+
+MIGRATIONS: Final[tuple[Migration, ...]] = (
+    Migration(version=1, apply=_apply_v1),
+    Migration(version=2, apply=_apply_v2),
+)
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
 

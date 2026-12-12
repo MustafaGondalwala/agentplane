@@ -306,6 +306,34 @@ SCHEMA_V1_SQL: Final = """
         );
         """
 
+# Migration 2. The files under the knowledge directory stay the source of truth.
+# These tables are an index rebuilt when the file hash changes. SCHEMA_V1_SQL is untouched.
+KNOWLEDGE_INDEX_SQL: Final = """
+        CREATE TABLE IF NOT EXISTS knowledge_sources (
+            path TEXT PRIMARY KEY,
+            content_sha256 TEXT NOT NULL,
+            indexed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS knowledge_records (
+            source_path TEXT NOT NULL,
+            line_no INTEGER NOT NULL,
+            record_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            kind TEXT,
+            subject TEXT,
+            payload_sha256 TEXT NOT NULL,
+            PRIMARY KEY (source_path, line_no)
+        );
+        CREATE INDEX IF NOT EXISTS idx_knowledge_records_id ON knowledge_records(record_id);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_records_status ON knowledge_records(status);
+        CREATE TABLE IF NOT EXISTS knowledge_record_scopes (
+            source_path TEXT NOT NULL,
+            line_no INTEGER NOT NULL,
+            scope TEXT NOT NULL,
+            PRIMARY KEY (source_path, line_no, scope)
+        );
+        """
+
 ENSURE_COLUMNS_V1: Final[tuple[tuple[str, dict[str, str]], ...]] = (
     (
         "threads",
