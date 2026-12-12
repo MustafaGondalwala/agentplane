@@ -165,7 +165,7 @@ def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
     state = repo / ".agentplane"
     flow = WorkflowEngine(state)
     tid = flow.create_task("Spec", "d")["task_id"]
-    flow.assign_task(tid, "dev")
+    flow.assign_task(tid, "dev", assigned_by="human")
     cfg = repo.parent / "config.toml"
     runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0)
     flags: list[str] = []
