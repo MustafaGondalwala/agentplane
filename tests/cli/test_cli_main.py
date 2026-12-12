@@ -940,3 +940,41 @@ def test_doctor_rejects_a_world_readable_token_file(
     rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
     assert rc == 1
     assert _checks(body)["token"]["next"] == "agentplane init --yes"
+
+
+def test_join_prints_paste_prompt_without_banner(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    rc = main(
+        ["--config", str(cfg), "join", "--role", "coding", "--module", "cli"],
+        env={},
+        cwd=repo,
+        clock=lambda: START,
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "project:" not in out
+    assert "agentplane project `demo`" in out
+    assert "agent `coding-1`" in out
+    assert "agentplane --as coding-1 agent register" in out
+    assert "agentplane --as coding-1 listen" in out
+    assert "Module for this chat: `cli`" in out
+    assert out.endswith("ready (module cli).\n")
+
+
+def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    rc, body = _run_json(
+        ["--config", str(cfg), "join", "--role", "qa", "--id", "ap-qa"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc == 0
+    result = body["result"]
+    assert result["project_id"] == "demo"
+    assert result["role"] == "qa"
+    assert result["agent_id"] == "ap-qa"
+    assert result["module"] is None
+    assert "agentplane --as ap-qa listen" in result["prompt"]
