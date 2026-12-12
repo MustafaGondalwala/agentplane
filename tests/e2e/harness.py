@@ -156,7 +156,11 @@ class Plane:
         body: dict[str, Any] = {"agent_id": agent, "tier": tier, "role": "coding"}
         if parent:
             body["parent_agent"] = parent
-        self.api("POST", project, "agents", body)
+        if tier != "master":
+            self.api("POST", project, "agents", body)
+            return
+        status, payload = self.as_human("POST", f"/v1/projects/{project}/agents", body)
+        assert status == 200, payload
 
     def tick(self) -> dict[str, Any]:
         """One scheduler pass over every registered project."""

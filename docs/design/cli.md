@@ -35,7 +35,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack; the listen loop with `sync --advance`; `reply`, `ask` and `thread close`). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
 | `agentplane context [--module \| --role \| --task] [--budget n] [--section <name>]` | Print the context pack. `--section` prints one section whole, such as one the pack listed as omitted (the pack prints the command with its selector); without a selector it uses the agent's role | lane B |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
-| `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
+| `agentplane agent register \| list \| grant \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters). `grant <id> --tier <tier>` is human only | F30, ADR-0004 |
 | `agentplane sync` | Unread events, actionable tasks, pending gates, inbox. `--format hook` for hooks | F15, F25 |
 | `agentplane listen` | Block until a wake for the agent arrives, then exit (see §5) | F16 |
 | `agentplane ask` | Ask or order another agent; `--wait` blocks for the reply. Sender and recipient must be registered ids, `human`, or the master address | F4 |
@@ -58,7 +58,9 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 
 **Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
 
-**Settings that grant rights (ADR-0008).** `settings set` changes `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` only at an interactive terminal with no agent identity (none, or `--as human`). `master_address` is a delivery address and grants nothing. `doctor` lists these values.
+**Settings that grant rights (ADR-0008).** `settings set` changes `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` only at an interactive terminal with no agent identity (none, or `--as human`). `master_address` is a delivery address and grants nothing. `doctor` lists these values and who holds tier `master`.
+
+**Tier `master` (ADR-0008).** A chat registers without it; the human then runs `agentplane agent grant <id> --tier master`. The grant stays with the agent id: registering again without `--tier`, or with the tier it already has, needs no human.
 
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with `headersHelper: agentplane mcp-headers` (never the token), a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
