@@ -48,6 +48,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     # External signals: locks file and knowledge directory. Empty = disabled.
     "controller_locks_file": "",
     "controller_knowledge_dir": "",
+    # N6: allow openai-compatible embedding hosts that are not loopback (ADR-0006).
+    "index.allow_remote": "false",
 }
 
 

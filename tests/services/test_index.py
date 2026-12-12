@@ -29,6 +29,66 @@ def test_get_provider_stub_and_none() -> None:
     assert get_provider("none").dim == 0
 
 
+def test_openai_compatible_requires_allow_remote() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match=r"index\.allow_remote"):
+        get_provider(
+            "openai-compatible",
+            openai_base_url="https://api.openai.com/v1",
+            allow_remote=False,
+        )
+    ok = get_provider(
+        "openai-compatible",
+        openai_base_url="https://api.openai.com/v1",
+        allow_remote=True,
+    )
+    assert ok.name == "openai-compatible"
+
+
+def test_index_reads_allow_remote_from_project_config(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "config.toml").write_text("[index]\nallow_remote = true\n", encoding="utf-8")
+    # Remote host without --allow-remote must succeed via config.toml (N6).
+    # We only construct the provider path; stub sync still uses stub.
+    from agentplane.cli.main import _index_allow_remote
+
+    assert _index_allow_remote(repo, None, flag=False) is True
+    assert _index_allow_remote(tmp_path / "empty", None, flag=False) is False
+
+
+def test_index_reads_allow_remote_from_plane_setting(tmp_path: Path) -> None:
+    from agentplane.cli.main import _index_allow_remote
+    from agentplane.cli.project import ResolvedProject
+    from agentplane.storage.db import database_file, write_connection
+    from agentplane.storage.repositories.settings import set_setting
+
+    repo = _mini_repo(tmp_path)
+    state = tmp_path / "plane-state"
+    with write_connection(state) as conn:
+        set_setting(conn, "index.allow_remote", "true", now="t0")
+    resolved = ResolvedProject(
+        id="p1",
+        name="p1",
+        repo_path=repo,
+        state_dir=state,
+        db_path=database_file(state),
+        source="test",
+    )
+    assert _index_allow_remote(repo, resolved, flag=False) is True
+    off = ResolvedProject(
+        id="p2",
+        name="p2",
+        repo_path=repo,
+        state_dir=tmp_path / "empty-state",
+        db_path=tmp_path / "empty-state" / "plane.db",
+        source="test",
+    )
+    assert _index_allow_remote(repo, off, flag=False) is False
+
+
 def test_sync_index_stub_and_incremental(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
