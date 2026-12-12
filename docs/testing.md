@@ -187,6 +187,9 @@ CI job: `e2e five-minute (macos)` runs `uv run pytest tests/e2e -q` on `macos-la
 - Coverage is never met by excluding files. The only exclusion is `src/agentplane/web/*` (prebuilt UI output). It needs
   a review comment and an issue reference: issue #17 tracks it, together with the UI coverage gate for `ui/src`.
 
+`ui/src` has its own gate in `ui/vitest.config.ts`, enforced in CI by `pnpm test:coverage`: statements and lines
+≥ 55%, branches ≥ 68%, functions ≥ 46%. These are floors just under the first measurement, not targets.
+
 ## 12. Flaky-test policy
 
 - A flaky test is one that fails and passes on the same commit. It is a defect, not a fact of life.

@@ -7,10 +7,17 @@ this port, so the ticket service does not import the knowledge service.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
-__all__ = ["BackgroundJobs", "EmbeddingProvider", "KnowledgeSink", "ListenerHealth"]
+__all__ = [
+    "BackgroundJobs",
+    "EmbeddingProvider",
+    "KnowledgeSink",
+    "ListenerHealth",
+    "ListenerHealthFactory",
+]
 
 
 class ListenerHealth(Protocol):
@@ -18,6 +25,14 @@ class ListenerHealth(Protocol):
 
     def state(self, agent_id: str) -> Mapping[str, Any]:
         """Return ``{"health": "up"|"down"|"hung", "down_since": "<iso>"|None}``."""
+
+
+ListenerHealthFactory = Callable[[Path], ListenerHealth]
+"""Builds the ``ListenerHealth`` of one project from its state directory.
+
+The daemon serves many projects and listener pidfiles live per project, so
+interfaces receive a factory instead of one adapter.
+"""
 
 
 class BackgroundJobs(Protocol):
