@@ -264,7 +264,7 @@ If the anchor is missing, the pattern does not fit, or the check fails twice, it
 **How the result is checked.** The reviewer checks the diff against the spec and the standards. QA verifies the acceptance checks. The executor's knowledge report (lane C1) records which steps did not match the code, so the planner writes better specs next time.
 
 **Done when:**
-- `validate_plan` refuses free-text steps, missing anchors, missing checks and steps over the size limit;
+- when a plan sets `require_spec`, `validate_plan` refuses steps that are not work-spec objects, steps with no check, and steps over the size limit. Free-text steps stay valid when `require_spec` is off (a strong agent may still take plain steps). Anchor, `how` range, and standards-heading checks wait on the symbol map;
 - on a set of 10 real tasks from this repository with specs written by a strong model, a small model (for example `composer-2.5-fast`) completes at least 8 with no human edits and no file touched outside its spec;
 - every blocked step reaches the planner as an `ask`, never as an improvised change.
 
