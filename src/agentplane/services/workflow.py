@@ -410,10 +410,14 @@ class WorkflowEngine:
         assigned_by: str | None = None,
         start_planning: bool = True,
     ) -> dict[str, Any]:
+        """Master/human: set the first assignee, reviewer and QA agent of a task."""
         if not assignee:
             raise ValueError("assignee is required")
+        by = (assigned_by or "").strip()
         now = self._now()
         with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, by):
+                raise PermissionError("only a master or the human can assign a task")
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
@@ -429,11 +433,10 @@ class WorkflowEngine:
                 state=new_state,
                 now=now,
             )
-            sender = assigned_by or master_address(conn)
             bus.publish(
                 conn,
                 channel="task",
-                from_agent=sender,
+                from_agent=by,
                 to_agent=assignee,
                 kind="task.assigned",
                 summary=f"Assigned {task_id} -> {assignee} (state={new_state}): {task['title']}",

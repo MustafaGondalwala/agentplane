@@ -119,7 +119,7 @@ def test_reconcile_detects_mismatches_overdue_etas_and_dedupes_nudges(tmp_path: 
 
     # 4. Pending gate
     task = wf_svc.create_task("Task", "Desc")
-    wf_svc.assign_task(task["task_id"], "ap-core")
+    wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     wf_svc.submit_plan(
         task["task_id"],
         "ap-core",
@@ -189,7 +189,7 @@ def test_quarantine_releases_tickets_and_task_leases(tmp_path: Path) -> None:
     tk_svc.triage(tk["ticket_id"], "master", root_cause="r", acceptance=["a"])
     tk_svc.assign(tk["ticket_id"], "master", owner="ap-core")
     task = wf_svc.create_task("Task", "Desc")
-    wf_svc.assign_task(task["task_id"], "ap-core")
+    wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     wf_svc.acquire_lease(task["task_id"], "ap-core")
 
     with pytest.raises(PermissionError, match="moderator"):
@@ -229,7 +229,7 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
     clock = Clock()
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
     task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/agentplane/cli/"])
-    wf_svc.assign_task(task["task_id"], "ap-core")
+    wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     _rewrite_agent(
         tmp_path,
         "ap-core",
