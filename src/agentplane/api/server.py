@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -70,6 +71,16 @@ class _DaemonHTTPServer(ThreadingHTTPServer):
         self.mcp_handler = mcp_handler
         self.web_dir = web_dir
         super().__init__(server_address, _RequestHandler)
+
+    def server_bind(self) -> None:
+        """Bind without the ``socket.getfqdn`` reverse lookup ``HTTPServer`` does.
+
+        The lookup can take seconds on some macOS hosts, and a loopback daemon has no use for it.
+        """
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
 
 
 class _RequestHandler(BaseHTTPRequestHandler):

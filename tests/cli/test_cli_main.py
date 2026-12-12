@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import socketserver
 import sys
 import threading
 from datetime import UTC, datetime
@@ -587,10 +588,17 @@ class _StubDaemon(BaseHTTPRequestHandler):
         return
 
 
+class _StubServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Skip the slow ``socket.getfqdn`` lookup ``HTTPServer`` does on some macOS hosts."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", int(self.server_address[1])
+
+
 def test_http_first_client_uses_daemon_when_it_is_up(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _StubDaemon)
+    httpd = _StubServer(("127.0.0.1", 0), _StubDaemon)
     httpd.posts = []  # type: ignore[attr-defined]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
