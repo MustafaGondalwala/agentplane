@@ -66,11 +66,10 @@ export function projectPath(project: string, ...parts: string[]): string {
   return `/v1/projects/${encoded.join("/")}`;
 }
 
+/** The pair page stores the session CSRF token under this key (api/server.py, ADR-0002). */
 function csrfToken(): string | null {
-  if (typeof document === "undefined") return null;
-  const meta = document.querySelector('meta[name="agentplane-csrf"]');
-  const content = meta?.getAttribute("content");
-  return content && content.length > 0 ? content : null;
+  if (typeof sessionStorage === "undefined") return null;
+  return sessionStorage.getItem("ap_csrf") || null;
 }
 
 async function parseBody(response: Response): Promise<unknown> {

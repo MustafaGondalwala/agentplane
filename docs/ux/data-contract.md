@@ -13,7 +13,7 @@ This file says **what the UI reads and writes**. It does not fix endpoint names 
 - **Freshness.** Every read returns `as_of` (server time) and `seq` (last event sequence applied to the response). The UI uses `seq` to resume the stream.
 - **Pagination.** Lists take `limit` (default 50, max 200) and `cursor` (opaque). Responses return `next_cursor` or null.
 - **Errors.** Typed: `{code, message, project, retryable}`. Codes the UI branches on: `project_mismatch`, `not_found`, `forbidden_human_only`, `stale_head` (M13), `rate_limited` (nudge), `daemon_unavailable`, `session_expired`.
-- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and a per-session CSRF token; ap-architect to confirm.
+- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and the per-session CSRF token in `X-AgentPlane-CSRF`. The pair page stores it in `sessionStorage` under `ap_csrf`, so only the tab that paired can write; other tabs can read.
 - **Idempotency.** Every write carries a client `request_id`; repeating it returns the first result. Needed so a double-click or a retry after a lost response does not send two nudges or two decisions.
 - **Times.** UTC ISO 8601 with offset. The UI formats them.
 
