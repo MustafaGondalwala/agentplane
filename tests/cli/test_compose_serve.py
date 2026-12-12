@@ -107,7 +107,7 @@ def test_daemon_reads_each_projects_listener_pidfiles(tmp_path: Path) -> None:
 
 def test_serve_parser_defaults() -> None:
     args = build_parser().parse_args([])
-    assert args.port == 8766
+    assert args.port is None
     assert args.rotate is False
     assert args.interval == 15.0
     assert args.config is None

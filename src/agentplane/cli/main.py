@@ -21,9 +21,9 @@ from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
-    DEFAULT_PORT,
     ResolvedProject,
     add_project,
+    configured_port,
     default_config_path,
     ensure_bearer_token,
     ensure_state_gitignore,
@@ -38,7 +38,13 @@ from agentplane.cli.project import (
     set_daemon_autostart,
 )
 from agentplane.cli.serve import main as serve_main
-from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
+from agentplane.cli.serve import (
+    port_blocked,
+    port_busy_detail,
+    port_open,
+    read_daemon_pid,
+    start_detached,
+)
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
@@ -240,6 +246,13 @@ def _apply_global_defaults(args: argparse.Namespace) -> None:
             setattr(args, key, value)
 
 
+def _port_number(text: str) -> int:
+    port = int(text)
+    if not 0 < port < 65536:
+        raise argparse.ArgumentTypeError(f"port must be 1-65535, got {port}")
+    return port
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``agentplane`` argument parser."""
     shared = _global_parent()
@@ -264,6 +277,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("path", nargs="?", default=".", help="Repository path")
     sp.add_argument("--id", dest="project_id", default=None)
     sp.add_argument("--name", default=None)
+    sp.add_argument(
+        "--port",
+        type=_port_number,
+        help="Daemon port, saved in the user config (default: the saved port, else 8766)",
+    )
     sp.add_argument(
         "--yes",
         action="store_true",
@@ -358,7 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sp_serve = add(sub, "serve", help="Run the local daemon")
-    sp_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    sp_serve.add_argument("--port", type=int)
     sp_serve.add_argument("--rotate", action="store_true")
     sp_serve.add_argument("--interval", type=float, default=15.0)
     sp_serve.add_argument(
@@ -544,6 +562,17 @@ def _run_command(
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
+        # Refuse a port that cannot work before anything is written.
+        port = args.port or configured_port(cfg)
+        running = read_daemon_pid(cfg)
+        if running is not None and port != configured_port(cfg):
+            raise ValueError(
+                f"the daemon (pid {running}) is running on port {configured_port(cfg)}. "
+                f"next: kill {running}, then agentplane init --port {port}"
+            )
+        blocked = port_blocked(port, cfg)
+        if blocked is not None:
+            return 1, {"daemon": {"ok": False, "detail": blocked}}, None
         sdir = repo / ".agentplane"
         sdir.mkdir(parents=True, exist_ok=True)
         # Before the database exists, so it is never visible to ``git add``.
@@ -551,9 +580,7 @@ def _run_command(
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
         rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
-        token = ensure_bearer_token(cfg)
-        doc = load_user_config(cfg)
-        port = int((doc.get("daemon") or {}).get("port") or DEFAULT_PORT)
+        token = ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
         try:
@@ -670,7 +697,8 @@ def _run_command(
             return 0, {"removed": remove_project(args.project_id, cfg)}, None
 
     if cmd == "serve":
-        argv = ["--port", str(args.port), "--interval", str(args.interval)]
+        argv = [] if args.port is None else ["--port", str(args.port)]
+        argv.extend(["--interval", str(args.interval)])
         if args.rotate:
             argv.append("--rotate")
         if args.detach:
@@ -1093,16 +1121,12 @@ def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
 
 
 def _doctor_port(config_path: Path | None) -> dict[str, Any]:
-    doc = load_user_config(config_path)
-    port = int((doc.get("daemon") or {}).get("port") or DEFAULT_PORT)
+    port = configured_port(config_path)
     pid = read_daemon_pid(config_path)
     if port_open(port) and pid is not None:
         return _check("port", True, f"port {port} is open", None)
     if port_open(port):
-        detail = (
-            f"port {port} is in use by another process. "
-            f"next: stop the process on {port}, then {_NEXT_DETACH}"
-        )
+        detail = port_busy_detail(port, config_path)
         return _check("port", False, detail, _NEXT_DETACH)
     return _check("port", False, f"port {port} is closed. next: {_NEXT_DETACH}", _NEXT_DETACH)
 
