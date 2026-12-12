@@ -10,16 +10,21 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ForbiddenError,
     ProjectMismatchError,
     ProjectRequiredError,
     UnauthorizedError,
 )
+from agentplane.api.goal_body import goal_arguments, goal_status
+from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ResolvedProject,
     get_project,
     knowledge_store,
     resolve_project,
 )
+from agentplane.domain.bus import is_reserved_event
+from agentplane.domain.talk import HUMAN
 from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
@@ -138,12 +143,19 @@ class McpHttpHandler:
                 details={"bound_project": resolved.id, "requested_project": str(explicit_project)},
             )
 
-        actor = str(args_map.get("agent_id") or header_agent or "").strip()
+        declared = str(args_map.get("agent_id") or "").strip()
+        bound = str(header_agent or "").strip()
+        if declared and bound and declared != bound:
+            raise ForbiddenError(f"agent_id {declared!r} contradicts the session agent {bound!r}")
+        actor = declared or bound
         if not actor:
             raise UnauthorizedError("agent identity is required for MCP tool calls")
 
+        if actor == HUMAN:
+            raise ForbiddenError("an MCP call cannot act as 'human'; use the dashboard")
+
         with read_connection(resolved.state_dir) as conn:
-            if agents_repo.get_agent(conn, actor) is None and actor != "human":
+            if agents_repo.get_agent(conn, actor) is None:
                 raise UnauthorizedError(
                     f"agent {actor!r} is not registered in project {resolved.id!r}"
                 )
@@ -239,34 +251,39 @@ class McpHttpHandler:
 
         if name == "plane_task":
             if action == "create_goal":
-                return wf_svc.create_goal(
-                    str(args.get("title") or ""),
-                    description=str(args.get("description") or ""),
-                    parent_id=args.get("parent_id"),
-                    owner=str(args.get("owner") or "human"),
-                    priority=int(args.get("priority") or 2),
-                    acceptance=list(args.get("acceptance") or []),
-                    created_by=actor,
-                )
+                return wf_svc.create_goal(created_by=actor, **goal_arguments(args))
             if action == "list_goals":
-                return wf_svc.list_goals(status=args.get("status"))
+                return wf_svc.list_goals(status=goal_status(args.get("status")))
             if action == "list":
                 return wf_svc.list_tasks(state=args.get("state"), assignee=args.get("assignee"))
             if action == "board":
                 return wf_svc.board_snapshot()
+            if action == "submit_plan":
+                return wf_svc.submit_plan(
+                    str(args.get("task_id") or ""),
+                    actor,
+                    repo_root=resolved.repo_path,
+                    **plan_arguments(args),
+                )
 
         if name == "plane_bus":
             if action == "sync":
                 return wf_svc.sync_agent(actor, advance_cursor=bool(args.get("advance", False)))
             if action == "publish":
                 now = iso(self._clock())
+                channel = str(args.get("channel") or "chat")
+                kind = str(args.get("kind") or "chat.note")
+                if is_reserved_event(channel, kind):
+                    raise ForbiddenError(
+                        "gate, system and task events are emitted by the plane only"
+                    )
                 with write_connection(sdir) as conn:
                     return bus.publish(
                         conn,
-                        channel=str(args.get("channel") or "chat"),
+                        channel=channel,
                         from_agent=actor,
                         to_agent=str(args.get("to_agent") or "all"),
-                        kind=str(args.get("kind") or "chat.note"),
+                        kind=kind,
                         summary=str(args.get("summary") or ""),
                         now=now,
                     )

@@ -97,13 +97,19 @@ def test_goal_is_planned_dispatched_and_closed(
         "POST",
         project,
         "tasks",
-        {"title": "Two files", "description": "d", "goal_id": goal_id, "module": "app"},
+        {
+            "title": "Two files",
+            "description": "d",
+            "goal_id": goal_id,
+            "module": "app",
+            "created_by": MASTER,
+        },
     )["task"]["task_id"]
     plane.api(
         "POST",
         project,
         f"tasks/{task_id}/actions/assign",
-        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa", "assigned_by": "human"},
+        {"assignee": LEAD, "reviewer": "ap-review", "qa_agent": "ap-qa", "assigned_by": MASTER},
     )
     submitted = plane.api(
         "POST",
@@ -123,12 +129,7 @@ def test_goal_is_planned_dispatched_and_closed(
 
     rc, early = plane.cli("work", "materialize", "--task", task_id, cwd=repo)
     assert rc != 0, f"work items before Gate 1: {early}"
-    plane.api(
-        "POST",
-        project,
-        f"gates/{submitted['gate']['gate_id']}/actions/decide",
-        {"decision": "approved", "decided_by": "human"},
-    )
+    plane.decide_gate(project, submitted["gate"]["gate_id"])
     assert _states(plane, project, task_id) == "in_progress"
 
     with monkeypatch.context() as patched:
@@ -195,12 +196,7 @@ def test_goal_is_planned_dispatched_and_closed(
             {"reviewer": reviewer, "kind": kind, "verdict": "pass", "summary": "ok"},
         )
     assert _states(plane, project, task_id) == "final_gate"
-    plane.api(
-        "POST",
-        project,
-        f"gates/{reviews['gate']['gate_id']}/actions/decide",
-        {"decision": "approved", "decided_by": "human"},
-    )
+    plane.decide_gate(project, reviews["gate"]["gate_id"])
 
     assert _states(plane, project, task_id) == "done"
     (goal,) = workflow.list_goals()

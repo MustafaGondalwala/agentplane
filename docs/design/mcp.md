@@ -25,7 +25,7 @@ Standard output is the protocol channel for the stdio shim. Nothing else may be 
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
 
-The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `create_goal`, `list_goals` (`create_goal` records the calling agent as creator); `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`, `create_goal`, `list_goals` (`create_goal` records the calling agent as creator; `owner` is who the goal is for and defaults to `human`); `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
 
 | Tool | Purpose | Origin tool |
 |---|---|---|
@@ -41,6 +41,8 @@ The table is the design. The actions implemented today are: `plane_ask` `ask`, `
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).
 
 Every tool accepts the same identity rules (§4) and returns the same envelope (§3).
+
+`plane_task` `submit_plan` takes `task_id`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The author is the calling agent. The flags must be JSON booleans. The checks are those of `POST …/tasks/{id}/actions/submit-plan` (`docs/design/api.md` §9).
 
 ## 3. Result envelope
 
@@ -60,7 +62,8 @@ Each tool result is JSON text with:
 
 ## 4. Identity and project binding
 
-- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7).
+- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7). `human` is refused on every MCP call (`forbidden`). An `agent_id` argument that differs from the `X-AgentPlane-Agent` header (or the stdio default) is refused.
+- **Reserved events.** `plane_bus` `publish` and `agentplane bus publish` refuse the `gate` and `system` channels and `gate.*` and `task.*` kinds. Only the plane emits them.
 - **Binding.** One MCP session is bound to one project for its lifetime. A tool call that names a different project id gets `project_mismatch` and is not executed.
 - **No silent fallback.** An unbound session with no identity gets `unauthorized`, not a default agent. The F3 env fallback is kept only as an explicit, reported source.
 

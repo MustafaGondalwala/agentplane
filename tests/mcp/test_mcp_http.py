@@ -8,11 +8,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentplane.api.auth import AuthManager
+from agentplane.api.errors import ForbiddenError, InvalidStatusError, InvalidTransitionError
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
@@ -257,6 +261,117 @@ def test_mcp_health_matches_the_http_health_ports(tmp_path: Path) -> None:
         srv.stop()
 
 
+def test_mcp_submit_plan_enforces_require_spec_as_the_calling_agent(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    flow = WorkflowEngine(repo / ".agentplane", clock=lambda: START)
+    task_id = flow.create_task("Spec", "d")["task_id"]
+    flow.assign_task(task_id, "ap-core", assigned_by="human")
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def submit(**overrides: Any) -> dict[str, Any]:
+        step = {
+            "file": "mod.py",
+            "action": "test",
+            "where": "after `main`",
+            "what": "Cover it.",
+            "how": "mod.py:1-2",
+            "check": "pytest",
+        }
+        args: dict[str, Any] = {
+            "action": "submit_plan",
+            "task_id": task_id,
+            "author": "somebody-else",
+            "summary": "Cover the main function",
+            "steps": [step],
+            "inputs": ["mod.py"],
+            "outputs": ["test"],
+            "test_plan": ["pytest"],
+            "files_to_touch": ["mod.py"],
+            "require_spec": True,
+        }
+        args.update(overrides)
+        call = {"name": "plane_task", "arguments": args}
+        _, body = handler.handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+        return body
+
+    refused = json.loads(submit(steps=["free text"])["result"]["content"][0]["text"])["result"]
+    assert refused["gate"] is None
+    assert any("step must be an object" in e for e in refused["validation"]["errors"])
+
+    accepted = json.loads(submit()["result"]["content"][0]["text"])["result"]
+    assert accepted["validation"]["errors"] == []
+    assert accepted["plan"]["author"] == "ap-core"
+    assert accepted["plan"]["require_spec"] is True
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"agent_id": "master"},
+        {"channel": "gate", "kind": "note"},
+        {"channel": "system", "kind": "note"},
+        {"channel": "chat", "kind": "gate.approved"},
+        {"channel": "chat", "kind": " Task.assigned"},
+    ],
+    ids=["other-identity", "gate", "system", "gate-kind", "task-kind"],
+)
+def test_mcp_publish_cannot_impersonate(tmp_path: Path, arguments: dict[str, str]) -> None:
+    cfg = tmp_path / "config.toml"
+    state = tmp_path / "demo" / ".agentplane"
+    state.mkdir(parents=True)
+    with write_connection(state) as conn:
+        for aid in ("master", "ap-core"):
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=aid,
+                role="coding",
+                tier="lead",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=START.isoformat(),
+            )
+    add_project(tmp_path / "demo", project_id="demo", config_path=cfg)
+    call = {
+        "name": "plane_bus",
+        "arguments": {"action": "publish", "summary": "s", **arguments},
+    }
+
+    with pytest.raises(ForbiddenError):
+        McpHttpHandler(config_path=cfg, clock=lambda: START).handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+    with read_connection(state) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+
+
 def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
@@ -307,3 +422,7 @@ def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> Non
         ]
     assert creators == ["master"]
     assert "goal title is required" in call(action="create_goal", title=" ")["error"]["message"]
+    with pytest.raises(InvalidTransitionError, match="parent_id must be a string"):
+        call(action="create_goal", title="t", parent_id={"a": 1})
+    with pytest.raises(InvalidStatusError, match="goal status"):
+        call(action="list_goals", status={"a": 1})

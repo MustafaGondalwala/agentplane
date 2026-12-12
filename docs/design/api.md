@@ -15,9 +15,9 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
-| Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`. A task joins a goal through its `goal_id` |
+| Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`; a field of the wrong JSON type is refused. `owner` is who the goal is for and defaults to `human`; `created_by` is the caller, and a bearer call must send it. A task joins a goal through its `goal_id` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
-| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
@@ -108,7 +108,8 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 ## Dashboard actions
 
 - `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
-- `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human`. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
+- `POST /v1/projects/{id}/tickets/concerns` adds `notified` (the QA agent told, or null) and `notice` to the concern it returns, as the CLI and MCP do.
+- `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human` for a browser session only; a bearer call must name itself. A quarantine is lifted by the human or another registered moderator, and registering again or a heartbeat does not lift it. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
 
 ## 8. Dispatch packet
 
@@ -121,6 +122,7 @@ Routes (also `agentplane work …`):
 - `POST /v1/projects/{id}/work/{item_id}/assign` — body `{}` returns a proposal; `{owner, actor}` confirms it and sends one order
 - `POST /v1/projects/{id}/work/{item_id}/packet` — body `{plane_id, objective?, context_pack?}`
 - `POST /v1/projects/{id}/work/{item_id}/block` — body `{actor, reason, planner?}` asks the planner; does not launch
+- `POST /v1/projects/{id}/work/{item_id}/close` — body `{actor, knowledge}` marks a ready item done and returns the task's items. `actor` is the owner, the owner's parent, a master or a human. A missing report is refused while `knowledge.require_report` is `on`
 
 ```json
 {
@@ -163,3 +165,11 @@ Lane D returns hits from hybrid search. The same shape is what a context pack ci
 ```
 
 `source` is `vector`, `keyword`, or `both`. `start_line` is at least 1. `end_line` is at least `start_line`. `score` is a finite number; a higher score ranks first. `symbol` and `module` are strings or null.
+
+## 9. Plan submission
+
+`POST /v1/projects/{p}/tasks/{id}/actions/submit-plan` takes `author`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The two flags default to `false` and must be JSON booleans.
+
+With `require_spec`, each step must be a work step ([ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md)), and the daemon reads the registered repository: standards refs must exist, `how` must be a line range of a file in it, a symbol named in `where` must be in the step's Python file, and `modify` and `delete` need an existing file or an earlier step that creates it. A symbol is named by one identifier in backticks, or by a snake_case, two-hump CamelCase or dotted name. A path that leaves the repository is refused and not read.
+
+A refused plan still answers `200`: the plan is stored with status `validation_failed`, `gate` is `null` and `validation.errors` lists the reasons.

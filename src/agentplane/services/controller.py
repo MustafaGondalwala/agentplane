@@ -665,10 +665,20 @@ def escalate_agent(
 def release_agent(
     state_dir: Path | str, agent_id: str, *, actor: str = HUMAN, clock: Clock | None = None
 ) -> dict[str, Any]:
-    """Lift a quarantine. Tasks and tickets taken away stay unassigned."""
+    """Lift a quarantine. Tasks and tickets taken away stay unassigned.
+
+    ``actor`` is the human or a registered moderator that is neither the
+    quarantined agent nor quarantined itself.
+    """
     now_iso = (clock or utc_now)().isoformat()
     with write_connection(Path(state_dir)) as conn:
         _require_moderator_and_agent(conn, actor, agent_id, "release")
+        if actor != HUMAN:
+            releaser = agents_repo.get_agent(conn, actor)
+            if releaser is None or actor == agent_id or releaser["status"] == "quarantined":
+                raise PermissionError(
+                    "a quarantine is lifted by the human or another registered moderator"
+                )
         if not repo.release_agent_row(conn, agent_id, now_iso=now_iso):
             raise ValueError(f"{agent_id} is not quarantined")
         bus.publish(

@@ -144,7 +144,7 @@
     },
     {
       "name": "plane_task",
-      "description": "Read tasks; create and list goals. Actions: list (optional state, assignee); board; create_goal (title; optional description, priority, acceptance, parent_id, owner); list_goals (optional status).",
+      "description": "Read tasks, submit plans, create and list goals. Actions: list (optional state, assignee); board; submit_plan (task_id, summary, steps, inputs, outputs, test_plan, files_to_touch; optional risks, no_code_changes, require_spec; the plan's author is you); create_goal (title; optional description, priority, acceptance, parent_id, owner); list_goals (optional status).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,6 +154,7 @@
             "enum": [
               "list",
               "board",
+              "submit_plan",
               "create_goal",
               "list_goals"
             ]
@@ -183,7 +184,7 @@
           },
           "owner": {
             "type": "string",
-            "description": "create_goal: who owns the goal. Default: human."
+            "description": "create_goal: who the goal is for, not the caller. Default: human."
           },
           "status": {
             "type": "string",
@@ -215,6 +216,62 @@
           "assignee": {
             "type": "string",
             "description": "list: only this agent's tasks."
+          },
+          "task_id": {
+            "type": "string",
+            "description": "submit_plan: the task."
+          },
+          "summary": {
+            "type": "string",
+            "description": "submit_plan: what the plan does."
+          },
+          "steps": {
+            "type": "array",
+            "items": {},
+            "description": "submit_plan: the steps. Objects when require_spec is true."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "submit_plan: what the work reads."
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "submit_plan: what the work produces."
+          },
+          "test_plan": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "submit_plan: how the work is checked."
+          },
+          "files_to_touch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "submit_plan: paths the work changes."
+          },
+          "risks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "submit_plan: what could go wrong."
+          },
+          "no_code_changes": {
+            "type": "boolean",
+            "description": "submit_plan: true when no file changes."
+          },
+          "require_spec": {
+            "type": "boolean",
+            "description": "submit_plan: true checks every step as a work spec."
           },
           "agent_id": {
             "type": "string",
