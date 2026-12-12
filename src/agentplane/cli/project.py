@@ -27,6 +27,7 @@ __all__ = [
     "add_project",
     "default_config_path",
     "ensure_bearer_token",
+    "ensure_state_gitignore",
     "format_project_banner",
     "get_project",
     "is_registered",
@@ -416,6 +417,39 @@ def resolve_project(
 def format_project_banner(resolved: ResolvedProject) -> str:
     """Format the human-readable project banner line required by ADR-0003 §4."""
     return f"project: {resolved.name} (source: {resolved.source})"
+
+
+# What is local to one machine (ADR-0005). ``backups/`` holds copies of client
+# config files, which can contain the daemon token.
+_STATE_IGNORES = (
+    "plane.db*",
+    "index.db*",
+    "local/",
+    "backups/",
+    "activity/",
+    "listeners/",
+    "artifacts/",
+    "client.json",
+    "scan.json",
+    "scan.md",
+    "knowledge/.lock",
+)
+
+
+def ensure_state_gitignore(state_dir: Path) -> Path:
+    """Make ``<state_dir>/.gitignore`` ignore the machine-local files (ADR-0005).
+
+    Missing patterns are appended; lines already in the file are kept. A second
+    call changes nothing.
+    """
+    path = state_dir / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    present = {line.strip() for line in text.splitlines()}
+    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    if missing:
+        separator = "\n" if text and not text.endswith("\n") else ""
+        path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
+    return path
 
 
 def knowledge_store(repo_path: Path, state_dir: Path, *, clock: Clock = utc_now) -> KnowledgeStore:
