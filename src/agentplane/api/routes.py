@@ -40,6 +40,7 @@ from agentplane.services.ports import (
     ListenerHealth,
     ListenerHealthFactory,
 )
+from agentplane.services.pulls import PullService
 from agentplane.services.roles import (
     HumanVia,
     change_setting,
@@ -688,6 +689,10 @@ class ApiRouter:
                 }
         if len(tail) == 2 and method == "GET":
             return {"task": svc.get_task(tail[1])}
+        if len(tail) >= 3 and tail[2] == "pulls":
+            return self._handle_pulls(
+                PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
+            )
         if len(tail) == 4 and tail[2] == "actions" and method == "POST":
             tid, action = tail[1], tail[3]
             if action == "assign":
@@ -748,6 +753,43 @@ class ApiRouter:
                     )
                 }
         raise NotFoundError(f"unknown tasks route: {method} /{'/'.join(tail)}")
+
+    def _handle_pulls(
+        self,
+        svc: PullService,
+        method: str,
+        tail: list[str],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        tid = tail[1]
+        for key in ("actor", "title", "head_sha", "state", "ci", "verdict"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise ValueError(f"{key} must be a string")
+        if len(tail) == 3 and method == "GET":
+            return svc.records(tid)
+        if len(tail) == 3 and method == "POST":
+            number = body.get("number")
+            if type(number) is not int:
+                raise ValueError("number must be an integer")
+            return svc.link(
+                tid,
+                number,
+                by=_caller(body, "actor", auth),
+                title=body.get("title"),
+                head_sha=body.get("head_sha"),
+                state=body.get("state"),
+                ci=body.get("ci"),
+            )
+        if len(tail) == 6 and tail[4:] == ["actions", "verdict"] and method == "POST":
+            return svc.verdict(
+                tid,
+                int(tail[3]),
+                verdict=str(body.get("verdict") or ""),
+                head_sha=str(body.get("head_sha") or ""),
+                by=str(body.get("actor") or ""),
+            )
+        raise NotFoundError(f"unknown pulls route: {method} /{'/'.join(tail)}")
 
     def _handle_gates(
         self,

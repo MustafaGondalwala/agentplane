@@ -46,6 +46,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane goal create \| list` | Goals that tasks join with `task create --goal`. `create` takes `--title`, `--description`, `--priority`, `--accept` (repeatable) and `--parent`; `list` takes `--status` and shows task progress | F9 |
 | `agentplane task create \| list \| show \| assign \| submit-plan \| submit-work \| submit-review \| submit-qa \| gate-decide \| pending-gates \| board` | SDLC tasks and gates. `gate-decide` is human only | F9, F10, F11 |
 | `agentplane work materialize \| ready \| assign \| packet \| block \| close` | Work items from an approved plan, their owner and one-step dispatch packets. `assign` only proposes until `--owner` is given. `close` takes the knowledge report as `--knowledge-json`. Nothing is launched (N1) | lanes F, G |
+| `agentplane task link-pr \| pr-verdict` | Link pull requests to a task and record the QA agent's verdict per head commit. A linked task passes Gate 2 only when every PR that is not closed is out of draft, has no failing CI and has a PASS on its current head. The plane does not call GitHub | M13 |
 | `agentplane bus publish \| poll \| recent \| stats` | Event bus for diagnostics | F2 |
 | `agentplane settings show \| set` | Project and user settings | F26 |
 | `agentplane master intake \| scope-check \| tick \| controller` | Master intake, scope check and the deterministic controller. Dispatch of workers is v0.2 | F13, F19 |

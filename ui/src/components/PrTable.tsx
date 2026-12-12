@@ -93,7 +93,7 @@ export function PrTable({
         />
       ) : null}
       {prs.length === 0 ? (
-        <EmptyState title="No pull request is linked to this task. Link a PR with agentplane task link-pr or ask the author to open one. Gate 2 needs at least one PR." />
+        <EmptyState title="No pull request is linked to this task. Link a PR with agentplane task link-pr or ask the author to open one. Gate 2 can be approved without one." />
       ) : (
         <div class="table-wrap">
           <table class="data-table">

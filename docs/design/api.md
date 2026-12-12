@@ -111,6 +111,13 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - `POST /v1/projects/{id}/tickets/concerns` adds `notified` (the QA agent told, or null) and `notice` to the concern it returns, as the CLI and MCP do.
 - `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human` for a browser session only; a bearer call must name itself. A quarantine is lifted by the human or another registered moderator, and registering again or a heartbeat does not lift it. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
 
+## Pull request records (M13)
+
+- `GET /v1/projects/{id}/tasks/{t}/pulls` returns `{prs, gate2_ready, gate2_blockers}`.
+- `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; `actor` defaults to `human` for a browser session only, and a bearer call must name itself. A field left out keeps its value, and a new link without a state is a draft. A new `head_sha` without `ci` resets CI to `pending`.
+- `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
+- Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR reads `gate2_ready: true` and can be approved from the dashboard or the API.
+
 ## 8. Dispatch packet
 
 Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side.

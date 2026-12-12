@@ -86,6 +86,7 @@ from agentplane.services.context import Pack, for_registration, for_session_star
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.ports import EmbeddingProvider
+from agentplane.services.pulls import PullService
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.roles import (
     HUMAN_ONLY_SETTINGS,
@@ -1266,7 +1267,8 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
-        return 0, task_verbs.run(args, wf, actor=_identity(args, env)), resolved
+        pulls = PullService(sdir, clock=clock)
+        return 0, task_verbs.run(args, wf, pulls, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)
