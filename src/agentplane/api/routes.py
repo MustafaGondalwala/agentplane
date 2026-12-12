@@ -11,12 +11,15 @@ from typing import Any
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
+    ConflictError,
     ForbiddenError,
     InvalidStatusError,
     InvalidTransitionError,
     NotFoundError,
+    RateLimitedError,
 )
 from agentplane.cli.project import (
+    ProjectIdInUseError,
     ResolvedProject,
     add_project,
     get_project,
@@ -25,6 +28,7 @@ from agentplane.cli.project import (
     modules_toml_text,
     resolve_project,
 )
+from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
@@ -64,6 +68,8 @@ def _translate_service_error(exc: Exception) -> ApiError:
         return NotFoundError(str(exc.args[0] if exc.args else exc))
     if isinstance(exc, PermissionError):
         return ForbiddenError(str(exc))
+    if isinstance(exc, controller.RateLimitedError):
+        return RateLimitedError(str(exc))
     if isinstance(exc, ValueError):
         msg = str(exc)
         lowered = msg.lower()
@@ -191,12 +197,17 @@ class ApiRouter:
         repo_path = str(payload.get("repo_path") or "").strip()
         if not repo_path:
             raise InvalidTransitionError("repo_path is required")
-        rec = add_project(
-            repo_path,
-            project_id=str(payload["project_id"]) if payload.get("project_id") else None,
-            name=str(payload["name"]) if payload.get("name") else None,
-            config_path=self._config_path,
-        )
+        try:
+            rec = add_project(
+                repo_path,
+                project_id=str(payload["project_id"]) if payload.get("project_id") else None,
+                name=str(payload["name"]) if payload.get("name") else None,
+                config_path=self._config_path,
+            )
+        except ProjectIdInUseError as exc:
+            raise ConflictError(str(exc)) from exc
+        except ValueError as exc:
+            raise InvalidTransitionError(str(exc)) from exc
         if database_file(rec.state_dir).exists():
             now = iso(self._clock())
             with write_connection(rec.state_dir) as conn:
@@ -340,7 +351,9 @@ class ApiRouter:
                     background_jobs=self._background_jobs,
                 )
             }
-        if tail == ["controller", "actions", "quarantine"] and method == "POST":
+        if len(tail) == 3 and tail[:2] == ["controller", "actions"] and method == "POST":
+            if tail[2] != "quarantine":
+                return self._handle_agent_action(sdir, tail[2], body)
             agent_id = str(body.get("agent_id") or "").strip()
             reason = str(body.get("reason") or "").strip()
             if not agent_id:
@@ -355,6 +368,29 @@ class ApiRouter:
             }
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
+
+    def _handle_agent_action(self, sdir: Path, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        agent_id = str(body.get("agent_id") or "").strip()
+        if not agent_id:
+            raise InvalidTransitionError("agent_id is required")
+        actor = str(body.get("actor") or "").strip() or HUMAN
+        note = str(body.get("note") or body.get("reason") or "").strip()
+        if action == "nudge":
+            return controller.nudge_agent(sdir, agent_id, actor=actor, clock=self._clock)
+        if action == "alert":
+            return controller.alert_agent(sdir, agent_id, actor=actor, note=note, clock=self._clock)
+        if action == "escalate":
+            return controller.escalate_agent(
+                sdir,
+                agent_id,
+                to=str(body.get("to") or ""),
+                note=note,
+                actor=actor,
+                clock=self._clock,
+            )
+        if action == "release":
+            return controller.release_agent(sdir, agent_id, actor=actor, clock=self._clock)
+        raise NotFoundError(f"unknown controller action: {action}")
 
     def _handle_agents(
         self, resolved: ResolvedProject, method: str, body: dict[str, Any]
@@ -477,6 +513,11 @@ class ApiRouter:
                     module=body.get("module"),
                     evidence=list(body.get("evidence") or []),
                 )
+            }
+        if tail == ["tickets", "concerns"] and method == "GET":
+            return {
+                "concerns": svc.concerns(status=_first_qs(qs, "status"), limit=_clamp_limit(qs)),
+                "next": None,
             }
         if len(tail) == 2 and method == "GET":
             return {"ticket": svc.show(tail[1])}
