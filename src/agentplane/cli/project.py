@@ -6,6 +6,7 @@ project through ``resolve_project`` so there is never a silent default board.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ __all__ = [
     "ensure_state_gitignore",
     "format_project_banner",
     "get_project",
+    "is_registered",
     "list_projects",
     "load_user_config",
     "modules_toml_text",
@@ -209,6 +211,33 @@ def _slugify(name: str) -> str:
     return slug or "project"
 
 
+def _state_dir_record(state_dir: Path, projects: Mapping[str, Any]) -> ProjectRecord | None:
+    """Return the registry entry that owns ``state_dir``, if any."""
+    for pid, entry in sorted(projects.items()):
+        if isinstance(entry, Mapping):
+            record = _record_from_entry(pid, entry)
+            if record.state_dir == state_dir:
+                return record
+    return None
+
+
+def _unused_id(repo: Path, projects: Mapping[str, Any]) -> str:
+    """Return the id for an unregistered repository: never another project's id."""
+    slug = _slugify(repo.name)
+    if slug not in projects:
+        return slug
+    digest = hashlib.sha256(str(repo).encode("utf-8")).hexdigest()[:6]
+    return f"{slug[:57]}-{digest}"
+
+
+def is_registered(resolved: ResolvedProject, config_path: Path | None = None) -> bool:
+    """Return True when the registry maps ``resolved.id`` to the same state directory."""
+    entry = (load_user_config(config_path).get("projects") or {}).get(resolved.id)
+    if not isinstance(entry, Mapping):
+        return False
+    return _record_from_entry(resolved.id, entry).state_dir == resolved.state_dir
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -216,21 +245,39 @@ def add_project(
     name: str | None = None,
     config_path: Path | None = None,
 ) -> ProjectRecord:
-    """Register a repository in the user-level project registry."""
+    """Register a repository in the user-level project registry.
+
+    Without ``project_id`` a registered repository keeps its id, and a new one gets
+    an id that no other project uses. An explicit ``project_id`` that belongs to
+    another existing repository raises ``ValueError``.
+    """
     repo = Path(repo_path).expanduser().resolve()
     if repo.name == ".agentplane":
         state_dir = repo
         repo = repo.parent
     else:
         state_dir = repo / ".agentplane"
-    pid = (project_id or _slugify(repo.name)).strip()
-    if not _ID_RE.match(pid):
-        raise ValueError(f"invalid project id: {pid!r}")
-    display = (name or repo.name or pid).strip()
-    db_path = state_dir / "plane.db"
-
     doc = load_user_config(config_path)
     projects = dict(doc.get("projects") or {})
+    registered = _state_dir_record(state_dir, projects)
+    if project_id:
+        pid = project_id.strip()
+        other = projects.get(pid)
+        if isinstance(other, Mapping):
+            holder = _record_from_entry(pid, other)
+            if holder.state_dir != state_dir and holder.repo_path.is_dir():
+                raise ValueError(
+                    f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
+                    f"or run: agentplane project remove {pid}"
+                )
+    else:
+        pid = registered.id if registered else _unused_id(repo, projects)
+    if not _ID_RE.match(pid):
+        raise ValueError(f"invalid project id: {pid!r}")
+    kept = registered.name if registered and registered.id == pid else None
+    display = (name or kept or repo.name or pid).strip()
+    db_path = state_dir / "plane.db"
+
     projects[pid] = {
         "name": display,
         "repo_path": str(repo),
@@ -254,7 +301,9 @@ def remove_project(project_id: str, config_path: Path | None = None) -> bool:
     return True
 
 
-def _resolve_path_candidate(raw: Path | str, *, source: str) -> ResolvedProject:
+def _resolve_path_candidate(
+    raw: Path | str, *, source: str, config_path: Path | None
+) -> ResolvedProject:
     candidate = Path(raw).expanduser().resolve()
     if candidate.name == ".agentplane":
         state_dir = candidate
@@ -262,8 +311,20 @@ def _resolve_path_candidate(raw: Path | str, *, source: str) -> ResolvedProject:
     else:
         state_dir = candidate / ".agentplane"
         repo = candidate
+    projects = load_user_config(config_path).get("projects") or {}
+    # AGENT_PLANE_DIR may name a registered state directory with any folder name.
+    record = _state_dir_record(candidate, projects) or _state_dir_record(state_dir, projects)
+    if record:
+        return ResolvedProject(
+            id=record.id,
+            name=record.name,
+            repo_path=record.repo_path,
+            state_dir=record.state_dir,
+            db_path=record.db_path,
+            source=source,
+        )
     return ResolvedProject(
-        id=_slugify(repo.name),
+        id=_unused_id(repo, projects),
         name=repo.name or "project",
         repo_path=repo,
         state_dir=state_dir,
@@ -310,11 +371,15 @@ def resolve_project(
                     source=f"--project {raw_arg}",
                 )
             else:
-                flag_resolved = _resolve_path_candidate(raw_arg, source=f"--project {raw_arg}")
+                flag_resolved = _resolve_path_candidate(
+                    raw_arg, source=f"--project {raw_arg}", config_path=config_path
+                )
 
     env_val = (environ.get("AGENT_PLANE_DIR") or "").strip()
     env_resolved = (
-        _resolve_path_candidate(env_val, source="env AGENT_PLANE_DIR") if env_val else None
+        _resolve_path_candidate(env_val, source="env AGENT_PLANE_DIR", config_path=config_path)
+        if env_val
+        else None
     )
 
     if flag_resolved and env_resolved and flag_resolved.state_dir != env_resolved.state_dir:
@@ -336,7 +401,9 @@ def resolve_project(
 
     walked = _walk_up_for_agentplane(cwd or Path.cwd())
     if walked is not None:
-        return _resolve_path_candidate(walked, source=f"cwd {walked.parent}")
+        return _resolve_path_candidate(
+            walked, source=f"cwd {walked.parent}", config_path=config_path
+        )
 
     raise ProjectRequiredError(
         "no project resolved: pass --project <path-or-id>, set AGENT_PLANE_DIR, "
