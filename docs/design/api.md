@@ -29,6 +29,7 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 - **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).
 - **The browser** sends a session cookie: name `ap_session`, `HttpOnly`, `SameSite=Strict`, 12 hours. Changing requests also send the CSRF header `X-AgentPlane-CSRF`, issued with the session (ADR-0002).
 - **Pairing** uses `POST /v1/auth/pair` with the one-time code from the link fragment. It succeeds once.
+- `GET /v1/auth/session` returns `{csrf_token}` to a request with a valid session cookie, so a second tab can write. It refuses a bearer token and a foreign `Origin`, and the daemon sends no CORS headers.
 - Requests without valid credentials get `401`. Requests with a bad `Host` or `Origin` get `403` (ADR-0002 §7).
 
 ## 3. Errors
@@ -100,6 +101,11 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - Every error code has at least one test that produces it.
 - The event stream test replays a sequence and checks resume and gap detection.
 - The CLI fallback path and the daemon path return identical results for the same scenario (`docs/testing.md` section 6).
+
+## Dashboard actions
+
+- `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
+- `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human`. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
 
 ## 8. Dispatch packet
 
