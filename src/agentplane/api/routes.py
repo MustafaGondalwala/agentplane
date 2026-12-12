@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +20,7 @@ from agentplane.cli.project import (
     ResolvedProject,
     add_project,
     get_project,
+    knowledge_store,
     list_projects,
     resolve_project,
 )
@@ -44,48 +44,6 @@ __all__ = ["ApiRouter", "RouteResponse"]
 log = logging.getLogger(__name__)
 _SECRET_KEY_PARTS = ("token", "secret", "password", "api_key")
 _DECLARED_AGENT_STATUSES = ("idle", "busy", "blocked")
-
-
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
-    def accept_report(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +102,18 @@ class ApiRouter:
         self._config_path = config_path
         self._clock = clock or utc_now
         self._started_at = self._clock()
-        self._knowledge: KnowledgeSink = knowledge or _NullKnowledge()
+        self._knowledge = knowledge
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._version = version
 
     def _listener_health(self, state_dir: Path) -> ListenerHealth | None:
         return None if self._listeners is None else self._listeners(state_dir)
+
+    def _sink(self, resolved: ResolvedProject) -> KnowledgeSink:
+        if self._knowledge is not None:
+            return self._knowledge
+        return knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
 
     def resolve_project_for_route(self, project_id: str) -> ResolvedProject:
         """Resolve a project id from the registry for a ``/v1/projects/{id}/...`` route."""
@@ -262,11 +225,12 @@ class ApiRouter:
         body: dict[str, Any],
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
-        talk_svc = Talk(sdir, knowledge=self._knowledge, clock=self._clock)
+        sink = self._sink(resolved)
+        talk_svc = Talk(sdir, knowledge=sink, clock=self._clock)
         ticket_svc = TicketDesk(
-            sdir, knowledge=self._knowledge, clock=self._clock, repo_path=resolved.repo_path
+            sdir, knowledge=sink, clock=self._clock, repo_path=resolved.repo_path
         )
-        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=self._knowledge)
+        wf_svc = WorkflowEngine(sdir, clock=self._clock, knowledge=sink)
 
         routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
         del routes
