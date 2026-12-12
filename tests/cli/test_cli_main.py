@@ -1243,15 +1243,16 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         "standards": [],
         "depends_on": [],
     }
+    second = {**step, "file": "src/alpha/b.py", "depends_on": [1]}
     submitted = wf.submit_plan(
         task,
         "planner",
         summary="Turn the goal into one work item",
-        steps=[step],
+        steps=[step, second],
         inputs=["docs/a.md"],
-        outputs=["src/alpha/a.py"],
+        outputs=["src/alpha/a.py", "src/alpha/b.py"],
         test_plan=["uv run pytest -q"],
-        files_to_touch=["src/alpha/a.py"],
+        files_to_touch=["src/alpha/a.py", "src/alpha/b.py"],
     )
     assert submitted["validation"]["valid"] is True, submitted["validation"]
     gate = submitted["gate"]["gate_id"]
@@ -1296,5 +1297,44 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
             "work", "block", "--item", item, "--reason", "anchor missing", actor="alpha-lead"
         )
         assert blocked["result"]["planner"] == "planner"
+
+        rc, _ = run("work", "close", "--item", item, actor="alpha-lead")
+        assert rc != 0
+        rc, ready = run("work", "ready")
+        assert [row["item_id"] for row in ready["result"]["items"]] == [item]
+        report = {
+            "candidates": [
+                {
+                    "kind": "gotcha",
+                    "scopes": ["alpha"],
+                    "title": "Close with a report",
+                    "summary": "The report is written when the item closes.",
+                    "evidence": [{"path": "src/alpha/a.py"}],
+                }
+            ],
+            "none_reason": None,
+            "used": [],
+        }
+        rc, closed = run(
+            "work",
+            "close",
+            "--item",
+            item,
+            "--knowledge-json",
+            json.dumps(report),
+            actor="alpha-lead",
+        )
+        assert rc == 0
+        assert [row["status"] for row in closed["result"]["items"]] == ["done", "ready"]
+        candidates = (state / "knowledge" / "candidates.jsonl").read_text(encoding="utf-8")
+        assert item in candidates
     finally:
         runtime.stop()
+
+
+@pytest.mark.parametrize("value", ["{", "[1]"])
+def test_work_close_rejects_a_report_that_is_not_a_json_object(
+    value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["work", "close", "--item", "item_1", "--knowledge-json", value]) == 64
+    assert "--knowledge-json" in capsys.readouterr().err

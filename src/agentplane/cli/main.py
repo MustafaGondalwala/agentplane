@@ -111,6 +111,17 @@ def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
     return knowledge_store(resolved.repo_path, resolved.state_dir, clock=clock)
 
 
+def _json_object(text: str) -> dict[str, Any]:
+    """``argparse`` type for an option that takes one JSON object."""
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(f"invalid JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError("expected a JSON object")
+    return value
+
+
 def _pack_dict(pack: Pack) -> dict[str, Any]:
     return {"text": pack.text, "tokens": pack.tokens, "omitted": list(pack.omitted)}
 
@@ -489,6 +500,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_work_block.add_argument("--item", required=True)
     sp_work_block.add_argument("--reason", required=True)
     sp_work_block.add_argument("--planner", default=None)
+    sp_work_close = add(work_sub, "close", help="Close a ready item with its knowledge report")
+    sp_work_close.add_argument("--item", required=True)
+    sp_work_close.add_argument("--knowledge-json", type=_json_object, default=None)
 
     # task
     sp_ts = add(sub, "task", help="Task & gate commands")
@@ -958,6 +972,7 @@ def _run_command(
             clock=clock,
             modules_toml=modules_toml_text(resolved),
             listener_health=FileListenerHealth(sdir),
+            knowledge=sink,
         )
         if args.work_cmd == "materialize":
             return 0, {"items": dispatch.materialize(args.task)}, resolved
@@ -968,6 +983,11 @@ def _run_command(
             return 0, {"item": item}, resolved
         if args.work_cmd == "ready":
             return 0, {"items": dispatch.ready(module=args.module)}, resolved
+        if args.work_cmd == "close":
+            items = dispatch.complete(
+                args.item, by=_identity(args, env), knowledge=args.knowledge_json
+            )
+            return 0, {"items": items}, resolved
         if args.work_cmd == "packet":
             return (
                 0,

@@ -112,6 +112,7 @@ Routes (also `agentplane work …`):
 - `POST /v1/projects/{id}/work/{item_id}/assign` — body `{}` returns a proposal; `{owner, actor}` confirms it and sends one order
 - `POST /v1/projects/{id}/work/{item_id}/packet` — body `{plane_id, objective?, context_pack?}`
 - `POST /v1/projects/{id}/work/{item_id}/block` — body `{actor, reason, planner?}` asks the planner; does not launch
+- `POST /v1/projects/{id}/work/{item_id}/close` — body `{actor, knowledge}` marks a ready item done and returns the task's items. `actor` is the owner, the owner's parent, a master or a human. A missing report is refused while `knowledge.require_report` is `on`
 
 ```json
 {

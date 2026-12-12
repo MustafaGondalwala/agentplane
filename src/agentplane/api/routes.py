@@ -404,6 +404,7 @@ class ApiRouter:
             clock=self._clock,
             modules_toml=modules_toml_text(resolved),
             listener_health=self._listener_health(resolved.state_dir),
+            knowledge=self._sink(resolved),
         )
         if tail == ["work", "ready"] and method == "GET":
             return {"items": svc.ready(module=_first_qs(qs, "module")), "next": None}
@@ -435,6 +436,17 @@ class ApiRouter:
                 reason=str(body.get("reason") or ""),
                 planner=None if body.get("planner") is None else str(body.get("planner")),
             )
+        if len(tail) == 3 and tail[2] == "close" and method == "POST":
+            knowledge = body.get("knowledge")
+            if knowledge is not None and not isinstance(knowledge, dict):
+                raise InvalidTransitionError("knowledge must be an object")
+            return {
+                "items": svc.complete(
+                    tail[1],
+                    by=str(body.get("actor") or body.get("by") or ""),
+                    knowledge=knowledge,
+                )
+            }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
 
     def _handle_tickets(
