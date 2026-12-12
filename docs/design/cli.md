@@ -14,13 +14,13 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 | Option | Meaning |
 |---|---|
 | `--project <path-or-id>` | Explicit project (ADR-0003 step 1) |
-| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID` |
+| `--as <agent-id>` | Acting identity; default is the session binding or `AGENT_PLANE_AGENT_ID`. `human` is accepted only at an interactive terminal |
 | `--json` | JSON output on stdout; errors as JSON on stderr |
 | `-v`, `--verbose` | Log to stderr at INFO; never prints library debug output |
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `task` has only `list`, `show`, `pending-gates` and `board`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+This table is the design. The parser does not yet implement all of it: `ticket` has only `list`, `show` and `raise-concern`; `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
 
 | Command | Purpose | Feature |
 |---|---|---|
@@ -31,6 +31,7 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, `AGENTS.md` block, and login/user autostart unit that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5). A project's id comes from the registry entry for its path, never from the directory name alone; a second directory of the same name gets a suffixed id, and `--id` cannot repoint another repository's id. The CLI uses the daemon only for a registered path | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
+| `agentplane quiz [--module <m>] [--quiz <path>] [--budget 4000] [--print \\| --answers <json>]` | Score the context pack against 10 questions per module; exit 1 unless every module scores 9 within budget. `--print` shows pack and questions without the key; `--answers` grades them | B |
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register with context pack, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |
 | `agentplane bind --agent <id>` | Bind this chat or session to an identity. The only step needed when the MCP server is not loaded (K13) | F3, K13 |
 | `agentplane agent register \| list \| heartbeat` | Identities and roles (no unregister: a finished agent deregisters) | F30, ADR-0004 |
@@ -50,10 +51,14 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 | `agentplane mcp-headers` | Print the daemon `Authorization` header for Claude Code, only when `CLAUDE_CODE_MCP_SERVER_URL` is this machine's daemon | K4 |
 | `agentplane self-test` | Isolated smoke run on a temporary database | F26 |
 | `agentplane scan [path]` | Structural scan into `.agentplane/scan.json`, `scan.md`, and `modules.proposed.toml` (stdlib; no daemon) | M7, lane D |
-| `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider stub\|none\|ollama\|openai-compatible`; `--force` re-embeds; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
+| `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider auto\|none\|ollama\|openai-compatible\|stub` (default `auto`: `ollama` when it answers on `127.0.0.1:11434` and has `nomic-embed-text`, else `none`; `stub` is for tests); `--force` re-embeds; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
 | `agentplane search <query> [path]` | Keyword (FTS5) search over `index.db`; works with `--provider none`. Hybrid vector search is a later D5 surface | ADR-0006, lane D |
 
+**Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict.
+
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with `headersHelper: agentplane mcp-headers` (never the token), a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
+
+**Hook output.** `agentplane hook` prints no project banner. For `claude` it prints the context pack as plain text on `SessionStart` of a bound session and nothing else, because Claude Code adds that stdout to the model context. `cursor` and `antigravity` get one JSON object with `additional_context` or `followup_message`, or `{}`. `--json` prints the full result.
 
 Dropped from the origin CLI (F18, F20, F36): `improve`, `grok brief`, dispatch helpers. `watch` is replaced by `serve`, because the watcher becomes the daemon's timer (F17).
 
@@ -123,4 +128,4 @@ Settings that name an agent (QA agent, knowledge agent) have **no built-in defau
 - Subprocess tests against a temporary state directory (`docs/testing.md` section 8).
 - Each exit code has a test. The `project` field is asserted in every JSON output.
 - Hook commands finish within the hook budget on an empty plane.
-- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it as `e2e five-minute (macos)`.
+- A5 five-minute journey: `tests/e2e/test_five_minute_journey.py` (init → detached daemon → two chats ask/ack/answer/close under 300 s). CI runs it in the `check` job on every PR, and the manual `Full matrix` workflow runs it on every OS and Python version.

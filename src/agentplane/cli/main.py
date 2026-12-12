@@ -11,11 +11,13 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 from agentplane.api.errors import ApiError, InvalidStatusError, ProjectRequiredError
+from agentplane.cli import task_verbs
 from agentplane.cli.autostart import autostart_paths, install_autostart, uninstall_autostart
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
@@ -39,6 +41,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
+from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.mcp.stdio import serve_stdio
@@ -62,6 +65,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -156,6 +160,24 @@ def _emit_ok(
         sys.stdout.write(result + "\n")
     else:
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+
+
+def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
+    """Write only what the client should read from a hook. There is no project banner.
+
+    Claude Code adds the stdout of ``SessionStart`` and ``UserPromptSubmit`` to the
+    model context, so it gets the pack as plain text, once, and otherwise nothing.
+    Cursor and Antigravity get one JSON object, empty when there is nothing to say.
+    """
+    native = {
+        key: value
+        for key in ("additional_context", "followup_message")
+        if isinstance(value := result.get(key), str) and value
+    }
+    if runtime != "claude":
+        sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
+    elif "additional_context" in native:
+        sys.stdout.write(native["additional_context"])
 
 
 def _emit_err(
@@ -308,9 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_index.add_argument(
         "--provider",
-        default="stub",
-        choices=("stub", "none", "ollama", "openai-compatible"),
-        help="Embedding provider (default stub; use none for keyword-only)",
+        default="auto",
+        choices=("auto", "none", "ollama", "openai-compatible", "stub"),
+        help="Embedding provider (default auto: ollama when ready, else none; stub is for tests)",
     )
     sp_index.add_argument(
         "--force",
@@ -421,6 +443,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ctx.add_argument("--task", default=None)
     sp_ctx.add_argument("--budget", type=int, default=4000)
 
+    sp_quiz = add(sub, "quiz", help="Score a context pack against its onboarding quiz")
+    sp_quiz.add_argument("--module", default=None)
+    sp_quiz.add_argument("--quiz", default=None, help="Quiz file (.agentplane/quiz.toml)")
+    sp_quiz.add_argument("--budget", type=int, default=4000)
+    quiz_mode = sp_quiz.add_mutually_exclusive_group()
+    quiz_mode.add_argument(
+        "--print", action="store_true", dest="show", help="Print pack and questions, no key"
+    )
+    quiz_mode.add_argument("--answers", default=None, help="Grade a JSON answers file")
+
     sp_know = add(sub, "knowledge", help="Knowledge queue and evidence sweep")
     know_sub = sp_know.add_subparsers(dest="know_cmd", required=True)
     add(know_sub, "needs-review", help="List entries in needs_review (curator queue)")
@@ -503,6 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    task_verbs.add_parsers(add, ts_sub)
 
     # bus
     sp_bus = add(sub, "bus", help="Event bus commands")
@@ -542,6 +575,9 @@ def _run_command(
     now = iso(clock())
     cfg = args.config
     cmd = args.cmd
+    # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
+    claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+    require_human_terminal(claimed)
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
@@ -637,7 +673,7 @@ def _run_command(
                 provider=provider,
                 force=bool(args.force),
             )
-        except ScanError as err:
+        except (ScanError, RuntimeError) as err:
             raise ValueError(str(err)) from err
         return 0, summary, index_resolved
 
@@ -845,6 +881,35 @@ def _run_command(
         )
         return 0, _pack_dict(ctx_pack), resolved
 
+    if cmd == "quiz":
+        quiz_path = (
+            Path(args.quiz) if args.quiz else resolved.repo_path / ".agentplane" / "quiz.toml"
+        )
+        if args.show:
+            prompts = quiz_prompt(
+                quiz_path,
+                root=resolved.repo_path,
+                state_dir=sdir,
+                module=args.module,
+                budget=args.budget,
+            )
+            return 0, {"modules": prompts}, resolved
+        scores = run_quiz(
+            quiz_path,
+            root=resolved.repo_path,
+            state_dir=sdir,
+            module=args.module,
+            budget=args.budget,
+            answers=load_answers(Path(args.answers)) if args.answers else None,
+        )
+        passed = all(item.passed for item in scores)
+        report = {
+            "mode": "graded" if args.answers else "coverage",
+            "passed": passed,
+            "modules": [{**asdict(item), "passed": item.passed} for item in scores],
+        }
+        return (0 if passed else 1), report, resolved
+
     if cmd == "knowledge":
         store = _knowledge(resolved, clock=clock)
         if args.know_cmd == "needs-review":
@@ -1007,6 +1072,7 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        return 0, task_verbs.run(args, wf, actor=_identity(args, env)), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)
@@ -1511,15 +1577,8 @@ def main(
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
-            # Cursor hooks read a small JSON object from stdout (no project banner).
-            native: dict[str, Any] = {}
-            if isinstance(result.get("additional_context"), str) and result["additional_context"]:
-                native["additional_context"] = result["additional_context"]
-            if isinstance(result.get("followup_message"), str) and result["followup_message"]:
-                native["followup_message"] = result["followup_message"]
-            if native and args.runtime == "cursor":
-                sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
-                return rc
+            _emit_hook(args.runtime, result)
+            return rc
         if args.cmd not in ("mcp", "serve"):
             _emit_ok(result, resolved=resolved, as_json=as_json)
         return rc

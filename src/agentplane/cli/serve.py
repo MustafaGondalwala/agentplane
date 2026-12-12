@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.project import DEFAULT_PORT, default_config_path
+from agentplane.cli.project import DEFAULT_PORT, default_config_path, ensure_bearer_token
 
 __all__ = [
     "build_parser",
@@ -152,6 +152,8 @@ def start_detached(
     cmd = [
         sys.executable,
         "-u",
+        # Keep the caller's directory, often an untrusted checkout, off sys.path.
+        "-P",
         "-m",
         "agentplane.cli.serve",
         "--detach-child",
@@ -322,6 +324,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     if args.detach_child:
         return _serve_child(args)
+    if args.rotate and (read_daemon_pid(args.config) is not None or port_open(args.port)):
+        # A second daemon cannot start here. The running one re-reads the token.
+        ensure_bearer_token(args.config, rotate=True)
+        sys.stdout.write(
+            "bearer token rotated; no new daemon started. A running agentplane daemon "
+            "drops the old token and all sessions on its next request.\n"
+        )
+        return 0
     if args.detach:
         outcome = start_detached(
             port=args.port,

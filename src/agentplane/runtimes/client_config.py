@@ -220,7 +220,11 @@ def apply_planned(
 
 
 def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
-    """Remove only the MCP keys, hook commands, and ``AGENTS.md`` block init wrote."""
+    """Remove only the MCP keys, hook commands, and ``AGENTS.md`` block init wrote.
+
+    ``client.json`` comes with the repository, so it is not trusted: a path is used only
+    if ``init`` writes that name and it resolves inside ``repo``. Others are ``skipped``.
+    """
     manifest_path = state_dir / CLIENT_MANIFEST
     manifest: Mapping[str, Any] | None = None
     if manifest_path.is_file():
@@ -230,30 +234,33 @@ def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
             loaded = None
         if isinstance(loaded, dict):
             manifest = loaded
-    files: list[tuple[str, str, bool]] = []
+    files: list[tuple[str, bool]] = []
     if manifest is not None:
         for entry in manifest.get("files") or []:
             if not isinstance(entry, dict):
                 continue
-            files.append(
-                (
-                    str(entry.get("path") or ""),
-                    str(entry.get("kind") or ""),
-                    bool(entry.get("created")),
-                )
-            )
+            files.append((str(entry.get("path") or ""), bool(entry.get("created"))))
     else:
-        for rel in _FALLBACK:
-            files.append((rel.as_posix(), _kind_for(rel.as_posix()), False))
+        files = [(rel.as_posix(), False) for rel in _FALLBACK]
 
+    known = {rel.as_posix() for rel in _FALLBACK}
+    root = repo.resolve()
     removed: list[str] = []
     edited: list[str] = []
-    for relative, kind, created in files:
+    skipped: list[str] = []
+    for relative, created in files:
         if not relative:
+            continue
+        if relative not in known:
+            skipped.append(relative)
             continue
         path = repo / relative
         if not path.is_file():
             continue
+        if not path.resolve().is_relative_to(root):
+            skipped.append(relative)
+            continue
+        kind = _kind_for(relative)
         text = path.read_text(encoding="utf-8", errors="replace")
         updated, changed, delete = _reverse(text, kind, created=created)
         if not changed:
@@ -266,7 +273,12 @@ def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
             edited.append(relative)
     if manifest_path.is_file():
         manifest_path.unlink()
-    return {"removed": removed, "edited": edited, "manifest": manifest is not None}
+    return {
+        "removed": removed,
+        "edited": edited,
+        "skipped": skipped,
+        "manifest": manifest is not None,
+    }
 
 
 def _plan_json(
