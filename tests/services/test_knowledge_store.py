@@ -14,8 +14,25 @@ from agentplane.services.knowledge import KnowledgeStore
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories.knowledge import source_indexed_at
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "knowledge" / "origin_entries.hex"
 _HASH = "ab" * 32
+_ORIGIN = "\n".join(
+    [
+        '{"id":"card-v1","kind":"gotcha","scope":["api"],"title":"Old card rule",'
+        '"summary":"Kept so a later entry can replace it.","evidence":["src/cards.py:1-4"],'
+        '"author":"ap-context","status":"superseded","owner":"ap-context",'
+        '"superseded_by":"card-v2","note":"extra field"}',
+        '{"id":"card-v2","kind":"contract","scopes":["api"],"title":"Card rule",'
+        '"summary":"Current card rule.","evidence":["src/cards.py:10-12"],'
+        '"author":"ap-context","status":"active","subject":"cards.rule",'
+        '"replaces_version":1,"version":2}',
+        '{"id":"how-to-v1","kind":"how-to","scopes":["cli"],"title":"A how-to",'
+        '"summary":"Import keeps kinds outside the new vocabulary.","evidence":["src/cli.py"],'
+        '"author":"ap-context","status":"active"}',
+        '{"id":"bench-v1","kind":"benchmark","scope":["qa"],"title":"A benchmark",'
+        '"summary":"Scope singular still indexes.","evidence":["tests/bench.py"],'
+        '"author":"ap-context","status":"active"}',
+    ]
+)
 _NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
 
@@ -45,27 +62,26 @@ def _objects(path: Path) -> list[dict[str, object]]:
 
 
 def _origin_file(tmp_path: Path) -> Path:
-    """Decode the hex fixture. The committed file stays free of project-name tokens."""
-    raw = bytes.fromhex(FIXTURE.read_text(encoding="ascii"))
     path = tmp_path / "origin.jsonl"
-    path.write_bytes(raw)
+    path.write_text(_ORIGIN + "\n", encoding="utf-8")
     return path
 
 
-def test_import_keeps_every_origin_field_and_reindexes(tmp_path: Path) -> None:
+def test_import_keeps_every_field_and_reindexes(tmp_path: Path) -> None:
     store = _store(tmp_path)
     origin = _origin_file(tmp_path)
     source = _objects(origin)
-    assert store.import_lines(origin) == 75
+    assert store.import_lines(origin) == 4
     assert _objects(store.entries_path) == source
     assert any("superseded_by" in item for item in source)
     assert any("replaces_version" in item for item in source)
+    assert any(item.get("kind") == "how-to" for item in source)
     active = store.active()
-    assert len(active) == 63
-    assert {item["status"] for item in active} == {"active"}
+    assert {item["record_id"] for item in active} == {"card-v2", "how-to-v1", "bench-v1"}
+    assert store.active(scope="api")[0]["record_id"] == "card-v2"
     store.state_dir.joinpath("plane.db").unlink()
     assert store.reindex() is True
-    assert len(store.active()) == 63
+    assert len(store.active()) == 3
 
 
 def test_second_reindex_does_not_touch_rows(tmp_path: Path) -> None:
