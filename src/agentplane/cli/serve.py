@@ -27,8 +27,10 @@ __all__ = [
 ]
 
 _NEXT_DETACH = "agentplane serve --detach"
-# Cold import of the daemon stack on GHA macOS regularly exceeds 5s.
-_WAIT_S = 20.0
+# Cold import of the daemon stack on GHA macOS can exceed 20s before bind.
+_WAIT_S = 45.0
+# Extra time after the pidfile appears while build_daemon finishes.
+_PORT_GRACE_S = 30.0
 
 
 def daemon_runtime_dir(config_path: Path | None) -> Path:
@@ -164,16 +166,22 @@ def start_detached(
         cmd.extend(["--config", str(config_path)])
     spawned = _spawn_detached(cmd, log_path, _daemon_child_env())
     deadline = time.monotonic() + wait_s
+    saw_pid = False
     while time.monotonic() < deadline:
         pid = read_daemon_pid(config_path)
-        if pid is not None and port_open(port):
-            return {
-                "ok": True,
-                "already": False,
-                "pid": pid,
-                "detail": f"daemon started (pid {pid})",
-                "next": None,
-            }
+        if pid is not None:
+            if not saw_pid:
+                saw_pid = True
+                # Pid is written before build_daemon; give the bind more time.
+                deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
+            if port_open(port):
+                return {
+                    "ok": True,
+                    "already": False,
+                    "pid": pid,
+                    "detail": f"daemon started (pid {pid})",
+                    "next": None,
+                }
         time.sleep(0.05)
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
     notes = [_child_status(spawned), _log_excerpt(log_path)]
