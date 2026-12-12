@@ -80,7 +80,7 @@ def _stop(pid: int | None) -> None:
 def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     port = _free_port()
-    first = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=8.0)
+    first = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=20.0)
     try:
         assert first["ok"] is True
         assert (tmp_path / "daemon.log").is_file()

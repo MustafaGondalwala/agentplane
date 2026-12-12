@@ -7,14 +7,12 @@ import contextlib
 import os
 import signal
 import socket
-import subprocess
 import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.compose import build_daemon
 from agentplane.cli.project import DEFAULT_PORT, default_config_path
 
 __all__ = [
@@ -150,6 +148,7 @@ def start_detached(
     log_path = daemon_log_path(config_path)
     cmd = [
         sys.executable,
+        "-u",
         "-m",
         "agentplane.cli.serve",
         "--detach-child",
@@ -162,23 +161,9 @@ def start_detached(
         cmd.append("--rotate")
     if config_path is not None:
         cmd.extend(["--config", str(config_path)])
-    log_handle = log_path.open("ab")
-    try:
-        os.chmod(log_path, 0o600)
-        proc = subprocess.Popen(  # noqa: S603 - argv is this interpreter plus fixed module args
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            env=_daemon_child_env(),
-        )
-    finally:
-        log_handle.close()
+    spawned = _spawn_detached(cmd, log_path, _daemon_child_env())
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            break
         pid = read_daemon_pid(config_path)
         if pid is not None and port_open(port):
             return {
@@ -189,23 +174,18 @@ def start_detached(
                 "next": None,
             }
         time.sleep(0.05)
-    # Timed out or child exited: stop a lingering child so the next attempt is clean.
-    if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(proc.pid, signal.SIGTERM)
-        try:
-            proc.wait(timeout=2.0)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(proc.pid, signal.SIGKILL)
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
-    excerpt = _log_excerpt(log_path)
-    if excerpt:
-        detail = f"{detail} ({excerpt})"
+    notes = [_child_status(spawned), _log_excerpt(log_path)]
+    extra = "; ".join(note for note in notes if note)
+    if extra:
+        detail = f"{detail} ({extra})"
+    _stop_spawned(spawned)
     return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
 
 
 def _serve_foreground(args: argparse.Namespace) -> int:
+    from agentplane.cli.compose import build_daemon
+
     runtime = build_daemon(
         port=args.port,
         rotate=args.rotate,
@@ -228,18 +208,68 @@ def _serve_foreground(args: argparse.Namespace) -> int:
 def _daemon_child_env() -> dict[str, str]:
     """Environment for the detached process.
 
-    Coverage tracers in the parent (``COVERAGE_*`` / ``COV_*``) deadlock or exit
-    the child on macOS when two processes share one data file. The daemon is not
-    part of the test measurement.
+    Coverage tracers (``COVERAGE_*`` / ``COV_*``) make a second process touch the
+    same data file. ``__PYVENV_LAUNCHER__`` makes the macOS venv stub re-exec and
+    exit, which drops the server. The daemon is not part of test measurement.
     """
+    skipped = ("COVERAGE_", "COV_")
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("COVERAGE_") and not key.startswith("COV_")
+        if not key.startswith(skipped) and key != "__PYVENV_LAUNCHER__"
     }
-    # Line-buffer the listen banner into daemon.log (empty logs hid GHA failures).
     env["PYTHONUNBUFFERED"] = "1"
     return env
+
+
+def _stop_spawned(pid: int) -> None:
+    """Stop a child that did not become the daemon, so the next start is clean."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and _pid_alive(pid):
+        time.sleep(0.05)
+    if _pid_alive(pid):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
+    """Start ``cmd`` as a session leader with stdout and stderr on ``log_path``.
+
+    ``posix_spawn`` is used instead of ``fork`` + ``start_new_session``. On the
+    macOS CI runners a forked child never reached ``serve_forever`` and left an
+    empty log. Spawn sets the session id in the new process.
+    """
+    fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.chmod(log_path, 0o600)
+        actions = [
+            (os.POSIX_SPAWN_OPEN, 3, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, 3, 0),
+            (os.POSIX_SPAWN_CLOSE, 3),
+            (os.POSIX_SPAWN_DUP2, fd_log, 1),
+            (os.POSIX_SPAWN_DUP2, fd_log, 2),
+            (os.POSIX_SPAWN_CLOSE, fd_log),
+        ]
+        return os.posix_spawn(cmd[0], cmd, env, file_actions=actions, setsid=True)
+    finally:
+        os.close(fd_log)
+
+
+def _child_status(pid: int) -> str:
+    """Reap ``pid`` if it has already exited. A live daemon is left running."""
+    try:
+        waited, status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return "launcher exited"
+    if waited == 0:
+        return "child still running"
+    if os.WIFSIGNALED(status):
+        return f"child signal {os.WTERMSIG(status)}"
+    if os.WIFEXITED(status):
+        return f"child exit {os.WEXITSTATUS(status)}"
+    return f"child status {status}"
 
 
 def _log_excerpt(path: Path, *, limit: int = 300) -> str:
@@ -253,6 +283,7 @@ def _log_excerpt(path: Path, *, limit: int = 300) -> str:
 
 def _serve_child(args: argparse.Namespace) -> int:
     """Record this pid and serve until signaled. stdout already points at the log."""
+    os.write(1, f"daemon child {os.getpid()} starting\n".encode())
     directory = daemon_runtime_dir(args.config)
     directory.mkdir(parents=True, exist_ok=True)
     pid_path = daemon_pid_path(args.config)
