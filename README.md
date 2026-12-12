@@ -102,11 +102,11 @@ agentplane serve --detach            # add --port if you do not use 8766
 
 ### If port 8766 is taken
 
-`init` has no port option. Start the daemon on another port first, then run `init`, which reuses it:
+`init` says so before it writes anything. Pick a free port; it is saved in `~/.config/agentplane/config.toml`, and
+`serve` uses it from then on:
 
 ```sh
-agentplane serve --detach --port 8800
-agentplane init
+agentplane init --port 8800
 ```
 
 ### Stop and remove

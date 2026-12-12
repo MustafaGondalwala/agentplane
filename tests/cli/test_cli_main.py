@@ -65,6 +65,8 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             "next": None,
         },
     )
+    # The real default port may be busy on the machine running the tests.
+    monkeypatch.setattr("agentplane.cli.main.port_blocked", lambda _port, _config: None)
     monkeypatch.setattr("agentplane.cli.main.install_autostart", _install)
     monkeypatch.setattr("agentplane.cli.main.uninstall_autostart", _uninstall)
     monkeypatch.setattr(

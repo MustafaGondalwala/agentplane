@@ -32,6 +32,7 @@ __all__ = [
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
+    "configured_port",
     "default_config_path",
     "ensure_bearer_token",
     "ensure_state_gitignore",
@@ -152,6 +153,11 @@ def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -
     tmp.replace(path)
     os.chmod(path, 0o600)
     return path
+
+
+def configured_port(config_path: Path | None = None) -> int:
+    """The daemon port in the user config, or the default when none is recorded."""
+    return int(load_user_config(config_path)["daemon"].get("port") or DEFAULT_PORT)
 
 
 def set_daemon_autostart(enabled: bool, config_path: Path | None = None) -> None:
