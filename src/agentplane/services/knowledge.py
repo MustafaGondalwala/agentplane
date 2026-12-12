@@ -16,7 +16,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping
@@ -25,17 +24,24 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.knowledge import (
+    CHANNEL,
     KnowledgeEntry,
     KnowledgeError,
+    automatic_candidate,
     evidence_line_hash,
+    file_reference,
     fold_jsonl,
     validate_entry,
     validate_report,
     validate_status_event,
 )
+from agentplane.domain.modules import parse_modules
+from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import knowledge as repo
+from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = ["KnowledgeStore"]
 
@@ -43,10 +49,6 @@ _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
-# A plane record id (``tkt_b91e3f608d``) or a bare commit hash cited as evidence.
-_RECORD_ID_RE = re.compile(
-    r"(?:(?:tkt|cnc|ask|ord|order|task|plan|gate|goal|msg|know)_)?[0-9a-f]{7,40}"
-)
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
 
@@ -120,15 +122,17 @@ class KnowledgeStore:
     def append_candidate(self, raw: Mapping[str, Any]) -> None:
         """Append one candidate line. This does not rewrite ``entries.jsonl``."""
         with self._locked():
-            _append_line(self.candidates_path, _dumps(dict(raw)))
+            _append_line(self._file(self.candidates_path), _dumps(dict(raw)))
 
     def _append_candidate_once(self, line: Mapping[str, Any]) -> None:
         """Append a report candidate unless an earlier attempt already wrote it."""
         with self._locked():
             wanted = _without_time(line)
-            if any(_without_time(old) == wanted for old in _objects(self.candidates_path)):
+            if any(
+                _without_time(old) == wanted for old in _objects(self._file(self.candidates_path))
+            ):
                 return
-            _append_line(self.candidates_path, _dumps(line))
+            _append_line(self._file(self.candidates_path), _dumps(line))
 
     def import_lines(self, source: Path, *, name: str = _ENTRIES) -> int:
         """Copy each source line unchanged, then rebuild the index. Return the count."""
@@ -180,7 +184,7 @@ class KnowledgeStore:
 
     def _entry_bodies(self) -> dict[str, dict[str, Any]]:
         """Latest entry object per id from ``entries.jsonl`` (ignores status event lines)."""
-        path = self.entries_path
+        path = self._file(self.entries_path)
         if not path.is_file():
             return {}
         found: dict[str, dict[str, Any]] = {}
@@ -231,8 +235,68 @@ class KnowledgeStore:
         evidence: object,
         now: str,
     ) -> None:
-        """KnowledgeSink stub. Automatic candidates are lane C2."""
-        _ = (conn, source, ref_id, author, title, summary, kind_hint, evidence, now)
+        """Append an unverified candidate for something the plane recorded.
+
+        One per ``source`` and ``ref_id``, and none when an entry or candidate
+        already has the title. A failure is logged and never fails the caller's
+        close, verify or gate decision.
+        """
+        try:
+            refs = evidence if isinstance(evidence, (list, tuple)) else []
+            body = automatic_candidate(
+                kind_hint=kind_hint, title=title, summary=summary, evidence=refs
+            )
+            if body is None:
+                return
+            line = {
+                **body,
+                "scopes": self._module_scopes([item["path"] for item in body["evidence"]]),
+                "author": author,
+                "source": source,
+                "ref_id": ref_id,
+                "at": now,
+                "auto": True,
+            }
+            if self._append_new_candidate(line) and isinstance(conn, sqlite3.Connection):
+                curator = settings_repo.get_setting(conn, "knowledge_agent")
+                if curator:
+                    bus.publish(
+                        conn,
+                        channel=CHANNEL,
+                        from_agent=author,
+                        to_agent=curator,
+                        kind="knowledge.candidate",
+                        summary=f"candidate from {source} {ref_id}: {body['title']}",
+                        payload={"source": source, "ref_id": ref_id},
+                        now=now,
+                    )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            _log.warning("no knowledge candidate for %s %s: %s", source, ref_id, exc)
+
+    def _append_new_candidate(self, line: Mapping[str, Any]) -> bool:
+        """Append unless this event or this title is already recorded."""
+        title = str(line["title"]).casefold()
+        with self._locked():
+            path = self._file(self.candidates_path)
+            candidates = list(_objects(path))
+            event = (line["source"], line["ref_id"])
+            if any((old.get("source"), old.get("ref_id")) == event for old in candidates):
+                return False
+            known = [*_objects(self._file(self.entries_path)), *candidates]
+            if any(str(old.get("title", "")).casefold() == title for old in known):
+                return False
+            _append_line(path, _dumps(line))
+        return True
+
+    def _module_scopes(self, paths: list[str]) -> list[str]:
+        """The owning modules of ``paths`` from ``modules.toml``, else ``general``."""
+        for folder in (self.knowledge_dir.parent, self.state_dir):
+            path = folder / "modules.toml"
+            if path.is_file() and is_inside(folder, path):
+                modules = parse_modules(path.read_text(encoding="utf-8"))
+                found = [modules.primary(item) for item in paths]
+                return list(dict.fromkeys(name for name in found if name)) or ["general"]
+        return ["general"]
 
     def accept_report(
         self,
@@ -299,7 +363,7 @@ class KnowledgeStore:
         try:
             with self._transaction(conn) as tx, self._locked():
                 line = event.event.as_dict()
-                if _last_status(self.entries_path, entry_id) == _without_time(line):
+                if _last_status(self._file(self.entries_path), entry_id) == _without_time(line):
                     # An earlier attempt wrote the line; its index rows were rolled back.
                     self._reindex_unlocked(tx, _ENTRIES)
                 else:
@@ -323,7 +387,7 @@ class KnowledgeStore:
         A repeated id or a status event for an unknown id raises here, before
         any byte is written, so a bad line cannot make the log unreadable.
         """
-        path = self.knowledge_dir / name
+        path = self._file(self.knowledge_dir / name)
         current = path.read_text(encoding="utf-8") if path.is_file() else ""
         if current and not current.endswith("\n"):
             current += "\n"
@@ -334,7 +398,7 @@ class KnowledgeStore:
         self._reindex_unlocked(conn, name)
 
     def _reindex_unlocked(self, conn: sqlite3.Connection, name: str) -> bool:
-        path = self.knowledge_dir / name
+        path = self._file(self.knowledge_dir / name)
         data = path.read_bytes() if path.is_file() else b""
         digest = hashlib.sha256(data).hexdigest()
         records = fold_jsonl(data.decode("utf-8"))
@@ -342,6 +406,10 @@ class KnowledgeStore:
         if replaced:
             _log.info("reindexed %s (%d records)", name, len(records))
         return replaced
+
+    def _file(self, path: Path) -> Path:
+        """``path``, refused when it or the knowledge directory is a link that leads away."""
+        return require_inside(self.knowledge_dir.parent, path)
 
     @contextlib.contextmanager
     def _transaction(self, conn: object = None) -> Iterator[sqlite3.Connection]:
@@ -359,8 +427,8 @@ class KnowledgeStore:
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         """Hold the in-process lock and an exclusive file lock for this directory."""
+        lock_path = self._file(self.knowledge_dir / ".lock")
         self.knowledge_dir.mkdir(parents=True, exist_ok=True)
-        lock_path = self.knowledge_dir / ".lock"
         key = str(lock_path.resolve())
         with _thread_lock(key):
             fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
@@ -377,19 +445,11 @@ def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
 
     def read(path: str) -> str | None:
         target = root / path
-        return target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+        if not target.is_file() or not is_inside(root, target):
+            return None
+        return target.read_text(encoding="utf-8", errors="replace")
 
     return read
-
-
-def _file_reference(ref: str) -> str | None:
-    """The file named by a ``path[:symbol][:start-end]`` string, or ``None`` for other text."""
-    if "://" in ref:
-        return None
-    path = ref.split(":", 1)[0].split("#", 1)[0]
-    if not path or any(char.isspace() for char in path) or _RECORD_ID_RE.fullmatch(path):
-        return None
-    return path
 
 
 def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | None]) -> str | None:
@@ -406,13 +466,13 @@ def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | No
         end: int | None = None
         expected: str | None = None
         if isinstance(item, str):
-            path_text = _file_reference(item)
+            path_text = file_reference(item)
             if path_text is None:
                 continue
         elif isinstance(item, Mapping):
             path_text = item.get("path") if isinstance(item.get("path"), str) else None
             if path_text is None and isinstance(item.get("ref"), str):
-                path_text = _file_reference(str(item["ref"]))
+                path_text = file_reference(str(item["ref"]))
                 if path_text is None:
                     continue
             start = item.get("start_line") if isinstance(item.get("start_line"), int) else None
@@ -424,7 +484,7 @@ def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | No
         try:
             text = read(path_text)
             if text is None:
-                if (root / path_text).exists():
+                if (root / path_text).exists() and is_inside(root, root / path_text):
                     continue
                 return f"evidence file missing: {path_text}"
             actual = None if expected is None else evidence_line_hash(text, start, end)

@@ -25,6 +25,7 @@ from agentplane.services.clock import Clock, clip, hhmm, iso, new_id, parse_iso,
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import tickets as repo
 from agentplane.storage.repositories.settings import get_setting
 
@@ -43,6 +44,19 @@ def _require_path(state_dir: Path) -> Path:
             f"state_dir must be an explicit pathlib.Path, got {type(state_dir).__name__}"
         )
     return state_dir
+
+
+def _who_was_told(qa: str | None, raised_by: str) -> dict[str, str | None]:
+    if qa is None:
+        notice = (
+            "No QA agent is set, so nobody was told. "
+            "Set one with: agentplane settings set qa_agent <id>"
+        )
+    elif qa == raised_by:
+        notice = "You are the QA agent, so no message was sent."
+    else:
+        return {"notified": qa, "notice": f"Told the QA agent {qa!r}."}
+    return {"notified": None, "notice": notice}
 
 
 class TicketDesk:
@@ -162,7 +176,7 @@ class TicketDesk:
 
     def _load_module_map(self) -> ModuleMap | None:
         for path in self._module_map_paths():
-            if not path.is_file():
+            if not path.is_file() or not is_inside(path.parent, path):
                 continue
             try:
                 return parse_modules(path.read_text(encoding="utf-8"))
@@ -295,6 +309,11 @@ class TicketDesk:
         module: str | None = None,
         severity_hint: str | None = None,
     ) -> dict[str, Any]:
+        """Record a concern for QA.
+
+        The result adds ``notified`` (the agent told, or None) and ``notice``, a sentence
+        that says who was told or what to do so that someone is.
+        """
         raised_by = (raised_by or "").strip()
         if not raised_by or not (title or "").strip():
             raise ValueError("raised_by and title are required")
@@ -329,7 +348,8 @@ class TicketDesk:
                     },
                     now=self._now(),
                 )
-            return self._concern(conn, concern_id)
+            concern = self._concern(conn, concern_id)
+        return {**concern, **_who_was_told(qa, raised_by)}
 
     def accept_concern(
         self,

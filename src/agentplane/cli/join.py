@@ -21,7 +21,8 @@ def build_join_prompt(
     the context pack; this string tells the chat to expect that.
     """
     aid = (agent_id or "").strip() or f"{role}-1"
-    register = f"agentplane --as {aid} agent register --id {aid} --role {role}"
+    plane = f"agentplane --as {aid}"
+    register = f"{plane} agent register --id {aid} --role {role}"
     if module:
         register = f"{register} --module {module}"
     module_line = (
@@ -37,11 +38,27 @@ def build_join_prompt(
         f"1. `{register}` "
         "(the JSON result includes the context pack).\n"
         f"{module_line}"
-        f"2. Keep `agentplane --as {aid} listen` running (restart after every wake).\n"
-        "3. Acknowledge every ask/order/ticket immediately with a status "
-        "(`working` needs an ETA) or the answer.\n"
-        "4. Prefer `agentplane sync` and the session-start context pack over "
-        "reading the whole repo by hand.\n"
+        f"2. Run `{plane} listen` as a background task, so this chat stays free.\n"
+        "\n"
+        "Each time `listen` exits:\n"
+        f"- Exit 0, something arrived: first run `{plane} sync --advance` (without it the same "
+        "events wake you again), handle what arrived, then start `listen` again.\n"
+        "- Exit 2, timeout: start it again. Exit 3: a newer listener took over; start none.\n"
+        "- If it returns at once with `0 new`, an item in your inbox still waits: reply to it or "
+        "close it.\n"
+        "\n"
+        "When an ask or order arrives, acknowledge it at once with an ETA, then answer it "
+        "(or answer straight away):\n"
+        f'- `{plane} reply --thread <id> --status working --eta <minutes> --body "<plan>"`\n'
+        f'- `{plane} reply --thread <id> --status answered --body "<answer>"`\n'
+        "\n"
+        "When you ask another agent:\n"
+        f'- `{plane} ask --to <agent> --question "<question>"`\n'
+        f"- Once you have the answer, `{plane} thread close --id <id>` (an answered thread stays "
+        "in your inbox until you close it).\n"
+        "\n"
+        "Prefer `agentplane sync` and the session-start context pack over reading the whole repo "
+        "by hand.\n"
         "\n"
         "When you are ready, reply with one line: ready"
         + (f" (module {module})" if module else "")

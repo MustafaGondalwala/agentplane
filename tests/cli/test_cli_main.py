@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import socketserver
 import subprocess
@@ -14,17 +16,19 @@ import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import add_project, ensure_bearer_token, read_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
 from agentplane.storage.migrations import LATEST_VERSION
+from agentplane.storage.repositories import workflow as workflow_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -34,9 +38,14 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """init must not bind port 8766. Detach itself is tested in test_compose_serve.py."""
     unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
 
-    def _install(**_kwargs: object) -> dict[str, object]:
+    def _install(**kwargs: object) -> dict[str, object]:
         unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text("stub\n", encoding="utf-8")
+        config = kwargs.get("config_path")
+        argument = f"<string>--config</string><string>{config}</string>" if config else ""
+        unit.write_text(
+            f"<plist><dict><key>ProgramArguments</key><array>{argument}</array></dict></plist>",
+            encoding="utf-8",
+        )
         return {"ok": True, "kind": "test", "path": str(unit)}
 
     def _uninstall(**_kwargs: object) -> dict[str, object]:
@@ -292,6 +301,10 @@ def test_cli_end_to_end_commands(
         )[0]
         == 0
     )
+    for extra in (["--channel", "gate", "--kind", "note"], ["--kind", "gate.approved"]):
+        forged = ["--config", str(cfg), "--as", "ap-core", "bus", "publish", "--to", "all"]
+        code, _ = _run_json([*forged, *extra, "--summary", "s"], env=env, cwd=repo, capsys=capsys)
+        assert code != 0
     assert (
         _run_json(
             ["--config", str(cfg), "settings", "set", "foo", "bar"],
@@ -883,7 +896,8 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     http = mcp["mcpServers"]["agentplane"]
     assert http["type"] == "http"
     assert http["url"] == "http://127.0.0.1:8766/mcp/demo"
-    assert http["headers"]["Authorization"].startswith("Bearer ")
+    assert http["headersHelper"] == "agentplane mcp-headers"
+    assert "headers" not in http
     stdio = mcp["mcpServers"]["agentplane-stdio"]
     assert stdio["command"] == "agentplane"
     assert stdio["args"] == ["mcp", "--project", "demo"]
@@ -1029,8 +1043,7 @@ def test_partial_client_write_names_uninstall(
 
     repo = tmp_path / "demo"
     (repo / ".claude").mkdir(parents=True)
-    bearer = "mcp-test-value"
-    planned = ClaudeCodeWriter().plan(repo, project_id="demo", port=8766, token=bearer)
+    planned = ClaudeCodeWriter().plan(repo, project_id="demo", port=8766)
     original = Path.write_text
 
     def fail_settings(self: Path, *args: Any, **kwargs: Any) -> int:
@@ -1316,15 +1329,16 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         "standards": [],
         "depends_on": [],
     }
+    second = {**step, "file": "src/alpha/b.py", "depends_on": [1]}
     submitted = wf.submit_plan(
         task,
         "planner",
         summary="Turn the goal into one work item",
-        steps=[step],
+        steps=[step, second],
         inputs=["docs/a.md"],
-        outputs=["src/alpha/a.py"],
+        outputs=["src/alpha/a.py", "src/alpha/b.py"],
         test_plan=["uv run pytest -q"],
-        files_to_touch=["src/alpha/a.py"],
+        files_to_touch=["src/alpha/a.py", "src/alpha/b.py"],
     )
     assert submitted["validation"]["valid"] is True, submitted["validation"]
     gate = submitted["gate"]["gate_id"]
@@ -1369,11 +1383,151 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
             "work", "block", "--item", item, "--reason", "anchor missing", actor="alpha-lead"
         )
         assert blocked["result"]["planner"] == "planner"
+
+        rc, _ = run("work", "close", "--item", item, actor="alpha-lead")
+        assert rc != 0
+        rc, ready = run("work", "ready")
+        assert [row["item_id"] for row in ready["result"]["items"]] == [item]
+        report = {
+            "candidates": [
+                {
+                    "kind": "gotcha",
+                    "scopes": ["alpha"],
+                    "title": "Close with a report",
+                    "summary": "The report is written when the item closes.",
+                    "evidence": [{"path": "src/alpha/a.py"}],
+                }
+            ],
+            "none_reason": None,
+            "used": [],
+        }
+        rc, closed = run(
+            "work",
+            "close",
+            "--item",
+            item,
+            "--knowledge-json",
+            json.dumps(report),
+            actor="alpha-lead",
+        )
+        assert rc == 0
+        assert [row["status"] for row in closed["result"]["items"]] == ["done", "ready"]
+        candidates = (state / "knowledge" / "candidates.jsonl").read_text(encoding="utf-8")
+        assert item in candidates
     finally:
         runtime.stop()
 
 
-def test_nothing_init_backs_up_lets_the_token_into_git(
+@pytest.mark.parametrize("value", ["{", "[1]"])
+def test_work_close_rejects_a_report_that_is_not_a_json_object(
+    value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["work", "close", "--item", "item_1", "--knowledge-json", value]) == 64
+    assert "--knowledge-json" in capsys.readouterr().err
+
+
+def test_context_section_prints_what_the_pack_omitted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    rules = "\n".join(f"rule number {n}" for n in range(200))
+    (repo / "AGENTS.md").write_text(rules + "\n", encoding="utf-8")
+
+    def context(*argv: str) -> tuple[int, dict[str, Any]]:
+        full = ["--config", str(cfg), "--as", "worker-1", "context", *argv]
+        return _run_json(full, env={}, cwd=repo, capsys=capsys)
+
+    rc, packed = context("--role", "coding", "--budget", "100")
+    assert "rules" in packed["result"]["omitted"]
+    rc, section = context("--section", "rules", "--budget", "100")
+    assert rc == 0
+    assert section["result"]["text"] == f"## rules\n\n{rules}\n"
+    rc, empty = context("--section", "knowledge", "--module", "cards")
+    assert (rc, empty["result"]["text"]) == (0, "")
+    rc, error = context("--section", "nope")
+    assert rc != 0
+    assert "unknown section" in error["error"]["message"]
+
+
+@pytest.mark.parametrize("selector", [("--module", "cards"), ("--task", "task_cards")])
+def test_the_omitted_hint_returns_the_omitted_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], selector: tuple[str, str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    knowledge = repo / ".agentplane" / "knowledge"
+    knowledge.mkdir(parents=True)
+    modules = "".join(
+        f'[modules.{name}]\ntitle = "{name}"\nrole = "{role}"\nlead = "ada"\n'
+        f'summary = "About {name}.{" filler" * 80}"\npaths = ["src/{name}.py"]\n'
+        f'tests = ["tests/test_{name}.py"]\nscopes = ["{name}"]\n'
+        for name, role in (("cards", "qa"), ("other", "coding"))
+    )
+    (repo / ".agentplane" / "modules.toml").write_text(modules, encoding="utf-8")
+    entries = "".join(
+        json.dumps(
+            {
+                "id": f"entry-{name}",
+                "kind": "gotcha",
+                "scopes": [name],
+                "title": f"Title {name}",
+                "summary": "filler " * 80,
+                "evidence": [f"src/{name}.py:1-2"],
+                "author": "ada",
+                "status": "active",
+                "verified_at": "2026-01-01T00:00:00Z",
+            }
+        )
+        + "\n"
+        for name in ("cards", "other")
+    )
+    (knowledge / "entries.jsonl").write_text(entries, encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        workflow_repo.insert_task(
+            conn,
+            task_id="task_cards",
+            goal_id=None,
+            title="Fix cards",
+            description="d",
+            role="coding",
+            module="cards",
+            priority=1,
+            owned_paths_json="[]",
+            artifacts_dir="a",
+            created_by="human",
+            now="2026-01-01T00:00:00Z",
+        )
+        workflow_repo.assign_task(
+            conn,
+            "task_cards",
+            assignee="worker-1",
+            reviewer=None,
+            qa_agent=None,
+            state="in_progress",
+            now="2026-01-01T00:00:00Z",
+        )
+
+    def context(*argv: str) -> dict[str, Any]:
+        full = ["--config", str(cfg), "--as", "worker-1", "context", *argv]
+        rc, out = _run_json(full, env={}, cwd=repo, capsys=capsys)
+        assert rc == 0
+        return cast("dict[str, Any]", out["result"])
+
+    packed = context(*selector, "--budget", "100")
+    assert {"module", "knowledge"} <= set(packed["omitted"])
+    hint = packed["text"].split("Omitted: ", 1)[1].strip()
+    printed = re.findall(r"context ((?:--\w+ \S+ )?--section [a-z-]+)", hint)
+    followed = {shlex.split(args)[-1]: context(*shlex.split(args))["text"] for args in printed}
+
+    assert set(followed) == set(packed["omitted"])
+    assert "About cards." in followed["module"]
+    assert "entry-cards" in followed["knowledge"]
+    assert "other" not in followed["module"] + followed["knowledge"]
+
+
+def test_init_keeps_the_token_out_of_every_file_git_would_add(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = tmp_path / "config.toml"
@@ -1382,20 +1536,25 @@ def test_nothing_init_backs_up_lets_the_token_into_git(
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
-    init = ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"]
-
-    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
-    # A second write over a changed file copies the token-bearing original to backups/.
+    token = ensure_bearer_token(cfg)
+    # What an earlier version wrote.
+    legacy = {"type": "http", "url": "http://127.0.0.1:8766/mcp/demo"}
+    legacy_headers = {"Authorization": f"Bearer {token}"}
     mcp = repo / ".mcp.json"
-    edited = json.loads(mcp.read_text(encoding="utf-8"))
-    edited["mcpServers"]["agentplane"]["url"] = "http://127.0.0.1:1/mcp/demo"
-    mcp.write_text(json.dumps(edited), encoding="utf-8")
-    assert _run_json(init, env={}, cwd=tmp_path, capsys=capsys)[0] == 0
+    mcp.write_text(
+        json.dumps({"mcpServers": {"agentplane": {**legacy, "headers": legacy_headers}}}),
+        encoding="utf-8",
+    )
+    (repo / ".agentplane").mkdir()
+    _, report = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+    assert "holds the daemon token" in _checks(report)["client"]["detail"]
 
-    token = read_bearer_token(cfg)
-    assert token is not None
-    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
-    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+    init = ["--config", str(cfg), "--json", "init", "--yes", str(repo), "--id", "demo"]
+    assert main(init, env={}, cwd=tmp_path, clock=lambda: START) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["result"]["client"]["next"] == "agentplane serve --rotate"
+    assert "agentplane serve --rotate" in out.err
+
     listed = subprocess.run(  # noqa: S603
         [git, "-C", str(repo), "ls-files", "--others", "--exclude-standard"],
         check=True,
@@ -1403,9 +1562,116 @@ def test_nothing_init_backs_up_lets_the_token_into_git(
         text=True,
     ).stdout.splitlines()
     assert ".mcp.json" in listed
-    leaks = [
-        name
-        for name in listed
-        if name != ".mcp.json" and token in (repo / name).read_text("utf-8", errors="replace")
-    ]
-    assert leaks == []
+    assert [n for n in listed if token in (repo / n).read_text("utf-8", errors="replace")] == []
+    # The backup of the old file still has it, and git does not see it.
+    backups = (repo / ".agentplane" / "backups").rglob(".mcp.json")
+    assert any(token in path.read_text(encoding="utf-8") for path in backups)
+
+
+def test_mcp_headers_answers_only_the_local_daemon(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    token = ensure_bearer_token(cfg, port=8766)
+
+    def helper(url: str | None, config: Path = cfg) -> tuple[int, str, str]:
+        env = {} if url is None else {"CLAUDE_CODE_MCP_SERVER_URL": url}
+        rc = main(["--config", str(config), "mcp-headers"], env=env, cwd=tmp_path)
+        out = capsys.readouterr()
+        return rc, out.out, out.err
+
+    rc, out, _ = helper("http://127.0.0.1:8766/mcp/demo")
+    assert (rc, json.loads(out)) == (0, {"Authorization": f"Bearer {token}"})
+    for url in (
+        None,
+        "https://127.0.0.1:8766/mcp/demo",
+        "http://127.0.0.1:9999/mcp/demo",
+        "http://evil.example:8766/mcp/demo",
+        "http://127.0.0.1:8766@evil.example/mcp/demo",
+        "http://evil.example\\@127.0.0.1:8766/mcp/demo",
+        "http://localhost:8766/mcp/demo",
+    ):
+        rc, out, err = helper(url)
+        assert (rc, out) == (1, ""), url
+        assert "no token printed" in err
+    empty = tmp_path / "empty.toml"
+    empty.write_text("[daemon]\nport = 8766\n", encoding="utf-8")
+    rc, out, err = helper("http://127.0.0.1:8766/mcp/demo", empty)
+    assert (rc, out) == (1, "")
+    assert "no daemon token" in err
+
+
+def _init_with_login_item(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], cfg: Path, name: str
+) -> Path:
+    repo = tmp_path / name
+    repo.mkdir()
+    rc, _body = _run_json(
+        ["--config", str(cfg), "init", "--autostart", str(repo), "--id", name],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    return repo
+
+
+def test_uninstall_keeps_a_login_item_other_projects_need(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    first = _init_with_login_item(tmp_path, capsys, cfg, "first")
+    second = _init_with_login_item(tmp_path, capsys, cfg, "second")
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+
+    rc, body = _run_json(
+        ["--config", str(cfg), "uninstall", "--purge"], env={}, cwd=first, capsys=capsys
+    )
+    assert rc == 0
+    assert body["result"]["autostart"]["kept"] is True
+    assert "second" in body["result"]["autostart"]["detail"]
+    assert unit.is_file()
+
+    rc, body = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=second, capsys=capsys)
+    assert rc == 0
+    assert body["result"]["autostart"]["removed"] == [str(unit)]
+    assert not unit.exists()
+
+
+def test_uninstall_keeps_a_login_item_of_another_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init_with_login_item(tmp_path, capsys, tmp_path / "real.toml", "real")
+    other = tmp_path / "scratch.toml"
+    repo = tmp_path / "scratch"
+    repo.mkdir()
+    rc, _body = _run_json(
+        ["--config", str(other), "init", "--no-autostart", str(repo), "--id", "scratch"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+    before = unit.read_text(encoding="utf-8")
+
+    rc, body = _run_json(["--config", str(other), "uninstall"], env={}, cwd=repo, capsys=capsys)
+
+    assert rc == 0
+    assert "another config" in body["result"]["autostart"]["detail"]
+    assert unit.read_text(encoding="utf-8") == before
+
+
+def test_uninstall_keeps_a_login_item_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = _init_with_login_item(tmp_path, capsys, cfg, "demo")
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+    unit.write_text("not a plist", encoding="utf-8")
+
+    rc, body = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+
+    assert rc == 0
+    assert "cannot read" in body["result"]["autostart"]["detail"]
+    assert unit.is_file()

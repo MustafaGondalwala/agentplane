@@ -12,7 +12,6 @@ from urllib.parse import urlencode
 from agentplane.api.errors import ApiError, DaemonUnreachableError
 from agentplane.cli.project import ResolvedProject, is_registered, load_user_config
 from agentplane.cli.task_verbs import plan_fields
-from agentplane.cli.verbs import require_human_terminal
 
 __all__ = ["execute_over_http"]
 
@@ -170,7 +169,7 @@ def _http_command(
             f"/v1/projects/{pid}/tasks/{args.id}/actions/submit-plan",
             port=port,
             token=token,
-            body={"author": require_human_terminal(actor), **plan_fields(args)},
+            body={"author": actor, **plan_fields(args)},
         )
         _raise_for_status(status, body)
         body.pop("project", None)
@@ -218,6 +217,16 @@ def _http_command(
             port=port,
             token=token,
             body={"actor": actor or "", "reason": args.reason, "planner": args.planner},
+        )
+        _raise_for_status(status, body)
+        return 0, body
+    if cmd == "work" and args.work_cmd == "close":
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/work/{args.item}/close",
+            port=port,
+            token=token,
+            body={"actor": actor or "", "knowledge": args.knowledge_json},
         )
         _raise_for_status(status, body)
         return 0, body

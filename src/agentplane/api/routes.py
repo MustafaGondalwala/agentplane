@@ -136,8 +136,13 @@ class ApiRouter:
         *,
         query: Mapping[str, list[str]] | None = None,
         body: Mapping[str, Any] | None = None,
+        auth: str | None = None,
     ) -> RouteResponse:
-        """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``."""
+        """Route one ``/v1/...`` request and wrap service exceptions into ``ApiError``.
+
+        ``auth`` is how ``AuthManager.authenticate`` let the caller in. Human-only
+        routes are refused unless it is ``"session"``.
+        """
         qs = query or {}
         payload = dict(body or {})
         parts = [p for p in path.split("/") if p]
@@ -162,7 +167,7 @@ class ApiRouter:
                     200, {"project": resolved.to_meta(), "record": rec.to_summary()}
                 )
             try:
-                result = self._dispatch_project(resolved, upper, tail, qs, payload)
+                result = self._dispatch_project(resolved, upper, tail, qs, payload, auth)
                 return RouteResponse(200, {"project": resolved.to_meta(), **result})
             except Exception as exc:
                 err = _translate_service_error(exc)
@@ -237,6 +242,7 @@ class ApiRouter:
         tail: list[str],
         qs: Mapping[str, list[str]],
         body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
         sink = self._sink(resolved)
@@ -331,7 +337,7 @@ class ApiRouter:
         if tail[0] == "tasks":
             return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body)
         if tail[0] == "gates":
-            return self._handle_gates(wf_svc, method, tail, qs, body)
+            return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body)
         if tail == ["health"] and method == "GET":
@@ -441,6 +447,7 @@ class ApiRouter:
             clock=self._clock,
             modules_toml=modules_toml_text(resolved),
             listener_health=self._listener_health(resolved.state_dir),
+            knowledge=self._sink(resolved),
         )
         if tail == ["work", "ready"] and method == "GET":
             return {"items": svc.ready(module=_first_qs(qs, "module")), "next": None}
@@ -472,6 +479,17 @@ class ApiRouter:
                 reason=str(body.get("reason") or ""),
                 planner=None if body.get("planner") is None else str(body.get("planner")),
             )
+        if len(tail) == 3 and tail[2] == "close" and method == "POST":
+            knowledge = body.get("knowledge")
+            if knowledge is not None and not isinstance(knowledge, dict):
+                raise InvalidTransitionError("knowledge must be an object")
+            return {
+                "items": svc.complete(
+                    tail[1],
+                    by=str(body.get("actor") or body.get("by") or ""),
+                    knowledge=knowledge,
+                )
+            }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
 
     def _handle_tickets(
@@ -683,14 +701,17 @@ class ApiRouter:
         tail: list[str],
         qs: Mapping[str, list[str]],
         body: dict[str, Any],
+        auth: str | None,
     ) -> dict[str, Any]:
         if tail == ["gates"] and method == "GET":
             return {"gates": svc.pending_gates(gate_type=_first_qs(qs, "gate_type"))}
         if len(tail) == 4 and tail[2:] == ["actions", "decide"] and method == "POST":
+            if auth != "session":
+                raise ForbiddenError("a gate decision needs a dashboard session")
             return svc.decide_gate(
                 tail[1],
                 decision=str(body.get("decision") or ""),
-                decided_by=str(body.get("decided_by") or "human"),
+                decided_by="human",
                 note=str(body.get("note") or ""),
             )
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")

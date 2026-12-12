@@ -16,7 +16,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
-| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. This is an HTTP rule, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
@@ -107,6 +107,7 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 ## Dashboard actions
 
 - `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
+- `POST /v1/projects/{id}/tickets/concerns` adds `notified` (the QA agent told, or null) and `notice` to the concern it returns, as the CLI and MCP do.
 - `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human`. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
 
 ## 8. Dispatch packet
@@ -120,6 +121,7 @@ Routes (also `agentplane work …`):
 - `POST /v1/projects/{id}/work/{item_id}/assign` — body `{}` returns a proposal; `{owner, actor}` confirms it and sends one order
 - `POST /v1/projects/{id}/work/{item_id}/packet` — body `{plane_id, objective?, context_pack?}`
 - `POST /v1/projects/{id}/work/{item_id}/block` — body `{actor, reason, planner?}` asks the planner; does not launch
+- `POST /v1/projects/{id}/work/{item_id}/close` — body `{actor, knowledge}` marks a ready item done and returns the task's items. `actor` is the owner, the owner's parent, a master or a human. A missing report is refused while `knowledge.require_report` is `on`
 
 ```json
 {
