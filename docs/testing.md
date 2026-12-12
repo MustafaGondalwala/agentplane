@@ -210,6 +210,8 @@ Matrix:
 | 3.12 | yes | yes |
 | 3.13 | yes | yes |
 
+On pull requests the macOS 3.12 job is skipped to save scarce macOS runners; pushes to `main` run the full matrix.
+
 macOS is in the matrix because the human's machine is a Mac and the daemon, SQLite file locking and paths behave
 differently there. Proposed for ap-architect to confirm in the bootstrap PR.
 
