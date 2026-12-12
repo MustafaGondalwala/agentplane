@@ -31,6 +31,7 @@ from agentplane.cli.project import (
     load_user_config,
     modules_toml_text,
     read_bearer_token,
+    refuse_symlinked_state_dir,
     remove_project,
     resolve_project,
     set_daemon_autostart,
@@ -542,6 +543,7 @@ def _run_command(
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
         sdir = repo / ".agentplane"
+        refuse_symlinked_state_dir(sdir)
         sdir.mkdir(parents=True, exist_ok=True)
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
@@ -1369,6 +1371,9 @@ def _init_autostart(
 def _uninstall(
     resolved: ResolvedProject, config_path: Path | None, *, purge: bool
 ) -> dict[str, Any]:
+    if purge:
+        # A registered project was resolved through any link; check before changing anything.
+        refuse_symlinked_state_dir(resolved.repo_path / ".agentplane")
     outcome = uninstall_client(resolved.repo_path, resolved.state_dir)
     auto = uninstall_autostart()
     set_daemon_autostart(False, config_path)

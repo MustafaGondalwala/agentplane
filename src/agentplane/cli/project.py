@@ -16,7 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentplane.api.errors import NotFoundError, ProjectMismatchError, ProjectRequiredError
+from agentplane.api.errors import (
+    ForbiddenError,
+    NotFoundError,
+    ProjectMismatchError,
+    ProjectRequiredError,
+)
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
 
@@ -35,6 +40,7 @@ __all__ = [
     "load_user_config",
     "modules_toml_text",
     "read_bearer_token",
+    "refuse_symlinked_state_dir",
     "remove_project",
     "resolve_project",
     "set_daemon_autostart",
@@ -175,6 +181,20 @@ def ensure_bearer_token(
     return token
 
 
+def refuse_symlinked_state_dir(path: Path) -> None:
+    """Raise ``ForbiddenError`` when ``path`` or ``path/.agentplane`` is a symlinked state dir.
+
+    ``path`` is a repository or its ``.agentplane``. A repository can ship that name
+    as a link, which would send database writes and ``uninstall --purge`` elsewhere.
+    """
+    for candidate in (path, path / ".agentplane"):
+        if candidate.name == ".agentplane" and candidate.is_symlink():
+            raise ForbiddenError(
+                f"{candidate} is a symlink; .agentplane must be a real directory",
+                details={"path": str(candidate)},
+            )
+
+
 def _record_from_entry(pid: str, entry: Mapping[str, Any]) -> ProjectRecord:
     repo = Path(str(entry["repo_path"])).expanduser().resolve()
     state_dir = Path(str(entry.get("state_dir") or (repo / ".agentplane"))).expanduser().resolve()
@@ -253,6 +273,7 @@ def add_project(
     an id that no other project uses. An explicit ``project_id`` that belongs to
     another existing repository raises ``ValueError``.
     """
+    refuse_symlinked_state_dir(Path(repo_path).expanduser())
     repo = Path(repo_path).expanduser().resolve()
     if repo.name == ".agentplane":
         state_dir = repo
@@ -306,6 +327,7 @@ def remove_project(project_id: str, config_path: Path | None = None) -> bool:
 def _resolve_path_candidate(
     raw: Path | str, *, source: str, config_path: Path | None
 ) -> ResolvedProject:
+    refuse_symlinked_state_dir(Path(raw).expanduser())
     candidate = Path(raw).expanduser().resolve()
     if candidate.name == ".agentplane":
         state_dir = candidate
