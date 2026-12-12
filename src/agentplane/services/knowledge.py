@@ -31,6 +31,8 @@ from agentplane.domain.knowledge import (
     evidence_line_hash,
     file_reference,
     fold_jsonl,
+    match_contract,
+    rel_path,
     validate_entry,
     validate_report,
     validate_status_event,
@@ -216,8 +218,33 @@ class KnowledgeStore:
         ref_id: str,
         now: str,
     ) -> None:
-        """KnowledgeSink stub. Contract-path reminders are lane C2."""
-        _ = (conn, actor, files, source, ref_id, now)
+        """Remind ``actor`` to publish when a changed file is a contract path.
+
+        Globs come from the ``contract_paths`` setting. The reminder is one event
+        on the caller's transaction; a failure is logged and never fails the close.
+        """
+        if not isinstance(conn, sqlite3.Connection) or not isinstance(files, (list, tuple)):
+            return
+        try:
+            setting = settings_repo.get_setting(conn, "contract_paths")
+            patterns = [part.strip() for part in setting.split(",") if part.strip()]
+            matched = match_contract([rel_path(str(item)) for item in files], patterns)
+            if matched:
+                bus.publish(
+                    conn,
+                    channel=CHANNEL,
+                    from_agent="agent_plane",
+                    to_agent=actor,
+                    kind="knowledge.publish_reminder",
+                    summary=(
+                        f"{source} {ref_id} changed contract files, publish what changed: "
+                        f"{', '.join(matched[:5])}"
+                    ),
+                    payload={"source": source, "ref_id": ref_id, "files": matched},
+                    now=now,
+                )
+        except (ValueError, sqlite3.Error) as exc:
+            _log.warning("no publish reminder for %s %s: %s", source, ref_id, exc)
 
     def propose(
         self,
