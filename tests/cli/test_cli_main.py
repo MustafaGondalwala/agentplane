@@ -16,10 +16,12 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import ensure_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -1182,3 +1184,85 @@ def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert result["agent_id"] == "ap-qa"
     assert result["module"] is None
     assert "agentplane --as ap-qa listen" in result["prompt"]
+
+
+@pytest.mark.parametrize("over_http", [False, True], ids=["sqlite", "daemon"])
+def test_work_commands_take_a_plan_to_an_ordered_packet(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], over_http: bool
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    (state / "modules.toml").write_text(
+        '[modules.alpha]\npaths = ["src/alpha/**"]\nrole = "coding"\nlead = "alpha-lead"\n',
+        encoding="utf-8",
+    )
+    wf = WorkflowEngine(state, clock=lambda: START)
+    task = wf.create_task("Split the goal", "One step")["task_id"]
+    wf.assign_task(task, "planner")
+    step = {
+        "file": "src/alpha/a.py",
+        "action": "modify",
+        "where": "new module",
+        "what": "Add the step.",
+        "how": "src/agentplane/domain/workflow.py:11-26",
+        "check": "uv run pytest -q",
+        "standards": [],
+        "depends_on": [],
+    }
+    submitted = wf.submit_plan(
+        task,
+        "planner",
+        summary="Turn the goal into one work item",
+        steps=[step],
+        inputs=["docs/a.md"],
+        outputs=["src/alpha/a.py"],
+        test_plan=["uv run pytest -q"],
+        files_to_touch=["src/alpha/a.py"],
+    )
+    assert submitted["validation"]["valid"] is True, submitted["validation"]
+    gate = submitted["gate"]["gate_id"]
+    wf.decide_gate(gate, decision="approved", decided_by="human")
+
+    env = {"AGENTPLANE_PROJECT": str(repo)}
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
+    if over_http:
+        ensure_bearer_token(cfg, port=runtime.port)
+        runtime.server.start_background()
+    flags = ["--no-fallback"] if over_http else []
+
+    def run(*argv: str, actor: str = "master-1") -> tuple[int, dict[str, Any]]:
+        return _run_json(
+            ["--config", str(cfg), "--as", actor, *flags, *argv],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )
+
+    try:
+        for agent, tier in (("master-1", "master"), ("alpha-lead", "lead")):
+            rc, _ = run("agent", "register", "--id", agent, "--role", "coding", "--tier", tier)
+            assert rc == 0
+        pidfile = listener_pid_path(state, "alpha-lead")
+        pidfile.parent.mkdir(parents=True)
+        pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+        rc, made = run("work", "materialize", "--task", task)
+        assert rc == 0
+        item = made["result"]["items"][0]["item_id"]
+        rc, ready = run("work", "ready", "--module", "alpha")
+        assert [row["item_id"] for row in ready["result"]["items"]] == [item]
+        rc, proposed = run("work", "assign", "--item", item)
+        assert proposed["result"]["proposal"]["owner"] == "alpha-lead"
+        rc, ordered = run("work", "assign", "--item", item, "--owner", "alpha-lead")
+        assert ordered["result"]["item"]["order_thread_id"]
+        rc, built = run("work", "packet", "--item", item, "--plane-id", "sub-1")
+        assert built["result"]["packet"]["files"] == ["src/alpha/a.py"]
+        rc, blocked = run(
+            "work", "block", "--item", item, "--reason", "anchor missing", actor="alpha-lead"
+        )
+        assert blocked["result"]["planner"] == "planner"
+    finally:
+        runtime.stop()

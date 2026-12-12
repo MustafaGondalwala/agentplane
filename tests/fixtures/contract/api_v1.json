@@ -136,6 +136,26 @@
       "path": "/v1/projects/{project}/tickets/{ticket}/actions/{action}"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project}/work"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project}/work/ready"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/work/{item}/assign"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/work/{item}/packet"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/work/{item}/block"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project}/tasks"
     },
