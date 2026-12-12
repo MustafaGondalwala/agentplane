@@ -1,7 +1,7 @@
 # agentplane v0.2 roadmap: context, knowledge, orchestration
 
 Status: proposed · Owner: ap-product · Date: 2026-12-12
-Related: [prd.md](prd.md) · [competition.md](competition.md) · [ADR-0005](../adr/0005-context-and-knowledge-store.md) · [ADR-0006](../adr/0006-semantic-repo-index.md)
+Related: [roadmap-v1.0.0.md](roadmap-v1.0.0.md) · [prd.md](prd.md) · [competition.md](competition.md) · [ADR-0005](../adr/0005-context-and-knowledge-store.md) · [ADR-0006](../adr/0006-semantic-repo-index.md)
 
 ## 1. Goal
 

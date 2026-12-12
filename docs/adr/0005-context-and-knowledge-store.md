@@ -1,6 +1,6 @@
 # ADR-0005: context and knowledge store
 
-Status: proposed (owner: ap-architect). The human decides through the PR. · Date: 2026-12-12
+Status: accepted (2026-12-12, with the 1.0.0 roadmap). Owner: ap-architect. · Date: 2026-12-12
 
 Related: [roadmap-v0.2.md](../product/roadmap-v0.2.md) lanes B and C, PRD M7 and S2, `demon:docs/context-management.md`.
 

@@ -1,7 +1,7 @@
 # agentplane v0.1: product requirements
 
 Status: draft for review · Owner: ap-product · Last updated: 2026-12-07
-Related: [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) · [feature-inventory.md](feature-inventory.md)
+Related: [roadmap-v1.0.0.md](roadmap-v1.0.0.md) · [roadmap-v0.2.md](roadmap-v0.2.md) · [competition.md](competition.md) · [project-scan-and-team-blueprint.md](project-scan-and-team-blueprint.md) · [feature-inventory.md](feature-inventory.md)
 
 ## 1. Problem
 
