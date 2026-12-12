@@ -137,16 +137,14 @@ export function TaskView({
           </section>
         </div>
       ) : null}
-      {phase !== "error" || detail ? (
-        <PrTable
-          phase={pullsPhase}
-          records={pulls}
-          error={pullsError}
-          asOf={pullsAsOf}
-          onRetry={onRetryPulls}
-          onLink={onLink}
-        />
-      ) : null}
+      <PrTable
+        phase={pullsPhase}
+        records={pulls}
+        error={pullsError}
+        asOf={pullsAsOf}
+        onRetry={onRetryPulls}
+        onLink={onLink}
+      />
     </>
   );
 }

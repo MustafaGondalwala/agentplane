@@ -2,10 +2,10 @@ import { render } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizeTaskDetail } from "../api/normalize";
-import type { LoadPhase, TaskDetail } from "../api/types";
+import type { TaskDetail } from "../api/types";
 import { TaskView } from "./TaskPage";
 
-function mount(phase: LoadPhase, detail: TaskDetail | null): HTMLDivElement {
+function mount(detail: TaskDetail): HTMLDivElement {
   const container = document.body.appendChild(document.createElement("div"));
   const noop = () => Promise.resolve();
   render(
@@ -13,9 +13,9 @@ function mount(phase: LoadPhase, detail: TaskDetail | null): HTMLDivElement {
       <TaskView
         projectId="core"
         projectName="Core"
-        phase={phase}
+        phase="ready"
         detail={detail}
-        error={phase === "error" ? "unknown task: nope" : null}
+        error={null}
         asOf={null}
         onRetry={() => {}}
         pullsPhase="ready"
@@ -32,18 +32,14 @@ function mount(phase: LoadPhase, detail: TaskDetail | null): HTMLDivElement {
   return container;
 }
 
-describe("TaskView finished and missing tasks", () => {
+describe("TaskView finished tasks", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
   it("shows no stepper or gate promise for a cancelled task", () => {
-    const view = mount("ready", normalizeTaskDetail({ task: { task_id: "task_1", state: "cancelled" } }));
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "cancelled" } }));
     expect(view.querySelector(".stepper")).toBeNull();
     expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
-  });
-
-  it("shows only the error for a task that does not exist", () => {
-    expect(mount("error", null).textContent).not.toContain("Pull requests");
   });
 });
