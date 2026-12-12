@@ -46,7 +46,10 @@ def _health(plane: Plane, project: str) -> list[dict[str, Any]]:
 def test_dead_listener_with_unread_work_raises_one_alert(plane: Plane, dead_pid: int) -> None:
     project = _project(plane, "app")
     plane.api(
-        "POST", project, "threads", {"from_agent": MASTER, "to_agent": WORKER, "question": "status?"}
+        "POST",
+        project,
+        "threads",
+        {"from_agent": MASTER, "to_agent": WORKER, "question": "status?"},
     )
     _kill_listener(plane, project, WORKER, dead_pid)
 
@@ -94,7 +97,10 @@ def test_quarantine_releases_a_dead_agents_ticket(plane: Plane) -> None:
     plane.register(project, "ap-qa")
     plane.api("POST", project, "settings", {"key": "qa_agent", "value": "ap-qa"})
     ticket_id = plane.api(
-        "POST", project, "tickets", {"actor": "ap-qa", "title": "a defect", "evidence": ["src/x.py:1"]}
+        "POST",
+        project,
+        "tickets",
+        {"actor": "ap-qa", "title": "a defect", "evidence": ["src/x.py:1"]},
     )["ticket"]["ticket_id"]
     plane.api(
         "POST",

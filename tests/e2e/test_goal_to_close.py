@@ -167,7 +167,13 @@ def test_goal_is_planned_dispatched_and_closed(
         rc, ready = plane.cli("work", "ready", cwd=repo)
         assert rc == 0, ready
         assert [item["item_id"] for item in ready["result"]["items"]] == [second["item_id"]]
+        rc, ordered = plane.cli(
+            "--as", MASTER, "work", "assign", "--item", second["item_id"], "--owner", LEAD, cwd=repo
+        )
+        assert rc == 0, ordered
         _close_item(plane, project, second["item_id"])
+        rc, ready = plane.cli("work", "ready", cwd=repo)
+        assert (rc, ready["result"]["items"]) == (0, [])
 
     work = {"author": LEAD, "summary": "both files done", "changed_files": ["src/a.py", "src/b.py"]}
     status, refused = plane.request(
