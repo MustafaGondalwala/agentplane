@@ -120,12 +120,10 @@ class KnowledgeStore:
     def _append_candidate_once(self, line: Mapping[str, Any]) -> None:
         """Append a report candidate unless an earlier attempt already wrote it."""
         with self._locked():
-            path = self.candidates_path
-            text = path.read_text(encoding="utf-8") if path.is_file() else ""
-            wanted = _without_time(dict(line))
-            if any(_without_time(json.loads(old)) == wanted for old in text.splitlines() if old):
+            wanted = _without_time(line)
+            if any(_without_time(old) == wanted for old in _objects(self.candidates_path)):
                 return
-            _append_line(path, _dumps(line))
+            _append_line(self.candidates_path, _dumps(line))
 
     def import_lines(self, source: Path, *, name: str = _ENTRIES) -> int:
         """Copy each source line unchanged, then rebuild the index. Return the count."""
@@ -404,14 +402,29 @@ def _without_time(line: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in line.items() if key != "at"}
 
 
+def _objects(path: Path) -> Iterator[dict[str, Any]]:
+    """Yield the JSON objects in a JSONL file, skipping any other line.
+
+    Both files are git-tracked, so a left-over merge marker is possible. It must
+    not stop a ticket or task from closing.
+    """
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _log.warning("skip bad line %d in %s: %s", number, path.name, exc)
+            continue
+        if isinstance(raw, dict):
+            yield raw
+
+
 def _last_status(path: Path, entry_id: str) -> dict[str, Any] | None:
     """The newest status event for ``entry_id``, without its time."""
     found: dict[str, Any] | None = None
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        raw = json.loads(line)
+    for raw in _objects(path):
         if raw.get("type") == "status" and raw.get("id") == entry_id:
             found = _without_time(raw)
     return found
