@@ -15,10 +15,12 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
-from agentplane.cli.project import ensure_bearer_token
+from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.migrations import LATEST_VERSION
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -1175,3 +1177,35 @@ def test_join_json_payload(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert result["agent_id"] == "ap-qa"
     assert result["module"] is None
     assert "agentplane --as ap-qa listen" in result["prompt"]
+
+
+def test_daemon_client_stays_in_the_project_of_the_current_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    first, second, stranger = (tmp_path / name / "app" for name in ("x", "y", "z"))
+    for repo, title in ((first, "first task"), (second, "second task"), (stranger, "third")):
+        (repo / ".agentplane").mkdir(parents=True)
+        WorkflowEngine(repo / ".agentplane", clock=lambda: START).create_task(title, "d")
+    add_project(first, project_id="app", config_path=cfg)
+    add_project(second, project_id="app-two", config_path=cfg)
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
+    ensure_bearer_token(cfg, port=runtime.port)
+    runtime.server.start_background()
+
+    def titles(repo: Path, *flags: str) -> tuple[int, Any]:
+        rc, body = _run_json(
+            ["--config", str(cfg), *flags, "task", "list"], env={}, cwd=repo, capsys=capsys
+        )
+        return rc, [row["title"] for row in body["result"]] if rc == 0 else body
+
+    try:
+        assert titles(first, "--no-fallback") == (0, ["first task"])
+        assert titles(second, "--no-fallback") == (0, ["second task"])
+        # Unregistered: read its own database, never the daemon's "app".
+        assert titles(stranger) == (0, ["third"])
+        rc, error = titles(stranger, "--no-fallback")
+        assert rc == 67
+        assert "agentplane project add" in error["error"]["message"]
+    finally:
+        runtime.stop()
