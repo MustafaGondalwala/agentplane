@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
-from agentplane.cli.main import main
+from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
 
@@ -510,3 +510,142 @@ def test_http_first_client_uses_daemon_when_it_is_up(
         httpd.shutdown()
         thread.join(timeout=3)
         httpd.server_close()
+
+
+# Minimum argv that parse_args accepts for every subcommand. Global flags are inserted around these.
+_SUBCOMMANDS: list[list[str]] = [
+    ["init"],
+    ["project", "list"],
+    ["project", "add", "repo"],
+    ["project", "remove", "demo"],
+    ["whoami"],
+    ["serve"],
+    ["upgrade"],
+    ["uninstall"],
+    ["self-test"],
+    ["master", "intake"],
+    ["master", "scope-check"],
+    ["master", "tick"],
+    ["master", "controller"],
+    ["bind", "--agent", "a", "--session", "s"],
+    ["agent", "register", "--id", "a"],
+    ["agent", "list"],
+    ["agent", "heartbeat", "--status", "idle"],
+    ["sync"],
+    ["listen"],
+    ["status"],
+    ["ask", "--to", "a", "--question", "q"],
+    ["reply", "--thread", "t", "--status", "answered", "--body", "b"],
+    ["thread", "list"],
+    ["thread", "show", "--id", "t"],
+    ["thread", "close", "--id", "t"],
+    ["ticket", "list"],
+    ["ticket", "show", "--id", "t"],
+    ["ticket", "raise-concern", "--title", "c"],
+    ["task", "list"],
+    ["task", "show", "--id", "t"],
+    ["task", "pending-gates"],
+    ["task", "board"],
+    ["bus", "publish", "--to", "a", "--kind", "note", "--summary", "s"],
+    ["settings", "show"],
+    ["settings", "set", "k", "v"],
+    ["hook", "cursor", "stop"],
+    ["mcp"],
+    ["doctor"],
+]
+
+_GLOBAL_FLAGS = [
+    "--as",
+    "backend-1",
+    "--project",
+    "demo",
+    "--json",
+    "--no-fallback",
+    "-v",
+    "--config",
+    "config.toml",
+]
+
+
+def _place_globals(argv: list[str], position: str) -> list[str]:
+    if position == "before":
+        return [*_GLOBAL_FLAGS, *argv]
+    if position == "after":
+        return [argv[0], *_GLOBAL_FLAGS, *argv[1:]]
+    return [*argv, *_GLOBAL_FLAGS]
+
+
+def _subcommand_id(argv: list[str]) -> str:
+    if len(argv) > 1 and not argv[1].startswith("-"):
+        return f"{argv[0]} {argv[1]}"
+    return argv[0]
+
+
+@pytest.mark.parametrize("argv", _SUBCOMMANDS, ids=_subcommand_id)
+@pytest.mark.parametrize("position", ["before", "after", "end"])
+def test_global_flags_either_side_of_every_subcommand(argv: list[str], position: str) -> None:
+    args = build_parser().parse_args(_place_globals(argv, position))
+    assert args.as_agent == "backend-1"
+    assert args.project == "demo"
+    assert args.as_json is True
+    assert args.no_fallback is True
+    assert args.verbose is True
+    assert args.config == Path("config.toml")
+
+
+def test_later_global_flag_wins() -> None:
+    args = build_parser().parse_args(["--as", "first", "sync", "--as", "backend-1"])
+    assert args.as_agent == "backend-1"
+    assert args.cmd == "sync"
+
+
+def test_sync_help_lists_global_flags() -> None:
+    parser = build_parser()
+    sync = None
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict) and "sync" in choices:
+            sync = choices["sync"]
+            break
+    assert sync is not None
+    text = sync.format_help()
+    assert "--as" in text
+    assert "--project" in text
+    assert "--json" in text
+
+
+def test_sync_as_before_or_after_subcommand(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    env: dict[str, str] = {}
+    rc_init = main(
+        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        env=env,
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+    assert rc_init == 0
+    capsys.readouterr()
+
+    invocations = (
+        ["--config", str(cfg), "--as", "backend-1", "sync"],
+        ["--config", str(cfg), "sync", "--as", "backend-1"],
+        ["sync", "--as", "backend-1", "--json", "--config", str(cfg)],
+    )
+    for argv in invocations:
+        rc = main(argv, env=env, cwd=repo, clock=lambda: START)
+        captured = capsys.readouterr()
+        assert rc == 0, captured.err
+        if "--json" in argv:
+            body = json.loads(captured.out.strip().splitlines()[-1])
+            assert body["ok"] is True
+            assert body["project"]["id"] == "demo"
+        else:
+            assert "project: demo" in captured.out
+
+
+def test_unknown_flag_after_subcommand_is_usage_error() -> None:
+    assert main(["sync", "--nope"]) == 64
