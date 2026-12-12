@@ -48,7 +48,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
-from agentplane.cli.verbs import require_human_terminal
+from agentplane.cli.verbs import require_human_terminal, terminal_human
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
@@ -80,6 +80,7 @@ from agentplane.services.context import Pack, for_registration, for_session_star
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
+from agentplane.services.roles import HUMAN_ONLY_SETTINGS, change_setting
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -1160,8 +1161,11 @@ def _run_command(
             with read_connection(sdir) as conn:
                 return 0, settings_repo.all_settings(conn), resolved
         if args.set_cmd == "set":
+            actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
             with write_connection(sdir) as conn:
-                settings_repo.set_setting(conn, args.key, args.value, now=now)
+                change_setting(
+                    conn, args.key, args.value, human_via=terminal_human(actor.strip()), now=now
+                )
             return 0, {"key": args.key, "value": args.value}, resolved
 
     return 64, None, resolved
@@ -1204,6 +1208,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
         _doctor_autostart(config_path),
         _doctor_listeners(resolved),
         _doctor_schema(resolved),
+        _doctor_roles(resolved),
     ]
     failed = [item for item in checks if not item["ok"]]
     message = "\n".join(str(item["detail"]) for item in failed)
@@ -1395,6 +1400,15 @@ def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
             _NEXT_UPGRADE,
         )
     return _check("schema", True, f"schema version {version}", None)
+
+
+def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
+    """List who holds rights, so the human can check it. Never fails."""
+    if not database_file(resolved.state_dir).exists():
+        return _check("roles", True, "no project database", None)
+    with read_connection(resolved.state_dir) as conn:
+        held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
+    return _check("roles", True, ", ".join(held), None)
 
 
 def _run_master(
@@ -1599,7 +1613,6 @@ def _run_self_test(clock: Clock) -> dict[str, Any]:
         state = Path(raw)
         now = iso(clock())
         with write_connection(state) as conn:
-            settings_repo.set_setting(conn, "master_address", "master", now=now)
             for aid, tier in (("master", "master"), ("ap-core", "lead")):
                 agents_repo.upsert_agent(
                     conn,
