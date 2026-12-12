@@ -20,7 +20,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `thread` has no `extend`; `bus` has only `publish`. The daemon's REST routes cover most of the missing transitions. `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+This table is the design. The parser does not yet implement all of it: `bus` has no `stats`, `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
 
 | Command | Purpose | Feature |
 |---|---|---|
