@@ -56,6 +56,8 @@ This table is the design. The parser does not yet implement all of it: `ticket` 
 
 **Client files.** The applied diff writes an HTTP MCP entry at `http://127.0.0.1:<port>/mcp/<project-id>` with the bearer token, a stdio fallback whose args are `mcp --project <project-id>`, Claude hooks (`agentplane hook claude <Event>`), and an `AGENTS.md` block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`. `uninstall` removes only those keys, commands, and that block. A partial write names `agentplane uninstall`.
 
+**Hook output.** `agentplane hook` prints no project banner. For `claude` it prints the context pack as plain text on `SessionStart` of a bound session and nothing else, because Claude Code adds that stdout to the model context. `cursor` and `antigravity` get one JSON object with `additional_context` or `followup_message`, or `{}`. `--json` prints the full result.
+
 Dropped from the origin CLI (F18, F20, F36): `improve`, `grok brief`, dispatch helpers. `watch` is replaced by `serve`, because the watcher becomes the daemon's timer (F17).
 
 Subcommand names for `task` follow F26's rename; the mapping is in the storage standard's migration table.
