@@ -20,7 +20,7 @@ from agentplane.embeddings import (
 from agentplane.scheduler import indexing
 from agentplane.scheduler.loop import DaemonScheduler
 from agentplane.services.index import (
-    keyword_search,
+    search,
     stored_providers,
     sync_index,
     wanted_provider,
@@ -86,7 +86,7 @@ def test_pause_keeps_the_rest_searchable_and_resumes(tmp_path: Path) -> None:
     assert first["paused"] is True
     assert first["embedded"] == 2
     assert first["pending"] == first["chunks_total"] - 2
-    assert keyword_search(repo / ".agentplane", "integers")
+    assert search(repo / ".agentplane", "integers")
     second = sync_index(repo, provider=_FakeOllama())
     assert second["embedded"] == first["pending"]
 
@@ -135,16 +135,16 @@ def test_job_refreshes_only_an_existing_changed_index(tmp_path: Path) -> None:
     (repo / "src" / "mini_py" / "util.py").write_text("def zebra() -> None: ...\n")
     job.refresh(repo)
     job.wait(timeout=30)
-    assert keyword_search(repo / ".agentplane", "zebra")
+    assert search(repo / ".agentplane", "zebra")
 
     (repo / "src" / "mini_py" / "util.py").write_text("def walrus() -> None: ...\n")
     job.refresh(repo)
     job.wait(timeout=30)
-    assert not keyword_search(repo / ".agentplane", "walrus")
+    assert not search(repo / ".agentplane", "walrus")
     now[0] = 301.0
     job.refresh(repo)
     job.wait(timeout=30)
-    assert keyword_search(repo / ".agentplane", "walrus")
+    assert search(repo / ".agentplane", "walrus")
 
 
 def test_job_loads_a_model_only_for_an_index_that_has_its_vectors(

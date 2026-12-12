@@ -56,7 +56,7 @@ from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
-from agentplane.embeddings import get_provider
+from agentplane.embeddings import get_provider, ollama_ready
 from agentplane.embeddings.host import (
     LOCK_NAME,
     loads_local_model,
@@ -84,12 +84,14 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.ports import EmbeddingProvider
 from agentplane.services.quiz import load_answers, quiz_prompt, run_quiz
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
+from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -130,6 +132,31 @@ def _index_allow_remote(
         if isinstance(index_cfg, Mapping) and _truthy(index_cfg.get("allow_remote")):
             return True
     return False
+
+
+def _query_provider(
+    stored: set[str],
+    *,
+    allow_remote: bool,
+    openai_base_url: str,
+    openai_api_key: str,
+) -> EmbeddingProvider | None:
+    """The provider that can embed a query for this index, or None for keywords only."""
+    if "ollama" in stored and ollama_ready():
+        return cast(EmbeddingProvider, get_provider("ollama"))
+    if "openai-compatible" in stored and openai_base_url:
+        return cast(
+            EmbeddingProvider,
+            get_provider(
+                "openai-compatible",
+                allow_remote=allow_remote,
+                openai_base_url=openai_base_url,
+                openai_api_key=openai_api_key,
+            ),
+        )
+    if "stub" in stored:
+        return cast(EmbeddingProvider, get_provider("stub"))
+    return None
 
 
 def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
@@ -386,7 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
-    sp_search = add(sub, "search", help="Keyword search over .agentplane/index.db (FTS5)")
+    sp_search = add(sub, "search", help="Hybrid search over .agentplane/index.db")
     sp_search.add_argument("query", help="Search query")
     sp_search.add_argument(
         "path",
@@ -395,6 +422,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repository root (default: resolved project or cwd)",
     )
     sp_search.add_argument("--limit", type=int, default=20)
+    sp_search.add_argument("--module", default="", help="Boost chunks of this module")
+    sp_search.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Permit non-loopback openai-compatible endpoints (N6)",
+    )
+    sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
+    sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
     # project
     sp_proj = add(sub, "project", help="Manage project registry")
@@ -748,12 +783,25 @@ def _run_command(
                 project_arg=args.project, env=env, cwd=cwd, config_path=cfg
             )
             repo = search_resolved.repo_path
-        hits = index_service.keyword_search(
-            repo / ".agentplane",
-            args.query,
-            limit=int(args.limit),
+        state_dir = repo / ".agentplane"
+        provider = _query_provider(
+            index_service.stored_providers(state_dir),
+            allow_remote=_index_allow_remote(repo, search_resolved, flag=bool(args.allow_remote)),
+            openai_base_url=str(args.openai_base_url or ""),
+            openai_api_key=str(args.openai_api_key or ""),
         )
-        return 0, {"query": args.query, "hits": hits}, search_resolved
+        local_model = provider is not None and loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        with model_slot(lock_path) if local_model else nullcontext(True) as free:
+            hits = index_service.search(
+                state_dir,
+                args.query,
+                provider=provider if free else None,
+                module=str(args.module or ""),
+                limit=int(args.limit),
+            )
+        found = [hit.as_dict() for hit in hits]
+        return 0, {"query": args.query, "hits": found}, search_resolved
 
     if cmd == "project":
         if args.proj_cmd == "list":
@@ -1277,14 +1325,15 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         return _check("client", True, "Claude Code was not detected", None)
     mcp_path = resolved.repo_path / ".mcp.json"
     url = ""
-    if mcp_path.is_file() and has_static_token(mcp_path.read_text(encoding="utf-8")):
+    readable = mcp_path.is_file() and is_inside(resolved.repo_path, mcp_path)
+    if readable and has_static_token(mcp_path.read_text(encoding="utf-8")):
         return _check(
             "client",
             False,
             f".mcp.json holds the daemon token. next: {_CLIENT_NEXT}",
             _CLIENT_NEXT,
         )
-    if mcp_path.is_file():
+    if readable:
         try:
             loaded = json.loads(mcp_path.read_text(encoding="utf-8"))
         except ValueError:
@@ -1294,7 +1343,8 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         if isinstance(http, dict):
             url = str(http.get("url") or "")
     agents = resolved.repo_path / "AGENTS.md"
-    agents_text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    readable = agents.is_file() and is_inside(resolved.repo_path, agents)
+    agents_text = agents.read_text(encoding="utf-8") if readable else ""
     has_agents = MARKER_START in agents_text and MARKER_END in agents_text
     if f"/mcp/{resolved.id}" in url and has_agents:
         return _check("client", True, "Claude Code MCP entry and AGENTS.md block are present", None)
@@ -1314,7 +1364,7 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
 def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
     settings = resolved.repo_path / ".claude" / "settings.json"
     detected = _CLAUDE.detect(resolved.repo_path)
-    if not settings.is_file():
+    if not settings.is_file() or not is_inside(resolved.repo_path, settings):
         if not detected:
             return _check("hooks", True, "Claude Code was not detected", None)
         return _check(
