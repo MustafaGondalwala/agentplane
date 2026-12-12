@@ -4,8 +4,7 @@ All notable changes to this project are documented here.
 
 ## [1.0.0] - Unreleased
 
-Covers the pull requests merged up to commit `090d805` (#167), including those that reached `main`
-through a stacked branch.
+Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12:21 UTC), including those that reached `main` through a stacked branch.
 
 ### Added
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
@@ -34,7 +33,7 @@ through a stacked branch.
 - feat(ui): Health page + tickets by module (U1 mocks) (#48)
 - feat(domain): knowledge entry and report validators (#49)
 - feat(domain): work-spec step, dispatch packet, and ADR-0007 (#50)
-- feat(domain): search hit model (#51, landed again in #99)
+- feat(domain): search hit model (#51)
 - feat(gates): check work-spec steps when require_spec is set (#52)
 - feat(knowledge): append-only store and file-hash index (#54)
 - feat(dispatch): turn an approved plan into work items (#55)
@@ -55,6 +54,7 @@ through a stacked branch.
 - feat(dispatch): blocked-step ask to the planner (#79)
 - feat(context): session-start inject, context_pack, evidence sweep stub (#80)
 - feat(cli,api): wire dispatch into work commands and /v1 routes (#87)
+- feat(domain): re-land the search hit model (#99)
 - feat(index): throttled background refresh and one-job model lock (D4 review) (#105)
 - feat(ui): read live project health on the Health page (U1b) (#107)
 - feat(context): knowledge and active agents in the pack, partial fit (#109)
@@ -63,10 +63,12 @@ through a stacked branch.
 - feat(cli): add context --section for what a pack omits (#113)
 - feat(cli): add the task write verbs (#120)
 - feat(context): score an onboarding quiz against the context pack (#122)
+- feat(index): recall@10 eval for search (D6) (#125)
 - feat(cli): agentplane quiz and the quiz set for this repository (#131)
 - feat(workflow): check plan anchors against the repository under require_spec (#145)
 - feat(api,mcp): accept require_spec on plan submission (#147)
 - feat(knowledge): automatic candidates from threads, tickets and Gate 2 (#148)
+- feat(knowledge): publish reminder for changed contract paths (#151)
 
 ### Fixed
 - fix(lint): reject typed silent except (K7) (#16)
@@ -117,6 +119,7 @@ through a stacked branch.
 - fix(cli): resolve a git worktree to its main checkout's project (#144)
 - fix(knowledge): sweep evidence on a new commit and skip non-file references (#146)
 - fix(cli): uninstall only touches its own files inside the repository (#150)
+- fix(api): keep the pair link out of daemon.log and expire idle sessions (#153)
 - fix(api): cap request bodies and escape control characters in the config (#154)
 - fix(context): read the task a --task pack names, in any state (#155)
 - fix(mcp): declare every action and argument in the tool schemas (#156)
@@ -129,6 +132,7 @@ through a stacked branch.
 - fix: keep repository reads and writes inside the repository (tkt_c5e5084cef) (#166)
 - fix(cli): state the whole listener loop in the join prompt (#167)
 - fix(mcp): bind the caller to the session agent and reserve plane events (tkt_797021a920) (#168)
+- fix(api,mcp): only a dashboard session is the human (#169)
 
 ### Changed
 - docs(test): add test strategy, CI gates and QA verdict process (#1)
