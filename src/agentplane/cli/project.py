@@ -31,6 +31,7 @@ __all__ = [
     "read_bearer_token",
     "remove_project",
     "resolve_project",
+    "set_daemon_autostart",
 ]
 
 DEFAULT_PORT = 8766
@@ -91,6 +92,8 @@ def _dump_user_config(doc: Mapping[str, Any]) -> str:
             lines.append(f"bearer_token = {_toml_quote(str(daemon['bearer_token']))}")
         if daemon.get("port") is not None:
             lines.append(f"port = {int(daemon['port'])}")
+        if daemon.get("autostart") is not None:
+            lines.append(f"autostart = {'true' if daemon['autostart'] else 'false'}")
         lines.append("")
 
     projects = doc.get("projects")
@@ -131,6 +134,15 @@ def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -
     tmp.replace(path)
     os.chmod(path, 0o600)
     return path
+
+
+def set_daemon_autostart(enabled: bool, config_path: Path | None = None) -> None:
+    """Record whether ``init`` installed a login/user service for the daemon."""
+    doc = load_user_config(config_path)
+    daemon = dict(doc.get("daemon") or {})
+    daemon["autostart"] = bool(enabled)
+    doc["daemon"] = daemon
+    _save_user_config(doc, config_path)
 
 
 def read_bearer_token(config_path: Path | None = None) -> str | None:

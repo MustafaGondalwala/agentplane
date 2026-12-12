@@ -24,9 +24,9 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 |---|---|---|
 | `agentplane init [--yes] [--autostart\|--no-autostart]` | Create `.agentplane/` and the bearer token. When Claude Code is detected, show a diff; `--yes` or an interactive yes writes the client files below. A non-interactive run without `--yes` writes none and names `agentplane init --yes`. `--yes` / `--autostart` also installs a login item (launchd) or systemd user unit so `serve --detach` runs after reboot; `uninstall` removes it | F25, M6, lane A |
 | `agentplane serve` | Run the daemon: `/v1`, event stream, `/mcp/{project}`, dashboard, scheduler. `--detach` starts one background daemon (pidfile and log under the config directory) and returns. `--rotate` changes the bearer token and drops sessions (ADR-0002). `--port` defaults to 8766 | F17, M9 |
-| `agentplane doctor` | Check daemon, port, token mode, client config, hook commands, listeners, and schema. Each failure names the next command: `serve --detach`, `init --yes`, `upgrade`, or `listen` | new |
+| `agentplane doctor` | Check daemon, port, token mode, client MCP + `AGENTS.md`, hook commands, autostart unit (when enabled), listeners, and schema. Each failure names the next command: `serve --detach`, `init --yes`, `init --autostart`, `upgrade`, or `listen --as <id>` | new |
 | `agentplane upgrade` | Apply database migrations for the installed version | F1 |
-| `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, and `AGENTS.md` block that `init` wrote. Keeps the database unless `--purge` | new |
+| `agentplane uninstall` | Remove only the MCP server keys, Claude hook commands, `AGENTS.md` block, and login/user autostart unit that `init` wrote. Keeps the database unless `--purge` | new |
 | `agentplane project list \| add \| remove` | Manage the user-level registry (K5) | M12 |
 | `agentplane whoami` | Show the resolved project, source and identity | F26 |
 | `agentplane join --role <role> [--module <m>] [--id <agent>]` | Print one paste prompt for a new chat (register, listen, acknowledge first). Default agent id is `<role>-1`. Text mode prints only the prompt | A4, M8 |

@@ -1,8 +1,8 @@
 """A5: PRD five-minute success metric — two chats ask/ack/answer/close.
 
-Uses the real CLI entrypoint against a temp project. ``init --yes`` is accepted
-when A2 has landed; until then the journey calls ``init`` without ``--yes``.
-``init`` starts ``serve --detach`` on the reserved port. Soft wall-clock budget: 300 seconds.
+Uses the real CLI entrypoint against a temp project. ``init --yes --no-autostart``
+starts ``serve --detach`` on the reserved port without writing a login unit.
+Soft wall-clock budget: 300 seconds.
 """
 
 from __future__ import annotations
@@ -15,21 +15,12 @@ from typing import Any
 
 import pytest
 
-from agentplane.cli.main import build_parser, main
+from agentplane.cli.main import main
+from agentplane.cli.serve import read_daemon_pid
 
 from .conftest import PROJECT_ID, PROJECT_NAME, StartedDaemon
 
 START = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
-
-
-def _supports_init_yes() -> bool:
-    """True once A2 teaches ``init`` to accept ``--yes``."""
-    parser = build_parser()
-    try:
-        parser.parse_args(["init", ".", "--yes"])
-    except SystemExit:
-        return False
-    return True
 
 
 def _cfg_prefix(cfg: Path) -> list[str]:
@@ -75,15 +66,34 @@ def test_five_minute_two_chats_ask_answer(
     assert e2e_daemon.port > 0
 
     g = _cfg_prefix(cfg)
-    init_argv = [*g, "init", str(repo), "--id", PROJECT_ID, "--name", PROJECT_NAME]
-    if _supports_init_yes():
-        init_argv.append("--yes")
+    init_argv = [
+        *g,
+        "init",
+        "--yes",
+        "--no-autostart",
+        str(repo),
+        "--id",
+        PROJECT_ID,
+        "--name",
+        PROJECT_NAME,
+    ]
 
     rc, init_out, _ = _run_json(init_argv, env=env, cwd=repo.parent, capsys=capsys)
     assert rc == 0, init_out
     _assert_project_named(init_out, step="init")
     assert init_out["result"]["id"] == PROJECT_ID
     assert init_out["result"]["name"] == PROJECT_NAME
+    assert init_out["result"]["daemon"]["ok"] is True
+    assert read_daemon_pid(cfg) is not None
+
+    rc_doc, doc_out, _ = _run_json([*g, "doctor"], env=env, cwd=repo, capsys=capsys)
+    assert rc_doc == 0, doc_out
+    by_name = {item["name"]: item for item in doc_out["result"]["checks"]}
+    assert by_name["daemon"]["ok"] is True
+    assert by_name["port"]["ok"] is True
+    assert by_name["token"]["ok"] is True
+    assert by_name["autostart"]["ok"] is True
+    assert by_name["autostart"]["detail"] == "autostart not enabled"
 
     # Register master first so lead parents resolve.
     for aid, tier, parent in (
