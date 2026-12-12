@@ -82,14 +82,58 @@ Give every chat the right context without anyone pasting it.
 
 Keep what the team learns, and keep it true.
 
-- **Entries** with kind (`gotcha`, `invariant`, `decision`, `contract`, `benchmark`), scopes, a one-line title, a summary of at most 600 characters, evidence (`path:line`), author and status (`proposed`, `active`, `superseded`). Format ported from `demon:knowledge/entries.jsonl`.
+- **Entries** with kind (`gotcha`, `invariant`, `decision`, `contract`, `benchmark`), scopes, a one-line title, a summary of at most 600 characters, evidence, author, `verified_at` and status (`proposed`, `active`, `needs_review`, `superseded`). Each evidence item is a `path` or `path:start-end` plus a hash of those lines when the entry was verified. Format ported from `demon:knowledge/entries.jsonl` and extended.
 - **Storage** per [ADR-0005](../adr/0005-context-and-knowledge-store.md): `.agentplane/knowledge/entries.jsonl` is tracked in git; the database keeps an index for search; `KNOWLEDGE.md` is generated for people.
-- **Intake.** Any agent proposes. A knowledge curator (an agent role, not daemon code) accepts, merges or declines. Candidates are raised automatically from closed threads that carry a decision, verified tickets and Gate 2 approvals (PRD S2, now Must).
 - **Subject keys.** A contract has a dotted key (for example `api.v1.threads`). Publishing a new version supersedes the old one, so readers see only the current answer. This is the `knowledge publish` flow from `demon`.
-- **Staleness.** A sweep flags entries whose evidence file or line no longer exists, and entries not confirmed for 30 days in an active module.
-- **Use.** Entries appear in context packs (lane B), in `search` results (lane D), and in the dashboard Knowledge page.
+- **Use.** Entries appear in context packs (lane B), in `search` results (lane D), and in the dashboard Knowledge page. Only `active` entries appear in packs; `needs_review` entries appear in search with a warning.
 
-**Done when:** the 75 entries in `demon:knowledge/entries.jsonl` import without loss; a closed decision thread produces a candidate within one sweep; a superseded entry never appears in a pack; the staleness sweep finds a deliberately broken evidence link.
+#### C1. A knowledge report at the end of every task
+
+Every unit of work ends with a **knowledge report**: either up to three candidate entries, or `none` with a one-line reason. The report is how chats and subagents feed the knowledge bank without anyone asking.
+
+| Where work ends | How the report is required |
+|---|---|
+| Task `submit-work`, ticket `fixed`, work item close (lane F) | The service refuses the call without a `knowledge` field. Setting `knowledge.require_report` (default `on`; `warn` or `off` per project) |
+| Subagent finishes | The dispatch packet's stop rules make the report its last output; the subagent stop hook (where the client has one) records it against the subagent's id |
+| Chat stops or unregisters | The stop hook blocks once if the chat closed work since its last report, and names the command: `agentplane knowledge report` |
+| Checkpoint (lane B) | `checkpoint` asks for the report in the same call, so a handoff and its lessons are written together |
+
+A report also confirms knowledge, not only adds it. It lists the entries the agent **used** and whether each one held (`held`, `wrong`, `outdated`). `wrong` or `outdated` moves the entry to `needs_review` at once and wakes the curator.
+
+#### C2. Automatic capture (no agent action)
+
+The sweep turns events the plane already records into candidates:
+
+- a thread closed with a decision (`answered` or a chosen option);
+- a ticket verified by QA: its root cause and fix;
+- a Gate 2 approval: the accepted plan and the files changed;
+- a change to a contract path (`docs/design/api.md`, schema files, settings listed in `knowledge.contract_paths`): a publish reminder to the author;
+- a controller alert that repeats (the same tool failing for two agents, the same ETA missed three times): a `gotcha` candidate;
+- a checkpoint with a "what failed" section.
+
+For lessons that live only in the conversation, the stop hook offers a **distill step**. The chat hands its transcript path to a cheap subagent that it starts itself (N1). The subagent proposes up to three entries through the same report call. This is `demon`'s `distill-prompt` flow.
+
+Candidates are deduplicated by subject key and by text similarity (lane D search) before the curator sees them.
+
+#### C3. Keeping knowledge fresh
+
+| Trigger | Check | Result |
+|---|---|---|
+| A commit lands or `HEAD` moves (scheduler checks every minute) | For entries whose evidence files changed: does the file exist, and does the hash of the cited lines still match? | Changed lines: `needs_review`. Missing file: `needs_review`, and a candidate to supersede |
+| An entry is older than its kind's review age (`benchmark` 14 days, `gotcha` 60 days; `decision`, `invariant` and `contract` only on evidence change) | Is the module active (commits or tasks in that time)? | Active module: `needs_review`. Quiet module: kept, with age shown |
+| A report marks an entry `wrong` or `outdated` | None | `needs_review` at once; curator woken |
+| A ticket's root cause contradicts an entry's evidence | Same files, opposite claim (curator's judgement) | The curator supersedes or keeps it |
+
+The daemon only flags. It never rewrites an entry, because judging whether knowledge is still true needs a model or a person. The **curator** (an agent role) works the queue. It reviews `needs_review` entries and candidates, then re-verifies (new `verified_at` and evidence hashes), supersedes or retires each one. The curator is woken by the listener like any agent.
+
+**Done when:**
+- the 75 entries in `demon:knowledge/entries.jsonl` import without loss;
+- `submit-work` without a knowledge report is refused when the setting is `on`;
+- a subagent's report is recorded under its own id and its parent;
+- a closed decision thread produces a candidate within one sweep;
+- editing the cited lines of an entry moves it to `needs_review` within two minutes of the commit;
+- an entry marked `wrong` in a report never appears in the next context pack;
+- the staleness sweep finds a deliberately broken evidence link.
 
 ### D. Repository scan and semantic index (owner: ap-index, new role)
 
@@ -137,9 +181,16 @@ Make HTTP the normal path and keep the team healthy.
   - no self-merge, drafts, acknowledge-first.
 
   It records a health table, raises one alert per incident, nudges the agent, then escalates to the master chat and the human. It stays deterministic code; the LLM master is a chat that reads the table.
+- **Activity tracking** (exists through hooks: tool name and timing per event, never content). It feeds the health table and also the knowledge checks below.
+- **Knowledge health** (lane C) is part of the same table:
+  - per agent, work closed without a knowledge report, and reports that said `none` for every task;
+  - the curator queue: number of candidates and `needs_review` entries, and the age of the oldest;
+  - per module, entries that are `needs_review` or past their review age.
+
+  Thresholds raise the same kind of alert: a nudge to the agent with no reports, and an order to the curator when the oldest item is older than a setting (default 24 hours). The master sees knowledge debt next to listener and ETA problems.
 - **Dashboard:** Health page (the table, alerts, history), Knowledge page, Search page, Modules page.
 
-**Done when:** with the daemon up, no chat in a test session uses stdio or direct SQLite; each injected fault (listener killed, ETA missed, wrong worktree) raises exactly one alert within 20 seconds; the REST and MCP contract snapshots cover every new route.
+**Done when:** with the daemon up, no chat in a test session uses stdio or direct SQLite; each injected fault (listener killed, ETA missed, wrong worktree, task closed without a knowledge report, curator queue over its age limit) raises exactly one alert within 20 seconds; the REST and MCP contract snapshots cover every new route.
 
 ### F. Orchestrator: dispatch for agents and subagents (owner: ap-core, master as first user)
 
@@ -152,7 +203,7 @@ Let the master turn a goal into assigned, tracked work, without launching anythi
   - its context pack (lane B);
   - the `plane-id` line the hooks already use to register the subagent as a worker under its parent.
 
-  The subagent reports through a checkpoint and, for problems, `raise_concern`, so the QA ticket flow covers subagents too.
+  The subagent reports through a checkpoint with its knowledge report (lane C1) and, for problems, `raise_concern`, so the QA ticket flow and the knowledge bank cover subagents too.
 - **Ready work.** `agentplane work ready` lists items whose dependencies are done, by module and role, the same idea as Beads' ready queue.
 - **Closure.** An item closes when its acceptance check passes and QA verifies it; the parent task moves to Gate 2 when all items close (M13 review records per PR).
 
@@ -164,6 +215,7 @@ Let the master turn a goal into assigned, tracked work, without launching anythi
 |---|---|---|---|
 | `modules.toml` schema | D (proposes), human (approves) | B, F, E | ADR-0005 |
 | Knowledge entry schema and subject keys | C | B, D, E | ADR-0005 |
+| Knowledge report shape (candidates, `none` reason, used entries with `held`/`wrong`/`outdated`) | C | A (hooks), E, F | ADR-0005 |
 | `context.pack(...)` signature and budget | B | A, E, F | `services/context.py` |
 | Search result shape (chunk, path, lines, score, source) | D | B, E | ADR-0006 |
 | Dispatch packet JSON | F | clients, hooks | `docs/design/api.md` |
@@ -175,8 +227,8 @@ All lanes start now (D4). Within each lane, the order is:
 | Week | A Onboarding | B Context | C Knowledge | D Scan and index | E API and controller | F Orchestrator |
 |---|---|---|---|---|---|---|
 | 1 | init writes client config; flag fix; doctor | module map schema; pack v1 (rules, module, open work) | entry schema; import from `demon` | `scan` structure and symbol map | `/health`, Health page | work-item model from plan steps |
-| 2 | daemon autostart; join prompt | pack on register and session start; checkpoints | curator flow; candidates from threads and tickets | chunking; Ollama provider; `index.db` | `/context`, `/knowledge` routes and tools | assignment proposals; orders |
-| 3 | uninstall; e2e five-minute test | resume; budget tuning on two repos | staleness sweep; Knowledge page | hybrid search; incremental re-index; eval set | `/search`, `/dispatch` routes and tools | dispatch packet; subagent closure |
+| 2 | daemon autostart; join prompt | pack on register and session start; checkpoints | knowledge report on submit-work, ticket fixed and stop hook; curator flow; candidates from threads and tickets | chunking; Ollama provider; `index.db` | `/context`, `/knowledge` routes and tools | assignment proposals; orders |
+| 3 | uninstall; e2e five-minute test | resume; budget tuning on two repos | evidence-hash check on commit; review ages; distill step; Knowledge page | hybrid search; incremental re-index; eval set | `/search`, `/dispatch` routes and tools | dispatch packet; subagent closure |
 | 4 | release candidate | quiz eval | publish and supersede | recall target; Search page | fault-injection tests | end-to-end goal test |
 
 ## 7. Changes to the PRD this implies (for human approval)
@@ -192,7 +244,8 @@ All lanes start now (D4). Within each lane, the order is:
 | Risk | Mitigation |
 |---|---|
 | Context packs grow until they hurt the chat | Hard token budget, reference-only overflow, quiz eval on every change |
-| Knowledge goes stale and misleads agents | Evidence links, staleness sweep, supersede instead of edit, curator role |
+| Knowledge goes stale and misleads agents | Evidence line hashes re-checked on every commit, review age per kind, `held`/`wrong` feedback in every knowledge report, only `active` entries in packs, curator queue watched by the controller (lane C3, E) |
+| Knowledge reports become noise ("none" every time, or trivia) | At most three candidates per report, dedup before the curator, the controller flags agents whose reports are always `none`, the curator declines with a reason that the author sees |
 | Indexing competes with other model jobs for memory | One throttled job, `local-ml` lock on the origin Mac, pause when the host guard reports pressure |
 | No embedding provider on a user's machine | Keyword search and the symbol map work without one; `doctor` explains how to add Ollama |
 | Six lanes in parallel drift apart | Section 5 interfaces are agreed and merged before lane code; one owner per interface |
