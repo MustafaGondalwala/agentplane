@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import os
 import signal
 import socket
@@ -151,6 +152,8 @@ def start_detached(
     cmd = [
         sys.executable,
         "-u",
+        # Keep the caller's directory, often an untrusted checkout, off sys.path.
+        "-P",
         "-m",
         "agentplane.cli.serve",
         "--detach-child",
@@ -213,7 +216,9 @@ def _serve_foreground(args: argparse.Namespace) -> int:
     sys.stdout.flush()
 
     def _handle_signal(_signum: int, _frame: object) -> None:
-        runtime.stop()
+        # The handler runs on the serve_forever thread, so calling shutdown() here would
+        # wait for itself. Unwind instead; serve_forever stops the runtime on the way out.
+        raise SystemExit(0)
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
@@ -261,10 +266,12 @@ def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
     fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         os.chmod(log_path, 0o600)
+        if fd_log <= 2:  # a caller with a closed standard stream; keep 0-2 free for the child
+            low, fd_log = fd_log, fcntl.fcntl(fd_log, fcntl.F_DUPFD_CLOEXEC, 3)
+            os.close(low)
         actions = [
-            (os.POSIX_SPAWN_OPEN, 3, os.devnull, os.O_RDONLY, 0),
-            (os.POSIX_SPAWN_DUP2, 3, 0),
-            (os.POSIX_SPAWN_CLOSE, 3),
+            # Open straight onto stdin: a scratch descriptor could be the log itself.
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
             (os.POSIX_SPAWN_DUP2, fd_log, 1),
             (os.POSIX_SPAWN_DUP2, fd_log, 2),
             (os.POSIX_SPAWN_CLOSE, fd_log),
