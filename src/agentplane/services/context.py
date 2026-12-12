@@ -1,9 +1,9 @@
-"""Context pack: rules, the module brief, and open work inside a token budget.
+"""Context pack: rules, the module brief, open work, and handoffs inside a budget.
 
 The estimator is ``len(text) // 4``. A section that does not fit is dropped and
 named ``context --section <name>``. That omitted list is part of the text and
-counts toward the budget. Rules are dropped before the module brief, and the
-module brief before open work, so a long rules file does not crowd out the work.
+counts toward the budget. Rules are dropped before the module brief, handoffs
+before open work, so a long rules file does not crowd out the work.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.modules import Module, ModuleMap, ModuleMapError, parse_modules
+from agentplane.services.checkpoints import list_checkpoints
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import sessions as session_repo
@@ -33,8 +34,8 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-_DISPLAY: tuple[str, ...] = ("rules", "module", "open-work")
-_DROP_FIRST: tuple[str, ...] = ("rules", "module", "open-work")
+_DISPLAY: tuple[str, ...] = ("rules", "module", "open-work", "handoffs")
+_DROP_FIRST: tuple[str, ...] = ("rules", "module", "handoffs", "open-work")
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 
@@ -85,6 +86,7 @@ def pack(
         "rules": _rules(root),
         "module": _module_body(root, kind, value, tasks),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
+        "handoffs": _handoffs(root, kind, value, tasks),
     }
     return _fit(bodies, budget)
 
@@ -276,6 +278,29 @@ def _open_work(
     for row in threads:
         lines.append(f"{row['thread_id']} [{row['kind']}] {row['subject']}")
     return "\n".join(lines) if lines else "none"
+
+
+def _handoffs(root: Path, kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -> str:
+    """Latest checkpoints for the selected module (or none for a bare role pack)."""
+    module_name = _handoff_module(kind, value, tasks)
+    if module_name is None:
+        return "none"
+    rows = list_checkpoints(root, module=module_name, limit=3)
+    if not rows:
+        return "none"
+    return "\n".join(f"{row.at} {row.module}/{row.agent}: {row.summary}" for row in rows)
+
+
+def _handoff_module(kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -> str | None:
+    if kind == "module":
+        return value
+    if kind == "task":
+        hit = next((row for row in tasks if str(row["task_id"]) == value), None)
+        if hit is None:
+            return None
+        name = str(hit.get("module") or "").strip()
+        return name or None
+    return None
 
 
 def _render(bodies: Mapping[str, str], included: Sequence[str], omitted: Sequence[str]) -> str:

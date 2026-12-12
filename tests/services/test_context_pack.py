@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.services.checkpoints import write_checkpoint
 from agentplane.services.context import (
     ContextError,
     est_tokens,
@@ -250,6 +251,32 @@ def test_unknown_names_bad_map_and_zero_budget(tmp_path: Path) -> None:
     assert zero.tokens == 0
     with pytest.raises(ContextError):
         pack("worker-1", module=1, root=root, state_dir=state)  # type: ignore[arg-type]
+
+
+def test_module_pack_lists_latest_handoffs(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    write_checkpoint(
+        root=root,
+        agent="ada",
+        module="cards",
+        done=["Pack handoff for cards"],
+        next_steps=["Resume here"],
+    )
+    write_checkpoint(
+        root=root,
+        agent="bea",
+        module="other",
+        done=["Other module only"],
+    )
+    packed = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
+    assert "## handoffs" in packed.text
+    assert "Pack handoff for cards" in packed.text
+    assert "Other module only" not in packed.text
+    by_role = pack("worker-1", role="qa", budget=4000, root=root, state_dir=state)
+    assert "none" in by_role.text
 
 
 def test_registration_and_session_start_packs(tmp_path: Path) -> None:
