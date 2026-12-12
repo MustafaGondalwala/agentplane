@@ -214,7 +214,7 @@ def render_scan_md(result: ScanResult) -> str:
 
 
 def render_modules_toml(modules: Sequence[ModuleProposal]) -> str:
-    """Render proposed ``modules.toml`` in ap-architect's demon-compatible shape."""
+    """Render proposed ``modules.toml`` in the I1 modules.toml schema shape."""
     out: list[str] = [
         "# Proposed by agentplane scan. Review and copy to modules.toml when approved.",
         "",
