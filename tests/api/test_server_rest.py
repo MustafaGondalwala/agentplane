@@ -517,7 +517,8 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
     tasks = "/v1/projects/demo/tasks"
     created = _request(srv.port, "POST", tasks, body={"title": "Spec"}, headers=hdr)[2]
     base = f"{tasks}/{created['task']['task_id']}/actions"
-    _request(srv.port, "POST", f"{base}/assign", body={"assignee": "ap-core"}, headers=hdr)
+    assignment = {"assignee": "ap-core", "assigned_by": "human"}
+    assert _request(srv.port, "POST", f"{base}/assign", body=assignment, headers=hdr)[0] == 200
 
     def submit(**overrides: Any) -> tuple[int, dict[str, Any]]:
         step = {
