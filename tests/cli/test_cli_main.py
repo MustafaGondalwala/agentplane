@@ -727,6 +727,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["scan"],
     ["index"],
     ["search", "query"],
+    ["search-eval", "queries.jsonl"],
     ["project", "list"],
     ["project", "add", "repo"],
     ["project", "remove", "demo"],
@@ -1300,6 +1301,33 @@ def test_daemon_client_stays_in_the_project_of_the_current_directory(
         rc, error = titles(stranger, "--no-fallback")
         assert rc == 67
         assert "agentplane project add" in error["error"]["message"]
+    finally:
+        runtime.stop()
+
+
+def test_human_commands_use_the_database_while_the_daemon_is_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "app"
+    (repo / ".agentplane").mkdir(parents=True)
+    add_project(repo, project_id="app", config_path=cfg)
+    base = ["--config", str(cfg)]
+    assert main([*base, "agent", "register", "--id", "worker"], env={}, cwd=repo) == 0
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
+    ensure_bearer_token(cfg, port=runtime.port)
+    runtime.server.start_background()
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    capsys.readouterr()
+    ask = [*base, "--as", "human", "ask", "--to", "worker", "--question", "status?"]
+    try:
+        assert main(ask, env={}, cwd=repo) == 0
+        assert main([*ask, "--no-fallback"], env={}, cwd=repo) != 0
+        assert "only a dashboard session" in capsys.readouterr().err
     finally:
         runtime.stop()
 

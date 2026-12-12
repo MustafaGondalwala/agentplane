@@ -17,6 +17,7 @@ from .harness import Plane
 
 AGENT = "ap-lead"
 ACTIVE = "Keep-me active rule"
+MASTER = "ap-master"
 WITHDRAWN = ("Old superseded rule", "Doubted needs-review rule", "Unchecked proposed rule")
 MODULES = """\
 [modules.app]
@@ -59,15 +60,11 @@ def _seed(plane: Plane) -> str:
     store.append_entry(_entry("know-doubt", WITHDRAWN[1]))
     store.append_entry(_entry("know-new", WITHDRAWN[2], status="proposed"))
 
-    task_id = plane.api("POST", project, "tasks", {"title": "t", "description": "d"})["task"][
-        "task_id"
-    ]
-    plane.api(
-        "POST",
-        project,
-        f"tasks/{task_id}/actions/assign",
-        {"assignee": AGENT, "assigned_by": "human"},
-    )
+    plane.register(project, MASTER, tier="master")
+    task = {"title": "t", "description": "d", "created_by": MASTER}
+    task_id = plane.api("POST", project, "tasks", task)["task"]["task_id"]
+    assignment = {"assignee": AGENT, "assigned_by": MASTER}
+    plane.api("POST", project, f"tasks/{task_id}/actions/assign", assignment)
     _doubt(plane, project, "know-doubt")
     return project
 

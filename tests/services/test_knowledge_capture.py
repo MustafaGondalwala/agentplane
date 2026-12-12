@@ -178,3 +178,52 @@ def test_nothing_to_say_writes_nothing(tmp_path: Path) -> None:
             now=_NOW,
         )
     assert not store.candidates_path.exists()
+
+
+def _reminders(state: Path) -> list[dict[str, Any]]:
+    with write_connection(state) as conn:
+        rows = events.list_after_seq(conn, from_seq=0)
+    return [row for row in rows if row["kind"] == "knowledge.publish_reminder"]
+
+
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    [("docs/*, src/api/*", ["src/api/routes.py"]), ("docs/*", None), ("", None)],
+)
+def test_changed_contract_path_reminds_its_author(
+    tmp_path: Path, patterns: str, expected: list[str] | None
+) -> None:
+    state, store = _setup(tmp_path)
+    with write_connection(state) as conn:
+        settings.set_setting(conn, "contract_paths", patterns, now=_NOW)
+    desk = TicketDesk(state, knowledge=store)
+    ticket = desk.report("ap-qa", "broken", "steps", severity="major", evidence=["log 1"])
+    ticket_id = str(ticket["ticket_id"])
+    desk.triage(ticket_id, "master", owner="worker", root_cause="x", acceptance="passes")
+    desk.mark_fixed(
+        ticket_id,
+        "worker",
+        note="patched",
+        changed_files=["./src/api/routes.py", "src/x.py"],
+        knowledge=_NONE,
+    )
+    found = _reminders(state)
+    if expected is None:
+        assert found == []
+        return
+    [event] = found
+    assert event["to_agent"] == "worker"
+    assert event["payload"]["files"] == expected
+
+
+def test_contract_reminder_without_an_author_is_only_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state, store = _setup(tmp_path)
+    with write_connection(state) as conn:
+        settings.set_setting(conn, "contract_paths", "src/*", now=_NOW)
+        store.note_changed(
+            conn, actor="", files=["src/x.py"], source="task", ref_id="task_1", now=_NOW
+        )
+    assert "no publish reminder for task task_1" in caplog.text
+    assert _reminders(state) == []
