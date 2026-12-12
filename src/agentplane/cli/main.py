@@ -23,7 +23,7 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import task_verbs
+from agentplane.cli import task_verbs, ticket_verbs
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -581,6 +581,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_tk_rc.add_argument("--module", default=None)
     sp_tk_rc.add_argument("--evidence", nargs="*", default=[])
 
+    ticket_verbs.add_parsers(add, tk_sub)
+
     # work (dispatch: materialize, ready queue, assign, one-step packet, blocked ask)
     sp_work = add(sub, "work", help="Work items from approved plans, owners and dispatch packets")
     work_sub = sp_work.add_subparsers(dest="work_cmd", required=True)
@@ -1117,7 +1119,7 @@ def _run_command(
             return 0, t_svc.close(args.id, _identity(args, env), note=args.note), resolved
 
     if cmd == "ticket":
-        tk_svc = TicketDesk(sdir, knowledge=sink, clock=clock)
+        tk_svc = TicketDesk(sdir, knowledge=sink, clock=clock, repo_path=resolved.repo_path)
         if args.tk_cmd == "list":
             return 0, tk_svc.list(state=args.state), resolved
         if args.tk_cmd == "show":
@@ -1131,6 +1133,9 @@ def _run_command(
                 evidence=list(args.evidence),
             )
             return 0, res, resolved
+        actor = "" if args.tk_cmd == "concerns" else _identity(args, env)
+        wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
+        return 0, ticket_verbs.run(args, tk_svc, wf, actor=actor), resolved
 
     if cmd == "work":
         dispatch = DispatchService(
