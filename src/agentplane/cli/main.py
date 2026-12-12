@@ -76,7 +76,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor
+from agentplane.services import bus, controller, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
@@ -430,6 +430,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
+
+    sp_eval = add(sub, "search-eval", help="Measure recall@10 of search on a query set")
+    sp_eval.add_argument("queries", help='JSONL lines of {"q": ..., "expect": [paths]}')
+    sp_eval.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Repository root (default: resolved project or cwd)",
+    )
+    sp_eval.add_argument(
+        "--state-dir",
+        dest="eval_state_dir",
+        default=None,
+        help="Write index.db here instead of <repo>/.agentplane (a temporary dir for a fixture)",
+    )
+    sp_eval.add_argument("--provider", default="auto", choices=("auto", "none", "stub"))
 
     # project
     sp_proj = add(sub, "project", help="Manage project registry")
@@ -798,6 +814,36 @@ def _run_command(
             )
         found = [hit.as_dict() for hit in hits]
         return 0, {"query": args.query, "hits": found}, search_resolved
+
+    if cmd == "search-eval":
+        eval_resolved: ResolvedProject | None
+        if args.path:
+            repo = Path(args.path).expanduser().resolve()
+            eval_resolved = None
+        else:
+            eval_resolved = resolve_project(
+                project_arg=args.project, env=env, cwd=cwd, config_path=cfg
+            )
+            repo = eval_resolved.repo_path
+        eval_dir = Path(args.eval_state_dir).expanduser().resolve() if args.eval_state_dir else None
+        provider = get_provider(args.provider)
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        try:
+            queries = search_eval.load_queries(cwd / args.queries)
+            with model_slot(lock_path) if local_model else nullcontext(True) as free:
+                if not free:
+                    raise ValueError(f"another local model job holds {lock_path}; retry later")
+                report = search_eval.evaluate(
+                    repo,
+                    queries,
+                    state_dir=eval_dir,
+                    provider=provider,
+                    should_pause=memory_pressure if local_model else None,
+                )
+        except (OSError, ScanError, RuntimeError) as err:
+            raise ValueError(str(err)) from err
+        return 0, report, eval_resolved
 
     if cmd == "project":
         if args.proj_cmd == "list":
