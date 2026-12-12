@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.project import configured_port, default_config_path
+from agentplane.cli.project import configured_port, default_config_path, ensure_bearer_token
 
 __all__ = [
     "build_parser",
@@ -342,6 +342,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.port = configured_port(args.config)
     if args.detach_child:
         return _serve_child(args)
+    if args.rotate and (read_daemon_pid(args.config) is not None or port_open(args.port)):
+        # A second daemon cannot start here. The running one re-reads the token.
+        ensure_bearer_token(args.config, rotate=True)
+        sys.stdout.write(
+            "bearer token rotated; no new daemon started. A running agentplane daemon "
+            "drops the old token and all sessions on its next request.\n"
+        )
+        return 0
     if args.detach:
         outcome = start_detached(
             port=args.port,

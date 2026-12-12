@@ -12,6 +12,7 @@ import pytest
 from agentplane.cli.main import main
 from agentplane.domain.scan import ScanError, is_excluded_path, language_for_path
 from agentplane.services.scan import (
+    file_symbols,
     render_scan_json,
     run_scan,
     write_scan_outputs,
@@ -137,3 +138,24 @@ def test_cli_scan_on_fixture(mini_repo: Path, tmp_path: Path) -> None:
     first = out.read_text(encoding="utf-8")
     assert main(["--json", "scan", str(mini_repo)], env={}, cwd=tmp_path) == 0
     assert out.read_text(encoding="utf-8") == first
+
+
+def test_file_symbols_lists_definitions_and_assigned_names(tmp_path: Path) -> None:
+    (tmp_path / "m.py").write_text(
+        "LIMIT = 3\nNAME: str = 'x'\n\n\nclass Box:\n    size: int = 0\n\n"
+        "    def open(self) -> None:\n        local = 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "bad.py").write_text("def (:\n", encoding="utf-8")
+
+    found = {(s.parent, s.name) for s in file_symbols(tmp_path, "m.py") or []}
+
+    assert found == {
+        ("", "LIMIT"),
+        ("", "NAME"),
+        ("", "Box"),
+        ("Box", "size"),
+        ("Box", "open"),
+    }
+    assert file_symbols(tmp_path, "bad.py") is None
+    assert file_symbols(tmp_path, "gone.py") is None

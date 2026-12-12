@@ -37,11 +37,13 @@ agentplane init 3</dev/null
 It creates `.agentplane/` and `.mcp.json`, adds hooks to `.claude/settings.json` and a short block to `AGENTS.md`,
 and starts a daemon on `127.0.0.1:8766`.
 
-**`.mcp.json` now holds the daemon's access token. Do not commit it, or `.agentplane/`.** `git status` must not
-show either one before you commit:
+**`.mcp.json` now holds the daemon's access token. Do not commit it.** Git ignores only that file and the state files
+under `.agentplane/` that stay on one machine (`plane.db*`, `index.db*`, `local/`, `backups/`, `activity/`,
+`listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md`, `knowledge/.lock`). `modules.toml` and
+`knowledge/` are meant to be committed. `git status` must not show `.mcp.json` or those state files before you commit:
 
 ```sh
-printf '.agentplane/\n.mcp.json\n' >> .gitignore
+printf '.mcp.json\n.agentplane/plane.db*\n.agentplane/index.db*\n.agentplane/local/\n.agentplane/backups/\n.agentplane/activity/\n.agentplane/listeners/\n.agentplane/artifacts/\n.agentplane/client.json\n.agentplane/scan.json\n.agentplane/scan.md\n.agentplane/knowledge/.lock\n' >> .gitignore
 ```
 
 A `.mcp.json` that git already tracks stays tracked: move the token out before you commit that file.

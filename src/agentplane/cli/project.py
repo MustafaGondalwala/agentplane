@@ -22,6 +22,7 @@ from agentplane.services.knowledge import KnowledgeStore
 
 __all__ = [
     "DEFAULT_PORT",
+    "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
@@ -44,6 +45,8 @@ __all__ = [
 
 DEFAULT_PORT = 8766
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# TOML basic strings may not hold these raw.
+_TOML_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +91,7 @@ def default_config_path() -> Path:
 
 def _toml_quote(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = _TOML_CONTROL_RE.sub(lambda match: f"\\u{ord(match.group()):04x}", escaped)
     return f'"{escaped}"'
 
 
@@ -247,6 +251,10 @@ def is_registered(resolved: ResolvedProject, config_path: Path | None = None) ->
     return _record_from_entry(resolved.id, entry).state_dir == resolved.state_dir
 
 
+class ProjectIdInUseError(ValueError):
+    """The requested project id belongs to another repository."""
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -275,7 +283,7 @@ def add_project(
         if isinstance(other, Mapping):
             holder = _record_from_entry(pid, other)
             if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                raise ValueError(
+                raise ProjectIdInUseError(
                     f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
                     f"or run: agentplane project remove {pid}"
                 )
