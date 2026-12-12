@@ -9,6 +9,7 @@ from agentplane.domain.knowledge import (
     rel_path,
     validate_entry,
     validate_report,
+    validate_status_event,
 )
 
 _HASH = "ab" * 32
@@ -198,7 +199,37 @@ def test_report_rejects_too_many_candidates_and_bad_used_rows() -> None:
         ).errors
     )
     assert validate_report([]).errors == ("report must be an object",)  # type: ignore[arg-type]
+    bad_reason = validate_report({"candidates": [], "none_reason": "a\nb", "used": []})
+    assert any("single line" in error for error in bad_reason.errors)
+
+
+def test_entry_may_name_the_entry_it_replaces() -> None:
+    result = validate_entry(_entry(id="gotcha-v2", supersedes="gotcha-v1"))
+    assert result.ok
+    assert result.entry is not None
+    assert result.entry.as_dict()["supersedes"] == "gotcha-v1"
     assert any(
-        "newline" in error or "single line" in error
-        for error in validate_report({"candidates": [], "none_reason": "a\nb", "used": []}).errors
+        "different entry" in error
+        for error in validate_entry(_entry(id="gotcha-v1", supersedes="gotcha-v1")).errors
+    )
+
+
+def test_status_event_is_an_appended_line() -> None:
+    result = validate_status_event(
+        {
+            "type": "status",
+            "id": "gotcha-v1",
+            "status": "needs_review",
+            "at": "2026-12-12T06:12:00Z",
+            "by": "ap-context",
+            "reason": "Cited lines changed.",
+        }
+    )
+    assert result.ok
+    assert result.event is not None
+    assert result.event.as_dict()["type"] == "status"
+    bad = validate_status_event({"type": "edit", "id": "a"})
+    assert any("type" in error for error in bad.errors)
+    assert validate_status_event([]).errors == (  # type: ignore[arg-type]
+        "status event must be an object",
     )

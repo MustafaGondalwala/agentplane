@@ -35,11 +35,14 @@ __all__ = [
     "KnowledgeEntry",
     "KnowledgeReport",
     "ReportValidation",
+    "StatusEvent",
+    "StatusEventValidation",
     "UsedEntry",
     "match_contract",
     "rel_path",
     "validate_entry",
     "validate_report",
+    "validate_status_event",
 ]
 
 _HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -82,6 +85,7 @@ class KnowledgeEntry:
     verified_at: str | None = None
     subject: str | None = None
     id: str | None = None
+    supersedes: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """JSON shape. Optional fields are omitted when they are unset."""
@@ -100,6 +104,8 @@ class KnowledgeEntry:
             body["subject"] = self.subject
         if self.id is not None:
             body["id"] = self.id
+        if self.supersedes is not None:
+            body["supersedes"] = self.supersedes
         return body
 
 
@@ -154,6 +160,42 @@ class KnowledgeReport:
 
 
 @dataclass(frozen=True, slots=True)
+class StatusEvent:
+    """An appended status line. The entry row itself is not rewritten."""
+
+    id: str
+    status: str
+    at: str
+    by: str
+    reason: str
+    type: str = "status"
+
+    def as_dict(self) -> dict[str, str]:
+        """JSON shape ``{type, id, status, at, by, reason}``."""
+        return {
+            "type": self.type,
+            "id": self.id,
+            "status": self.status,
+            "at": self.at,
+            "by": self.by,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StatusEventValidation:
+    """``event`` is set only when ``errors`` is empty."""
+
+    event: StatusEvent | None
+    errors: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """True when the status line matches the schema."""
+        return not self.errors and self.event is not None
+
+
+@dataclass(frozen=True, slots=True)
 class EntryValidation:
     """``entry`` is set only when ``errors`` is empty."""
 
@@ -185,7 +227,9 @@ def validate_entry(raw: Mapping[str, Any]) -> EntryValidation:
     ``summary`` is at most 600 characters. Evidence is at least one path, or
     ``path:start-end``, plus a sha256 of those lines. ``verified_at`` is
     required when ``status`` is ``active``. ``subject`` is a dotted key and is
-    required when ``kind`` is ``contract``.
+    required when ``kind`` is ``contract``. ``supersedes`` is the id of the
+    entry this one replaces. This check is for new writes. An import of older
+    lines that lack hashes does not pass through here.
     """
     if not isinstance(raw, Mapping):
         return EntryValidation(None, ("entry must be an object",))
@@ -199,7 +243,10 @@ def validate_entry(raw: Mapping[str, Any]) -> EntryValidation:
     status = _choice(raw.get("status"), STATUSES, "status", errors)
     verified_at = _optional_time(raw, "verified_at", errors)
     subject = _optional_subject(raw, errors)
-    entry_id = _optional_id(raw, errors)
+    entry_id = _optional_id(raw, "id", errors)
+    supersedes = _optional_id(raw, "supersedes", errors)
+    if entry_id is not None and supersedes == entry_id:
+        errors.append("supersedes must name a different entry")
     if status == "active" and verified_at is None:
         errors.append("verified_at is required when status is active")
     if kind == "contract" and subject is None:
@@ -225,7 +272,41 @@ def validate_entry(raw: Mapping[str, Any]) -> EntryValidation:
             verified_at=verified_at,
             subject=subject,
             id=entry_id,
+            supersedes=supersedes,
         ),
+        (),
+    )
+
+
+def validate_status_event(raw: Mapping[str, Any]) -> StatusEventValidation:
+    """Check one appended status line. Bad input returns errors and does not raise.
+
+    The line is ``{type: status, id, status, at, by, reason}``. It records a
+    move to ``needs_review`` or another status without editing the entry row.
+    """
+    if not isinstance(raw, Mapping):
+        return StatusEventValidation(None, ("status event must be an object",))
+    errors: list[str] = []
+    event_type = raw.get("type", "status")
+    if event_type != "status":
+        errors.append("type must be status")
+    entry_id = raw.get("id")
+    if not isinstance(entry_id, str) or _ID_RE.fullmatch(entry_id) is None:
+        errors.append("id must be an entry id")
+        entry_id = None
+    status = _choice(raw.get("status"), STATUSES, "status", errors)
+    at = raw.get("at")
+    if not isinstance(at, str) or not _is_iso(at.strip()):
+        errors.append("at must be an ISO-8601 time")
+        at = None
+    else:
+        at = at.strip()
+    by = _line(raw.get("by"), "by", errors)
+    reason = _line(raw.get("reason"), "reason", errors)
+    if errors or entry_id is None or status is None or at is None or by is None or reason is None:
+        return StatusEventValidation(None, tuple(errors))
+    return StatusEventValidation(
+        StatusEvent(id=entry_id, status=status, at=at, by=by, reason=reason),
         (),
     )
 
@@ -429,12 +510,12 @@ def _optional_subject(raw: Mapping[str, Any], errors: list[str]) -> str | None:
     return value
 
 
-def _optional_id(raw: Mapping[str, Any], errors: list[str]) -> str | None:
-    if "id" not in raw or raw["id"] is None:
+def _optional_id(raw: Mapping[str, Any], field: str, errors: list[str]) -> str | None:
+    if field not in raw or raw[field] is None:
         return None
-    value = raw["id"]
+    value = raw[field]
     if not isinstance(value, str) or _ID_RE.fullmatch(value) is None:
-        errors.append("id must be a token of letters, digits, '.', '_' or '-'")
+        errors.append(f"{field} must be a token of letters, digits, '.', '_' or '-'")
         return None
     return value
 
