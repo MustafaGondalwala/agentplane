@@ -61,6 +61,9 @@ export class ApiClientError extends Error {
   }
 }
 
+/** The daemon returns 50 rows unless asked, and caps a page at 200 (docs/design/api.md §5). */
+const LIST_LIMIT = 200;
+
 export function projectPath(project: string, ...parts: string[]): string {
   const encoded = [encodeURIComponent(project), ...parts.map(encodeURIComponent)];
   return `/v1/projects/${encoded.join("/")}`;
@@ -164,7 +167,7 @@ export async function loadGates(projectId: string): Promise<GateItem[]> {
 }
 
 export async function loadTasks(projectId: string): Promise<TaskCard[]> {
-  return normalizeTaskCards(await requestJson(projectPath(projectId, "tasks"), { projectId }));
+  return normalizeTaskCards(await requestJson(`${projectPath(projectId, "tasks")}?limit=${LIST_LIMIT}`, { projectId }));
 }
 
 export async function loadTask(projectId: string, taskId: string): Promise<TaskDetail> {
@@ -187,9 +190,9 @@ export async function loadPulls(projectId: string, taskId: string): Promise<Pull
 }
 
 export async function loadThreads(projectId: string, status: ThreadStatus | "all"): Promise<ThreadSummary[]> {
-  const query = status === "all" ? "" : `?status=${encodeURIComponent(status)}`;
+  const filter = status === "all" ? "" : `&status=${encodeURIComponent(status)}`;
   return normalizeThreads(
-    await requestJson(`${projectPath(projectId, "threads")}${query}`, { projectId }),
+    await requestJson(`${projectPath(projectId, "threads")}?limit=${LIST_LIMIT}${filter}`, { projectId }),
   );
 }
 
@@ -201,7 +204,7 @@ export async function loadThread(projectId: string, threadId: string): Promise<T
 
 export async function loadTickets(projectId: string): Promise<TicketSummary[]> {
   const tickets = normalizeTickets(
-    await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true`, { projectId }),
+    await requestJson(`${projectPath(projectId, "tickets")}?include_closed=true&limit=${LIST_LIMIT}`, { projectId }),
   );
   // Live list always (including module). Overlay fills short_id/stale/links only.
   return USE_TICKET_MOCK_OVERLAY ? enrichTicketsWithMockFields(tickets) : tickets;
@@ -238,7 +241,10 @@ export async function loadConcerns(projectId: string): Promise<Concern[]> {
       await requestJson(projectPath(projectId, "tickets", "concerns"), { projectId }),
     );
   } catch (err) {
-    if (err instanceof ApiClientError && (err.status === 404 || err.code === "not_found")) return [];
+    // A missing route is not an empty list: saying "No concerns" would hide open ones.
+    if (err instanceof ApiClientError && err.status === 404) {
+      throw new ApiClientError("This daemon cannot list concerns yet.", err.code, err.status, false);
+    }
     throw err;
   }
 }
