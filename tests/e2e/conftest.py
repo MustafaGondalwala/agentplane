@@ -2,18 +2,42 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import socket
 import subprocess
+import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from agentplane.cli.compose import DaemonRuntime, build_daemon
 from agentplane.cli.project import ensure_bearer_token
+from agentplane.cli.serve import read_daemon_pid
 
 PROJECT_ID = "five-min"
 PROJECT_NAME = "Five Minute Demo"
+
+
+def _stop_daemon(pid: int | None) -> None:
+    """SIGTERM the detached daemon and wait until the pid is gone."""
+    if pid is None:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
 
 
 @pytest.fixture
@@ -43,21 +67,22 @@ def e2e_workspace(tmp_path: Path, free_port: int) -> Iterator[dict[str, object]]
     }
 
 
-@pytest.fixture
-def e2e_daemon(e2e_workspace: dict[str, object]) -> Iterator[DaemonRuntime]:
-    """Start the real daemon on the workspace port; stop it after the test.
+@dataclass(frozen=True)
+class StartedDaemon:
+    """Port ``init`` binds with ``serve --detach``. The fixture stops that pid."""
 
-    Stand-in for ``agentplane serve --detach`` until A3 lands (same composition
-    root as ``serve``).
-    """
+    port: int
+
+
+@pytest.fixture
+def e2e_daemon(e2e_workspace: dict[str, object]) -> Iterator[StartedDaemon]:
+    """Reserve a free port in the user config. ``init`` starts the detached daemon."""
     cfg = e2e_workspace["cfg"]
     port = e2e_workspace["port"]
     assert isinstance(cfg, Path)
     assert isinstance(port, int)
     ensure_bearer_token(cfg, port=port)
-    runtime = build_daemon(port=port, config_path=cfg, interval_s=60.0)
-    runtime.start_background()
     try:
-        yield runtime
+        yield StartedDaemon(port=port)
     finally:
-        runtime.stop()
+        _stop_daemon(read_daemon_pid(cfg))

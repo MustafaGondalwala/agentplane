@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,11 +66,20 @@ def build_daemon(
 ) -> DaemonRuntime:
     """Construct the daemon object graph from user config and ports."""
     clk = clock or utc_now
+
+    def _trace(label: str) -> None:
+        if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
+            os.write(1, f"daemon: {label}\n".encode())
+
+    _trace("token")
     token = ensure_bearer_token(config_path, rotate=rotate, port=port if port > 0 else None)
+    _trace("auth")
     auth = AuthManager(token, clock=clk)
     pair_code = auth.create_pair_code()
+    _trace("router")
     router = ApiRouter(config_path=config_path, clock=clk)
     mcp_handler = McpHttpHandler(config_path=config_path, clock=clk)
+    _trace("bind")
     server = DaemonServer(
         port=port,
         auth=auth,

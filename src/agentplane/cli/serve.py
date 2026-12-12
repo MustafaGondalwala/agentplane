@@ -3,15 +3,83 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import signal
+import socket
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from agentplane.cli.compose import build_daemon
-from agentplane.cli.project import DEFAULT_PORT
+from agentplane.cli.project import DEFAULT_PORT, default_config_path
 
-__all__ = ["build_parser", "main"]
+__all__ = [
+    "build_parser",
+    "daemon_log_path",
+    "daemon_pid_path",
+    "daemon_runtime_dir",
+    "main",
+    "port_open",
+    "start_detached",
+]
+
+_NEXT_DETACH = "agentplane serve --detach"
+# Cold import of the daemon stack on GHA macOS can exceed 20s before bind.
+_WAIT_S = 45.0
+# Extra time after the pidfile appears while build_daemon finishes.
+_PORT_GRACE_S = 30.0
+
+
+def daemon_runtime_dir(config_path: Path | None) -> Path:
+    """Directory that holds the one machine-wide daemon pidfile and log."""
+    path = default_config_path() if config_path is None else config_path
+    return path.expanduser().resolve().parent
+
+
+def daemon_pid_path(config_path: Path | None) -> Path:
+    """Pidfile for the detached daemon. One per config directory, not per repo."""
+    return daemon_runtime_dir(config_path) / "daemon.pid"
+
+
+def daemon_log_path(config_path: Path | None) -> Path:
+    """Log file the detached daemon writes."""
+    return daemon_runtime_dir(config_path) / "daemon.log"
+
+
+def port_open(port: int) -> bool:
+    """True when something accepts TCP connections on ``127.0.0.1:port``."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.2)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def read_daemon_pid(config_path: Path | None) -> int | None:
+    """Return the pid recorded in the daemon pidfile, or None when it is missing or dead."""
+    path = daemon_pid_path(config_path)
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+        pid = int(raw.splitlines()[0]) if raw else 0
+    except (OSError, ValueError):
+        return None
+    if not _pid_alive(pid):
+        return None
+    return pid
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,18 +108,106 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to user config TOML (defaults to ~/.config/agentplane/config.toml).",
     )
+    parser.add_argument(
+        "--detach",
+        action="store_true",
+        help="Start the daemon in the background (pidfile and log under the config directory).",
+    )
+    parser.add_argument("--detach-child", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for ``agentplane serve``."""
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
+def start_detached(
+    *,
+    port: int,
+    config_path: Path | None = None,
+    interval_s: float = 15.0,
+    rotate: bool = False,
+    wait_s: float = _WAIT_S,
+) -> dict[str, Any]:
+    """Start one background daemon, or report the one already recorded in the pidfile.
+
+    A port held by some other process is refused. The detail string names the next command.
+    """
+    existing = read_daemon_pid(config_path)
+    if existing is not None:
+        return {
+            "ok": True,
+            "already": True,
+            "pid": existing,
+            "detail": f"daemon already running (pid {existing})",
+            "next": None,
+        }
+    if port_open(port):
+        detail = (
+            f"port {port} is in use by another process. "
+            f"next: stop the process on {port}, then {_NEXT_DETACH}"
+        )
+        return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
+    directory = daemon_runtime_dir(config_path)
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    log_path = daemon_log_path(config_path)
+    cmd = [
+        sys.executable,
+        "-u",
+        "-m",
+        "agentplane.cli.serve",
+        "--detach-child",
+        "--port",
+        str(port),
+        "--interval",
+        str(interval_s),
+    ]
+    if rotate:
+        cmd.append("--rotate")
+    if config_path is not None:
+        cmd.extend(["--config", str(config_path)])
+    spawned = _spawn_detached(cmd, log_path, _daemon_child_env())
+    deadline = time.monotonic() + wait_s
+    saw_pid = False
+    while time.monotonic() < deadline:
+        pid = read_daemon_pid(config_path)
+        if pid is not None:
+            if not saw_pid:
+                saw_pid = True
+                # Pid is written before build_daemon; give the bind more time.
+                deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
+            if port_open(port):
+                return {
+                    "ok": True,
+                    "already": False,
+                    "pid": pid,
+                    "detail": f"daemon started (pid {pid})",
+                    "next": None,
+                }
+        time.sleep(0.05)
+    detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
+    notes = [_child_status(spawned), _log_excerpt(log_path)]
+    extra = "; ".join(note for note in notes if note)
+    if extra:
+        detail = f"{detail} ({extra})"
+    _stop_spawned(spawned)
+    return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
+
+
+def _serve_foreground(args: argparse.Namespace) -> int:
+    if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
+        os.write(1, b"daemon: import compose\n")
+    from agentplane.cli.compose import build_daemon
+
+    if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
+        os.write(1, b"daemon: build\n")
     runtime = build_daemon(
         port=args.port,
         rotate=args.rotate,
         interval_s=args.interval,
         config_path=args.config,
     )
+    # Bind while still in the caller's session. Becoming a session leader first
+    # left the macOS CI child running with the port closed.
+    with contextlib.suppress(OSError):
+        os.setsid()
     sys.stdout.write(f"agentplane daemon listening on http://127.0.0.1:{runtime.port}\n")
     sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
     sys.stdout.flush()
@@ -63,3 +219,116 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_signal)
     runtime.serve_forever()
     return 0
+
+
+def _daemon_child_env() -> dict[str, str]:
+    """Environment for the detached process.
+
+    Coverage tracers (``COVERAGE_*`` / ``COV_*``) make a second process touch the
+    same data file. ``__PYVENV_LAUNCHER__`` makes the macOS venv stub re-exec and
+    exit, which drops the server. The daemon is not part of test measurement.
+    """
+    skipped = ("COVERAGE_", "COV_")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(skipped) and key != "__PYVENV_LAUNCHER__"
+    }
+    env["PYTHONUNBUFFERED"] = "1"
+    env["AGENTPLANE_DETACH_TRACE"] = "1"
+    return env
+
+
+def _stop_spawned(pid: int) -> None:
+    """Stop a child that did not become the daemon, so the next start is clean."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and _pid_alive(pid):
+        time.sleep(0.05)
+    if _pid_alive(pid):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _spawn_detached(cmd: list[str], log_path: Path, env: dict[str, str]) -> int:
+    """Start ``cmd`` with stdout and stderr on ``log_path``.
+
+    ``posix_spawn`` avoids ``fork`` from the calling process. The child becomes
+    a session leader only after the port is open. ``setsid`` at spawn time is
+    missing on Linux and left the macOS child running with the port closed.
+    """
+    fd_log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.chmod(log_path, 0o600)
+        actions = [
+            (os.POSIX_SPAWN_OPEN, 3, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, 3, 0),
+            (os.POSIX_SPAWN_CLOSE, 3),
+            (os.POSIX_SPAWN_DUP2, fd_log, 1),
+            (os.POSIX_SPAWN_DUP2, fd_log, 2),
+            (os.POSIX_SPAWN_CLOSE, fd_log),
+        ]
+        return os.posix_spawn(cmd[0], cmd, env, file_actions=actions)
+    finally:
+        os.close(fd_log)
+
+
+def _child_status(pid: int) -> str:
+    """Reap ``pid`` if it has already exited. A live daemon is left running."""
+    try:
+        waited, status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return "launcher exited"
+    if waited == 0:
+        return "child still running"
+    if os.WIFSIGNALED(status):
+        return f"child signal {os.WTERMSIG(status)}"
+    if os.WIFEXITED(status):
+        return f"child exit {os.WEXITSTATUS(status)}"
+    return f"child status {status}"
+
+
+def _log_excerpt(path: Path, *, limit: int = 300) -> str:
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    if len(text) <= limit:
+        return text.replace("\n", " ")
+    return text[-limit:].replace("\n", " ")
+
+
+def _serve_child(args: argparse.Namespace) -> int:
+    """Record this pid and serve until signaled. stdout already points at the log."""
+    os.write(1, f"daemon child {os.getpid()} starting\n".encode())
+    directory = daemon_runtime_dir(args.config)
+    directory.mkdir(parents=True, exist_ok=True)
+    pid_path = daemon_pid_path(args.config)
+    pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    os.chmod(pid_path, 0o600)
+    # Early breadcrumb so a crash during build_daemon still leaves a log line.
+    sys.stdout.write(f"agentplane detach-child pid={os.getpid()} port={args.port}\n")
+    sys.stdout.flush()
+    return _serve_foreground(args)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for ``agentplane serve``."""
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.detach_child:
+        return _serve_child(args)
+    if args.detach:
+        outcome = start_detached(
+            port=args.port,
+            config_path=args.config,
+            interval_s=args.interval,
+            rotate=args.rotate,
+        )
+        stream = sys.stdout if outcome["ok"] else sys.stderr
+        stream.write(str(outcome["detail"]) + "\n")
+        return 0 if outcome["ok"] else 1
+    return _serve_foreground(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

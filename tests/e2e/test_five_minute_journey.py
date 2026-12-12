@@ -2,8 +2,7 @@
 
 Uses the real CLI entrypoint against a temp project. ``init --yes`` is accepted
 when A2 has landed; until then the journey calls ``init`` without ``--yes``.
-Daemon lifecycle uses ``build_daemon(...).start_background()`` (A3 ``serve
---detach`` stand-in). Soft wall-clock budget: 300 seconds.
+``init`` starts ``serve --detach`` on the reserved port. Soft wall-clock budget: 300 seconds.
 """
 
 from __future__ import annotations
@@ -16,10 +15,9 @@ from typing import Any
 
 import pytest
 
-from agentplane.cli.compose import DaemonRuntime
 from agentplane.cli.main import build_parser, main
 
-from .conftest import PROJECT_ID, PROJECT_NAME
+from .conftest import PROJECT_ID, PROJECT_NAME, StartedDaemon
 
 START = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 
@@ -63,7 +61,7 @@ def _assert_project_named(body: dict[str, Any], *, step: str) -> None:
 
 def test_five_minute_two_chats_ask_answer(
     e2e_workspace: dict[str, object],
-    e2e_daemon: DaemonRuntime,
+    e2e_daemon: StartedDaemon,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Fresh repo → init → daemon → two chats register/ask/ack-ETA/answer/close."""
