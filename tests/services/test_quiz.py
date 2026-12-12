@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -125,8 +124,4 @@ def test_bad_answers_and_unknown_module_are_refused(tmp_path: Path) -> None:
 def test_the_shipped_quiz_keys_name_things_their_files_still_say() -> None:
     repo = Path(__file__).resolve().parents[2]
     quiz = load_quiz(repo / "tests" / "fixtures" / "quiz" / "agentplane.toml")
-    unpinned = {
-        name: tuple(replace(item, source=item.source.partition(":")[0]) for item in rows)
-        for name, rows in quiz.items()
-    }
-    assert stale_keys(unpinned, repo) == []
+    assert stale_keys(quiz, repo) == []
