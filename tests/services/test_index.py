@@ -224,10 +224,10 @@ def test_keyword_search_with_none_provider(tmp_path: Path) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
     sync_index(repo, state_dir=state, provider=get_provider("none"))
-    hits = keyword_search(state, "add greeting", limit=10)
-    assert hits
-    paths = {h["path"] for h in hits}
-    assert any("util.py" in p or "cli.py" in p for p in paths)
+    add_paths = {h["path"] for h in keyword_search(state, "add", limit=10)}
+    assert "src/mini_py/util.py" in add_paths
+    greet_paths = {h["path"] for h in keyword_search(state, "greeting", limit=10)}
+    assert "src/mini_py/cli.py" in greet_paths
 
 
 def test_cli_index_and_search(tmp_path: Path) -> None:

@@ -27,6 +27,7 @@ from agentplane.cli.project import (
     default_config_path,
     ensure_bearer_token,
     format_project_banner,
+    knowledge_store,
     list_projects,
     load_user_config,
     modules_toml_text,
@@ -114,11 +115,7 @@ def _index_allow_remote(
 
 def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
     """Git-tracked knowledge directory under the resolved repository."""
-    return KnowledgeStore(
-        resolved.repo_path / ".agentplane" / "knowledge",
-        resolved.state_dir,
-        clock=clock,
-    )
+    return knowledge_store(resolved.repo_path, resolved.state_dir, clock=clock)
 
 
 def _pack_dict(pack: Pack) -> dict[str, Any]:
@@ -1306,9 +1303,7 @@ def _run_master(
         tasks = WorkflowEngine(
             state_dir,
             clock=clock,
-            knowledge=KnowledgeStore(
-                resolved.repo_path / ".agentplane" / "knowledge", state_dir, clock=clock
-            ),
+            knowledge=knowledge_store(resolved.repo_path, state_dir, clock=clock),
         ).list_tasks(state="intake")
         return 0, tasks
     return 64, None

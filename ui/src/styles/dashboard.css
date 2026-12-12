@@ -376,6 +376,7 @@ h1, h2, h3, p {
   }
 
   .data-table,
+  .data-table caption,
   .data-table tbody,
   .data-table tr,
   .data-table td,
