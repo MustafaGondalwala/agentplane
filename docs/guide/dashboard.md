@@ -4,19 +4,26 @@ The daemon serves the dashboard on `127.0.0.1` only. It needs the [built UI](ins
 
 ## Pair a browser
 
-Your browser gets in with a one-time link. When the daemon runs in the background, the link is in its
-log:
+Your browser gets in with a one-time link, and only a daemon that is starting makes one. To get a link,
+stop the daemon and start it again from a terminal (add `--port` if you do not use 8766):
+
+```sh
+kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
+agentplane serve --detach
+```
+
+If `serve --detach` prints no link, your build writes it to the daemon log instead:
 
 ```sh
 grep 'Open dashboard' ~/.config/agentplane/daemon.log | tail -n 1
 ```
 
-`agentplane serve` in the foreground prints it instead.
+`agentplane serve` in the foreground prints the link too. The daemon that the login item starts has no
+terminal, so use the steps above after a login.
 
 Open the link. It works **once**, for **10 minutes** after the daemon starts. A browser stays paired for
-12 hours, or until the daemon restarts or the token is changed.
-
-To get a new link, [restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
+at most 12 hours, or until the daemon restarts or the token is changed. Newer builds also end a session
+after 2 hours without a request. To pair again, repeat the steps above: a restart ends every session.
 
 A second tab in the same browser can act too.
 

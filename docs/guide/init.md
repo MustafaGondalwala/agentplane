@@ -29,24 +29,26 @@ agentplane init --no-autostart
 
 In a script or any other non-interactive shell, client files are written only with `--yes`.
 
-## Keep the token and local state out of git
+## Keep local state out of git
 
-`.mcp.json` contains the daemon token in clear text. Do not commit it.
+The daemon token is not written into the repository. `.mcp.json` names `agentplane mcp-headers` as its
+`headersHelper`, and Claude Code runs that command to get the token from your user config. So `agentplane`
+must be on the `PATH` of the program that runs the chat.
 
-`init` writes `.agentplane/.gitignore`, which keeps the machine-local files (database, index, client
-file backups, listeners and scan output) out of git. Do not ignore the whole `.agentplane/` folder: that
-`.gitignore` and files such as `modules.toml` and `knowledge/` are meant to be committed so that your team
-shares them ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
-
-`.mcp.json` is yours to ignore:
+`.mcp.json` still names your daemon port and project id. Ignore it if your team does not share those:
 
 ```sh
 echo .mcp.json >> .gitignore
 git status
 ```
 
-If `.mcp.json` is already tracked, an ignore rule does nothing: move the token out before you commit
-that file.
+An older build wrote the token into `.mcp.json` in clear text. If yours has a token in it, run `init`
+again. If that file was ever committed, also [change the token](troubleshooting.md#change-the-token).
+
+`init` writes `.agentplane/.gitignore`, which keeps the machine-local files (database, index, client
+file backups, listeners and scan output) out of git. Do not ignore the whole `.agentplane/` folder: that
+`.gitignore` and files such as `modules.toml` and `knowledge/` are meant to be committed so that your team
+shares them ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
 
 ## Check it
 
@@ -76,18 +78,18 @@ daemon back to 8766 and records that in the file.
 ## Remove it
 
 ```sh
-agentplane uninstall          # removes the client file entries and the login item; keeps the data
-agentplane uninstall --purge  # also deletes .agentplane/ and the registry entry
+agentplane uninstall          # removes the client file entries; keeps the data
+agentplane uninstall --purge  # also deletes the files agentplane generated, and the registry entry
 ```
 
 `uninstall` does not stop the daemon.
 
-`--purge` deletes the whole folder, including `modules.toml` and `knowledge/`. Commit anything there that
-you want to keep first.
+`--purge` deletes only what agentplane generated in `.agentplane/`, such as the database. `knowledge/`,
+`modules.toml` and other files of yours stay.
 
-**`uninstall` removes the machine-wide login item**, `~/Library/LaunchAgents/com.agentplane.daemon.plist`,
-whichever project you run it in. `--project` and `--config` do not limit that. If another project or
-another install relies on it, run `agentplane init --autostart` there again.
+There is one login item per user account, shared by all projects. `uninstall` removes it only when it
+starts the daemon with your current config and no other registered project needs it. Otherwise it keeps
+it and says why.
 
 ## Try it without touching your setup
 

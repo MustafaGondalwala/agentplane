@@ -89,11 +89,12 @@ A Claude Code chat can use these tools instead of the command line:
 | `plane_ask` | `ask`, `reply`, `list`, `close` |
 | `plane_bus` | `sync`, `publish` |
 | `plane_ticket` | `list`, `raise_concern` |
-| `plane_task` | `list`, `board` |
+| `plane_task` | `list`, `board`, `submit_plan` |
 | `plane_master` | `status` |
 | `plane_knowledge` | `propose` |
 | `plane_health`, `plane_context` | (no action) |
 
 Register the agent first, and pass `agent_id` in the arguments of every call, unless the session is bound
-to an agent. Without either the call fails with `agent identity is required`. The other arguments have the names used above: `to_agent`,
+to an agent. Without either the call fails with `agent identity is required`. A bound session cannot act
+under another id. The other arguments have the names used above: `to_agent`,
 `question`, `thread_id`, `status`, `body`, `eta_minutes`. The listener is still a command line job.

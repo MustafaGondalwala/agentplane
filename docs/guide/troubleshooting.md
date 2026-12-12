@@ -32,7 +32,7 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | `listen` returns at once, again and again | Run `agentplane --as <id> sync --advance` first |
 | MCP call fails with `agent identity is required` or `is not registered` | Register the agent and pass `agent_id` in the arguments |
 | Dashboard answers `not found` at `/` | The UI was not built. [Build and reinstall](install.md) |
-| `Expired or invalid pairing link` | The link was used or is older than 10 minutes. Restart the daemon and take the new link from the log |
+| `Expired or invalid pairing link` or `Invalid or expired link` | The link was used or is older than 10 minutes. [Get a new one](dashboard.md#pair-a-browser) |
 | `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
 
 ## The daemon is down
@@ -47,8 +47,8 @@ With the daemon running:
 
 ```sh
 agentplane serve --rotate          # changes the token and exits; add --port if yours differs
-agentplane init --no-autostart     # rewrites .mcp.json; repeat in every project
 ```
 
-The running daemon drops the old token and every dashboard session on its next request. Restart your
-chats. To pair a browser again, [restart the daemon](#stop-or-restart-the-daemon).
+The running daemon drops the old token and every dashboard session on its next request. There is no
+need to run `init` again: `.mcp.json` does not hold the token. Restart your chats so that they read the
+new one. To pair a browser again, [get a new link](dashboard.md#pair-a-browser).
