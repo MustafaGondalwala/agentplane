@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -43,6 +44,12 @@ from agentplane.cli.serve import port_open, read_daemon_pid, start_detached
 from agentplane.cli.verbs import require_human_terminal
 from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
+from agentplane.embeddings.host import (
+    LOCK_NAME,
+    loads_local_model,
+    memory_pressure,
+    model_slot,
+)
 from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     MARKER_END,
@@ -664,15 +671,23 @@ def _run_command(
             )
         except ValueError as err:
             raise ValueError(str(err)) from err
-        try:
-            summary = index_service.sync_index(
-                repo,
-                state_dir=repo / ".agentplane",
-                provider=provider,
-                force=bool(args.force),
-            )
-        except (ScanError, RuntimeError) as err:
-            raise ValueError(str(err)) from err
+        local_model = loads_local_model(provider.name)
+        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+        with model_slot(lock_path) if local_model else nullcontext(True) as free:
+            if not free:
+                raise ValueError(
+                    f"another local model job holds {lock_path}; retry later or use --provider none"
+                )
+            try:
+                summary = index_service.sync_index(
+                    repo,
+                    state_dir=repo / ".agentplane",
+                    provider=provider,
+                    force=bool(args.force),
+                    should_pause=memory_pressure if local_model else None,
+                )
+            except (ScanError, RuntimeError) as err:
+                raise ValueError(str(err)) from err
         return 0, summary, index_resolved
 
     if cmd == "search":
