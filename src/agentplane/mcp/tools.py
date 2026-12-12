@@ -93,11 +93,33 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "plane_task",
-        "Read tasks. Actions: list (optional state, assignee); board.",
-        actions=("list", "board"),
+        "Read tasks and submit plans. Actions: list (optional state, assignee); board; "
+        "submit_plan (task_id, summary, steps, inputs, outputs, test_plan, files_to_touch; "
+        "optional risks, no_code_changes, require_spec). The plan's author is you.",
+        actions=("list", "board", "submit_plan"),
         properties={
             "state": _string("list: only this state.", enum=TASK_STATES),
             "assignee": _string("list: only this agent's tasks."),
+            "task_id": _string("submit_plan: the task."),
+            "summary": _string("submit_plan: what the plan does."),
+            "steps": {
+                "type": "array",
+                "items": {},
+                "description": "submit_plan: the steps. Objects when require_spec is true.",
+            },
+            "inputs": _strings("submit_plan: what the work reads."),
+            "outputs": _strings("submit_plan: what the work produces."),
+            "test_plan": _strings("submit_plan: how the work is checked."),
+            "files_to_touch": _strings("submit_plan: paths the work changes."),
+            "risks": _strings("submit_plan: what could go wrong."),
+            "no_code_changes": {
+                "type": "boolean",
+                "description": "submit_plan: true when no file changes.",
+            },
+            "require_spec": {
+                "type": "boolean",
+                "description": "submit_plan: true checks every step as a work spec.",
+            },
         },
     ),
     _tool(
