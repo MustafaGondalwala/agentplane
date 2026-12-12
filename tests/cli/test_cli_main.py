@@ -199,19 +199,30 @@ def test_cli_end_to_end_commands(
     assert rc_hk == 0
     assert hk_out["result"]["recorded"] is True
 
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id": "s1"}'))
+    rc_stop, stop_out = _run_json(
+        ["--config", str(cfg), "hook", "cursor", "stop"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_stop == 0
+    assert stop_out["result"]["recorded"] is True
+    assert "checkpoint" in stop_out["result"]["reminder"]
+
     # Additional CLI subcommands
     assert (
         _run_json(["--config", str(cfg), "agent", "list"], env=env, cwd=repo, capsys=capsys)[0] == 0
     )
-    assert (
-        _run_json(
-            ["--config", str(cfg), "bind", "--agent", "ap-core", "--session", "s1"],
-            env=env,
-            cwd=repo,
-            capsys=capsys,
-        )[0]
-        == 0
+    rc_bind, bind_out = _run_json(
+        ["--config", str(cfg), "bind", "--agent", "ap-core", "--session", "s1"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
     )
+    assert rc_bind == 0
+    assert "text" in bind_out["result"]["pack"]
+    assert "tokens" in bind_out["result"]["pack"]
     assert (
         _run_json(["--config", str(cfg), "thread", "list"], env=env, cwd=repo, capsys=capsys)[0]
         == 0
@@ -298,6 +309,100 @@ def test_cli_end_to_end_commands(
         )[0]
         == 0
     )
+
+
+def test_register_pack_session_start_and_checkpoint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    env: dict[str, str] = {}
+    assert (
+        _run_json(
+            ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+            env=env,
+            cwd=tmp_path,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    (repo / "AGENTS.md").write_text("Follow the rules.\n", encoding="utf-8")
+    modules = repo / ".agentplane" / "modules.toml"
+    modules.write_text(
+        '[modules.cards]\ntitle="Cards"\nrole="coding"\nlead="ada"\n'
+        'summary="Card rules."\npaths=["src/cards.py"]\ndocs=["docs/cards.md"]\n'
+        'entry=["src/cards.py"]\ntests=["tests/test_cards.py"]\n'
+        'outputs=["src/cards.py"]\nscopes=["api"]\n',
+        encoding="utf-8",
+    )
+    rc_reg, reg = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "agent",
+            "register",
+            "--id",
+            "worker-1",
+            "--role",
+            "coding",
+            "--module",
+            "cards",
+        ],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_reg == 0
+    assert "lead: ada" in reg["result"]["pack"]["text"]
+    assert (
+        _run_json(
+            ["--config", str(cfg), "bind", "--agent", "worker-1", "--session", "sess-1"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id": "sess-1"}'))
+    rc_start, start = _run_json(
+        ["--config", str(cfg), "hook", "cursor", "sessionStart"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_start == 0
+    assert start["result"]["recorded"] is True
+    assert "text" in start["result"]["pack"]
+    rc_cp, cp = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "--as",
+            "worker-1",
+            "checkpoint",
+            "--module",
+            "cards",
+            "--done",
+            "Shipped pack",
+            "--next",
+            "Wire CLI",
+        ],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_cp == 0
+    assert cp["result"]["module"] == "cards"
+    assert (repo / cp["result"]["path"]).is_file()
+    rc_res, resumed = _run_json(
+        ["--config", str(cfg), "resume", "--module", "cards"],
+        env=env,
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_res == 0
+    assert resumed["result"][0]["summary"].startswith("Shipped pack")
 
 
 def test_file_listener_health_and_run_listener(tmp_path: Path) -> None:
@@ -574,6 +679,8 @@ _SUBCOMMANDS: list[list[str]] = [
     ["agent", "register", "--id", "a"],
     ["agent", "list"],
     ["agent", "heartbeat", "--status", "idle"],
+    ["checkpoint", "--module", "cards", "--done", "x"],
+    ["resume", "--module", "cards"],
     ["sync"],
     ["listen"],
     ["status"],

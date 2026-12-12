@@ -24,6 +24,7 @@ from agentplane.domain.knowledge import (
     KnowledgeError,
     fold_jsonl,
     validate_entry,
+    validate_report,
     validate_status_event,
 )
 from agentplane.services.clock import Clock, iso, new_id, utc_now
@@ -35,6 +36,7 @@ __all__ = ["KnowledgeStore"]
 _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
+_REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
 
@@ -127,6 +129,99 @@ class KnowledgeStore:
         """Return indexed entries whose folded status is ``active``."""
         with read_connection(self.state_dir) as conn:
             return repo.list_records(conn, path=_ENTRIES, status="active", scope=scope)
+
+    def note_changed(
+        self,
+        conn: object,
+        *,
+        actor: str,
+        files: object,
+        source: str,
+        ref_id: str,
+        now: str,
+    ) -> None:
+        """KnowledgeSink stub. Contract-path reminders are lane C2."""
+        _ = (conn, actor, files, source, ref_id, now)
+
+    def propose(
+        self,
+        conn: object,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: object,
+        now: str,
+    ) -> None:
+        """KnowledgeSink stub. Automatic candidates are lane C2."""
+        _ = (conn, source, ref_id, author, title, summary, kind_hint, evidence, now)
+
+    def accept_report(
+        self,
+        conn: object,
+        *,
+        actor: str,
+        source: str,
+        ref_id: str,
+        report: Mapping[str, Any],
+        parent_agent: str | None,
+        now: str,
+    ) -> None:
+        """Append report candidates and move ``wrong``/``outdated`` entries to review.
+
+        ``conn`` is unused: candidates and status events live in the JSONL files
+        (ADR-0005). Callers already validated the report; this re-checks and
+        refuses a bad shape. An unknown ``used`` id is skipped so a ticket or
+        task close is not rolled back.
+        """
+        _ = conn
+        checked = validate_report(report)
+        if not checked.ok or checked.report is None:
+            raise KnowledgeError("invalid knowledge report: " + "; ".join(checked.errors))
+        body = checked.report
+        for candidate in body.candidates:
+            line: dict[str, Any] = {
+                **candidate.as_dict(),
+                "author": actor,
+                "source": source,
+                "ref_id": ref_id,
+                "at": now,
+            }
+            if parent_agent is not None:
+                line["parent_agent"] = parent_agent
+            self.append_candidate(line)
+        for used in body.used:
+            if used.verdict not in _REVIEW_VERDICTS:
+                continue
+            self._mark_needs_review(
+                used.id,
+                by=actor,
+                reason=f"reported {used.verdict} via {source}:{ref_id}",
+                at=now,
+            )
+
+    def _mark_needs_review(self, entry_id: str, *, by: str, reason: str, at: str) -> None:
+        """Append a ``needs_review`` status event when ``entry_id`` is known."""
+        event = validate_status_event(
+            {
+                "type": "status",
+                "id": entry_id,
+                "status": "needs_review",
+                "at": at,
+                "by": by,
+                "reason": reason,
+            }
+        )
+        if not event.ok or event.event is None:
+            _log.warning("skip needs_review for %s: %s", entry_id, "; ".join(event.errors))
+            return
+        try:
+            self._append_both(_ENTRIES, _dumps(event.event.as_dict()))
+        except KnowledgeError as exc:
+            _log.warning("skip needs_review for %s: %s", entry_id, exc)
 
     def _require_entry(self, raw: Mapping[str, Any]) -> KnowledgeEntry:
         checked = validate_entry(raw)

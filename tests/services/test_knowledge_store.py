@@ -147,6 +147,64 @@ def test_unknown_status_target_is_refused_before_any_byte_is_appended(tmp_path: 
     assert store.entries_path.read_bytes() == before
 
 
+def test_accept_report_appends_candidates_and_flags_wrong(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    before = store.entries_path.read_bytes()
+    store.accept_report(
+        object(),
+        actor="ap-context",
+        source="task",
+        ref_id="task_1",
+        report={
+            "candidates": [
+                {
+                    "kind": "gotcha",
+                    "scopes": ["api"],
+                    "title": "New lesson",
+                    "summary": "Learned while fixing.",
+                    "evidence": ["src/x.py:1-2"],
+                }
+            ],
+            "none_reason": None,
+            "used": [{"id": "gotcha-v1", "verdict": "wrong"}],
+        },
+        parent_agent="ap-master",
+        now="2026-12-12T00:00:00+00:00",
+    )
+    cands = _objects(store.candidates_path)
+    assert len(cands) == 1
+    assert cands[0]["title"] == "New lesson"
+    assert cands[0]["ref_id"] == "task_1"
+    assert cands[0]["parent_agent"] == "ap-master"
+    assert store.entries_path.read_bytes().startswith(before)
+    assert store.active() == []
+    events = [item for item in _objects(store.entries_path) if item.get("type") == "status"]
+    assert events[-1]["status"] == "needs_review"
+    assert events[-1]["id"] == "gotcha-v1"
+
+
+def test_accept_report_skips_unknown_used_id(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_entry(_entry())
+    before = store.entries_path.read_bytes()
+    store.accept_report(
+        object(),
+        actor="ap-context",
+        source="ticket",
+        ref_id="tk_1",
+        report={
+            "candidates": [],
+            "none_reason": "Nothing new.",
+            "used": [{"id": "missing", "verdict": "outdated"}],
+        },
+        parent_agent=None,
+        now="2026-12-12T00:00:00+00:00",
+    )
+    assert store.entries_path.read_bytes() == before
+    assert not store.candidates_path.exists()
+
+
 def test_two_threads_append_two_lines(tmp_path: Path) -> None:
     store = _store(tmp_path)
     errors: list[BaseException] = []

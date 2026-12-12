@@ -52,7 +52,10 @@ from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import bus, controller, monitor
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
+from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.context import Pack, for_registration, for_session_start
+from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -65,6 +68,10 @@ from agentplane.storage.repositories import settings as settings_repo
 __all__ = ["build_parser", "main"]
 
 _DECLARED_STATUSES = ("idle", "busy", "blocked")
+_STOP_REMINDER = (
+    "Write a checkpoint before you go idle: "
+    "agentplane checkpoint --module <m> --done ... --next ..."
+)
 
 
 def _truthy(value: object) -> bool:
@@ -96,46 +103,27 @@ def _index_allow_remote(
     return False
 
 
-class _NullKnowledge:
-    def note_changed(
-        self,
-        conn: Any,
-        *,
-        actor: str,
-        files: Any,
-        source: str,
-        ref_id: str,
-        now: str,
-    ) -> None:
-        return None
+def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
+    """Git-tracked knowledge directory under the resolved repository."""
+    return KnowledgeStore(
+        resolved.repo_path / ".agentplane" / "knowledge",
+        resolved.state_dir,
+        clock=clock,
+    )
 
-    def propose(
-        self,
-        conn: Any,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
 
-    def accept_report(
-        self,
-        conn: Any,
-        *,
-        actor: str,
-        source: str,
-        ref_id: str,
-        report: Any,
-        parent_agent: str | None,
-        now: str,
-    ) -> None:
-        return None
+def _pack_dict(pack: Pack) -> dict[str, Any]:
+    return {"text": pack.text, "tokens": pack.tokens, "omitted": list(pack.omitted)}
+
+
+def _session_id(payload: Mapping[str, Any]) -> str:
+    raw = (
+        payload.get("session_id")
+        or payload.get("conversation_id")
+        or payload.get("conversationId")
+        or ""
+    )
+    return str(raw).strip()
 
 
 def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
@@ -404,10 +392,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg.add_argument("--tier", default="worker")
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
+    sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
     add(ag_sub, "list")
     sp_ag_hb = add(ag_sub, "heartbeat")
     sp_ag_hb.add_argument("--status", required=True)
     sp_ag_hb.add_argument("--note", default="")
+
+    sp_cp = add(sub, "checkpoint", help="Write a session handoff for a module")
+    sp_cp.add_argument("--module", required=True)
+    sp_cp.add_argument("--done", nargs="*", default=[])
+    sp_cp.add_argument("--state", nargs="*", default=[])
+    sp_cp.add_argument("--next", dest="next_steps", nargs="*", default=[])
+    sp_cp.add_argument("--blockers", nargs="*", default=[])
+    sp_cp.add_argument("--failed", nargs="*", default=[])
+    sp_cp.add_argument("--decisions", nargs="*", default=[])
+    sp_cp.add_argument("--files", nargs="*", default=[])
+
+    sp_resume = add(sub, "resume", help="Show the latest checkpoints for a module")
+    sp_resume.add_argument("--module", default=None)
+    sp_resume.add_argument("--agent", default=None)
+    sp_resume.add_argument("--limit", type=int, default=3)
 
     # sync & listen & status
     sp_sync = add(sub, "sync", help="Sync unread events, tasks, gates, and inbox")
@@ -696,15 +700,97 @@ def _run_command(
     if cmd == "hook":
         raw = sys.stdin.read().strip()
         payload = json.loads(raw) if raw else {}
+        if not isinstance(payload, dict):
+            payload = {}
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
-        return 0, {"recorded": ok}, resolved
+        hook_out: dict[str, Any] = {"recorded": ok}
+        mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
+        if mapped == "session_start":
+            start_pack = for_session_start(
+                _session_id(payload), root=resolved.repo_path, state_dir=sdir
+            )
+            if start_pack is not None:
+                hook_out["pack"] = _pack_dict(start_pack)
+        if mapped == "stop":
+            hook_out["reminder"] = _STOP_REMINDER
+        return 0, hook_out, resolved
 
     if cmd == "bind":
         with write_connection(sdir) as conn:
             sessions_repo.bind_session(
                 conn, args.session, args.agent, runtime=args.runtime, now=now
             )
-        return 0, {"session_id": args.session, "agent_id": args.agent}, resolved
+            bind_row = agents_repo.get_agent(conn, args.agent)
+        bind_role: str | None = None
+        if bind_row is not None and isinstance(bind_row.get("role"), str):
+            bind_role = bind_row["role"]
+        bind_pack = for_registration(
+            args.agent, role=bind_role, root=resolved.repo_path, state_dir=sdir
+        )
+        return (
+            0,
+            {
+                "session_id": args.session,
+                "agent_id": args.agent,
+                "pack": _pack_dict(bind_pack),
+            },
+            resolved,
+        )
+
+    if cmd == "checkpoint":
+        actor = _identity(args, env)
+        cp = write_checkpoint(
+            root=resolved.repo_path,
+            agent=actor,
+            module=args.module,
+            done=list(args.done),
+            state=list(args.state),
+            next_steps=list(args.next_steps),
+            blockers=list(args.blockers),
+            failed=list(args.failed),
+            decisions=list(args.decisions),
+            files=list(args.files),
+            clock=clock,
+        )
+        return (
+            0,
+            {
+                "id": cp.id,
+                "path": cp.path,
+                "at": cp.at,
+                "agent": cp.agent,
+                "module": cp.module,
+                "summary": cp.summary,
+                "next": list(cp.next),
+                "failed": list(cp.failed),
+            },
+            resolved,
+        )
+
+    if cmd == "resume":
+        rows = list_checkpoints(
+            resolved.repo_path,
+            module=args.module,
+            agent=args.agent,
+            limit=args.limit,
+        )
+        return (
+            0,
+            [
+                {
+                    "id": row.id,
+                    "path": row.path,
+                    "at": row.at,
+                    "agent": row.agent,
+                    "module": row.module,
+                    "summary": row.summary,
+                    "next": list(row.next),
+                    "failed": list(row.failed),
+                }
+                for row in rows
+            ],
+            resolved,
+        )
 
     if cmd == "agent":
         if args.ag_cmd == "register":
@@ -722,8 +808,17 @@ def _run_command(
                     metadata={},
                     now=now,
                 )
-                row = agents_repo.get_agent(conn, args.id)
-            return 0, row, resolved
+                reg_row = agents_repo.get_agent(conn, args.id)
+            reg_pack = for_registration(
+                args.id,
+                role=args.role,
+                module=args.module,
+                root=resolved.repo_path,
+                state_dir=sdir,
+            )
+            out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
+            out["pack"] = _pack_dict(reg_pack)
+            return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
                 return 0, [], resolved
@@ -736,16 +831,16 @@ def _run_command(
                     details={"allowed": list(_DECLARED_STATUSES)},
                 )
             actor = _identity(args, env)
-            res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).post_status(
+            res = Talk(sdir, knowledge=_knowledge(resolved, clock=clock), clock=clock).post_status(
                 actor, args.status, note=args.note
             )
             return 0, res, resolved
 
     if cmd == "sync":
         actor = _identity(args, env)
-        res = WorkflowEngine(sdir, clock=clock, knowledge=_NullKnowledge()).sync_agent(
-            actor, advance_cursor=bool(args.advance), limit=args.limit
-        )
+        res = WorkflowEngine(
+            sdir, clock=clock, knowledge=_knowledge(resolved, clock=clock)
+        ).sync_agent(actor, advance_cursor=bool(args.advance), limit=args.limit)
         return 0, res, resolved
 
     if cmd == "listen":
@@ -757,9 +852,11 @@ def _run_command(
         st = monitor.status(state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir))
         return 0, st if args.as_json else monitor.format_status(st), resolved
 
+    sink = _knowledge(resolved, clock=clock)
+
     if cmd == "ask":
         actor = _identity(args, env)
-        res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).ask(
+        res = Talk(sdir, knowledge=sink, clock=clock).ask(
             actor,
             args.to,
             args.question,
@@ -770,13 +867,13 @@ def _run_command(
 
     if cmd == "reply":
         actor = _identity(args, env)
-        res = Talk(sdir, knowledge=_NullKnowledge(), clock=clock).reply(
+        res = Talk(sdir, knowledge=sink, clock=clock).reply(
             args.thread, actor, status=args.status, body=args.body, eta_minutes=args.eta
         )
         return 0, res, resolved
 
     if cmd == "thread":
-        t_svc = Talk(sdir, knowledge=_NullKnowledge(), clock=clock)
+        t_svc = Talk(sdir, knowledge=sink, clock=clock)
         if args.th_cmd == "list":
             return 0, t_svc.list(status=args.status), resolved
         if args.th_cmd == "show":
@@ -785,7 +882,7 @@ def _run_command(
             return 0, t_svc.close(args.id, _identity(args, env), note=args.note), resolved
 
     if cmd == "ticket":
-        tk_svc = TicketDesk(sdir, knowledge=_NullKnowledge(), clock=clock)
+        tk_svc = TicketDesk(sdir, knowledge=sink, clock=clock)
         if args.tk_cmd == "list":
             return 0, tk_svc.list(state=args.state), resolved
         if args.tk_cmd == "show":
@@ -801,7 +898,7 @@ def _run_command(
             return 0, res, resolved
 
     if cmd == "task":
-        wf = WorkflowEngine(sdir, clock=clock, knowledge=_NullKnowledge())
+        wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
         if args.ts_cmd == "list":
             return 0, wf.list_tasks(state=args.state, assignee=args.assignee), resolved
         if args.ts_cmd == "show":
@@ -1093,9 +1190,13 @@ def _run_master(
         items = [it for it in res["items"] if it.get("health") in _POLICY_HEALTH]
         return 0, {"items": items}
     if args.master_cmd == "intake":
-        tasks = WorkflowEngine(state_dir, clock=clock, knowledge=_NullKnowledge()).list_tasks(
-            state="intake"
-        )
+        tasks = WorkflowEngine(
+            state_dir,
+            clock=clock,
+            knowledge=KnowledgeStore(
+                resolved.repo_path / ".agentplane" / "knowledge", state_dir, clock=clock
+            ),
+        ).list_tasks(state="intake")
         return 0, tasks
     return 64, None
 
@@ -1207,7 +1308,11 @@ def _run_self_test(clock: Clock) -> dict[str, Any]:
                     metadata={},
                     now=now,
                 )
-        talk = Talk(state, knowledge=_NullKnowledge(), clock=clock)
+        talk = Talk(
+            state,
+            knowledge=KnowledgeStore(state / "knowledge", state, clock=clock),
+            clock=clock,
+        )
         thread = talk.ask("master", "ap-core", "self-test")
         talk.reply(thread["thread_id"], "ap-core", status="working", body="ack", eta_minutes=5)
         talk.reply(thread["thread_id"], "ap-core", status="answered", body="ok")
