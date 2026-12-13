@@ -488,3 +488,72 @@ def test_active_lists_other_agents_and_their_paths(tmp_path: Path) -> None:
     assert "peer [coding] busy: src/peer.py" in active
     assert "src/worker-1.py" not in active
     assert "gone" not in active
+
+
+def _bare_project(tmp_path: Path) -> Path:
+    """A repository with no module map and a scan, as `agentplane init` leaves it."""
+    root = tmp_path / "bare"
+    (root / ".agentplane").mkdir(parents=True)
+    (root / ".agentplane" / "scan.json").write_text(
+        json.dumps(
+            {
+                "files": [
+                    {"path": "app/main.py", "area": "app", "excluded": False},
+                    {"path": "app/util.py", "area": "app", "excluded": False},
+                    {"path": "README.md", "area": ".", "excluded": False},
+                ],
+                "languages": {"python": {"files": 2, "lines": 40}},
+                "manifests": [{"path": "pyproject.toml", "kind": "python", "name": ""}],
+                "entry_points": ["app/main.py"],
+                "tests": [{"test_path": "tests/test_main.py", "source_candidates": []}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "README.md").write_text("# Demo\n\nA tiny recipe organiser.\n", encoding="utf-8")
+    return root
+
+
+def test_no_module_map_gives_an_overview_and_names_the_fix(tmp_path: Path) -> None:
+    root = _bare_project(tmp_path)
+    packed = pack("w", role="coding", budget=4000, root=root, state_dir=tmp_path / "state")
+    assert "next: agentplane scan --accept" in packed.text
+    assert "what: A tiny recipe organiser." in packed.text
+    assert "languages: python (40 lines)" in packed.text
+    assert "folders: app/ (2 files)" in packed.text
+    assert "test: pytest" in packed.text
+    assert "run: python app/main.py" in packed.text
+
+
+def test_missing_scan_names_the_scan_command(tmp_path: Path) -> None:
+    root = tmp_path / "empty"
+    root.mkdir()
+    packed = pack("w", role="coding", budget=4000, root=root, state_dir=tmp_path / "state")
+    assert "no project overview. next: agentplane scan --accept" in packed.text
+
+
+def test_role_without_a_module_still_gets_overview_and_the_fix(tmp_path: Path) -> None:
+    root = _bare_project(tmp_path)
+    (root / ".agentplane" / "modules.toml").write_text(_MODULES, encoding="utf-8")
+    packed = pack("w", role="docs", budget=4000, root=root, state_dir=tmp_path / "state")
+    assert "modules.toml has no module for role docs. next: set role" in packed.text
+    assert "what: A tiny recipe organiser." in packed.text
+
+
+def test_no_modules_lists_active_entries_newest_first_and_general_reaches_all(
+    tmp_path: Path,
+) -> None:
+    root = _bare_project(tmp_path)
+    _bank(
+        root,
+        _entry("old-one", "web", when="2026-01-01"),
+        _entry("new-one", "general", when="2026-03-01"),
+        _entry("mid-one", "api", when="2026-02-01"),
+    )
+    text = pack("w", role="coding", root=root, state_dir=tmp_path / "s").text
+    assert text.index("new-one") < text.index("mid-one") < text.index("old-one")
+    # With a module map, a general entry still reaches a module pack.
+    (root / ".agentplane" / "modules.toml").write_text(_MODULES, encoding="utf-8")
+    scoped = pack("w", module="cards", root=root, state_dir=tmp_path / "s").text
+    assert "new-one" in scoped
+    assert "old-one" not in scoped

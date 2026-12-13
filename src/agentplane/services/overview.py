@@ -44,7 +44,9 @@ def project_overview(root: Path) -> str:
         return missing
     files = [f for f in data.get("files") or [] if isinstance(f, dict) and not f.get("excluded")]
     if not files:
-        return "project overview: the repository has no tracked files yet. next: commit some, then agentplane scan"
+        return (
+            "project overview: no tracked files yet. next: git add some files, then agentplane scan"
+        )
     lines = ["project overview (from agentplane scan):"]
     what = _description(root, data)
     if what:
@@ -109,7 +111,9 @@ def _languages(data: dict[str, Any]) -> str:
 
 def _areas(files: list[dict[str, Any]]) -> str:
     counts: Counter[str] = Counter(
-        str(f.get("area")) for f in files if f.get("area") and f.get("area") != "."
+        str(f.get("area"))
+        for f in files
+        if f.get("area") and f.get("area") != "." and not str(f.get("area")).startswith(".")
     )
     top = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:_MAX_AREAS]
     return ", ".join(f"{name}/ ({count} files)" for name, count in top)

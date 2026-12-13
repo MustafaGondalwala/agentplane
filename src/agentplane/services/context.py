@@ -47,7 +47,15 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-_DISPLAY: tuple[str, ...] = ("rules", "module", "knowledge", "open-work", "handoffs", "active")
+_DISPLAY: tuple[str, ...] = (
+    "rules",
+    "overview",
+    "module",
+    "knowledge",
+    "open-work",
+    "handoffs",
+    "active",
+)
 _TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries"}
 _INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
@@ -107,7 +115,9 @@ def pack(
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
     bodies = {
         "rules": _rules(root),
-        "module": _module_body(root, loaded, modules, kind, value, tasks),
+        "module": _module_body(loaded, modules, kind, value, tasks)
+        + "\n\n"
+        + project_overview(root),
         "knowledge": _knowledge(root, modules),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
@@ -259,7 +269,6 @@ def _task_module(task_id: str, tasks: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _module_body(
-    root: Path,
     loaded: ModuleMap | str,
     modules: Sequence[Module],
     kind: str,
@@ -267,7 +276,7 @@ def _module_body(
     tasks: Sequence[Mapping[str, Any]],
 ) -> str:
     if isinstance(loaded, str):
-        return f"{loaded}\n\n{project_overview(root)}"
+        return loaded
     if modules:
         return "\n\n".join(_brief(item) for item in modules)
     names = ", ".join(item.name for item in loaded.modules)
@@ -282,7 +291,7 @@ def _module_body(
             head = f"{value} has no module brief. next: set module on the task"
         else:
             head = f"modules.toml has no module {name}. next: use one of: {names or 'none'}"
-    return f"{head}\n\n{project_overview(root)}"
+    return head
 
 
 def _knowledge(root: Path, modules: Sequence[Module]) -> str:
@@ -488,8 +497,8 @@ def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
         ("rules", _head_lines(parts.get("rules", []), limit // 4)),
         ("active", 0),
         ("knowledge", 0),
-        ("rules", 0),
         ("module", 0),
+        ("rules", 0),
         ("handoffs", 0),
         ("open-work", 0),
     )

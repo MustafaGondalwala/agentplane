@@ -25,9 +25,19 @@ agentplane init --no-autostart
    - `.mcp.json`: the `agentplane` (HTTP) and `agentplane-stdio` MCP servers
    - `.claude/settings.json`: hooks that run `agentplane hook claude <Event>`
    - `AGENTS.md`: a short block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`
-4. Starts the daemon on `127.0.0.1:8766`.
+4. Scans the repository and shows the module map it proposes. If the project has no
+   `.agentplane/modules.toml`, the same answer that applies the client files (or `--yes`) writes the map
+   there. An existing `modules.toml` is never overwritten. A scan that fails or finds nothing does not
+   fail `init`.
+5. Starts the daemon on `127.0.0.1:8766`.
 
-In a script or any other non-interactive shell, client files are written only with `--yes`.
+In a script or any other non-interactive shell, client files and the module map are written only with
+`--yes`. Without it, `init` names the command that does it later: `agentplane scan --accept` writes
+`modules.toml` from the proposal when there is none.
+
+Without a module map, a new chat's context pack carries a short project overview from the scan (what it
+is, languages, main folders, how to run and test) and the active knowledge entries, newest first. Entries
+of scope `general` reach every chat. When something is missing, the pack names the command that fixes it.
 
 ## Keep local state out of git
 
