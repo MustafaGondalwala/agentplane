@@ -74,6 +74,8 @@ def test_an_ask_answered_by_the_prompt_leaves_both_listeners_waiting(
     assert alice.run("thread close", id=thread)[0] == 0
     assert alice.listen() == _IDLE
 
-    assert bob.listen() == _WOKE  # the close notice
-    assert bob.run("sync --advance")[0] == 0
+    assert bob.listen() == _IDLE  # close notice does not wake
+    rc, out = bob.run("sync --advance")
+    assert rc == 0
+    assert "ask.closed" in out
     assert bob.listen() == _IDLE
