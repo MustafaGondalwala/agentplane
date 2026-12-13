@@ -35,6 +35,7 @@ from agentplane.services.ports import (
     KnowledgeSink,
     ListenerHealth,
     ListenerHealthFactory,
+    SuggestionSink,
 )
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -310,6 +311,7 @@ class McpHttpHandler:
             if missing is not None:
                 raise ValueError(missing)
             now = iso(self._clock())
+            outcome: str = "not_saved"
             with write_connection(sdir) as conn:
                 event = bus.publish(
                     conn,
@@ -321,18 +323,23 @@ class McpHttpHandler:
                     now=now,
                     payload={"summary": str(args.get("summary") or "")},
                 )
-                self._sink(resolved).propose(
-                    conn,
-                    source="mcp",
-                    ref_id=f"event-{event['seq']}",
-                    author=actor,
-                    title=str(args["title"]),
-                    summary=str(args["summary"]),
-                    kind_hint=str(args.get("kind") or "gotcha"),
-                    evidence=[str(item) for item in args["evidence"]],
-                    now=now,
-                )
-                return event
+                sink = self._sink(resolved)
+                if isinstance(sink, SuggestionSink):
+                    outcome = sink.suggest(
+                        conn,
+                        source="mcp",
+                        ref_id=f"event-{event['seq']}",
+                        author=actor,
+                        title=str(args["title"]),
+                        summary=str(args["summary"]),
+                        kind_hint=str(args.get("kind") or "gotcha"),
+                        evidence=[str(item) for item in args["evidence"]],
+                        now=now,
+                    )
+            if outcome == "not_saved":
+                # The bus event above is kept; the caller hears that the candidate was not.
+                raise ValueError("candidate not_saved: the suggestion could not be written")
+            return {**event, "candidate": outcome}
 
         if name == "plane_context":
             budget_raw = args.get("budget", 4000)

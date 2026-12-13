@@ -365,7 +365,7 @@
     },
     {
       "name": "plane_knowledge",
-      "description": "Propose a knowledge entry. Action: propose. title, summary and evidence are required; kind is optional.",
+      "description": "Propose a knowledge entry. Action: propose. title, summary and evidence are required; kind is optional. The result says candidate: saved, known or not_saved.",
       "inputSchema": {
         "type": "object",
         "properties": {

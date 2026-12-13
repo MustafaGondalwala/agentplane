@@ -150,7 +150,7 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     _tool(
         "plane_knowledge",
         "Propose a knowledge entry. Action: propose. title, summary and evidence are required; "
-        "kind is optional.",
+        "kind is optional. The result says candidate: saved, known or not_saved.",
         actions=("propose",),
         properties={
             "title": _string("propose: what was learned, one line. Required."),
