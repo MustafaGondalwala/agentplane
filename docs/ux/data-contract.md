@@ -210,7 +210,7 @@ UI: `/p/{project}/search` is a stub page (header Search link + empty state) unti
 
 ### 3.7 Tasks and gates (SDLC board)
 
-**`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, state, next_action, updated_at}`, where `state` is one of the code's `TASK_STATES` (`workflow.py`): `intake`, `assigned`, `planning`, `plan_review`, `in_progress`, `in_review`, `final_gate`, `done`, `blocked`, `cancelled`.
+**`TaskBoard`**: `columns[]: {stage, cards[]}`; card = `{task_id, title, module, assignee, reviewer, qa_agent, state, next_action, blocked_reason, updated_at}`, where `next_action` is one sentence that names who acts next (`services/task_next.py`, the same rule the `next:` lines use), and `blocked_reason` is the reason of a `blocked` task (null otherwise). Task payloads (`GET /tasks/{id}`) carry the same two fields. Where `state` is one of the code's `TASK_STATES` (`workflow.py`): `intake`, `assigned`, `planning`, `plan_review`, `in_progress`, `in_review`, `final_gate`, `done`, `blocked`, `cancelled`.
 
 Board columns are a UI grouping of `TASK_STATES`, not states of their own:
 

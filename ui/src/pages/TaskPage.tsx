@@ -74,7 +74,8 @@ export function TaskView({
   // A cancelled task keeps its box when it has linked pull requests: the records are shown whatever the stage.
   const hasRecords = (pulls?.prs.length ?? 0) > 0;
   const showPulls = Boolean(task) && (started || hasRecords);
-  const actor = task ? nextActor(task) : null;
+  // Before Gate 1 the page says who acts; later, the server's sentence names the actor (review, blocked).
+  const actor = task ? (nextActor(task) ?? (task.next_action || null)) : null;
   return (
     <>
       <p>
