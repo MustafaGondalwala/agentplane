@@ -79,3 +79,27 @@ def test_a_newline_in_a_value_cannot_start_a_next_line() -> None:
     text = _readable({"assignee": "a\nnext: [you, lead] c"})
 
     assert text.splitlines() == ["assignee: a\\nnext: [you, lead] c"]
+
+
+# One case per kind of character that can rewrite a terminal or start a line (QA on PR 246).
+@pytest.mark.parametrize(
+    "character",
+    [
+        "\x1b",  # control: escape, the start of a terminal sequence
+        "\x07",  # control: bell
+        "\u200b",  # format: zero-width space
+        "\u202e",  # format: right-to-left override
+        "\u2028",  # line separator, which starts a line in some viewers
+        "\u2029",  # paragraph separator
+        "\ud800",  # surrogate, which no text encoding can write
+    ],
+    ids=["escape", "bell", "zero-width", "bidi-override", "line-sep", "paragraph-sep", "surrogate"],
+)
+def test_a_control_format_or_separator_character_is_not_printed(character: str) -> None:
+    assert _readable({"name": f"a{character}b"}) == "name: ab"
+    assert _readable(f"a{character}b") == "ab"
+
+
+def test_a_tab_stays_and_a_text_result_keeps_its_line_breaks() -> None:
+    assert _readable({"name": "a\tb"}) == "name: a\tb"
+    assert _readable("line one\x1b\nline two") == "line one\nline two"

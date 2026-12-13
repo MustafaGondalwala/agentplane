@@ -302,7 +302,8 @@ def _readable(result: Any) -> str:
     ``--json`` keeps the whole structure; this only changes what a terminal shows.
     """
     if isinstance(result, str):
-        return result
+        # Line by line, so the line breaks of a text result stay and nothing else prints raw.
+        return "\n".join(render.visible(line) for line in result.split("\n"))
     if isinstance(result, Mapping):
         return "\n".join(f"{key}: {_plain(value)}" for key, value in result.items())
     if isinstance(result, list):
@@ -316,8 +317,8 @@ def _plain(value: Any) -> str:
     if value is None or isinstance(value, bool | int | float):
         return str(value)
     if isinstance(value, str):
-        return value.replace("\r", "\\r").replace("\n", "\\n")
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+        return render.visible(value.replace("\r", "\\r").replace("\n", "\\n"))
+    return render.visible(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
 log = logging.getLogger(__name__)
