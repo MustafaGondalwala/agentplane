@@ -10,6 +10,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - MCP is HTTP only (owner decision 2026-12-13, ADR-0009). `agentplane init` writes only the `agentplane` HTTP entry and removes the old `agentplane-stdio` entry it wrote earlier; `agentplane mcp` and `mcp/stdio.py` are removed and the command exits 2 with a message; `agentplane mcp-headers` names `agentplane serve --detach` when the daemon is down. The direct-database CLI fallback is unchanged.
 
 ### Fixed
+- A task page before Gate 1 says who acts next (for example Waiting for worker-2 to send a plan) and no longer shows the Gate 2 text or the pull request box until work has started.
 - The dashboard Home page shows the waiting gates and the tasks in progress, each with a link, and the project counts. `GET /v1/projects` now sends them; before it sent only the project summary, so Home showed dashes.
 - MCP `plane_knowledge` `propose` saves the suggestion as a knowledge candidate instead of only publishing a bus event; a suggestion without a title, a summary or an evidence path that looks like a repository file is refused and the error names the missing field. The result says whether it was `saved`, `known` or `not_saved`.
 - A `held` verdict in a work report is recorded in `local/knowledge-use.jsonl` instead of being dropped; `entries.jsonl` is unchanged.
