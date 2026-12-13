@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.api.errors import ConfigUnreadableError
 from agentplane.cli import project
 from agentplane.cli.project import (
     UserConfigLockError,
@@ -203,3 +204,37 @@ def test_saved_config_is_owner_only_under_an_open_umask(tmp_path: Path) -> None:
         os.umask(previous)
 
     assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+
+
+def _cannot_change_directories() -> bool:
+    # Root ignores directory modes, so the unwritable-folder cases cannot be set up.
+    return sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0)
+
+
+@pytest.mark.skipif(_cannot_change_directories(), reason="needs a POSIX user who is not root")
+def test_an_unwritable_folder_is_reported_as_config_blocked(tmp_path: Path) -> None:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    cfg = folder / "config.toml"
+    folder.chmod(0o500)
+    try:
+        with pytest.raises(ConfigUnreadableError) as err:
+            set_daemon_autostart(True, cfg)
+    finally:
+        folder.chmod(0o700)
+    assert err.value.code == "config_unreadable"
+    assert "access is blocked" in err.value.message
+    assert "Errno" not in err.value.message
+
+
+@pytest.mark.skipif(_cannot_change_directories(), reason="needs a POSIX user who is not root")
+def test_a_stored_token_is_read_without_the_lock_or_a_write(tmp_path: Path) -> None:
+    folder = tmp_path / "sandboxed"
+    folder.mkdir()
+    cfg = folder / "config.toml"
+    token = ensure_bearer_token(cfg)
+    folder.chmod(0o500)
+    try:
+        assert ensure_bearer_token(cfg) == token
+    finally:
+        folder.chmod(0o700)

@@ -140,9 +140,8 @@ class OpenAICompatibleEmbeddingProvider:
         self._dim = dim
         if not _is_loopback(self._url) and not allow_remote:
             raise ValueError(
-                "remote embedding endpoint requires index.allow_remote = true, which only "
-                "the human sets in a terminal: agentplane settings set index.allow_remote true "
-                "(N6, ADR-0008)"
+                "remote embedding endpoint requires index.allow_remote = true "
+                "(or pass agentplane index --allow-remote; N6)"
             )
 
     @property

@@ -17,7 +17,7 @@ The kickoff brief (`.agentplane/KICKOFF.md`, not in git) lists sixteen decisions
 | K9 | Migration is a copy: never modify the origin repository; record the source snapshot | in force | `docs/migration.md` |
 | K10 | License Apache-2.0; public repository | in force | `LICENSE` |
 | K11 | One git worktree per agent under `.worktrees/`; never switch branches in the shared folder | in force | `docs/standards/git-workflow.md` |
-| K12 | Commit attribution: each agent uses the `Co-Authored-By` line of its own session | in force | `docs/standards/git-workflow.md` |
+| K12 | Commit attribution: each agent uses the `Co-Authored-By` line of its own session | amended by [ADR-0010](0010-no-agent-names-in-prs.md): no co-author line is required, and PRs and commits name no agent or model | `docs/standards/git-workflow.md` |
 | K13 | CLI fallback when the `plane` MCP server is not loaded; bind, do not re-register | in force | `docs/design/cli.md` (bind) |
 | K14 | Target project always explicit; never a silent default | in force | [ADR-0003](0003-project-resolution.md) |
 | K15 | Every PR opens as a draft; only QA marks it ready | in force | `docs/standards/git-workflow.md` |
