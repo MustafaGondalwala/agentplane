@@ -461,3 +461,21 @@ def test_another_agent_is_not_shown_the_file_list(tmp_path: Path) -> None:
     with pytest.raises(PermissionError) as caught:
         flow.submit_work(tid, "other", summary="done", knowledge=REPORT)
     assert "src/b.py" not in str(caught.value)
+
+
+def test_the_knowledge_log_the_plane_writes_never_counts(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    log = ".agentplane/knowledge/candidates.jsonl"
+    _write(repo, log, "{}\n")
+    _git(repo, "add", "-f", log)
+    _git(repo, "commit", "-q", "-m", "track the log")
+    flow, first = _task(repo)
+    _, second = _task(repo)
+    _submit(flow, first, [])
+    _write(repo, log, "{}\n{}\n")
+    flow.submit_review(first, "human", kind="code_review", verdict="fail", summary="again")
+    assert _submit(flow, first, [])["task"]["state"] == "in_review"
+    assert _submit(flow, second, [])["task"]["state"] == "in_review"
+    _write(repo, ".agentplane/modules.toml")
+    _git(repo, "add", "-f", ".agentplane/modules.toml")
+    assert scope.changed_files(repo) == ({".agentplane/modules.toml"}, True)

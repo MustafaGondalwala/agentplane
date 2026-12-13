@@ -86,6 +86,11 @@ def _on_main(root: Path) -> bool:
     return (branch or "").strip() in ("main", "master")
 
 
+def _written_by_the_plane(path: str) -> bool:
+    """The knowledge logs, which the plane appends to itself, tracked or not."""
+    return path.startswith(".agentplane/knowledge/") and path.endswith(".jsonl")
+
+
 def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bool] | None:
     """Files under ``root`` that differ from where the branch left main.
 
@@ -118,7 +123,7 @@ def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bo
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
     changed.update(p for p in untracked.split("\0") if not p.startswith(_SKIP_UNTRACKED))
     changed.discard("")
-    return changed, commits_checked
+    return {p for p in changed if not _written_by_the_plane(p)}, commits_checked
 
 
 def _normal(path: str, root: Path) -> str:

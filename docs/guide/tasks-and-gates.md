@@ -66,7 +66,9 @@ file is not in the approved plan, or is missing from `--files`, and lists those 
 a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
 a repository without a commit, is not checked. Where no `origin/HEAD`, `main` or `master` branch
 shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
-commits were not checked. An untracked `.claude/settings.local.json` never counts. Undo only changes you made yourself; if you did not make one,
+commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
+`.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived
+branch, such as `develop`, is compared with `main`. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
 A project in a subfolder of a repository is checked within that folder only.
 
