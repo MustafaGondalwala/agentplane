@@ -101,6 +101,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
+from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -1190,6 +1191,14 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                session = bind_on_register(
+                    conn,
+                    agent_id=args.id,
+                    actor=actor.strip(),
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                    now=now,
+                )
             reg_pack = for_registration(
                 args.id,
                 role=args.role,
@@ -1200,6 +1209,7 @@ def _run_command(
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
+            out["session"] = session
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
