@@ -57,7 +57,10 @@ agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done
   --knowledge-json '{"candidates":[],"none_reason":"routine change","used":[]}'
 ```
 
-Someone other than the assignee records both reviews. `--verdict` is `pass`, `fail` or
+Two reviews follow. Neither can come from the assignee, and the agent that records one must be
+registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
+registered agent. The QA test comes from the task's `--qa` agent, or from the `qa_agent` setting when the
+task names none. With neither, only the human can record it. `--verdict` is `pass`, `fail` or
 `changes_requested`; anything but `pass` sends the task back to `in_progress`.
 
 ```sh

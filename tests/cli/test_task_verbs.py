@@ -13,7 +13,7 @@ import pytest
 from agentplane.cli.main import main
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import agents, settings
 
 
 @pytest.fixture
@@ -99,6 +99,12 @@ def test_the_cli_cannot_decide_a_gate(repo: Path, capsys: pytest.CaptureFixture[
 def test_task_runs_from_create_to_final_gate(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    for agent in ("rev", "qa"):
+        rc, out = _run(repo, capsys, "agent", "register", "--id", agent, "--role", "coding")
+        assert rc == 0, out
+    # Only the human sets qa_agent, at a terminal; write the setting directly.
+    with write_connection(repo / ".agentplane") as conn:
+        settings.set_setting(conn, "qa_agent", "qa", now="2026-12-12T00:00:00+00:00")
     tid, gate = _planned_task(repo, capsys)
     # The human decides on the dashboard; stand in for that with the service.
     WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
@@ -121,6 +127,13 @@ def test_task_runs_from_create_to_final_gate(
     )
     assert rc == 0, out
     assert out["task"]["state"] == "in_review"
+
+    for actor, verb in (("nobody", "submit-review"), ("rev", "submit-qa")):
+        rc, out = _run(
+            repo, capsys, "--as", actor, "task", verb, "--id", tid, "--verdict", "pass",
+            "--summary", "ok",
+        )  # fmt: skip
+        assert rc != 0, out
 
     for actor, verb in (("rev", "submit-review"), ("qa", "submit-qa")):
         rc, out = _run(
