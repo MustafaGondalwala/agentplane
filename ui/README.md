@@ -2,9 +2,11 @@
 
 Frontend source for the `agentplane` localhost dashboard (`Preact` + strict `TypeScript` + `Vite`).
 
-## Prerequisites (source checkouts)
+## Build
 
-End users installing from a built Python wheel do not need Node. When running from a source checkout, install dependencies and build the static bundle once:
+End users do not need Node: the built bundle is committed in `src/agentplane/web/`. **A PR that changes
+anything the build reads in `ui/` must rebuild it and commit the result in the same PR**, or the `check`
+job fails:
 
 ```bash
 cd ui
@@ -12,7 +14,8 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-This writes the static bundle to `src/agentplane/web/` (gitignored).
+This writes the static bundle to `src/agentplane/web/`; run `git add -A ../src/agentplane/web`. Do not edit
+those files by hand. On a conflict in them, merge `origin/main`, run `pnpm build` again and commit that.
 
 ## Scripts
 

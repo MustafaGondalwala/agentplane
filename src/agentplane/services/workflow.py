@@ -25,6 +25,7 @@ from agentplane.domain.gates import (
 )
 from agentplane.domain.knowledge import closing_report
 from agentplane.domain.pulls import gate2_blockers, head_moved
+from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
     GOAL_STATUSES,
@@ -35,7 +36,7 @@ from agentplane.domain.workflow import (
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
-from agentplane.services.roles import is_moderator, master_address
+from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
 from agentplane.storage.db import (
     DatabaseNotFoundError,
@@ -172,6 +173,32 @@ def _loads_dict(raw: Any) -> dict[str, Any]:
     except ValueError:
         return {}
     return loaded if isinstance(loaded, dict) else {}
+
+
+def _require_review_role(
+    conn: sqlite3.Connection, task: Mapping[str, Any], reviewer: str, kind: str
+) -> None:
+    """Refuse a review from an agent that does not hold the task's role for ``kind``.
+
+    ``qa_test`` needs the task's QA agent, or the project's ``qa_agent``. ``code_review``
+    needs the task's reviewer when it has one. Either way the agent must be registered.
+    The human may record both.
+    """
+    if reviewer == HUMAN:
+        return
+    if kind == "qa_test":
+        expected = task["qa_agent"] or qa_agent(conn)
+        if reviewer != expected:
+            raise PermissionError(
+                f"only the task's QA agent ({expected or 'not set'}) or the human may record "
+                "a QA test"
+            )
+    elif task["reviewer"] and reviewer != task["reviewer"]:
+        raise PermissionError(
+            f"only the task's reviewer ({task['reviewer']}) or the human may record a code review"
+        )
+    if agents_repo.get_agent(conn, reviewer) is None:
+        raise PermissionError(f"unknown agent: {reviewer!r}; register it before it reviews")
 
 
 class WorkflowEngine:
@@ -1068,6 +1095,7 @@ class WorkflowEngine:
                     f"independent reviewer required: reviewer {reviewer!r} "
                     f"cannot equal task assignee {task['assignee']!r}"
                 )
+            _require_review_role(conn, task, reviewer, kind)
 
             repo.insert_review(
                 conn,

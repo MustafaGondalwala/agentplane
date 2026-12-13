@@ -17,9 +17,10 @@ from agentplane.api.server import DaemonServer
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.domain.pulls import gate2_blockers, head_moved
+from agentplane.services import roles
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import read_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import pulls as pulls_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -32,6 +33,22 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
     state = repo / ".agentplane"
     state.mkdir(parents=True)
     add_project(repo, project_id="demo", config_path=cfg)
+    with write_connection(state) as conn:
+        for agent in ("arch", "qa"):
+            roles.register_agent(
+                conn,
+                agent_id=agent,
+                role="review",
+                tier=None,
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                human_via=None,
+                now=START.isoformat(),
+            )
     flow = WorkflowEngine(state, clock=lambda: START)
     task = str(flow.create_task("Ship it", "One change")["task_id"])
     flow.assign_task(task, "worker", reviewer="arch", qa_agent="qa", assigned_by="human")

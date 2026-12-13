@@ -1,6 +1,6 @@
 # Dashboard and pairing
 
-The daemon serves the dashboard on `127.0.0.1` only. It needs the [built UI](install.md).
+The daemon serves the dashboard on `127.0.0.1` only. It is part of the [install](install.md).
 
 ## Pair a browser
 

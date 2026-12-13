@@ -187,6 +187,14 @@ def test_goal_is_planned_dispatched_and_closed(
         "POST", project, f"tasks/{task_id}/actions/submit-work", {**work, "knowledge": REPORT}
     )
 
+    for reviewer, kind in (("ap-review", "qa_test"), ("nobody", "code_review")):
+        status, refused = plane.request(
+            "POST",
+            f"/v1/projects/{project}/tasks/{task_id}/actions/submit-review",
+            {"reviewer": reviewer, "kind": kind, "verdict": "pass", "summary": "ok"},
+        )
+        assert status == 403, refused
+
     reviews: dict[str, Any] = {}
     for reviewer, kind in (("ap-review", "code_review"), ("ap-qa", "qa_test")):
         reviews = plane.api(

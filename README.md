@@ -20,15 +20,7 @@ Do not run `pip install agentplane` or `uv tool install agentplane`: the package
 different project. If your shell cannot find `agentplane` afterwards, run `uv tool update-shell` and open a new
 terminal.
 
-An install from the git URL has no dashboard, because the UI is not built. To include it, install from a clone
-instead (needs Node 22 and [pnpm](https://pnpm.io/)):
-
-```sh
-git clone https://github.com/MustafaGondalwala/agentplane
-cd agentplane
-(cd ui && pnpm install --frozen-lockfile && pnpm build)
-uv tool install --force --python 3.12 .
-```
+The install includes the dashboard; you do not need Node.
 
 ### 2. Set up your repository
 
@@ -102,10 +94,9 @@ the listener, and the chat that asked closes the thread once it has the answer.
 
 ### Open the dashboard
 
-The git install above does not include the web dashboard, and the steps on this page do not need it. To use it,
-[build it from a clone](docs/guide/install.md).
+The git install above includes the [web dashboard](docs/guide/dashboard.md); the steps on this page do not need it.
 
-With the UI built, the one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
+The one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
 The daemon that the login item starts prints none. To get a link, stop the daemon and start it again:
 
 ```sh

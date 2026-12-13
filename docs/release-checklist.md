@@ -39,8 +39,8 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 |---|---|---|
 | Build backend is `hatchling`, with a `src/` layout and an `agentplane` console script | Repo proves it | `pyproject.toml`: `build-backend = "hatchling.build"`, `packages = ["src/agentplane"]`, `[project.scripts] agentplane`. |
 | Runtime dependencies are empty | Repo proves it | `pyproject.toml`: `dependencies = []`. |
-| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Repo proves it | `ui/vite.config.ts` sets `outDir: "../src/agentplane/web"`. `pyproject.toml` lists `artifacts = ["src/agentplane/web/**"]`, and the sdist carries the built dashboard, so the wheel built from it does too (#159). No wheel build run is recorded. |
-| `src/agentplane/web/` is gitignored | Repo proves it | `.gitignore` contains `src/agentplane/web/`. |
+| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Unverified | The bundle is in git. CI builds the UI with pnpm in `.github/workflows/ci.yml`. No wheel build has been checked against this item. |
+| `src/agentplane/web/` is committed and matches `ui/` | Repo proves it | `.gitignore` does not list it; the `check` job in `.github/workflows/ci.yml` rebuilds and fails on a difference. |
 
 ## D. Release verification (releasing standard §2)
 
