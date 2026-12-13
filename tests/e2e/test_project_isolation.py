@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from .harness import Plane
 
 
@@ -131,7 +129,6 @@ def test_an_id_held_by_another_live_repo_cannot_be_taken(plane: Plane) -> None:
     ]
 
 
-@pytest.mark.xfail(reason="CLI error output has no project (K14c); raised to ap-qa", strict=False)
 def test_a_refused_command_names_the_project_it_ran_against(plane: Plane) -> None:
     _first, second = _two_projects(plane)
 
