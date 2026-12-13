@@ -419,8 +419,77 @@ def test_a_failed_verdict_says_who_sent_the_work_back_and_why(
     told = plane.result(f"agentplane --as {_W} sync --advance")["next"]
 
     [line] = [line for line in told if plane.task in line and "submit-work" in line]
-    assert f"Sent back by {_M} at {stage}: the empty case is missed" in line
+    assert f'Sent back by {_M} at {stage}: "the empty case is missed' in line
+    assert '..."' in line
     assert "Gate 1 is approved" not in line
     assert "Goal: t. Done when: " in line
     assert "\n" not in line and "\x1b" not in line and "`rm -rf /`" not in line
     assert len(line) < 1000
+
+
+def _worker_line(plane: _Plane) -> str:
+    told = plane.result(f"agentplane --as {_W} sync --advance")["next"]
+    [line] = [line for line in told if plane.task in line and "submit-work" in line]
+    return str(line)
+
+
+def _widen(plane: _Plane) -> None:
+    """A wider plan from the worker, which the human turns down."""
+    step = '["app.py: add greet(); check: python app.py"]'
+    command = (
+        f"agentplane --as {_W} task submit-plan --id {plane.task} --summary add-a-second-file "
+        f"--files app.py other.py --steps-json '{step}' --inputs-json '[\"app.py\"]' "
+        '--outputs-json \'["app.py", "other.py"]\' --test-plan-json \'["python app.py"]\''
+    )
+    plane.run(command)
+    plane.approve("plan_approval", "rejected", "too wide")
+
+
+@pytest.mark.parametrize("kind", ["code_review", "qa_test"])
+def test_a_newer_decision_of_the_human_comes_before_an_older_failed_verdict(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    _to_review(plane)
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+    if kind == "qa_test":
+        engine.submit_review(plane.task, _M, kind="code_review", verdict="pass", summary="ok")
+    engine.submit_review(plane.task, _M, kind=kind, verdict="fail", summary="no test")
+    _widen(plane)
+
+    line = _worker_line(plane)
+
+    human = line.index("The human did not approve the wider plan: too wide.")
+    assert human < line.index("Still open from")
+    assert '"no test"' in line
+
+
+def test_a_later_failed_review_replaces_an_earlier_decision_of_the_human(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    _to_review(plane)
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+    engine.submit_review(plane.task, _M, kind="code_review", verdict="pass", summary="ok")
+    engine.submit_review(plane.task, _M, kind="qa_test", verdict="pass", summary="ok")
+    plane.approve("final_go_ahead", "changes_requested", "rename it")
+    assert "The human asked for changes: rename it." in _worker_line(plane)
+
+    engine.submit_work(
+        plane.task,
+        _W,
+        summary="again",
+        changed_files=["app.py"],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )
+    engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="still")
+
+    line = _worker_line(plane)
+
+    assert f'Sent back by {_M} at review: "still"' in line
+    assert "rename it" not in line

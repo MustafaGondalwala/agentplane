@@ -44,7 +44,17 @@ def _cmd(agent: str, rest: str) -> str:
 def _clean(text: object) -> str:
     """Free text made safe to sit inside one printed command."""
     printable = "".join(c for c in str(text or "") if c.isprintable() or c.isspace())
-    return " ".join(printable.split()).replace("`", "")[:200]
+    return _cut(" ".join(printable.split()).replace("`", ""), 200)
+
+
+def _sentence(text: str) -> str:
+    """``text`` without its final period, so one can follow; three dots stay."""
+    return text if text.endswith("...") else text.rstrip(".")
+
+
+def _cut(text: str, limit: int) -> str:
+    """``text`` at most ``limit`` long; a cut one ends in three dots."""
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def plan_command(agent: str, task_id: str) -> str:
@@ -86,24 +96,51 @@ def _rejection(conn: sqlite3.Connection, task_id: str) -> str:
     if gate is None or gate["status"] != "rejected":
         return f"{task_id} was cancelled."
     number = 1 if gate["gate_type"] == "plan_approval" else 2
-    note = _clean(gate["decision_note"]).rstrip(".")
+    note = _sentence(_clean(gate["decision_note"]))
     return f"{task_id} was rejected at Gate {number}" + (f": {note}." if note else ".")
 
 
-def _sent_back(conn: sqlite3.Connection, task_id: str) -> str:
-    """Who failed the submitted work and why, or "" when no verdict sent it back."""
+def _sent_back(conn: sqlite3.Connection, task_id: str) -> tuple[str, str]:
+    """``(when, "<who> at <stage>: <reason>")`` of the verdict that sent the work back.
+
+    Both are "" when no verdict since the last submit failed. The reason is quoted:
+    it is another agent's text.
+    """
     failed = {kind for kind, verdict in latest_verdicts(conn, task_id).items() if verdict != "pass"}
     for review in reversed(repo.reviews_for_task(conn, task_id)):
         if review["kind"] in failed and review["verdict"] != "pass":
             stage = "QA" if review["kind"] == "qa_test" else "review"
-            reason = _clean(review["summary"]).rstrip(".") or "no reason given"
-            return f"Sent back by {_clean(review['reviewer'])} at {stage}: {reason}."
-    return ""
+            reason = _sentence(_clean(review["summary"]).replace('"', "'")) or "no reason given"
+            who = f'{_clean(review["reviewer"])} at {stage}: "{reason}"'
+            return str(review["created_at"]), who
+    return "", ""
+
+
+def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
+    """Why the worker is working on the task now, the newest decision first."""
+    reviewed_at, review = _sent_back(conn, task_id)
+    gate = _last_gate(conn, task_id)
+    human = ""
+    if gate and gate["status"] != "approved":
+        note = _sentence(_clean(gate["decision_note"]))
+        if gate["gate_type"] != "plan_approval":
+            human = f"The human asked for changes: {note}."
+        else:
+            human = (
+                f"The human did not approve the wider plan: {note}. "
+                "The earlier approved plan stays in force."
+            )
+    # A verdict newer than the gate means the work was handed in again since.
+    if review and (not gate or reviewed_at > str(gate["decided_at"])):
+        return f"Sent back by {review}."
+    if human and review:
+        return f"{human} Still open from {review}."
+    return human or "Gate 1 is approved."
 
 
 def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
     """The task title and the check of the approved plan that proves it is done."""
-    text = f"Goal: {_clean(task['title'])[:100].rstrip('.')}."
+    text = f"Goal: {_sentence(_cut(_clean(task['title']), 100))}."
     approved = [
         p for p in repo.plans_for_task(conn, str(task["task_id"])) if p["status"] == "approved"
     ]
@@ -111,7 +148,7 @@ def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
         checks = approved[-1]["test_plan"]
         if isinstance(checks, list):
             checks = "; ".join(str(item) for item in checks)
-        if done := _clean(checks).rstrip("."):
+        if done := _sentence(_clean(checks)):
             text += f" Done when: {done}."
     return text
 
@@ -228,16 +265,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
             (worker, f"write no code yet. Wait for Gate 1: {_cmd(worker, 'listen')}"),
         ]
     if state == "in_progress":
-        gate = _last_gate(conn, task_id)
-        start = "Gate 1 is approved."
-        if gate and gate["gate_type"] != "plan_approval" and gate["status"] != "approved":
-            start = f"The human asked for changes: {_clean(gate['decision_note'])}."
-        elif gate and gate["status"] != "approved":
-            start = (
-                "The human did not approve the wider plan: "
-                f"{_clean(gate['decision_note'])}. The earlier approved plan stays in force."
-            )
-        start = _sent_back(conn, task_id) or start
+        start = _start_of_work(conn, task_id)
         return [
             (
                 worker,
