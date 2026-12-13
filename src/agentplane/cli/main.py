@@ -70,7 +70,6 @@ from agentplane.embeddings.host import (
     memory_pressure,
     model_slot,
 )
-from agentplane.mcp.stdio import serve_stdio
 from agentplane.runtimes.client_config import (
     MARKER_END,
     MARKER_START,
@@ -696,7 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_hk.add_argument("runtime", choices=("claude", "cursor", "antigravity"))
     sp_hk.add_argument("event")
 
-    add(sub, "mcp", help="Run stdio MCP shim bound to the resolved project")
+    add(sub, "mcp", help="Removed: MCP is HTTP only (re-run `agentplane init`)")
     add(sub, "mcp-headers", help="Print the daemon auth header for Claude Code's headersHelper")
     add(sub, "doctor", help="Check project, database, and user token config")
     return p
@@ -922,13 +921,12 @@ def _run_command(
         return 0, _run_self_test(clock), None
 
     if cmd == "mcp":
-        rc = serve_stdio(
-            project_arg=args.project,
-            agent_id=args.as_agent or env.get("AGENT_PLANE_AGENT_ID"),
-            config_path=cfg,
-            clock=clock,
+        sys.stderr.write(
+            "agentplane mcp: the stdio MCP server was removed. MCP is HTTP only: "
+            "re-run `agentplane init` to update .mcp.json, and start the daemon with "
+            "`agentplane serve --detach`.\n"
         )
-        return rc, None, None
+        return 2, None, None
 
     resolved = resolve_project(project_arg=args.project, env=env, cwd=cwd, config_path=cfg)
     sdir = resolved.state_dir
@@ -1662,6 +1660,10 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
         return 1
     if not token:
         sys.stderr.write(f"mcp-headers: no daemon token. next: {_CLIENT_NEXT}\n")
+        return 1
+    # A foreground `serve` writes no pidfile, so a live pid or an answering port both count.
+    if read_daemon_pid(config_path) is None and not port_open(parts.port or 0):
+        sys.stderr.write(f"mcp-headers: the daemon is not running. next: {_NEXT_DETACH}\n")
         return 1
     sys.stdout.write(json.dumps({"Authorization": f"Bearer {token}"}) + "\n")
     return 0

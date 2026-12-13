@@ -905,9 +905,7 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     assert http["url"] == "http://127.0.0.1:8766/mcp/demo"
     assert http["headersHelper"] == "agentplane mcp-headers"
     assert "headers" not in http
-    stdio = mcp["mcpServers"]["agentplane-stdio"]
-    assert stdio["command"] == "agentplane"
-    assert stdio["args"] == ["mcp", "--project", "demo"]
+    assert "agentplane-stdio" not in mcp["mcpServers"]
     hooks = json.loads((repo / ".claude" / "settings.json").read_text(encoding="utf-8"))
     from agentplane.runtimes.hook_events import EVENT_MAP
 
@@ -1610,8 +1608,9 @@ def test_init_keeps_the_token_out_of_every_file_git_would_add(
 
 
 def test_mcp_headers_answers_only_the_local_daemon(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("agentplane.cli.main.read_daemon_pid", lambda _cfg: 1)
     cfg = tmp_path / "config.toml"
     token = ensure_bearer_token(cfg, port=8766)
 
@@ -1640,6 +1639,123 @@ def test_mcp_headers_answers_only_the_local_daemon(
     rc, out, err = helper("http://127.0.0.1:8766/mcp/demo", empty)
     assert (rc, out) == (1, "")
     assert "no daemon token" in err
+
+
+_OLD_STDIO = {"type": "stdio", "command": "agentplane", "args": ["mcp", "--project", "demo"]}
+
+
+def _init_mcp(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], servers: dict[str, Any]
+) -> tuple[Path, Path, str]:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": servers}) + "\n", encoding="utf-8")
+    rc = main(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+    out = capsys.readouterr()
+    assert rc == 0, out.err
+    return cfg, repo, out.out + out.err
+
+
+def test_fresh_init_writes_only_the_http_mcp_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _cfg, repo, _out = _init_mcp(tmp_path, capsys, {})
+    servers = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert list(servers) == ["agentplane"]
+    assert servers["agentplane"]["type"] == "http"
+
+
+def test_reinit_removes_the_old_stdio_entry_and_shows_it_in_the_diff(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _cfg, repo, out = _init_mcp(
+        tmp_path, capsys, {"agentplane-stdio": _OLD_STDIO, "other": {"command": "echo"}}
+    )
+    servers = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert set(servers) == {"agentplane", "other"}
+    assert "-" in out and "agentplane-stdio" in out
+
+
+def test_reinit_leaves_a_user_owned_stdio_server_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mine = {"type": "stdio", "command": "node", "args": ["server.js"]}
+    _cfg, repo, _out = _init_mcp(tmp_path, capsys, {"agentplane-stdio": mine})
+    servers = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert servers["agentplane-stdio"] == mine
+    rc = main(["--config", str(_cfg), "uninstall"], env={}, cwd=repo)
+    capsys.readouterr()
+    assert rc == 0
+    after = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert after == {"agentplane-stdio": mine}
+
+
+def test_uninstall_removes_a_leftover_stdio_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo, _out = _init_mcp(tmp_path, capsys, {"other": {"command": "echo"}})
+    path = repo / ".mcp.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["mcpServers"]["agentplane-stdio"] = _OLD_STDIO
+    path.write_text(json.dumps(data), encoding="utf-8")
+    rc = main(["--config", str(cfg), "uninstall"], env={}, cwd=repo)
+    capsys.readouterr()
+    assert rc == 0
+    after = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
+    assert after == {"other": {"command": "echo"}}
+
+
+def test_old_mcp_command_fails_with_a_clear_message(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(["mcp", "--project", "demo"], env={}, cwd=tmp_path)
+    out = capsys.readouterr()
+    assert rc == 2
+    assert out.out == ""
+    assert "HTTP only" in out.err
+    assert "agentplane init" in out.err
+    assert "agentplane serve --detach" in out.err
+
+
+def test_mcp_headers_names_detach_when_the_daemon_is_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    cfg = tmp_path / "config.toml"
+    ensure_bearer_token(cfg, port=port)
+    env = {"CLAUDE_CODE_MCP_SERVER_URL": f"http://127.0.0.1:{port}/mcp/demo"}
+    rc = main(["--config", str(cfg), "mcp-headers"], env=env, cwd=tmp_path)
+    out = capsys.readouterr()
+    assert (rc, out.out) == (1, "")
+    assert "agentplane serve --detach" in out.err
+
+
+def test_mcp_headers_accepts_a_foreground_daemon_without_a_pidfile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import socket
+
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = int(srv.getsockname()[1])
+        cfg = tmp_path / "config.toml"
+        token = ensure_bearer_token(cfg, port=port)
+        env = {"CLAUDE_CODE_MCP_SERVER_URL": f"http://127.0.0.1:{port}/mcp/demo"}
+        rc = main(["--config", str(cfg), "mcp-headers"], env=env, cwd=tmp_path)
+        out = capsys.readouterr()
+    assert rc == 0
+    assert json.loads(out.out) == {"Authorization": f"Bearer {token}"}
 
 
 def _init_with_login_item(

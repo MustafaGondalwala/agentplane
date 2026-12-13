@@ -3,7 +3,6 @@
 HTTP MCP shape pinned here (Claude Code project ``.mcp.json``)::
 
     mcpServers.agentplane = {type: http, url, headersHelper}
-    mcpServers.agentplane-stdio = {type: stdio, command, args}  # fallback only
 
 ``.mcp.json`` is committed, so it never holds the bearer token: Claude Code runs
 ``agentplane mcp-headers`` to get it on each connection.
@@ -48,7 +47,6 @@ CLIENT_MANIFEST = "client.json"
 HEADERS_HELPER = "agentplane mcp-headers"
 _HTTP_SERVER = "agentplane"
 _STDIO_SERVER = "agentplane-stdio"
-_MCP_SERVERS = (_HTTP_SERVER, _STDIO_SERVER)
 
 _AGENTS_BODY = (
     "Pick an agent id and pass it as `--as <id>` on every command. "
@@ -367,12 +365,18 @@ def _merge_mcp(data: dict[str, Any], *, project_id: str, port: int) -> None:
         "url": f"http://127.0.0.1:{port}/mcp/{project_id}",
         "headersHelper": HEADERS_HELPER,
     }
-    servers[_STDIO_SERVER] = {
-        "type": "stdio",
-        "command": "agentplane",
-        "args": ["mcp", "--project", project_id],
-    }
+    # The stdio shim was removed (owner decision 2026-12-13): drop only the entry we wrote.
+    if _is_our_stdio_entry(servers.get(_STDIO_SERVER)):
+        del servers[_STDIO_SERVER]
     data["mcpServers"] = servers
+
+
+def _is_our_stdio_entry(entry: object) -> bool:
+    """True for the old ``agentplane-stdio`` entry we wrote (command agentplane, args mcp ...)."""
+    if not isinstance(entry, dict) or entry.get("command") != "agentplane":
+        return False
+    args = entry.get("args")
+    return isinstance(args, list) and bool(args) and args[0] == "mcp"
 
 
 def _merge_hooks(data: dict[str, Any]) -> None:
@@ -437,10 +441,12 @@ def _reverse_mcp(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
     if not isinstance(servers, dict):
         return text, False, False
     changed = False
-    for name in _MCP_SERVERS:
-        if name in servers:
-            del servers[name]
-            changed = True
+    if _HTTP_SERVER in servers:
+        del servers[_HTTP_SERVER]
+        changed = True
+    if _is_our_stdio_entry(servers.get(_STDIO_SERVER)):
+        del servers[_STDIO_SERVER]
+        changed = True
     if not changed:
         return text, False, False
     if created or (not servers and set(data) <= {"mcpServers"}):

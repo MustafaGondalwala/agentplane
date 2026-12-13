@@ -9,7 +9,7 @@ This document describes the system as it is built for v0.1: the context it lives
 ```
   Human ──(browser, localhost)──▶ ┌───────────────────────────┐
   Human ──(terminal)────────────▶ │ agentplane (one per user) │
-                                  │  daemon, CLI, shims       │
+                                  │  daemon, CLI              │
   Agent chats ──(MCP, CLI, hooks)▶│                           │
   (Claude Code, Cursor,           └──────────┬────────────────┘
    Antigravity)                               │ one SQLite file per project
@@ -28,11 +28,10 @@ This document describes the system as it is built for v0.1: the context it lives
 |---|---|---|---|
 | **Daemon** (`agentplane serve`) | One per user, bound to `127.0.0.1`. Hosts the REST API `/v1`, the event stream, MCP over HTTP at `/mcp`, the dashboard static files and the scheduler | long-running | SQLite (per project), browser, MCP clients |
 | **CLI** (`agentplane …`) | Argument parsing, JSON output, exit codes | short-lived | Daemon over HTTP; SQLite directly when the daemon is down (K4 fallback) |
-| **MCP stdio shim** (`agentplane mcp --project <path>`) | For clients without HTTP MCP. Same tool schemas | per chat | Daemon, or SQLite when the daemon is down |
 | **Hook entry points** | `sync` and the Cursor and Antigravity hook handlers | short-lived, per event | Daemon or SQLite; must finish within the hook budget |
 | **Listener** (`agentplane listen`) | Blocks until a wake event for its agent, then exits with a wake report (F16) | per chat, restarted after each wake | Daemon or SQLite |
 | **Dashboard** | Static UI built from `ui/` into the wheel (K6, frontend ADR) | browser | Daemon `/v1` and event stream |
-| **Project database** | SQLite in WAL mode, one file per project (K5) | file | Daemon, CLI, shims |
+| **Project database** | SQLite in WAL mode, one file per project (K5) | file | Daemon, CLI |
 | **Search index** | `.agentplane/index.db`, rebuildable, not in git ([ADR-0006](adr/0006-semantic-repo-index.md)) | file | CLI (`index`, `search`) |
 
 Every container reads the same project database through the same storage layer, so the fallback path and the daemon path produce the same results (see `docs/testing.md` section 6).
@@ -66,7 +65,7 @@ The package `src/agentplane` is layered (K3). Dependencies point inward only:
 Two rules keep the layers honest:
 
 - **Ports.** When a service needs something from outside (listener health, background jobs, an embedding provider, a knowledge sink), the port is an interface in `services/ports.py`. The caller passes an implementation in; `BackgroundJobs` has none yet. Services never import `runtimes`.
-- **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services. The CLI, the daemon and the stdio shim all use a `KnowledgeStore` as the knowledge sink. One shared composition root is the target.
+- **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services. The CLI and the daemon both use a `KnowledgeStore` as the knowledge sink. One shared composition root is the target.
 - **Adapters.** `embeddings/` holds the embedding provider adapters (ADR-0006). `cli` builds a provider and passes it to `services/index.py` through the port in `services/ports.py`.
 
 `tests/test_layers.py` enforces the `domain` rows of this table with an AST scan: `domain` imports no other layer and no I/O module. The rules for the other layers have no automated test yet and are checked in review.
@@ -77,7 +76,7 @@ Two rules keep the layers honest:
 - **The scheduler** runs timers inside the daemon: ack and ETA sweeps (F5), deadline escalation, monitor rules (F21), and the master controller (F19).
 - **The controller is deterministic policy code, not an LLM.** The LLM master is an ordinary agent chat that uses MCP like any other agent (K4).
 - **The daemon never calls an LLM and needs no API key.**
-- **Fallback.** When the daemon is down, the CLI and the stdio shim open the project database directly with the same migrations and the same services. The contract tests check that both paths return the same results.
+- **Fallback.** When the daemon is down, the CLI opens the project database directly (MCP has no fallback: it is HTTP only and needs the daemon, ADR-0009) with the same migrations and the same services. The contract tests check that both paths return the same results.
 
 ## 5. Multi-project model (K5)
 

@@ -14,7 +14,6 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 ## 2. Logging
 - Use `logging.getLogger(__name__)` in every module. Never use `print()`.
 - **Output streams:**
-  - `agentplane mcp` (stdio shim): `stdout` is exclusively JSON-RPC 2.0 frames; all logs go to `stderr` ([../design/mcp.md](../design/mcp.md) §1).
   - CLI commands: structured output (`--json`) or human banners go to `stdout`; warnings and errors go to `stderr`.
 - **Never log secrets or PII:** bearer tokens, pair codes, session ids, CSRF tokens, and personal home paths must never appear in logs or `500` error responses.
 - **Unexpected errors (`500 internal`):** log the exception with `log.exception(...)` and return a generic `internal` error envelope without stack traces or internal paths.

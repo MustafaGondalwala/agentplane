@@ -38,7 +38,7 @@ It creates `.agentplane/` and `.mcp.json`, adds hooks to `.claude/settings.json`
 and starts a daemon on `127.0.0.1:8766`.
 
 `.mcp.json` does not hold the daemon's access token: Claude Code gets it by running `agentplane mcp-headers`, so
-`agentplane` must be on the `PATH` of the program that runs the chat. The file does name your daemon port and
+`agentplane` must be on the `PATH` of the program that runs the chat. MCP is HTTP only and needs the daemon (`agentplane serve --detach`). The file does name your daemon port and
 project id. If your team does not share those, ignore it:
 
 ```sh

@@ -99,7 +99,7 @@ Pull requests in this range that are not listed are fixes to the dashboard, the 
 | #80 | Session-start inject, `context`, evidence sweep | M15, lanes B/C |
 | #84 | Knowledge index refresh before reads | S2 |
 | #87 | `agentplane work` and `/v1` work routes | M16, lanes E/F/G |
-| #92, #94 | Keep closing reports in the daemon and stdio MCP | S2, lane C week 2 |
+| #92, #94 | Keep closing reports in the daemon and stdio MCP (the stdio MCP was later removed, ADR-0009) | S2, lane C week 2 |
 | #96 | Standards headings checked with `require_spec` | M17 (service only) |
 | #98 | Re-embed on provider change | M7, lane D week 3 |
 | #103 | Signals stop the daemon; detach fix | P0, M8, M9 |
