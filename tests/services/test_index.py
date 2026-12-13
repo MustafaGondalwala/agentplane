@@ -84,6 +84,7 @@ def test_openai_compatible_requires_allow_remote() -> None:
     # The refusal names only the human's settings command, never a flag (ADR-0008).
     assert "agentplane settings set index.allow_remote true" in str(refused.value)
     assert "--allow-remote" not in str(refused.value)
+    assert "N6" not in str(refused.value)
     ok = get_provider(
         "openai-compatible",
         openai_base_url="https://api.openai.com/v1",
