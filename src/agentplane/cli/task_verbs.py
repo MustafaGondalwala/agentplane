@@ -6,6 +6,7 @@ Gate decisions are deliberately not here: the CLI cannot prove who runs it.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
 from agentplane.cli.verbs import AddParser, json_list, json_object
@@ -132,7 +133,14 @@ def refusal(result: dict[str, Any]) -> str | None:
     return "plan refused: " + "; ".join(errors)
 
 
-def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, actor: str) -> Any:
+def run(
+    args: argparse.Namespace,
+    wf: WorkflowEngine,
+    pulls: PullService,
+    *,
+    actor: str,
+    folder: Path | None = None,
+) -> Any:
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
     if verb == "link-pr":
@@ -189,6 +197,7 @@ def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, act
             changed_files=list(args.files),
             test_summary=args.tests,
             knowledge=args.knowledge_json,
+            folder=folder,
         )
     return wf.submit_review(
         args.id,

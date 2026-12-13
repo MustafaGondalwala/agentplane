@@ -5,6 +5,7 @@ import { useRead } from "../api/useRead";
 import { GateDecision } from "../components/GateDecision";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
+import { TaskUsagePanel } from "../components/TaskUsage";
 import { formatTime, projectHref, requestId } from "../format";
 import { COLUMN_LABEL, stageName } from "../model/board";
 import { useProject } from "../project-context";
@@ -69,10 +70,10 @@ export function TaskView({
   const gate = task?.state === "plan_review" ? 1 : task?.state === "final_gate" ? 2 : null;
   // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
   const started = current >= 3;
-  // With no task loaded there is no state to judge by, so the pull request box still shows its own error.
+  // An unknown task shows one error, the task's own, so the pull request box appears only for a loaded task.
   // A cancelled task keeps its box when it has linked pull requests: the records are shown whatever the stage.
   const hasRecords = (pulls?.prs.length ?? 0) > 0;
-  const showPulls = !task || started || hasRecords;
+  const showPulls = Boolean(task) && (started || hasRecords);
   const actor = task ? nextActor(task) : null;
   return (
     <>
@@ -116,6 +117,7 @@ export function TaskView({
           ) : started && task.state !== "done" && task.state !== "cancelled" ? (
             <p>Gate 2 opens after QA verdict.</p>
           ) : null}
+          {detail?.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
           <section aria-labelledby="plans-heading">
             <h2 id="plans-heading">Plans</h2>
             {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}

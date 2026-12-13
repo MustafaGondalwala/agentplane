@@ -38,7 +38,12 @@ from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
-from agentplane.services.scope import approval_baseline, check_submission, submitted_head
+from agentplane.services.scope import (
+    approval_baseline,
+    check_submission,
+    head_of,
+    submitted_head,
+)
 from agentplane.services.task_next import next_action_for
 from agentplane.storage.db import (
     DatabaseNotFoundError,
@@ -1123,12 +1128,15 @@ class WorkflowEngine:
         changed_files: list[str] | None = None,
         test_summary: str = "",
         knowledge: dict[str, Any] | None = None,
+        folder: Path | None = None,
     ) -> dict[str, Any]:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
-        warning = check_submission(self.state_dir, task_id, author, changed_files or [])
+        warning, checked = check_submission(
+            self.state_dir, task_id, author, changed_files or [], folder=folder
+        )
         # Recorded for the handover: the board otherwise knows no branch or commit of a task.
-        branch, commit = submitted_head(self.state_dir, author)
+        branch, commit = head_of(checked) if checked else submitted_head(self.state_dir, author)
         handed_in = {
             "changed_files": changed_files or [],
             "test_summary": test_summary,
