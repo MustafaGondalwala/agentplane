@@ -13,7 +13,7 @@ from agentplane.cli.project import (
     knowledge_store,
     list_projects,
 )
-from agentplane.services import controller, monitor
+from agentplane.services import controller, monitor, usage
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.knowledge_freshness import FreshnessSweeper
@@ -100,6 +100,11 @@ class DaemonScheduler:
                         project_id=rec.id,
                         repo_path=rec.repo_path,
                     )
+                try:
+                    usage.collect(rec.state_dir, clock=self._clock)
+                except Exception as exc:  # noqa: BLE001 - counting must not end the sweep
+                    # The type only: a message could quote a transcript path.
+                    log.warning("token counting failed for %s: %s", rec.id, type(exc).__name__)
                 flagged: list[dict[str, Any]] = []
                 if isinstance(sink, KnowledgeStore):
                     sweeper = self._freshness.setdefault(

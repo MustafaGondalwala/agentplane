@@ -234,6 +234,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project}/usage"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project}/controller"
     },
     {

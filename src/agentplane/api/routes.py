@@ -34,7 +34,7 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, monitor
+from agentplane.services import bus, controller, monitor, usage
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack as context_pack
@@ -410,6 +410,10 @@ class ApiRouter:
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body, auth)
+        if tail == ["usage"] and method == "GET":
+            raw = _first_qs(qs, "days") or "7"
+            days = int(raw) if raw.isdigit() else 7
+            return {"usage": usage.report(sdir, days=days, clock=self._clock)}
         if tail == ["health"] and method == "GET":
             return {
                 "health": controller.status(

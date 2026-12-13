@@ -52,6 +52,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "index.allow_remote": "false",
     # ADR-0005: refuse (on), alert (warn), or skip (off) closing work without a knowledge report.
     "knowledge.require_report": "on",
+    # Human only: let the daemon read the token counts in this machine's chat transcripts.
+    "usage.read_transcripts": "false",
 }
 
 
