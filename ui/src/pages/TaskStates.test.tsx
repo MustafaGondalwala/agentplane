@@ -203,3 +203,20 @@ describe("TaskView unknown task", () => {
     expect(container.querySelector("#pr-heading")).toBeNull();
   });
 });
+
+describe("TaskView names the actor in review and blocked", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the server's next action for a task in review", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_review", next_action: "ap-qa reviews the work" } }));
+    expect(view.textContent).toContain("ap-qa reviews the work");
+  });
+
+  it("shows who unblocks a blocked task", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "blocked", next_action: "master unblocks the task" } }));
+    expect(view.textContent).toContain("master unblocks the task");
+  });
+});
+

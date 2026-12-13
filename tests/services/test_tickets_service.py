@@ -393,3 +393,21 @@ def test_raise_concern_refuses_an_unknown_module_at_once(tmp_path: Path) -> None
         desk.raise_concern("dev", "unknown module", module="nosuchmod")
     kept = desk.raise_concern("dev", "known module", module="dispatch")
     assert kept["module"] == "dispatch"
+
+
+def test_qa_verify_and_decide_items_wake_qa(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    concern_id = desk.raise_concern("ap-core", "missing test")["concern_id"]
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    desk.mark_fixed(
+        ticket_id,
+        "ap-core",
+        note="fixed",
+        knowledge={"candidates": [], "none_reason": "test", "used": []},
+    )
+    with read_connection(tmp_path) as conn:
+        woken_ids = {item["id"] for item in wake_items(conn, "ap-qa", clock().isoformat())}
+        assert woken_ids == {ticket_id, concern_id}

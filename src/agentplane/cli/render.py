@@ -31,10 +31,15 @@ _START = "next: "
 _NEXT = re.compile(r"(?i)next:")
 
 
-def _visible(text: str) -> str:
-    """``text`` without control and format characters, which can rewrite a terminal."""
+def visible(text: str) -> str:
+    """``text`` without control, format, surrogate and line or paragraph separator characters.
+
+    Those can rewrite a terminal or start a line of their own (U+2028, U+2029).
+    """
     return "".join(
-        ch for ch in text if ch == "\t" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs"}
+        ch
+        for ch in text
+        if ch == "\t" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
     )
 
 
@@ -44,7 +49,7 @@ def _line(text: str, indent: str = "") -> str:
     Compatibility forms, such as full-width letters and colon, are folded first.
     """
     plain = unicodedata.normalize("NFKC", text)
-    return indent + _NEXT.sub("next -", _visible(" ".join(plain.split())))
+    return indent + _NEXT.sub("next -", visible(" ".join(plain.split())))
 
 
 def hints(lines: Sequence[str]) -> list[str]:
@@ -203,7 +208,7 @@ def thread_show(result: Mapping[str, Any]) -> str:
     ]
     for last in messages[-1:]:
         out.append(_line(f"{last['author']} {last['status_line']}:"))
-        out += [f"{_QUOTE}{_visible(line)}" for line in str(last["body"]).splitlines()]
+        out += [f"{_QUOTE}{visible(line)}" for line in str(last["body"]).splitlines()]
     decision = str(result.get("decision") or "")
     if result["status"] == "closed" and decision:
         out.append(_line(f"closed: {_clip(decision, 200)}"))

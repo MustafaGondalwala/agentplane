@@ -332,6 +332,10 @@
             "type": "string",
             "description": "publish: event kind. Default chat.note."
           },
+          "wake": {
+            "type": "boolean",
+            "description": "publish: wake waiting listeners (broadcasts require human or master)."
+          },
           "agent_id": {
             "type": "string",
             "description": "Your registered agent id. Required unless the session is already bound to an agent."

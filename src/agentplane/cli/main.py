@@ -125,6 +125,7 @@ from agentplane.services.roles import (
     HUMAN_ONLY_SETTINGS,
     change_setting,
     grant_tier,
+    is_moderator,
     master_address,
     register_agent,
 )
@@ -314,10 +315,32 @@ def _emit_ok(
         return
     if resolved is not None:
         sys.stdout.write(format_project_banner(resolved) + "\n")
+    sys.stdout.write(_readable(result) + "\n")
+
+
+def _readable(result: Any) -> str:
+    """Text for a person: a dict becomes ``key: value`` lines, a nested value one line of JSON.
+
+    ``--json`` keeps the whole structure; this only changes what a terminal shows.
+    """
     if isinstance(result, str):
-        sys.stdout.write(result + "\n")
-    else:
-        sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+        # Line by line, so the line breaks of a text result stay and nothing else prints raw.
+        return "\n".join(render.visible(line) for line in result.split("\n"))
+    if isinstance(result, Mapping):
+        return "\n".join(f"{key}: {_plain(value)}" for key, value in result.items())
+    if isinstance(result, list):
+        return "\n".join(_plain(item) for item in result)
+    return _plain(result)
+
+
+def _plain(value: Any) -> str:
+    # A value keeps its key on one line: a newline inside it would start a line of its own,
+    # which an agent could read as a next: line (as JSON escapes it too).
+    if value is None or isinstance(value, bool | int | float):
+        return str(value)
+    if isinstance(value, str):
+        return render.visible(value.replace("\r", "\\r").replace("\n", "\\n"))
+    return render.visible(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
 log = logging.getLogger(__name__)
@@ -826,6 +849,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bp.add_argument("--kind", required=True)
     sp_bp.add_argument("--summary", required=True)
     sp_bp.add_argument("--channel", default="chat")
+    sp_bp.add_argument(
+        "--wake",
+        action="store_true",
+        help="Wake waiting listeners (broadcasts require human or master)",
+    )
     add(bus_sub, "stats", help="Event counts per channel and read cursors")
 
     talk_verbs.add_parsers(add, th_sub, bus_sub)
@@ -857,7 +885,10 @@ def _run_command(
     env: Mapping[str, str],
     cwd: Path,
     clock: Clock,
+    project_out: list[ResolvedProject] | None = None,
 ) -> tuple[int, Any, ResolvedProject | None]:
+    """Run one command. ``project_out`` gets the project as soon as it is resolved (K14c),
+    so an error raised later still names the project it ran against."""
     now = iso(clock())
     cfg = args.config
     cmd = args.cmd
@@ -1100,6 +1131,8 @@ def _run_command(
         return 2, None, None
 
     resolved = resolve_project(project_arg=args.project, env=env, cwd=cwd, config_path=cfg)
+    if project_out is not None:
+        project_out.append(resolved)
     sdir = resolved.state_dir
     actor_hint = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip() or None
     http_hit = execute_over_http(args, resolved, cfg, actor=actor_hint)
@@ -1539,6 +1572,13 @@ def _run_command(
         if is_reserved_event(args.channel, args.kind):
             raise ForbiddenError("gate, system and task events are emitted by the plane only")
         with write_connection(sdir) as conn:
+            if (
+                args.wake
+                and args.to == "all"
+                and actor != "human"
+                and not is_moderator(conn, actor)
+            ):
+                raise ForbiddenError("only a human or a master can mark a broadcast to wake")
             res = bus.publish(
                 conn,
                 channel=args.channel,
@@ -1547,6 +1587,7 @@ def _run_command(
                 kind=args.kind,
                 summary=args.summary,
                 now=now,
+                payload={"wake": True} if args.wake else None,
             )
         return 0, res, resolved
 
@@ -2343,8 +2384,11 @@ def main(
         except ConfigUnreadableError as err:
             sys.stderr.write(f"mcp-headers: {err.message}\n")
             return err.cli_exit
+    ran_against: list[ResolvedProject] = []
     try:
-        rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
+        rc, result, resolved = _run_command(
+            args, env=environ, cwd=work_dir, clock=clk, project_out=ran_against
+        )
         if resolved is not None:
             caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
             record_activity(resolved.state_dir, caller, clock=clk)
@@ -2450,7 +2494,9 @@ def main(
             )
         return err.cli_exit
     except ApiError as err:
-        _emit_err(err.code, err.message, details=err.details, resolved=resolved, as_json=as_json)
+        # An error raised inside a command still names the project it ran against (K14c).
+        named = resolved or (ran_against[0] if ran_against else None)
+        _emit_err(err.code, err.message, details=err.details, resolved=named, as_json=as_json)
         return err.cli_exit
     except ClientConfigError as err:
         project = getattr(err, "resolved", None)
@@ -2463,5 +2509,6 @@ def main(
         )
         return 1
     except (KeyError, PermissionError, ValueError) as err:
-        _emit_err("error", str(err), resolved=resolved, as_json=as_json)
+        named = resolved or (ran_against[0] if ran_against else None)
+        _emit_err("error", str(err), resolved=named, as_json=as_json)
         return 1

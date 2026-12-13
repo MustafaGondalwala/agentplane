@@ -1073,7 +1073,7 @@ def _needs_owner(conn: sqlite3.Connection, row: dict[str, Any], agent_id: str, n
 
 
 def wake_items(conn: sqlite3.Connection, agent_id: str, now: str) -> list[dict[str, Any]]:
-    """``inbox_items`` that should end a ``listen``: not an owned ticket that is in hand."""
+    """``inbox_items`` that should end a ``listen``: owned fixes, QA verify/decide."""
     quiet = {
         row["ticket_id"]
         for row in repo.inbox_tickets(conn, agent_id)
@@ -1082,7 +1082,8 @@ def wake_items(conn: sqlite3.Connection, agent_id: str, now: str) -> list[dict[s
     return [
         item
         for item in inbox_items(conn, agent_id)
-        if item["action"] != "fix" or item["id"] not in quiet
+        if item["action"] in ("fix", "verify", "decide")
+        and (item["action"] != "fix" or item["id"] not in quiet)
     ]
 
 

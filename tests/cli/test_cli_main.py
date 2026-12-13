@@ -1835,3 +1835,342 @@ def test_uninstall_keeps_a_login_item_it_cannot_read(
     assert rc == 0
     assert "cannot read" in body["result"]["autostart"]["detail"]
     assert unit.is_file()
+
+
+def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentplane.services import bus, roles
+    from agentplane.services.talk import Talk
+    from agentplane.services.tickets import TicketDesk
+    from agentplane.storage.db import write_connection
+    from agentplane.storage.repositories import settings
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    sdir = repo / ".agentplane"
+
+    with write_connection(sdir) as conn:
+        settings.set_setting(conn, "qa_agent", "ap-qa", now="2026-01-01T00:00:00Z")
+        for aid, role, tier in [
+            ("ap-master", "master", "master"),
+            ("ap-qa", "qa", "lead"),
+            ("core-1", "worker", "worker"),
+        ]:
+            roles.register_agent(
+                conn,
+                agent_id=aid,
+                role=role,
+                tier=tier,
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                owned_paths=[],
+                status="idle",
+                metadata={},
+                human_via=False,
+                now="2026-01-01T00:00:00Z",
+            )
+        # Publish >20 non-waking events (broadcasts and closed/extended notices)
+        for i in range(25):
+            bus.publish(
+                conn,
+                channel="gate" if i % 2 == 0 else "review",
+                from_agent="ap-master",
+                to_agent="all",
+                kind="task.done" if i % 2 == 0 else "task.ready_for_review",
+                summary=f"broadcast {i}",
+                now="2026-01-01T00:00:01Z",
+            )
+        bus.publish(
+            conn,
+            channel="chat",
+            from_agent="ap-master",
+            to_agent="core-1",
+            kind="order.closed",
+            summary="order closed",
+            now="2026-01-01T00:00:02Z",
+        )
+        bus.publish(
+            conn,
+            channel="ask",
+            from_agent="ap-master",
+            to_agent="core-1",
+            kind="ask.extended",
+            summary="ask extended",
+            now="2026-01-01T00:00:03Z",
+        )
+
+    # 1) listen times out (rc=2) instead of waking for broadcasts/closed/extended
+    rc, msg = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc == 2
+    assert "timeout" in msg
+
+    # 2) sync --json still shows all 27 unread events
+    rc_sync, sync_body = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_sync == 0
+    assert sync_body["result"]["unread_count"] == 27
+
+    # 3) A waking event after >20 non-waking events still wakes listen (not starved by limit=20)
+    with write_connection(sdir) as conn:
+        bus.publish(
+            conn,
+            channel="ask",
+            from_agent="ap-master",
+            to_agent="core-1",
+            kind="ask.new",
+            summary="[ask_1] please check",
+            now="2026-01-01T00:00:04Z",
+        )
+    rc, msg = run_listener(sdir, "core-1", timeout_s=0.1, poll_s=0.01, clock=lambda: START)
+    assert rc == 0
+    assert "1 new" in msg
+    assert "ask.new" in msg
+
+    # 4) Answered-unclosed threads in inbox do not cause '0 new' immediate exit
+    from agentplane.services.knowledge import KnowledgeStore
+
+    ks = KnowledgeStore(repo, sdir)
+    talk = Talk(sdir, knowledge=ks)
+    tid = talk.ask("ap-qa", "core-1", "ready?")["thread_id"]
+    talk.reply(tid, "core-1", status="answered", body="yes")
+    rc_qa_sync, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync == 0
+    rc_qa, msg_qa = run_listener(sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_qa == 2, msg_qa
+
+    # 5) QA's open decide (concern) and verify (fixed ticket) items wake listen
+    desk = TicketDesk(sdir, knowledge=ks)
+    desk.raise_concern("core-1", "open concern")
+    rc_qa_sync2, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync2 == 0
+    rc_qa_decide, msg_qa_decide = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_decide == 0
+    assert "1 in inbox" in msg_qa_decide
+
+    tk = desk.report("ap-qa", "bug", "body", severity="major", evidence=["src/x.py"])["ticket_id"]
+    desk.triage(tk, "ap-master", root_cause="rc", acceptance="acc")
+    desk.assign(tk, "ap-master", owner="core-1")
+    desk.start(tk, "core-1", eta_minutes=30)
+    desk.mark_fixed(
+        tk,
+        "core-1",
+        note="fixed",
+        knowledge={"candidates": [], "none_reason": "test", "used": []},
+    )
+    rc_qa_sync3, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync3 == 0
+    rc_qa_verify, msg_qa_verify = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_verify == 0
+    assert "2 in inbox" in msg_qa_verify
+
+    # 6) plan.validation_failed wakes its planner
+    with write_connection(sdir) as conn:
+        bus.publish(
+            conn,
+            channel="plan",
+            from_agent="agent_plane",
+            to_agent="core-1",
+            kind="plan.validation_failed",
+            summary="plan failed validation",
+            now="2026-01-01T00:00:05Z",
+        )
+    rc_plan, msg_plan = run_listener(
+        sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_plan == 0
+    assert "plan.validation_failed" in msg_plan
+
+    # 7) Stop/change events wake the assignee (cancel, block, reassign, rejected, changes_requested)
+    from agentplane.services.workflow import WorkflowEngine
+
+    wf = WorkflowEngine(sdir, knowledge=ks)
+    t_cancel = wf.create_task("t1", "d1", created_by="ap-master")["task_id"]
+    wf.assign_task(t_cancel, "core-1", assigned_by="ap-master")
+    rc_s, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s == 0
+    wf.cancel_task(t_cancel, "stop", actor="ap-master")
+    rc_c, msg_c = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_c == 0
+    assert "task.cancelled" in msg_c
+
+    t_block = wf.create_task("t2", "d2", created_by="ap-master")["task_id"]
+    wf.assign_task(t_block, "core-1", assigned_by="ap-master")
+    rc_s2, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s2 == 0
+    _run_json(
+        ["--config", str(cfg), "--as", "ap-master", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    wf.block_task(t_block, "waiting", actor="ap-master")
+    rc_b, msg_b = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_b == 0
+    assert "task.blocked" in msg_b
+    # Unrelated agent does not wake on task.blocked
+    rc_other, _ = run_listener(sdir, "ap-master", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_other == 2
+
+    rc_s3, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s3 == 0
+    for kind, ch in (
+        ("task.reassigned", "task"),
+        ("gate.rejected", "gate"),
+        ("gate.changes_requested", "gate"),
+    ):
+        with write_connection(sdir) as conn:
+            bus.publish(
+                conn,
+                channel=ch,
+                from_agent="ap-master",
+                to_agent="core-1",
+                kind=kind,
+                summary=f"{kind} notice",
+                now="2026-01-01T00:00:06Z",
+            )
+        rc_k, msg_k = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+        assert rc_k == 0
+        assert kind in msg_k
+        _run_json(
+            ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+
+
+def test_bus_publish_wake_broadcast_permissions_and_delivery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentplane.services import roles
+    from agentplane.storage.db import write_connection
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    sdir = repo / ".agentplane"
+    with write_connection(sdir) as conn:
+        for aid, role, tier in [
+            ("ap-master", "master", "master"),
+            ("worker-1", "worker", "worker"),
+            ("worker-2", "worker", "worker"),
+        ]:
+            roles.register_agent(
+                conn,
+                agent_id=aid,
+                role=role,
+                tier=tier,
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                owned_paths=[],
+                status="idle",
+                metadata={},
+                human_via=False,
+                now="2026-01-01T00:00:00Z",
+            )
+
+    # Worker cannot publish --to all --wake
+    rc_w, err_w = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "--as",
+            "worker-1",
+            "bus",
+            "publish",
+            "--to",
+            "all",
+            "--kind",
+            "chat.note",
+            "--summary",
+            "wake everyone",
+            "--wake",
+        ],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_w != 0
+    assert "human or a master" in err_w["error"]["message"]
+
+    # Master can publish --to all --wake and it wakes worker-2
+    rc_m, _ = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "--as",
+            "ap-master",
+            "bus",
+            "publish",
+            "--to",
+            "all",
+            "--kind",
+            "chat.note",
+            "--summary",
+            "freeze starts now",
+            "--wake",
+        ],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_m == 0
+    rc_l, msg_l = run_listener(sdir, "worker-2", timeout_s=0.1, poll_s=0.01, clock=lambda: START)
+    assert rc_l == 0
+    assert "freeze starts now" in msg_l
