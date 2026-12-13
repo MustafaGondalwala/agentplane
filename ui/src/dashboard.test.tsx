@@ -1080,6 +1080,8 @@ describe("Join text", () => {
     expect(el.textContent).toContain("You are joining agentplane project demo as agent qa-1");
     expect(el.textContent).toContain("Context pack (12 tokens)");
     expect(el.textContent).toContain("module map: none");
+    // The text wraps: a long line must not push the page past the screen.
+    expect(el.querySelectorAll("pre.join-text").length).toBe(2);
     const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
     expect(copy).toBeDefined();
   });

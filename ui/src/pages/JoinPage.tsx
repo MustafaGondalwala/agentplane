@@ -23,11 +23,11 @@ export function JoinText({ view }: { view: JoinView }) {
             Copy prompt
           </button>
         </p>
-        <pre class="mono">{view.prompt}</pre>
+        <pre class="mono join-text">{view.prompt}</pre>
       </section>
       <section aria-labelledby="pack-heading">
         <h2 id="pack-heading">Context pack ({view.context.tokens} tokens)</h2>
-        <pre class="mono">{view.context.text}</pre>
+        <pre class="mono join-text">{view.context.text}</pre>
       </section>
     </>
   );
