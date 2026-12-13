@@ -21,9 +21,10 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import parse_iso, utc_now
 from agentplane.storage.repositories.agents import get_agent, list_agents, set_tier, upsert_agent
-from agentplane.storage.repositories.events import latest_seq, set_cursor
+from agentplane.storage.repositories.events import latest_seq, poll_events, set_cursor
 from agentplane.storage.repositories.monitor import all_presence
 from agentplane.storage.repositories.settings import get_setting, set_setting
+from agentplane.storage.repositories.workflow import tasks_for_agent_sync
 
 __all__ = [
     "HUMAN_ONLY_SETTINGS",
@@ -141,6 +142,25 @@ def change_setting(
         )
 
 
+def _first_cursor(conn: sqlite3.Connection, agent_id: str) -> int:
+    """Where a new agent starts reading: the latest event, or just before the first one
+    sent to it about a task that is still open, so that a ``listen`` wakes for it."""
+    start = latest_seq(conn)
+    for task in tasks_for_agent_sync(conn, agent_id):
+        _, rows = poll_events(
+            conn,
+            from_seq=0,
+            addresses=[agent_id],
+            exclude_sender=agent_id,
+            channels=[],
+            task_id=str(task["task_id"]),
+            limit=1,
+        )
+        if rows:
+            start = min(start, int(rows[0]["seq"]) - 1)
+    return start
+
+
 def register_agent(
     conn: sqlite3.Connection,
     *,
@@ -158,8 +178,9 @@ def register_agent(
 ) -> dict[str, Any]:
     """Register or re-register an agent. Without ``tier`` the stored one is kept.
 
-    A new agent starts at the latest event, not at the history; open threads, tickets and
-    tasks still reach it through its inbox and ``sync``.
+    A new agent does not read the history: it starts at the latest event, or before the
+    first one about an open task of its own. Open threads and tickets reach it through its
+    inbox.
 
     Changing whether the agent is a ``master`` needs the human.
     """
@@ -187,7 +208,7 @@ def register_agent(
         now=now,
     )
     if existing is None:
-        set_cursor(conn, agent_id, latest_seq(conn), now=now)
+        set_cursor(conn, agent_id, _first_cursor(conn, agent_id), now=now)
     if changes_master and human_via is not None:
         _publish_tier(conn, agent_id, old, new, human_via, now)
     return row

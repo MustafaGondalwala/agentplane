@@ -44,8 +44,13 @@ def test_a_new_agent_reads_no_history_and_still_sees_its_work(
 
     assert task in " ".join(registered["next"])
     synced = _run(repo, capsys, "--as", "w1", "sync")
-    assert synced["events"] == []
+    assert {event["task_id"] for event in synced["events"]} == {task}
     assert task in {t["task_id"] for t in synced["actionable_tasks"]}
+    config = str(tmp_path.parent / tmp_path.name / "config.toml")
+    listen = ["--config", config, "--as", "w1", "listen", "--timeout", "1"]
+    assert main(listen, env={}, cwd=repo) == 0
+    _run(repo, capsys, "--as", "w1", "sync", "--advance")
+    assert main(listen, env={}, cwd=repo) == 2
 
 
 def test_an_ask_from_before_registration_shows_and_wakes_a_listen(
