@@ -50,6 +50,9 @@ def test_link_task_records_the_promotion(tmp_path: Path) -> None:
     assert linked["task_id"] == "task_1"
     shown = desk.show(ticket["ticket_id"])
     assert shown["history"][-1]["note"] == "promoted to task task_1"
+    with pytest.raises(ValueError, match="already promoted to task task_1"):
+        desk.link_task(ticket["ticket_id"], "dev-mcp-agent-1", "task_2")
+    assert desk.show(ticket["ticket_id"])["task_id"] == "task_1"
 
 
 def test_eta_updates_while_queued_and_while_fixing(tmp_path: Path) -> None:
