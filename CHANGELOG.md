@@ -19,6 +19,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `task submit-work` refuses work that changed files outside the approved plan, or that `--files` leaves out, when the project uses git.
 - An assignee can widen a plan in progress with a new `submit-plan` and Gate 1. `task submit-work` no longer counts files that were already changed at approval, or files in the plan of a task worked on at the same time.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
+- After a failed review or QA the worker's `next:` line says who sent the work back and why, instead of `Gate 1 is approved`. The line also names the task and the check that proves it is done.
 
 ### Added
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)

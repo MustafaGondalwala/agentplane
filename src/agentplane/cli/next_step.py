@@ -17,7 +17,7 @@ from typing import Any
 
 from agentplane.services import talk
 from agentplane.services.roles import is_moderator, qa_agent, registered_master
-from agentplane.services.workflow import pending_reviews
+from agentplane.services.workflow import latest_verdicts, pending_reviews
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events
@@ -43,7 +43,8 @@ def _cmd(agent: str, rest: str) -> str:
 
 def _clean(text: object) -> str:
     """Free text made safe to sit inside one printed command."""
-    return " ".join(str(text or "").split()).replace("`", "")[:200]
+    printable = "".join(c for c in str(text or "") if c.isprintable() or c.isspace())
+    return " ".join(printable.split()).replace("`", "")[:200]
 
 
 def plan_command(agent: str, task_id: str) -> str:
@@ -87,6 +88,32 @@ def _rejection(conn: sqlite3.Connection, task_id: str) -> str:
     number = 1 if gate["gate_type"] == "plan_approval" else 2
     note = _clean(gate["decision_note"]).rstrip(".")
     return f"{task_id} was rejected at Gate {number}" + (f": {note}." if note else ".")
+
+
+def _sent_back(conn: sqlite3.Connection, task_id: str) -> str:
+    """Who failed the submitted work and why, or "" when no verdict sent it back."""
+    failed = {kind for kind, verdict in latest_verdicts(conn, task_id).items() if verdict != "pass"}
+    for review in reversed(repo.reviews_for_task(conn, task_id)):
+        if review["kind"] in failed and review["verdict"] != "pass":
+            stage = "QA" if review["kind"] == "qa_test" else "review"
+            reason = _clean(review["summary"]).rstrip(".") or "no reason given"
+            return f"Sent back by {_clean(review['reviewer'])} at {stage}: {reason}."
+    return ""
+
+
+def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
+    """The task title and the check of the approved plan that proves it is done."""
+    text = f"Goal: {_clean(task['title'])[:100].rstrip('.')}."
+    approved = [
+        p for p in repo.plans_for_task(conn, str(task["task_id"])) if p["status"] == "approved"
+    ]
+    if approved:
+        checks = approved[-1]["test_plan"]
+        if isinstance(checks, list):
+            checks = "; ".join(str(item) for item in checks)
+        if done := _clean(checks).rstrip("."):
+            text += f" Done when: {done}."
+    return text
 
 
 def _tasks_in(conn: sqlite3.Connection, subject: object) -> list[dict[str, Any]]:
@@ -210,11 +237,12 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
                 "The human did not approve the wider plan: "
                 f"{_clean(gate['decision_note'])}. The earlier approved plan stays in force."
             )
+        start = _sent_back(conn, task_id) or start
         return [
             (
                 worker,
-                f"{start} Read the plan and any findings: {show} Do each step and "
-                f"run its check, then: {work_command(worker, task_id)}",
+                f"{start} {_goal(conn, task)} Read the plan and any findings: {show} Do each step "
+                f"and run its check, then: {work_command(worker, task_id)}",
             )
         ]
     if state == "in_review":
