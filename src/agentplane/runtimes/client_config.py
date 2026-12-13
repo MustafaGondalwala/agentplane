@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -57,6 +59,21 @@ _AGENTS_BODY = (
     "`agentplane --as <id> sync`."
 )
 AGENTS_BLOCK = f"{MARKER_START}\n## agentplane\n\n{_AGENTS_BODY}\n{MARKER_END}\n"
+
+# The body an earlier release wrote, so that its block is still recognised.
+_EARLIER_BODY = (
+    "Register with `agentplane agent register`, then keep `agentplane listen` running. "
+    "Acknowledge every ask first with a status and an ETA. "
+    "Context for this checkout comes from the session-start hook and from `agentplane sync`."
+)
+# A block is ours only when it is exactly what init wrote, each marker on its own line.
+_OUR_BLOCK = re.compile(
+    rf"^{re.escape(MARKER_START)}\r?\n## agentplane\r?\n\r?\n"
+    rf"(?:{re.escape(_AGENTS_BODY)}|{re.escape(_EARLIER_BODY)})\r?\n"
+    rf"{re.escape(MARKER_END)}(?:\r?\n|\Z)",
+    re.MULTILINE,
+)
+_log = logging.getLogger(__name__)
 
 # Paths stripped when no manifest exists, including the legacy Cursor mcp file.
 _FALLBACK = (
@@ -140,6 +157,8 @@ def render_diff(planned: Sequence[PlannedFile]) -> str:
 def _preview(item: PlannedFile) -> tuple[str, str]:
     """What the diff of ``item`` is made from: nothing in it that ``init`` did not write."""
     if item.kind == "agents":
+        if item.before == item.after:
+            return "", ""
         # Only the constant block is printed: nothing is cut out of the file, where a
         # lone marker could take the user's text with it.
         before = item.before or ""
@@ -252,7 +271,10 @@ def apply_planned(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, dest)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(item.after, encoding="utf-8")
+            # AGENTS.md is the user's file: its line ends stay as they are.
+            path.write_text(
+                item.after, encoding="utf-8", newline="" if item.kind == "agents" else None
+            )
             written.append(item.relative)
         manifest = {
             "runtime": "claude",
@@ -317,7 +339,20 @@ def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
             skipped.append(relative)
             continue
         kind = _kind_for(relative)
-        text = path.read_text(encoding="utf-8", errors="replace")
+        if kind == "agents":
+            try:
+                text = _read_exact(path)
+            except UnicodeDecodeError:
+                _log.warning("For the human: %s is not UTF-8 and was left unchanged.", relative)
+                skipped.append(relative)
+                continue
+            doubtful = _doubtful_lines(text)
+            if doubtful:
+                _warn_doubt(relative, doubtful)
+                skipped.append(relative)
+                continue
+        else:
+            text = path.read_text(encoding="utf-8", errors="replace")
         updated, changed, delete = _reverse(text, kind, created=created)
         if not changed:
             continue
@@ -325,7 +360,7 @@ def uninstall_client(repo: Path, state_dir: Path) -> dict[str, Any]:
             path.unlink()
             removed.append(relative)
         else:
-            path.write_text(updated, encoding="utf-8")
+            path.write_text(updated, encoding="utf-8", newline="" if kind == "agents" else None)
             edited.append(relative)
     if manifest_path.is_file():
         manifest_path.unlink()
@@ -389,17 +424,45 @@ def _kind_for(relative: str) -> str:
     return "mcp"
 
 
+def _read_exact(path: Path) -> str:
+    """The text of ``path`` with its line ends unchanged."""
+    with path.open(encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def _doubtful_lines(text: str) -> list[int]:
+    """Numbers of the marker lines that belong to no block exactly as ``init`` writes it."""
+    rest = _OUR_BLOCK.sub(lambda found: "\n" * found.group().count("\n"), text)
+    return [
+        number
+        for number, line in enumerate(rest.split("\n"), start=1)
+        if line.strip() in (MARKER_START, MARKER_END)
+    ]
+
+
+def _warn_doubt(relative: str, lines: Sequence[int]) -> None:
+    _log.warning(
+        "For the human (a chat should not edit this file): %s was left unchanged. It has an "
+        "agentplane marker that is not part of a block as init writes it, on line %s.",
+        relative,
+        ", ".join(map(str, lines)),
+    )
+
+
 def _plan_agents(repo: Path, relative: str) -> PlannedFile:
     path = _client_file(repo, relative)
-    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    before = _read_exact(path) if path.is_file() else None
     if before is None:
-        after = AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n"
+        after = AGENTS_BLOCK
+    elif doubtful := _doubtful_lines(before):
+        _warn_doubt(relative, doubtful)
+        after = before
     else:
-        stripped, _, delete = _reverse(before, "agents", created=False)
-        base = "" if delete or stripped is None else stripped
+        end = "\r\n" if "\r\n" in before else "\n"
+        base = _OUR_BLOCK.sub("", before)
         if base and not base.endswith("\n"):
-            base += "\n"
-        after = base + (AGENTS_BLOCK if AGENTS_BLOCK.endswith("\n") else AGENTS_BLOCK + "\n")
+            base += end
+        after = base + AGENTS_BLOCK.replace("\n", end)
     return PlannedFile(
         relative=relative, before=before, after=after, kind="agents", created=before is None
     )
@@ -466,15 +529,11 @@ def _reverse(text: str, kind: str, *, created: bool) -> tuple[str | None, bool, 
 
 
 def _reverse_agents(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
-    start = text.find(MARKER_START)
-    end = text.find(MARKER_END)
-    if start < 0 or end < start:
+    updated, found = _OUR_BLOCK.subn("", text)
+    if not found or _doubtful_lines(text):
         return text, False, False
-    end = end + len(MARKER_END)
-    if text[end : end + 1] == "\n":
-        end += 1
-    updated = text[:start] + text[end:]
-    if created or not updated.strip():
+    # Also a file init created is kept once the user has written in it.
+    if not updated.strip():
         return None, True, True
     return updated, True, False
 

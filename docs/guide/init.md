@@ -37,6 +37,9 @@ agentplane init --no-autostart
    folder whose name starts with `next:` or `#`, which would read as an order or a header in a context pack.
 5. Starts the daemon on `127.0.0.1:8766`.
 
+`init` and `uninstall` change only a block in `AGENTS.md` that is exactly what `init` wrote. A marker line
+that belongs to no such block, or a block you edited, leaves the file unchanged; the warning names the lines.
+
 In a script or any other non-interactive shell, client files and the module map are written only with
 `--yes`. Without it, `init` names the command that does it later: `agentplane scan --accept` writes
 `modules.toml` from the proposal when there is none. Only a person at an interactive terminal can run it;

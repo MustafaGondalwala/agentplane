@@ -74,6 +74,7 @@ describe("table cell labels on phone width", () => {
         model={{
           as_of: "",
           attention: null,
+          in_progress: [],
           coordination: null,
           daemon: null,
           projects: [
