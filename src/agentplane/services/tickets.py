@@ -916,7 +916,7 @@ def follow_task(conn: sqlite3.Connection, task_id: str, *, now: str) -> None:
             # A wider plan sends a task back to Gate 1; the work on the ticket goes on.
             if tk["state"] == "fixing" and tk["owner"] == assignee:
                 target = "fixing"
-            if (tk["state"], tk["owner"]) != (target, assignee):
+            if (tk["state"], tk["owner"]) != (target, assignee) or tk["eta_at"] is not None:
                 _follow(
                     conn,
                     tk,
@@ -926,6 +926,9 @@ def follow_task(conn: sqlite3.Connection, task_id: str, *, now: str) -> None:
                     owner=assignee,
                     eta_at=None,
                 )
+        elif tk["eta_at"] is not None:
+            # An ETA from before the link would be chased, and nobody may answer while linked.
+            _follow(conn, tk, tk["state"], f"follows task {task_id}", now, eta_at=None)
 
 
 def _follow(

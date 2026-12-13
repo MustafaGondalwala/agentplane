@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.services import controller
 from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
@@ -210,3 +211,38 @@ def test_the_returned_link_is_already_in_line(board: Board) -> None:
     board.assign(task)
     out: dict[str, Any] = board.desk.link_task(ticket, MASTER, task)
     assert (out["state"], out["owner"]) == ("assigned", "ap-core")
+
+
+def _overdue(board: Board, ticket_id: str) -> list[str]:
+    plan = controller.reconcile(board.state, clock=board.clock)
+    return [str(i) for i in plan["items"] if ticket_id in str(i) and "overdue_eta" in str(i)]
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+def test_an_eta_from_before_the_link_is_not_chased(board: Board, assigned: bool) -> None:
+    ticket = board.ticket()
+    board.desk.assign(ticket, MASTER, "ap-core")
+    board.desk.start(ticket, "ap-core", eta_minutes=5)
+    task = board.promote(ticket)
+    if assigned:
+        board.assign(task)
+    board.clock.advance(60)
+    assert board.desk.show(ticket)["eta_at"] is None
+    assert _overdue(board, ticket) == []
+
+
+def test_an_old_link_with_an_eta_is_cleared_by_the_sweep(board: Board) -> None:
+    """A board from before: state and owner already match the task, only the ETA is left."""
+    ticket = board.ticket()
+    board.desk.assign(ticket, MASTER, "ap-core")
+    board.desk.start(ticket, "ap-core", eta_minutes=5)
+    task = str(board.wf.create_task("Fix login", "Desc")["task_id"])
+    board.assign(task)
+    board.wf.decide_gate(board.plan(task), decision="approved")
+    with write_connection(board.state) as conn:
+        tickets_repo.update_ticket_fields(conn, ticket, {"task_id": task})
+    board.clock.advance(60)
+    assert _overdue(board, ticket) != []
+    board.desk.sweep_nudges()
+    assert board.show(ticket) == ("fixing", "ap-core")
+    assert _overdue(board, ticket) == []
