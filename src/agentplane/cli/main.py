@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from agentplane.api.errors import (
     ApiError,
+    ConfigUnreadableError,
     ForbiddenError,
     InvalidStatusError,
     ProjectRequiredError,
@@ -2017,7 +2018,11 @@ def main(
     resolved: ResolvedProject | None = None
     if args.cmd == "mcp-headers":
         # Protocol output only: no project, no banner.
-        return _mcp_headers(args.config, environ)
+        try:
+            return _mcp_headers(args.config, environ)
+        except ConfigUnreadableError as err:
+            sys.stderr.write(f"mcp-headers: {err.message}\n")
+            return err.cli_exit
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
         if resolved is not None:
@@ -2088,6 +2093,15 @@ def main(
         return rc
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
+        return err.cli_exit
+    except ConfigUnreadableError as err:
+        if args.cmd == "doctor":
+            details = {"checks": [_check("config", False, err.message, err.details["next"])]}
+            _emit_err("doctor", err.message, details=details, resolved=resolved, as_json=as_json)
+        else:
+            _emit_err(
+                err.code, err.message, details=err.details, resolved=resolved, as_json=as_json
+            )
         return err.cli_exit
     except ApiError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=resolved, as_json=as_json)

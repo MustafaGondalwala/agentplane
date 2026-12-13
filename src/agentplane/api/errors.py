@@ -8,6 +8,7 @@ from typing import Any
 __all__ = [
     "AckRequiredError",
     "ApiError",
+    "ConfigUnreadableError",
     "ConflictError",
     "DaemonUnreachableError",
     "ForbiddenError",
@@ -54,6 +55,12 @@ class ApiError(Exception):
 class UnauthorizedError(ApiError):
     code = "unauthorized"
     http_status = 401
+
+
+class ConfigUnreadableError(ApiError):
+    """The user config is there but this process may not use it, as in an app's sandbox."""
+
+    code = "config_unreadable"
 
 
 class ForbiddenError(ApiError):
