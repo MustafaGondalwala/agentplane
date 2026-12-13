@@ -41,6 +41,7 @@ _WAKE_WORKFLOW_KINDS = frozenset(
         "task.ready_for_review",
         "task.ready_for_qa",
         "plan.submitted",
+        "plan.validation_failed",
         "gate.requested",
         "gate.approved",
         "gate.changes_requested",

@@ -1940,14 +1940,39 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     assert "1 new" in msg
     assert "ask.new" in msg
 
-    # 4) Fixed tickets and answered-unclosed threads in inbox do not cause '0 new' immediate exit
+    # 4) Answered-unclosed threads in inbox do not cause '0 new' immediate exit
     from agentplane.services.knowledge import KnowledgeStore
 
     ks = KnowledgeStore(repo, sdir)
     talk = Talk(sdir, knowledge=ks)
     tid = talk.ask("ap-qa", "core-1", "ready?")["thread_id"]
     talk.reply(tid, "core-1", status="answered", body="yes")
+    rc_qa_sync, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync == 0
+    rc_qa, msg_qa = run_listener(sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_qa == 2, msg_qa
+
+    # 5) QA's open decide (concern) and verify (fixed ticket) items wake listen
     desk = TicketDesk(sdir, knowledge=ks)
+    desk.raise_concern("core-1", "open concern")
+    rc_qa_sync2, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync2 == 0
+    rc_qa_decide, msg_qa_decide = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_decide == 0
+    assert "1 in inbox" in msg_qa_decide
+
     tk = desk.report("ap-qa", "bug", "body", severity="major", evidence=["src/x.py"])["ticket_id"]
     desk.triage(tk, "ap-master", root_cause="rc", acceptance="acc")
     desk.assign(tk, "ap-master", owner="core-1")
@@ -1958,16 +1983,35 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
         note="fixed",
         knowledge={"candidates": [], "none_reason": "test", "used": []},
     )
-    # Advance ap-qa cursor so 0 new events remain
-    rc_qa_sync, _ = _run_json(
+    rc_qa_sync3, _ = _run_json(
         ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
         env={},
         cwd=repo,
         capsys=capsys,
     )
-    assert rc_qa_sync == 0
-    rc_qa, msg_qa = run_listener(sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
-    assert rc_qa == 2, msg_qa
+    assert rc_qa_sync3 == 0
+    rc_qa_verify, msg_qa_verify = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_verify == 0
+    assert "2 in inbox" in msg_qa_verify
+
+    # 6) plan.validation_failed wakes its planner
+    with write_connection(sdir) as conn:
+        bus.publish(
+            conn,
+            channel="plan",
+            from_agent="agent_plane",
+            to_agent="core-1",
+            kind="plan.validation_failed",
+            summary="plan failed validation",
+            now="2026-01-01T00:00:05Z",
+        )
+    rc_plan, msg_plan = run_listener(
+        sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_plan == 0
+    assert "plan.validation_failed" in msg_plan
 
 
 def test_bus_publish_wake_broadcast_permissions_and_delivery(

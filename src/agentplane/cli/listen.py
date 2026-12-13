@@ -176,7 +176,7 @@ def _wait_for_wake(
                             talk.wake_items(conn, agent_id)
                             + tickets.wake_items(conn, agent_id, now)
                         )
-                        if item.get("action") in ("reply", "moderate", "fix")
+                        if item.get("action") in ("reply", "moderate", "fix", "decide", "verify")
                     ]
             except NewerDatabaseError as exc:
                 return 1, f"[LISTEN agent={agent_id}] {exc}"

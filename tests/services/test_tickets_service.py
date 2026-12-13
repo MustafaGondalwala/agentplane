@@ -364,10 +364,11 @@ def test_another_agents_event_wakes_the_owner_again(tmp_path: Path) -> None:
     assert _woken(tmp_path, clock) == [ticket_id]
 
 
-def test_fixed_tickets_do_not_wake_qa_repeatedly(tmp_path: Path) -> None:
+def test_qa_verify_and_decide_items_wake_qa(tmp_path: Path) -> None:
     _setup(tmp_path)
     clock = Clock()
     desk = _desk(tmp_path, clock, RecordingKnowledge())
+    concern_id = desk.raise_concern("ap-core", "missing test")["concern_id"]
     ticket_id = _file_and_triage(desk)
     desk.start(ticket_id, "ap-core", eta_minutes=30)
     desk.mark_fixed(
@@ -377,5 +378,5 @@ def test_fixed_tickets_do_not_wake_qa_repeatedly(tmp_path: Path) -> None:
         knowledge={"candidates": [], "none_reason": "test", "used": []},
     )
     with read_connection(tmp_path) as conn:
-        assert [item["id"] for item in inbox_items(conn, "ap-qa")] == [ticket_id]
-        assert wake_items(conn, "ap-qa", clock().isoformat()) == []
+        woken_ids = {item["id"] for item in wake_items(conn, "ap-qa", clock().isoformat())}
+        assert woken_ids == {ticket_id, concern_id}

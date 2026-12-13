@@ -27,6 +27,7 @@ from agentplane.services.bus import is_wake_event
         ("review", "task.ready_for_review", "reviewer-1"),
         ("qa", "task.ready_for_qa", "qa-1"),
         ("plan", "plan.submitted", "master"),
+        ("plan", "plan.validation_failed", "core-1"),
         ("gate", "gate.requested", "human"),
         ("gate", "gate.approved", "core-1"),
         ("gate", "gate.changes_requested", "core-1"),
