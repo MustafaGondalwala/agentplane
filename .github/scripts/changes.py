@@ -9,9 +9,12 @@ the text of the entry. Standard library only.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -38,6 +41,9 @@ def note_paths(root: Path) -> list[Path]:
 def parse_note(path: Path) -> tuple[str, str]:
     """Return ``(kind, text)`` of one note, with the text joined into one line."""
     name = f"{NOTES_DIR}/{path.name}"
+    # A link could copy a file from outside the repository into the changelog.
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        raise NoteError(f"{name}: a note must be a regular file, not a link")
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeDecodeError) as exc:
@@ -90,7 +96,10 @@ def check(root: Path, base: str) -> str:
     removed = any(status == "D" and _is_note(path) for status, path in changed)
     if removed and any(path == CHANGELOG for _, path in changed):
         return "release build: notes moved into CHANGELOG.md"
-    raise NoteError(f"this pull request has no change note. {_HOW}")
+    hint = (
+        " A note counts once it is committed: run git add and commit." if note_paths(root) else ""
+    )
+    raise NoteError(f"this pull request has no change note. {_HOW}{hint}")
 
 
 def _insert(lines: list[str], heading: str, entries: list[str]) -> list[str]:
@@ -110,6 +119,33 @@ def _insert(lines: list[str], heading: str, entries: list[str]) -> list[str]:
     return [*head, "", title, *entries, *tail]
 
 
+def _write_and_remove(changelog: Path, text: str, notes: list[Path]) -> None:
+    """Replace the changelog and delete the notes, or leave both as they were.
+
+    The notes go first and the changelog is swapped in last, so a failure can never leave an
+    entry in the changelog next to its note, which a second build would add again.
+    """
+    removed: list[tuple[Path, bytes]] = []
+    draft: Path | None = None
+    try:
+        handle, name = tempfile.mkstemp(dir=changelog.parent, prefix=".changelog-")
+        draft = Path(name)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        shutil.copymode(changelog, draft)
+        for path in notes:
+            content = path.read_bytes()
+            path.unlink()
+            removed.append((path, content))
+        draft.replace(changelog)
+    except OSError as exc:
+        for path, content in removed:
+            path.write_bytes(content)
+        if draft is not None:
+            draft.unlink(missing_ok=True)
+        raise NoteError(f"nothing was built: {exc}") from exc
+
+
 def build(root: Path) -> str:
     """Move every note into CHANGELOG.md. Nothing changes when any note is bad."""
     paths = note_paths(root)
@@ -122,9 +158,7 @@ def build(root: Path) -> str:
         entries = [f"- {text}" for note_kind, text in notes if note_kind == kind]
         if entries:
             lines = _insert(lines, heading, entries)
-    changelog.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    for path in paths:
-        path.unlink()
+    _write_and_remove(changelog, "\n".join(lines) + "\n", paths)
     return f"built {len(paths)} change note(s) into {CHANGELOG}"
 
 

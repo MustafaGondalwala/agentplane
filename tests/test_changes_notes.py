@@ -106,6 +106,9 @@ def test_check_needs_a_note_and_says_how(repo: Path, capsys: pytest.CaptureFixtu
     assert code == 1
     assert "no change note" in output
     assert "changes/<name>.md" in output
+    assert "git add" not in output
+    _write(repo, "changes/later.md", "kind: fixed\nNot committed.\n")
+    assert "git add" in _check(repo, capsys)[1]
 
 
 def test_a_note_already_on_the_base_does_not_count(
@@ -183,3 +186,39 @@ def test_build_changes_nothing_when_something_is_wrong(
     assert says in capsys.readouterr().err
     assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == changelog
     assert (repo / "changes" / "a.md").is_file()
+
+
+def test_a_linked_note_is_refused_by_check_and_build(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "secret.md"
+    outside.write_text("kind: fixed\nNot for the changelog.\n", encoding="utf-8")
+    (repo / "changes" / "linked.md").symlink_to(outside)
+    _commit(repo)
+    code, output = _check(repo, capsys)
+    assert code == 1 and "regular file" in output
+    assert changes.main(["--root", str(repo), "build"]) == 1
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+
+
+@pytest.mark.parametrize("failing", ["unlink", "replace"])
+def test_a_build_that_stops_half_way_leaves_everything_as_it_was(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    _write(repo, "changes/a.md", "kind: fixed\nOne.\n")
+    _write(repo, "changes/b.md", "kind: fixed\nTwo.\n")
+    real = getattr(Path, failing)
+
+    def stop(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "b.md" or failing == "replace":
+            raise PermissionError("read only")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, failing, stop)
+    assert changes.main(["--root", str(repo), "build"]) == 1
+    monkeypatch.undo()
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+    assert sorted(p.name for p in (repo / "changes").iterdir()) == ["README.md", "a.md", "b.md"]
+    assert not list(repo.glob(".changelog-*"))
+    assert changes.main(["--root", str(repo), "build"]) == 0
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8").count("- One.") == 1
