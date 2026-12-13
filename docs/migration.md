@@ -51,7 +51,7 @@ src/agentplane/
   services/     use cases, among them talk, tickets, workflow, bus, monitor, knowledge, controller.
                 ports.py holds the ports: listener health, background jobs, embedding provider, knowledge sink
   api/          REST /v1 and events (not in this migration)
-  mcp/          tools.py (tool schemas), http.py (JSON-RPC and tool calls), stdio.py (stdio shim)
+  mcp/          tools.py (tool schemas), http.py (JSON-RPC and tool calls), stdio.py (stdio shim, removed by ADR-0009)
   cli/          main.py (argparse and dispatch; identity from --as or AGENT_PLANE_AGENT_ID), *_verbs.py
                 (some command groups), listen.py (listener and its pidfile), project.py (the state-dir
                 resolver), compose.py (daemon wiring)
@@ -147,7 +147,7 @@ Only the plane-related parts are in scope. The demon pipeline tools (`demon_stat
 | `_actor`, `_bound_identity` | `mcp/http.py` (`_handle_tool_call`) | the `agent_id` argument or the session agent; no environment variable is read |
 | `_maybe_attach_plane_delta` | `mcp/http.py` (`_plane_delta`) |  |
 | `handle_request`, `call_tool`, `read_resource`, `_SafeStringIO`, `SUPPORTED_PROTOCOLS`, `DEFAULT_PROTOCOL` | `mcp/http.py` (`McpHttpHandler`) | `read_resource`, `_SafeStringIO` and the protocol constants **not ported** |
-| `serve_stdio` | `mcp/stdio.py` | stdio shim for `agentplane mcp` (K4) |
+| `serve_stdio` | `mcp/stdio.py` | stdio shim for `agentplane mcp` (K4). **Removed 2026-12-13** (ADR-0009); this row is kept as provenance |
 | `_record_mcp_activity` | **not ported** | MCP calls record no activity |
 | `PLANE_TIERS` | `domain/agents.py` | registration tiers |
 | `TOOL_MAP`, `RESOURCES`, `read_resource` | **not ported** | no MCP resources |
@@ -166,7 +166,7 @@ Only the plane-related parts are in scope. The demon pipeline tools (`demon_stat
 | `tests/test_agent_plane.py` | 1,453 | split into `tests/domain/`, `tests/storage/`, `tests/services/` |
 | `tests/test_agent_plane_controller.py` | 282 | `tests/services/test_controller_service.py` |
 | `tests/test_agent_plane_monitor.py` | 250 | `tests/services/test_monitor_service.py` |
-| `tests/test_mcp.py` (plane parts only) | 482 total, plane subset TBD | `tests/mcp/test_mcp_tools.py`, `test_mcp_http.py`, `test_mcp_stdio.py` |
+| `tests/test_mcp.py` (plane parts only) | 482 total, plane subset TBD | `tests/mcp/test_mcp_tools.py`, `test_mcp_http.py`, `test_mcp_stdio.py` (removed with the shim, ADR-0009) |
 
 Demon fixtures that point at `work/_dev/plane` are rewritten to `tmp_path` fixtures.
 

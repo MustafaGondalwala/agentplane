@@ -42,7 +42,7 @@ Each lane lists what it delivers, how we know it is done, and what it depends on
 Make the five-minute journey in [prd.md](prd.md) §4 real.
 
 - `agentplane init` detects Claude Code, Cursor and Antigravity and, after showing a diff and asking, writes:
-  - an MCP entry that points to the daemon over HTTP (`http://127.0.0.1:<port>/mcp` with the bearer token), with the stdio shim only as a fallback entry;
+  - an MCP entry that points to the daemon over HTTP (`http://127.0.0.1:<port>/mcp` with the bearer token) (HTTP only; the stdio shim was removed by ADR-0009);
   - the session-start, prompt and stop hooks that already exist in `runtimes/hook_events.py`;
   - a short `AGENTS.md` block: register, listen, acknowledge first, where context comes from.
 - `init` starts the daemon (`serve --detach`) and offers a login item (launchd on macOS, a systemd user unit on Linux) so the daemon is up after a reboot.
@@ -165,7 +165,7 @@ Know the repository the way Cursor does: a map of the code, and search by meanin
 
 Make HTTP the normal path and keep the team healthy.
 
-- **HTTP by default.** Clients use MCP over HTTP and REST `/v1` (both exist). The stdio shim and direct SQLite stay only as the fallback when the daemon is down (K4). `doctor` reports when a chat uses the fallback.
+- **HTTP by default.** Clients use MCP over HTTP and REST `/v1` (both exist). Direct SQLite stays only as the CLI fallback when the daemon is down (K4); the stdio MCP shim was removed (ADR-0009). `doctor` reports when a chat uses the fallback.
 - **New REST groups:**
   - `/context` (packs, checkpoints);
   - `/knowledge` (entries, candidates, publish, supersede);

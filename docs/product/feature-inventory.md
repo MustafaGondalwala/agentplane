@@ -86,4 +86,4 @@ Of the 29 core rows, 26 are kept or changed for **1.0.0**. Quarantine (part of F
 
 1. F13 splits master dispatch from stage advance. ap-architect should confirm the boundary before the services layer is built (K3).
 2. F21 needs the `deaf` and self-alert fixes to have tests (K7). ap-qa to set the case list.
-3. F28 and F29 depend on the daemon design (M9). The stdio shim keeps the same tool names, so the fallback needs no separate spec.
+3. F28 and F29 depend on the daemon design (M9). (The stdio shim was removed by ADR-0009; MCP is HTTP only.)

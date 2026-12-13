@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 import subprocess
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from agentplane.domain.scan import (
@@ -26,16 +29,20 @@ from agentplane.domain.scan import (
     is_excluded_path,
     language_for_path,
 )
+from agentplane.services.overview import OVERVIEW_FILE, build_overview
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
     "file_symbols",
+    "promote_modules",
     "render_modules_toml",
     "render_scan_json",
     "render_scan_md",
     "run_scan",
     "write_scan_outputs",
 ]
+
+_log = logging.getLogger(__name__)
 
 _MD_HEADING = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
@@ -44,8 +51,19 @@ _ARGPARSE_ADD = re.compile(
 )
 
 
-def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> ScanResult:
+_MAX_READ_BYTES = 1024 * 1024
+
+
+def run_scan(
+    root: Path,
+    *,
+    extra_exclude_dirs: Sequence[str] | None = None,
+    max_files: int | None = None,
+) -> ScanResult:
     """Scan a git repository at ``root`` and return a deterministic ``ScanResult``.
+
+    A file over 1 MiB is listed by size and neither counted nor parsed. ``max_files``
+    keeps only the first N tracked paths and says so in ``warnings``.
 
     Raises ``ScanError`` when ``root`` is not a git repository (SC-11).
     """
@@ -57,6 +75,10 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
     exclude_names = sorted(DEFAULT_EXCLUDE_DIR_NAMES | extra)
 
     tracked = _git_ls_files(repo)
+    warnings: list[str] = []
+    if max_files is not None and len(tracked) > max_files:
+        warnings.append(f"capped at {max_files} of {len(tracked)} tracked files")
+        tracked = tracked[:max_files]
     files: list[FileRecord] = []
     for rel in tracked:
         abs_path = repo / rel
@@ -68,11 +90,11 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
         lines = 0
         if abs_path.is_file() and not excluded:
             try:
-                raw = abs_path.read_bytes()
+                size = abs_path.stat().st_size
+                raw = abs_path.read_bytes() if size <= _MAX_READ_BYTES else b""
             except OSError:
                 raw = b""
-            size = len(raw)
-            if b"\0" not in raw[:8192]:
+            if raw and b"\0" not in raw[:8192]:
                 lines = raw.count(b"\n") + (0 if raw.endswith(b"\n") or not raw else 1)
         files.append(
             FileRecord(
@@ -100,7 +122,7 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
     symbols = _python_symbols(repo, included)
     docs = _docs_index(repo, included)
     tests = _test_mappings(included)
-    modules = _propose_modules(included, manifests, docs, tests, entry_points)
+    modules = _writable(_propose_modules(included, manifests, docs, tests, entry_points))
 
     return ScanResult(
         root=str(repo),
@@ -114,8 +136,45 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
         exclude_dir_names=exclude_names,
         entry_points=entry_points,
         agent_docs=agent_docs,
-        warnings=[],
+        warnings=warnings,
     )
+
+
+def _unsafe(text: str) -> bool:
+    """True for a control, format, surrogate or line separator character.
+
+    Such a name can add lines to a context pack, break the TOML or rewrite the terminal.
+    """
+    return any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"} for ch in text)
+
+
+def _poses(title: str) -> bool:
+    """True when a title, on a pack line of its own, would read as an order or a header."""
+    return title.lstrip().lower().startswith(("next:", "#"))
+
+
+def _safe_entries(field: str, values: tuple[str, ...]) -> tuple[str, ...]:
+    for value in filter(_unsafe, values):
+        _log.warning("%s entry skipped, unsafe file name: %s", field, ascii(value))
+    return tuple(value for value in values if not _unsafe(value))
+
+
+def _writable(modules: Sequence[ModuleProposal]) -> list[ModuleProposal]:
+    """The proposal without unsafe names. A name is skipped and reported, never rewritten."""
+    kept: list[ModuleProposal] = []
+    for module in modules:
+        if _poses(module.title) or any(map(_unsafe, (module.name, module.title, *module.paths))):
+            _log.warning("module skipped, unsafe folder name: %s", ascii(module.title))
+            continue
+        kept.append(
+            replace(
+                module,
+                docs=_safe_entries("docs", module.docs),
+                tests=_safe_entries("tests", module.tests),
+                entry=_safe_entries("entry", module.entry),
+            )
+        )
+    return kept
 
 
 def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
@@ -125,13 +184,44 @@ def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
         "scan_json": state_dir / "scan.json",
         "scan_md": state_dir / "scan.md",
         "modules_toml": state_dir / "modules.proposed.toml",
+        "overview": state_dir / OVERVIEW_FILE,
     }
     for path in paths.values():
         require_inside(state_dir, path)
     paths["scan_json"].write_text(render_scan_json(result), encoding="utf-8")
     paths["scan_md"].write_text(render_scan_md(result), encoding="utf-8")
     paths["modules_toml"].write_text(render_modules_toml(result.modules), encoding="utf-8")
+    paths["overview"].write_text(
+        json.dumps(build_overview(result, Path(result.root)), indent=1, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     return {key: str(path) for key, path in paths.items()}
+
+
+def promote_modules(state_dir: Path) -> bool:
+    """Copy ``modules.proposed.toml`` to ``modules.toml`` unless a map exists already.
+
+    Returns ``True`` when the map was written. An existing ``modules.toml`` is never
+    overwritten, and a proposal with no module in it is not promoted.
+    """
+    # A link, even a dangling one that leads outside, is an existing map: leave it.
+    if (state_dir / "modules.toml").is_symlink():
+        return False
+    target = require_inside(state_dir, state_dir / "modules.toml")
+    proposed = require_inside(state_dir, state_dir / "modules.proposed.toml")
+    if target.exists() or not proposed.is_file():
+        return False
+    text = proposed.read_text(encoding="utf-8")
+    if "[modules." not in text:
+        return False
+    target.write_text(
+        text.replace(
+            "# Proposed by agentplane scan. Review and copy to modules.toml when approved.",
+            "# Accepted from agentplane scan. Edit freely; scan never overwrites this file.",
+        ),
+        encoding="utf-8",
+    )
+    return True
 
 
 def render_scan_json(result: ScanResult) -> str:
@@ -324,7 +414,7 @@ def _find_entry_points(
 def _python_symbols(repo: Path, files: Sequence[FileRecord]) -> list[SymbolRecord]:
     symbols: list[SymbolRecord] = []
     for f in files:
-        if f.language != "python" or not f.path.endswith(".py"):
+        if f.language != "python" or not f.path.endswith(".py") or f.size > _MAX_READ_BYTES:
             continue
         text = _read_text(repo / f.path)
         if not text.strip():
@@ -488,6 +578,8 @@ def _docs_index(repo: Path, files: Sequence[FileRecord]) -> list[DocEntry]:
         if f.language not in {"markdown", "rst"} and not f.path.startswith("docs/"):
             continue
         if not (f.path.endswith(".md") or f.path.endswith(".rst") or f.path.endswith(".mdx")):
+            continue
+        if f.size > _MAX_READ_BYTES:
             continue
         text = _read_text(repo / f.path)
         title = _doc_title(text, f.path)
@@ -723,7 +815,8 @@ def _slug(name: str) -> str:
 
 def _read_text(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as handle:
+            return handle.read(_MAX_READ_BYTES).decode("utf-8", errors="replace")
     except OSError:
         return ""
 

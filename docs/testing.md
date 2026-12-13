@@ -21,7 +21,7 @@ turns them into a test pyramid, fixtures, gates and a verdict process.
 | Integration (storage) | SQLite WAL, migrations, repositories | `tests/integration/storage/` | Temp SQLite file | ~15% |
 | Integration (services) | Use cases: talk, tickets, workflow, monitor, knowledge, controller | `tests/integration/services/` | Temp SQLite file, injected clock | ~20% |
 | Contract (API) | REST `/v1` and event stream against the schema snapshot | `tests/contract/api/` | In-process ASGI/WSGI client | ~5% |
-| Contract (MCP) | Tool schemas and JSON-RPC envelopes for `/mcp` and the `agentplane mcp` stdio shim | `tests/contract/mcp/` | In-process | ~5% |
+| Contract (MCP) | Tool schemas and JSON-RPC envelopes for `/mcp` (HTTP only, ADR-0009) | `tests/contract/mcp/` | In-process | ~5% |
 | CLI | Command parsing, exit codes, JSON output, direct-SQLite fallback (K4) | `tests/cli/` | Subprocess against temp state dir | ~3% |
 | End-to-end smoke | "Two chats talk": two identities exchange ask → working → reply → close | `tests/e2e/` | Two processes, one state dir | 2–3 scenarios |
 | Architecture | Import direction (K3), no `print` in library code (K7), no blind `except` | `tests/test_layers.py` | Static (AST) | a handful |
@@ -122,8 +122,7 @@ REST `/v1` and events:
 MCP:
 
 - Tool names, input schemas and output envelopes are snapshotted (`tests/fixtures/contract/mcp_tools.json`).
-- JSON-RPC: malformed requests get a JSON-RPC error object, never a traceback on stdout (stdout is the protocol
-  channel for the stdio shim).
+- JSON-RPC: malformed requests get a JSON-RPC error object, never a traceback.
 - Ack-first rule: a `reply` without `status` or without `body` is rejected; `status="working"` without
   `eta_minutes` is rejected. These are tested at the MCP boundary and at the service boundary.
 

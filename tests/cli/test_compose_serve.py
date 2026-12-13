@@ -225,6 +225,84 @@ def test_init_doctor_reports_a_live_daemon(
         _stop(pid)
 
 
+def test_mcp_over_http_with_the_mcp_headers_token(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real temporary daemon: tools/list and tools/call with the header mcp-headers prints."""
+    monkeypatch.setattr(
+        "agentplane.runtimes.client_config.ClaudeCodeWriter.detect",
+        lambda _self, _repo, **_kwargs: False,
+    )
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    ensure_bearer_token(cfg, port=port)
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    rc = main(["--config", str(cfg), "init", str(repo), "--id", "demo"], env={}, cwd=tmp_path)
+    pid = read_daemon_pid(cfg)
+    try:
+        assert rc == 0
+        assert pid is not None
+        capsys.readouterr()
+        with write_connection(repo / ".agentplane") as conn:
+            agents_repo.upsert_agent(
+                conn,
+                agent_id="tester",
+                role="coding",
+                tier="lead",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=utc_now().isoformat(),
+            )
+        url = f"http://127.0.0.1:{port}/mcp/demo"
+        rc_h = main(
+            ["--config", str(cfg), "mcp-headers"],
+            env={"CLAUDE_CODE_MCP_SERVER_URL": url},
+            cwd=repo,
+        )
+        header = json.loads(capsys.readouterr().out)
+        assert rc_h == 0
+
+        def call(body: dict[str, object]) -> dict[str, object]:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                conn.request(
+                    "POST",
+                    "/mcp/demo",
+                    body=json.dumps(body).encode("utf-8"),
+                    headers={
+                        **header,
+                        "Content-Type": "application/json",
+                        "X-AgentPlane-Agent": "tester",
+                    },
+                )
+                resp = conn.getresponse()
+                assert resp.status == 200
+                return dict(json.loads(resp.read().decode("utf-8")))
+            finally:
+                conn.close()
+
+        listed = call({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        names = {t["name"] for t in listed["result"]["tools"]}  # type: ignore[index,union-attr]
+        assert "plane_health" in names
+        called = call(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "plane_health"},
+            }
+        )
+        text = called["result"]["content"][0]["text"]  # type: ignore[index]
+        assert json.loads(text)["project"]["id"] == "demo"
+    finally:
+        _stop(pid)
+
+
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
 def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None:
     port = _free_port()
