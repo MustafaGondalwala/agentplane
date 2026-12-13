@@ -86,6 +86,8 @@ The daemon sweeps every project every 10 seconds (`agentplane serve --interval`)
 - A verdict that no agent may record is shown as `waiting_human` and nobody is nudged: the human runs the command in their own terminal.
 - If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
 
+A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
+
 The wait for QA starts again when the code review passes. The master is the registered master-tier agent (for example `master-1`), not the `master_address` alias.
 
 An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.

@@ -510,3 +510,71 @@ def test_stored_removed_settings_do_not_break(tmp_path: Path) -> None:
         settings_repo.set_setting(conn, "controller_nudge_after_m", "7", now=START.isoformat())
         assert settings_repo.all_settings(conn)["controller_interval_s"] == "30"
     assert controller.reconcile(tmp_path, clock=Clock())["items"] == []
+
+
+def _round(tmp_path: Path, clock: Clock, health: _StubListenerHealth | None = None) -> None:
+    clock.advance(11)
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=health or _StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+
+
+def _human_alerts(tmp_path: Path) -> int:
+    with write_connection(tmp_path) as conn:
+        return len(
+            conn.execute(
+                "SELECT 1 FROM events WHERE to_agent = 'human' AND kind = 'alert.raised'"
+            ).fetchall()
+        )
+
+
+def test_dead_listener_alert_stops_until_something_changes(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
+    for _ in range(5):
+        _round(tmp_path, clock, down)
+    assert _human_alerts(tmp_path) == 2  # controller_max_nudges
+    _round(tmp_path, clock)  # listener back up: a nudge, and the alert count starts over
+    assert len(_nudges_to(tmp_path, "master-1")) == 1
+    _round(tmp_path, clock, down)
+    assert _human_alerts(tmp_path) == 3
+
+
+def test_rework_resets_wait_and_nudge_count(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    for _ in range(2):
+        _round(tmp_path, clock)
+
+    def escalations() -> int:
+        with write_connection(tmp_path) as conn:
+            return len(
+                conn.execute(
+                    "SELECT 1 FROM events WHERE kind = 'controller.escalated' "
+                    "AND to_agent = 'human'"
+                ).fetchall()
+            )
+
+    assert escalations() == 1
+    wf = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    wf.submit_review(task_id, "master-1", kind="code_review", verdict="fail", summary="redo")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
+    wf.submit_work(
+        task_id, "ap-core", summary="again", changed_files=[],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )  # fmt: skip
+    before = len(_nudges_to(tmp_path, "master-1"))
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    assert len(_nudges_to(tmp_path, "master-1")) == before  # the wait restarted
+    for _ in range(2):
+        _round(tmp_path, clock)
+    assert len(_nudges_to(tmp_path, "master-1")) == before + 2
+    assert escalations() == 2

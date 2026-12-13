@@ -330,12 +330,15 @@ def _review_waits(
         if task["state"] != "in_review":
             continue
         task_id = str(task["task_id"])
-        since = parse_iso(repo.review_wait_since(conn, task_id))
+        wait = repo.review_wait_since(conn, task_id)
+        since = parse_iso(wait[0]) if wait else None
         waited = since is None or (now - since).total_seconds() / 60.0 >= wait_min
         for kind, verb, who in pending_reviews(conn, task, master):
             details: dict[str, Any] = {"task_id": task_id, "review_kind": kind, "verb": verb}
-            if since is not None:
+            if wait is not None and since is not None:
+                # A new submit or verdict starts a new cycle: counts and alerts start over.
                 details["waiting_since"] = since.isoformat()
+                details["cycle"] = wait[1]
             if who is None:
                 items.append(
                     _item(
@@ -526,6 +529,11 @@ def _collect_items(
     return items
 
 
+def _nudge_key(it: dict[str, Any], target: str) -> str:
+    cycle = (it.get("details") or {}).get("cycle")
+    return f"{it['item_id']}:{target}" + (f"#{cycle}" if cycle is not None else "")
+
+
 def _dispatch_nudges(
     conn: sqlite3.Connection,
     items: list[dict[str, Any]],
@@ -550,9 +558,13 @@ def _dispatch_nudges(
             continue
         sender = _CONTROLLER if target == actor else actor
         if action == "alert_human":
-            _alert_human(conn, it, sender=sender, now=now, cooldown_min=cooldown_min)
+            _alert_human(
+                conn, it, sender=sender, now=now, cooldown_min=cooldown_min, max_alerts=max_nudges
+            )
             continue
-        nudge_key = f"{it['item_id']}:{target}"
+        nudge_key = _nudge_key(it, target)
+        if details.get("cycle") is not None:
+            repo.clear_nudge(conn, _nudge_key(it, HUMAN))  # the listener is up again
         prev = repo.get_nudge(conn, nudge_key)
         if prev is not None:
             last_dt = parse_iso(prev["last_nudged_at"])
@@ -603,12 +615,18 @@ def _alert_human(
     sender: str,
     now: datetime,
     cooldown_min: float,
+    max_alerts: int,
 ) -> None:
-    """Tell the human that the agent who must act has no listener, once per cooldown."""
+    """Tell the human the agent who must act has no listener: at most ``max_alerts`` times.
+
+    The count restarts when the listener comes back or the work is submitted again.
+    """
     target = str(it["next_actor"])
-    key = f"{it['item_id']}:{HUMAN}"
+    key = _nudge_key(it, HUMAN)
     prev = repo.get_nudge(conn, key)
     if prev is not None:
+        if int(prev["count"]) >= max_alerts:
+            return
         last = parse_iso(prev["last_nudged_at"])
         if last is not None and (now - last).total_seconds() / 60.0 < cooldown_min:
             return
