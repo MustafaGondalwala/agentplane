@@ -290,6 +290,16 @@ def _read_modules(root: Path) -> ModuleMap | str:
         return "modules.toml could not be read; the TOML in .agentplane/modules.toml needs fixing"
 
 
+def _one_line(value: object) -> str:
+    """Collapse a value from modules.toml to one printable line.
+
+    A line break, a tab or another control character becomes a space, and runs of
+    spaces collapse to one, so a value can never start a new line of a pack.
+    """
+    printable = "".join(ch if ch.isprintable() else " " for ch in str(value))
+    return " ".join(printable.split())
+
+
 def _brief(module: Module) -> str:
     fields = (
         ("role", module.role),
@@ -303,7 +313,10 @@ def _brief(module: Module) -> str:
         ("scopes", ", ".join(module.scopes)),
         ("depends_on", ", ".join(module.depends_on)),
     )
-    return "\n".join([module.title, *(f"{name}: {value}" for name, value in fields if value)])
+    cleaned = ((name, _one_line(value)) for name, value in fields)
+    return "\n".join(
+        [_one_line(module.title), *(f"{name}: {value}" for name, value in cleaned if value)]
+    )
 
 
 def _selected(
