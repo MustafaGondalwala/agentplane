@@ -365,7 +365,7 @@
     },
     {
       "name": "plane_knowledge",
-      "description": "Propose a knowledge entry. Action: propose (title; optional summary).",
+      "description": "Propose a knowledge entry. Action: propose. title, summary and evidence are required; kind is optional. The result says candidate: saved, known or not_saved.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -378,11 +378,29 @@
           },
           "title": {
             "type": "string",
-            "description": "propose: what was learned, one line."
+            "description": "propose: what was learned, one line. Required."
           },
           "summary": {
             "type": "string",
-            "description": "propose: the detail."
+            "description": "propose: the detail. Required."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "propose: required. Repository files that show it, such as src/x.py or src/x.py:10-12."
+          },
+          "kind": {
+            "type": "string",
+            "description": "propose: optional. Default gotcha.",
+            "enum": [
+              "gotcha",
+              "invariant",
+              "decision",
+              "contract",
+              "benchmark"
+            ]
           },
           "agent_id": {
             "type": "string",

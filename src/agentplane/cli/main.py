@@ -36,6 +36,7 @@ from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
     ResolvedProject,
     add_project,
+    candidates_git_notice,
     configured_port,
     default_config_path,
     ensure_bearer_token,
@@ -100,6 +101,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
+from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -759,6 +761,10 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
+        notice = candidates_git_notice(repo)
+        if notice is not None:
+            # git already tracks candidates.jsonl: init does not touch git; the human runs this.
+            summary["knowledge_git"] = f"candidates.jsonl is tracked by git; you run: {notice}"
         scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
@@ -1185,6 +1191,14 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                session = bind_on_register(
+                    conn,
+                    agent_id=args.id,
+                    actor=actor.strip(),
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                    now=now,
+                )
             reg_pack = for_registration(
                 args.id,
                 role=args.role,
@@ -1195,6 +1209,7 @@ def _run_command(
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
+            out["session"] = session
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
