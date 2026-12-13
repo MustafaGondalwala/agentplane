@@ -83,7 +83,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor, search_eval
+from agentplane.services import bus, controller, monitor, search_eval, usage
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -717,6 +717,8 @@ def build_parser() -> argparse.ArgumentParser:
     add(sub, "mcp", help="Removed: MCP is HTTP only (re-run `agentplane init`)")
     add(sub, "mcp-headers", help="Print the daemon auth header for Claude Code's headersHelper")
     add(sub, "doctor", help="Check project, database, and user token config")
+    sp_usage = add(sub, "usage", help="Tokens per agent and model per day")
+    sp_usage.add_argument("--days", type=int, default=7)
     return p
 
 
@@ -1359,6 +1361,9 @@ def _run_command(
             return 0, wf.board_snapshot(), resolved
         pulls = PullService(sdir, clock=clock)
         return 0, task_verbs.run(args, wf, pulls, actor=_identity(args, env)), resolved
+
+    if cmd == "usage":
+        return 0, usage.report(sdir, days=args.days, clock=clock), resolved
 
     if cmd == "bus" and args.bus_cmd == "stats":
         if not database_file(sdir).exists():

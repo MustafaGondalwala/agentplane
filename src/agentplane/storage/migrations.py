@@ -129,6 +129,34 @@ def _apply_v7(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_USAGE_SQL = """
+CREATE TABLE usage_messages (
+    message_id TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    client TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    output INTEGER NOT NULL
+);
+CREATE INDEX idx_usage_messages_at ON usage_messages (at);
+CREATE TABLE usage_offsets (
+    session_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    offset INTEGER NOT NULL,
+    PRIMARY KEY (session_id, file_name)
+);
+"""
+
+
+def _apply_v8(conn: sqlite3.Connection) -> None:
+    """Add token counts per answer and the read position of each transcript."""
+    for statement in _statements(_USAGE_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -137,6 +165,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=5, apply=_apply_v5),
     Migration(version=6, apply=_apply_v6),
     Migration(version=7, apply=_apply_v7),
+    Migration(version=8, apply=_apply_v8),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
