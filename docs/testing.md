@@ -191,6 +191,29 @@ CI: the `check` job collects `tests/e2e/` under its `pytest --cov` run (Linux, P
 `ui/src` has its own gate in `ui/vitest.config.ts`, enforced in CI by `pnpm test:coverage`: statements and lines
 ≥ 55%, branches ≥ 68%, functions ≥ 46%. These are floors just under the first measurement, not targets.
 
+## Retrieval quality (ADR-0006 section 6)
+
+```bash
+uv run agentplane --json search-eval tests/fixtures/repos/search_eval/queries.jsonl \
+  tests/fixtures/repos/search_eval/repo --provider none
+```
+
+The command prints recall@10 for keyword search and, with vectors, for hybrid search. A question
+counts when any expected file is among the first ten hits.
+
+| Query set | Provider | Keyword recall@10 | Hybrid recall@10 |
+|---|---|---|---|
+| fixture, 50 questions, 54 chunks | `none` | 0.94 | not measured |
+
+`tests/services/test_search_eval.py` fails when keyword recall on the fixture drops below the
+baseline. With 54 chunks, ten hits are a large share of the index, so this number guards against
+regressions and says little about quality on a real repository. Vectors of the `stub` provider carry
+no meaning, so its hybrid number only checks the plumbing.
+
+A real hybrid measurement uses `--provider auto` with Ollama ready, one local model job at a time.
+For a repository that must not be written, add `--state-dir` outside it. Query sets about a private
+repository stay outside this one.
+
 ## 12. Flaky-test policy
 
 - A flaky test is one that fails and passes on the same commit. It is a defect, not a fact of life.

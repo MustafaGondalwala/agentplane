@@ -14,11 +14,27 @@ from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     (tmp_path / "repo" / ".agentplane").mkdir(parents=True)
+    with write_connection(tmp_path / "repo" / ".agentplane") as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coordination",
+            tier="master",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now="2026-12-12T00:00:00+00:00",
+        )
     return tmp_path / "repo"
 
 

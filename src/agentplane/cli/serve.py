@@ -18,6 +18,7 @@ from typing import Any, TextIO
 
 from agentplane.cli.project import (
     DEFAULT_PORT,
+    configured_port,
     default_config_path,
     ensure_bearer_token,
     load_user_config,
@@ -29,6 +30,8 @@ __all__ = [
     "daemon_pid_path",
     "daemon_runtime_dir",
     "main",
+    "port_blocked",
+    "port_busy_detail",
     "port_open",
     "start_detached",
 ]
@@ -77,6 +80,23 @@ def port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def port_busy_detail(port: int, config_path: Path | None) -> str:
+    """Say that ``port`` is taken, and both ways out."""
+    config = default_config_path() if config_path is None else config_path
+    return (
+        f"port {port} is in use by another process. "
+        f"next: agentplane init --port <free port> (saved as [daemon] port in {config}), "
+        f"or stop the process on {port}, then {_NEXT_DETACH}"
+    )
+
+
+def port_blocked(port: int, config_path: Path | None) -> str | None:
+    """Why no daemon can start on ``port``, or None when one can or is already running."""
+    if read_daemon_pid(config_path) is not None or not port_open(port):
+        return None
+    return port_busy_detail(port, config_path)
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -111,7 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the local agentplane daemon (REST /v1, SSE, /mcp, dashboard, scheduler).",
     )
     parser.add_argument(
-        "--port", type=int, default=DEFAULT_PORT, help="Loopback port (default 8766)"
+        "--port", type=int, help="Loopback port (default: [daemon] port in the config, else 8766)"
     )
     parser.add_argument(
         "--rotate",
@@ -168,10 +188,7 @@ def start_detached(
             "next": None,
         }
     if port_open(port):
-        detail = (
-            f"port {port} is in use by another process. "
-            f"next: stop the process on {port}, then {_NEXT_DETACH}"
-        )
+        detail = port_busy_detail(port, config_path)
         return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
     directory = daemon_runtime_dir(config_path)
     directory.mkdir(parents=True, exist_ok=True)
@@ -379,6 +396,8 @@ def _serve_child(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``agentplane serve``."""
     args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.port is None:
+        args.port = configured_port(args.config)
     if args.detach_child:
         return _serve_child(args)
     if args.rotate and (read_daemon_pid(args.config) is not None or port_open(args.port)):
@@ -400,6 +419,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         stream = sys.stdout if outcome["ok"] else sys.stderr
         stream.write(str(outcome["detail"]) + "\n")
         return 0 if outcome["ok"] else 1
+    if port_open(args.port):
+        sys.stderr.write(port_busy_detail(args.port, args.config) + "\n")
+        return 1
     return _serve_foreground(args)
 
 
