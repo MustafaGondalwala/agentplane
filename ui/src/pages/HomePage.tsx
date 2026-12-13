@@ -43,10 +43,17 @@ export function HomeView({
         <div class="stack">
           <section aria-labelledby="attention-heading">
             <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
+            {projects
+              .filter((project) => project.readable === false)
+              .map((project) => (
+                <p key={`unreadable-${project.id}`}>
+                  Project {project.name} could not be read, its decisions are missing here.
+                </p>
+              ))}
             {model.attention === null ? (
-              <p>No attention list was returned.</p>
+              <p>The waiting decisions could not be loaded.</p>
             ) : model.attention.length === 0 ? (
-              <p>Nothing needs you right now.</p>
+              projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
             ) : (
               <ul class="stack">
                 {model.attention.map((item) => (
@@ -55,6 +62,20 @@ export function HomeView({
                       {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
                     </span>{" "}
                     {item.link ? <a href={item.link}>Open</a> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section aria-labelledby="progress-heading">
+            <h2 id="progress-heading">In progress ({model.in_progress.length})</h2>
+            {model.in_progress.length === 0 ? (
+              <p>No task is in progress.</p>
+            ) : (
+              <ul class="stack">
+                {model.in_progress.map((item) => (
+                  <li key={`${item.project}/${item.id}`}>
+                    <a href={item.link}>{item.title}</a> · project {item.project}
                   </li>
                 ))}
               </ul>
@@ -96,7 +117,9 @@ export function HomeView({
                             : `${project.agents_active}/${project.agents_total}`}
                         </td>
                         <td data-label="Listeners">{listenerCell(project)}</td>
-                        <td data-label="Last activity">{formatTime(project.last_activity_at)}</td>
+                        <td data-label="Last activity">
+                          {project.readable === false ? "could not be read" : formatTime(project.last_activity_at)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -112,7 +135,7 @@ export function HomeView({
                 {count(model.coordination.tickets_open)} · Threads open {count(model.coordination.threads_open)}
               </p>
             ) : (
-              <p>Coordination counts were not included in the project list.</p>
+              <p>No coordination counts yet.</p>
             )}
           </section>
           <section aria-labelledby="daemon-heading">

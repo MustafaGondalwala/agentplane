@@ -25,6 +25,20 @@ agentplane --as core-1 ticket raise-concern --title "Parser drops the last line"
 It shows up in the QA agent's `sync` output and on the dashboard's Tickets page. There is no way yet to
 accept or decline a concern. The QA agent reports a ticket for it instead, and the concern stays open.
 
+## A ticket with a task
+
+After `ticket promote`, the ticket follows its task and you work on the task, not on the ticket:
+
+| Task | Ticket |
+|---|---|
+| assigned or waiting at Gate 1 | `assigned`, owned by the task's assignee |
+| in progress, in review or waiting at Gate 2 | `fixing` |
+| Gate 2 approved | `fixed`; QA is woken to verify it on `main` |
+| cancelled or rejected | `triaged` again, with no owner and no task |
+
+While the task is open the ticket sends no reminders, and `assign`, `start`, `eta` and `fixed` are refused.
+QA still verifies and the master still closes. If QA fails the fix, the owner repairs it on the ticket.
+
 ## The ticket lifecycle
 
 An owned ticket stays in `sync` until it is finished. It ends a `listen` only while the owner has not acted on it, after its ETA passes, or after someone else acts on it.
