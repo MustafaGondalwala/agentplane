@@ -208,6 +208,7 @@ describe("dashboard pages", () => {
     expect(home.textContent).toContain("Could not load projects.");
     const emptyHome: HomeModel = {
       attention: [],
+      in_progress: [],
       projects: [],
       coordination: { agents_active: 0, tickets_open: 0, threads_open: 0 },
       daemon: { state: "ok", version: "0.1.0", port: null, schema_version: null, doctor: [] },

@@ -2,6 +2,7 @@ import { ageBetween } from "../format";
 import type {
   AgentListItem,
   AttentionItem,
+  InProgressItem,
   AttentionKind,
   CiStatus,
   Concern,
@@ -241,6 +242,17 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
   };
 }
 
+function mapInProgress(row: Record<string, unknown>): InProgressItem | null {
+  const id = str(row.id);
+  if (!id) return null;
+  return {
+    id,
+    project: str(row.project),
+    title: str(row.title, id),
+    link: str(row.link),
+  };
+}
+
 export function normalizeHealth(body: unknown): DaemonStatus {
   const row = isRecord(body) ? body : {};
   const doctorRows = asRows(row.doctor);
@@ -279,8 +291,12 @@ export function normalizeHome(projectsBody: unknown, healthBody: unknown | null)
         threads_open: numOrNull(projectsRow.coordination.threads_open),
       } satisfies CoordinationSummary)
     : null;
+  const inProgress = asRows(projectsRow.in_progress)
+    .map(mapInProgress)
+    .filter((item): item is InProgressItem => item !== null);
   return {
     attention,
+    in_progress: inProgress,
     projects: normalizeProjectList(projectsBody),
     coordination,
     daemon: healthBody === null ? null : normalizeHealth(healthBody),

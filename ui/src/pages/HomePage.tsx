@@ -43,9 +43,7 @@ export function HomeView({
         <div class="stack">
           <section aria-labelledby="attention-heading">
             <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
-            {model.attention === null ? (
-              <p>No attention list was returned.</p>
-            ) : model.attention.length === 0 ? (
+            {model.attention === null || model.attention.length === 0 ? (
               <p>Nothing needs you right now.</p>
             ) : (
               <ul class="stack">
@@ -55,6 +53,20 @@ export function HomeView({
                       {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
                     </span>{" "}
                     {item.link ? <a href={item.link}>Open</a> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section aria-labelledby="progress-heading">
+            <h2 id="progress-heading">In progress ({model.in_progress.length})</h2>
+            {model.in_progress.length === 0 ? (
+              <p>No task is in progress.</p>
+            ) : (
+              <ul class="stack">
+                {model.in_progress.map((item) => (
+                  <li key={`${item.project}/${item.id}`}>
+                    <a href={item.link}>{item.title}</a> · project {item.project}
                   </li>
                 ))}
               </ul>
@@ -112,7 +124,7 @@ export function HomeView({
                 {count(model.coordination.tickets_open)} · Threads open {count(model.coordination.threads_open)}
               </p>
             ) : (
-              <p>Coordination counts were not included in the project list.</p>
+              <p>No coordination counts yet.</p>
             )}
           </section>
           <section aria-labelledby="daemon-heading">

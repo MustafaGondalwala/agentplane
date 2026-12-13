@@ -53,8 +53,16 @@ export interface DaemonStatus {
   doctor: DoctorCheck[];
 }
 
+export interface InProgressItem {
+  id: string;
+  project: string;
+  title: string;
+  link: string;
+}
+
 export interface HomeModel {
   attention: AttentionItem[] | null;
+  in_progress: InProgressItem[];
   projects: ProjectSummary[];
   coordination: CoordinationSummary | null;
   daemon: DaemonStatus | null;
