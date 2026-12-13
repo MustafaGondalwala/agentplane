@@ -5,6 +5,7 @@ import { useRead } from "../api/useRead";
 import { GateDecision } from "../components/GateDecision";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
+import { TaskUsagePanel } from "../components/TaskUsage";
 import { formatTime, projectHref, requestId } from "../format";
 import { COLUMN_LABEL, stageName } from "../model/board";
 import { useProject } from "../project-context";
@@ -116,6 +117,7 @@ export function TaskView({
           ) : started && task.state !== "done" && task.state !== "cancelled" ? (
             <p>Gate 2 opens after QA verdict.</p>
           ) : null}
+          {detail?.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
           <section aria-labelledby="plans-heading">
             <h2 id="plans-heading">Plans</h2>
             {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}
