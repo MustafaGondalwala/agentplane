@@ -72,7 +72,8 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - Refresh: `gate.*`, `alert.*`, `ticket.*`, `thread.escalated`, `listener.*`.
 
 **`ProjectList`**
-- `projects[]`: `{id, name, repo_label, open_tasks, pending_gates, agents_active, agents_total, listeners_up, listeners_total, last_activity_at}`
+- `projects[]`: `{id, name, repo_label, open_tasks, pending_gates, agents_active, agents_total, listeners_up, listeners_total, last_activity_at}`; a project with no database has nulls; a project whose database cannot be read has readable false and nulls, and Home says it could not be read.
+- Served by `GET /v1/projects`, which also returns `attention[]` (the waiting gates, as `HomeAttention` items), `in_progress[]` (`{id, project, title, link}` for each task in progress, linking to its task page), `coordination` and `as_of`.
 - Refresh: any event in that project (coalesced per project).
 
 **`CoordinationSummary`**: `agents_active, tickets_open, threads_open` across projects.

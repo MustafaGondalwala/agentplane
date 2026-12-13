@@ -21,6 +21,7 @@ __all__ = [
     "DatabaseNotFoundError",
     "database_file",
     "read_connection",
+    "try_write_connection",
     "write_connection",
 ]
 
@@ -94,6 +95,30 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
         else:
             if conn.in_transaction:
                 conn.execute("COMMIT;")
+    finally:
+        conn.close()
+
+
+@contextlib.contextmanager
+def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
+    """One write transaction on an existing database, or an error at once when it is busy.
+
+    For bookkeeping that may be skipped: it never waits and never migrates.
+    """
+    path = database_file(_require_state_dir(state_dir))
+    if not path.is_file():
+        raise DatabaseNotFoundError(f"plane database does not exist: {path}")
+    conn = sqlite3.connect(str(require_inside(state_dir, path)), timeout=0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK;")
+            raise
+        else:
+            conn.execute("COMMIT;")
     finally:
         conn.close()
 
