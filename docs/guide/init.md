@@ -42,6 +42,9 @@ comes last, and only on a terminal. With a daemon already running there is no ne
 steps that restart it. `--yes` also installs a login item unless `--no-autostart` is given. A daemon started
 with `agentplane serve` in the foreground, on the configured port, counts as running.
 
+`init` and `uninstall` change only a block in `AGENTS.md` that is exactly what `init` wrote. A marker line
+that belongs to no such block, or a block you edited, leaves the file unchanged; the warning names the lines.
+
 In a script or any other non-interactive shell, client files and the module map are written only with
 `--yes`. Without it, `init` names the command that does it later: `agentplane scan --accept` writes
 `modules.toml` from the proposal when there is none. Only a person at an interactive terminal can run it;

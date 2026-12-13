@@ -119,4 +119,5 @@ def test_a_lone_marker_does_not_print_the_users_text(
 
     shown = capsys.readouterr()
     assert "tok-notes" not in shown.out + shown.err
-    assert "+## agentplane" in shown.err
+    # Only a marker inside a sentence is user text; a lone marker line leaves the file alone.
+    assert ("+## agentplane" in shown.err) is notes.startswith("agentplane writes")

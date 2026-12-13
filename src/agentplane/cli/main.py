@@ -1745,7 +1745,17 @@ class _HeldLink(io.StringIO):
 
 
 def _only_ours(repo: Path, name: str, text: str) -> bool:
-    """True when ``name`` holds nothing but what ``init`` writes, so no value of the user."""
+    """True when ``name`` holds nothing but what ``init`` writes, so no value of the user.
+
+    Anything unexpected in a file of the user means it is not only ours.
+    """
+    try:
+        return _matches_init(repo, name, text)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def _matches_init(repo: Path, name: str, text: str) -> bool:
     if name == "AGENTS.md":
         return text.strip() == AGENTS_BLOCK.strip()
     if name == ".agentplane/.gitignore":
@@ -1756,10 +1766,7 @@ def _only_ours(repo: Path, name: str, text: str) -> bool:
             proposed.is_file()
             and text.splitlines()[1:] == proposed.read_text(encoding="utf-8").splitlines()[1:]
         )
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return False
+    data = json.loads(text)
     if name == ".mcp.json":
         servers = data.get("mcpServers") if set(data) == {"mcpServers"} else None
         if not isinstance(servers, dict) or set(servers) != {"agentplane"}:

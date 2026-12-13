@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agentplane.cli.main import main
+from agentplane.cli.main import _only_ours, main
 from agentplane.cli.serve import read_daemon_pid
 
 
@@ -165,3 +165,41 @@ def test_ignored_files_and_files_init_did_not_write_are_left_out(
     assert ".mcp.json" not in _listed(footer, "Commit these files")
     assert ".mcp.json" not in _listed(footer, "Check these for secrets")
     assert "AGENTS.md" in _listed(footer, "Commit these files")
+
+
+_ODD = {
+    ".claude/settings.json": [
+        '{"hooks": {"Stop": null}}',
+        '{"hooks": {"Stop": [null]}}',
+        '{"hooks": {"Stop": [{"hooks": null}]}}',
+        "5",
+    ],
+    ".mcp.json": ["null", '{"mcpServers": {"agentplane": null}}'],
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "content"), [(name, text) for name, texts in _ODD.items() for text in texts]
+)
+def test_odd_user_json_is_not_ours_and_does_not_crash_init(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    content: str,
+) -> None:
+    _fake_daemon(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    assert _init(tmp_path, "--yes") == 0
+    repo = tmp_path / "app"
+    (repo / name).write_text(content, encoding="utf-8")
+    assert _only_ours(repo, name, content) is False
+    capsys.readouterr()
+
+    # Without --yes init writes nothing; what it cannot merge at all it refuses as before.
+    code = _init(tmp_path)
+
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    if code == 0:
+        assert name not in _listed(err, "Commit these files").split()
