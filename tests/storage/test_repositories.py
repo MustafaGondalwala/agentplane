@@ -85,7 +85,37 @@ def test_settings_default_then_override(tmp_path: Path) -> None:
 def test_no_default_agent_ids_are_built_in(tmp_path: Path) -> None:
     assert settings.DEFAULT_SETTINGS["qa_agent"] == ""
     assert settings.DEFAULT_SETTINGS["knowledge_agent"] == ""
-    assert settings.DEFAULT_SETTINGS["monitor_bg_jobs_file"] == ""
+
+
+_REMOVED_UNREAD_SETTINGS = (
+    "cursor_subagent_models",
+    "agy_subagent_models",
+    "wake_alerts",
+    "monitor_bg_jobs_file",
+    "controller_mode",
+    "controller_cooldown_m",
+    "controller_bg_idle_s",
+    "controller_locks_file",
+    "controller_knowledge_dir",
+)
+
+
+def test_settings_nothing_reads_are_gone_and_the_controller_keys_have_defaults(
+    tmp_path: Path,
+) -> None:
+    for key in _REMOVED_UNREAD_SETTINGS:
+        assert key not in settings.DEFAULT_SETTINGS, key
+    assert settings.DEFAULT_SETTINGS["controller_nudge_cooldown_min"] == "15"
+    assert settings.DEFAULT_SETTINGS["controller_max_nudges"] == "2"
+
+
+def test_a_stored_value_of_a_removed_setting_breaks_nothing(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        settings.set_setting(conn, "controller_mode", "off", now="t1")
+        assert settings.get_setting(conn, "controller_mode") == "off"
+        merged = settings.all_settings(conn)
+        assert merged["controller_mode"] == "off"
+        assert merged["max_rounds"] == "20"
 
 
 def test_session_bind_resolve_and_rebind(tmp_path: Path) -> None:
