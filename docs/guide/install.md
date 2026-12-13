@@ -31,9 +31,10 @@ agentplane self-test
 
 `self-test` needs no project: it works on a temporary database.
 
-To update, stop the daemon, reinstall with `--reinstall` (in a clone, pull first), run `agentplane upgrade`
-in each project, and start the daemon again. When the database is from an older version, `upgrade` first copies it to
-`backups/plane-before-upgrade.db`. How to stop and restart the daemon is in
-[stop or restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
+To update, stop the daemon, reinstall with `--reinstall --python 3.12`, run `agentplane upgrade` in each project,
+and start the daemon again. Use the URL from the install step above, or from a clone, pull it and run the same
+command with `.` in place of the URL, inside the clone. When the database is from an older version, `upgrade` first
+copies it to `backups/plane-before-upgrade.db`. The README's Update section has each command, and how to stop and
+restart the daemon is in [stop or restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
 
 Next: [set up a project](init.md).

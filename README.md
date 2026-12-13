@@ -134,13 +134,21 @@ Stop the daemon first. There is no stop command: kill the process whose pid is i
 The daemon is shared by all your repositories, so they all wait until you start it again.
 
 ```sh
-kill "$(cat ~/.config/agentplane/daemon.pid)"
+kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
 ```
 
-Reinstall the new version from git, or from a clone after you pull it:
+Reinstall the new version from git. `--python 3.12` makes uv use a Python this version supports (3.11 to 3.13);
+without it, uv may pick a newer one:
 
 ```sh
-uv tool install --reinstall git+https://github.com/MustafaGondalwala/agentplane
+uv tool install --reinstall --python 3.12 git+https://github.com/MustafaGondalwala/agentplane
+```
+
+If you work from a clone, pull it first, then install from the clone itself, not from GitHub. Run this inside the
+clone:
+
+```sh
+uv tool install --reinstall --python 3.12 .
 ```
 
 Then run `agentplane upgrade` in each project. When the database is from an older version, `upgrade` first copies
