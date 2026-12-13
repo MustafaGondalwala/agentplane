@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -276,3 +277,120 @@ def test_an_unreadable_file_and_a_failing_count_do_not_end_the_sweep(
     monkeypatch.setattr(usage, "collect", fail)
     summary = loop.DaemonScheduler(config_path=config, clock=_clock).tick_once()
     assert "error" not in summary["projects"]["demo"]
+
+
+def _antigravity(home: Path, session_id: str, *lines: dict[str, Any]) -> None:
+    folder = home / ".gemini" / "antigravity" / "brain" / session_id / ".system_generated" / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    (folder / "transcript.jsonl").write_text(text, encoding="utf-8")
+
+
+def _step(index: object, output: int = 5, **more: Any) -> dict[str, Any]:
+    return {
+        "step_index": index,
+        "created_at": "2026-12-13T12:00:00Z",
+        "model": "model-g",
+        "content": PROMPT,
+        "thinking": PROMPT,
+        "input_tokens": 10,
+        "cache_read_tokens": 30,
+        "output_tokens": output,
+        **more,
+    }
+
+
+def _bind(repo: Path, agent_id: str, session_id: str, runtime: str, *, on: bool = False) -> None:
+    with write_connection(repo / ".agentplane") as conn:
+        sessions.bind_session(conn, session_id, agent_id, runtime=runtime, now=NOW.isoformat())
+        if on:
+            settings.set_setting(conn, usage.ANTIGRAVITY_SETTING, "true", now=NOW.isoformat())
+
+
+def test_antigravity_is_not_read_until_its_own_setting_is_on(tmp_path: Path) -> None:
+    repo, home = _project(tmp_path)  # the Claude Code setting is on
+    _bind(repo, "cursor-1", "ag-1", "antigravity")
+    _antigravity(home, "ag-1", _step(1))
+    assert usage.collect(repo / ".agentplane", clock=_clock, home=home) == 0
+    report = usage.report(repo / ".agentplane", clock=_clock)
+    assert report["rows"] == []
+    assert report["not_measured_reasons"]["cursor-1"] == "usage.read_antigravity is off"
+
+
+def test_antigravity_counts_without_text_and_without_cache_write(tmp_path: Path) -> None:
+    repo, home = _project(tmp_path, enabled=False)
+    _bind(repo, "w1", "ag-1", "antigravity", on=True)
+    _antigravity(
+        home,
+        "ag-1",
+        _step(1),
+        _step(1, output=9),
+        _step(2, model=None),
+        _step("x"),
+        {"step_index": 3, "created_at": "2026-12-13T12:00:00Z", "content": PROMPT},
+    )
+    _antigravity(home, "ag-unbound", _step(1, output=1000))
+    _transcript(home, "chat-1", _line("m1", 500))  # Claude Code is off
+    usage.collect(repo / ".agentplane", clock=_clock, home=home)
+    usage.collect(repo / ".agentplane", clock=_clock, home=home)
+    rows = _rows(repo)
+    assert [(r["client"], r["model"], r["answers"], r["output"]) for r in rows] == [
+        ("antigravity", "model-g", 1, 9),
+        ("antigravity", "unknown", 1, 5),
+    ]
+    assert rows[0]["cache_write"] is None and rows[0]["cache_read"] == 30
+    stored = database_file(repo / ".agentplane").read_bytes()
+    assert PROMPT.encode() not in stored
+
+
+def test_a_linked_antigravity_file_outside_its_folder_is_not_read(tmp_path: Path) -> None:
+    repo, home = _project(tmp_path, enabled=False)
+    _bind(repo, "w1", "ag-1", "antigravity", on=True)
+    brain = home / ".gemini" / "antigravity" / "brain"
+    logs = brain / "ag-1" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(json.dumps(_step(1)) + "\n", encoding="utf-8")
+    (logs / "transcript.jsonl").symlink_to(outside)
+    assert usage.collect(repo / ".agentplane", clock=_clock, home=home) == 0
+
+
+def test_each_unmeasured_agent_has_a_reason(tmp_path: Path) -> None:
+    repo, _ = _project(tmp_path, enabled=False)
+    report = usage.report(repo / ".agentplane", clock=_clock)
+    assert report["not_measured_reasons"] == {
+        "cursor-1": "no chat is bound to this agent",
+        "w1": "usage.read_transcripts is off",
+    }
+    _bind(repo, "cursor-1", "cur-1", "cursor")
+    reasons = usage.report(repo / ".agentplane", clock=_clock)["not_measured_reasons"]
+    assert reasons["cursor-1"].startswith("Cursor keeps no token counts")
+
+
+def test_an_agent_cannot_turn_antigravity_reading_on(tmp_path: Path) -> None:
+    repo, _ = _project(tmp_path, enabled=False)
+    with write_connection(repo / ".agentplane") as conn, pytest.raises(PermissionError):
+        roles.change_setting(
+            conn, usage.ANTIGRAVITY_SETTING, "true", human_via=None, now=NOW.isoformat()
+        )
+
+
+@pytest.mark.parametrize("runtime", ["cursor", "antigravity"])
+def test_an_unbound_chat_is_told_how_to_bind(
+    tmp_path: Path,
+    runtime: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, _ = _project(tmp_path)
+    event = "sessionStart" if runtime == "cursor" else "SessionStart"
+
+    def start(session_id: str) -> str:
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"conversationId": session_id})))
+        argv = ["hook", runtime, event]
+        assert main(argv, env={}, cwd=repo) == 0
+        return str(json.loads(capsys.readouterr().out).get("additional_context", ""))
+
+    assert f"--session new-1 --runtime {runtime}" in start("new-1")
+    assert "not bound" not in start("chat-1")
+    assert start("bad id; rm -rf") == ""

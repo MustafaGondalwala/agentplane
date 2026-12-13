@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 __all__ = [
+    "bound_runtimes",
     "bound_sessions",
     "delete_before",
     "has_before",
@@ -24,6 +25,14 @@ def bound_sessions(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         "JOIN agents a ON a.agent_id = s.agent_id ORDER BY s.session_id"
     ).fetchall()
     return [(str(row["session_id"]), str(row["agent_id"])) for row in rows]
+
+
+def bound_runtimes(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The apps of each agent's bound chats, as the binding said."""
+    found: dict[str, set[str]] = {}
+    for row in conn.execute("SELECT agent_id, runtime FROM sessions").fetchall():
+        found.setdefault(str(row["agent_id"]), set()).add(str(row["runtime"]))
+    return found
 
 
 def offset(conn: sqlite3.Connection, session_id: str, file_name: str) -> int:
