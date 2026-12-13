@@ -38,6 +38,7 @@ _WAKE_WORKFLOW_KINDS = frozenset(
         "task.assigned",
         "task.reassigned",
         "task.unblocked",
+        "task.cancelled",
         "task.ready_for_review",
         "task.ready_for_qa",
         "plan.submitted",

@@ -18,6 +18,7 @@ from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import workflow as workflow_repo
 
 __all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
 
@@ -129,13 +130,34 @@ def _poll_wake_events(
             and is_moderator(conn, str(ev.get("from_agent") or ""))
         }
         for ev in rows:
-            if bus.is_wake_event(ev, moderator_senders=moderators):
+            if bus.is_wake_event(ev, moderator_senders=moderators) or _is_assigned_task_block(
+                conn, ev, agent_id, aliases
+            ):
                 wake_events.append(ev)
         scan_from = max(scan_from, max(int(ev["seq"]) for ev in rows))
         local_seen_seq = max(local_seen_seq, scan_from)
         if len(rows) < batch_limit:
             break
     return wake_events, local_seen_seq
+
+
+def _is_assigned_task_block(
+    conn: Any,
+    ev: Mapping[str, Any],
+    agent_id: str,
+    aliases: list[str],
+) -> bool:
+    """Wake the task's assignee when ``task.blocked`` is broadcast to ``all``."""
+    if ev.get("kind") != "task.blocked" or ev.get("to_agent") != "all":
+        return False
+    task_id = ev.get("task_id")
+    if not task_id:
+        return False
+    task = workflow_repo.get_task(conn, str(task_id))
+    if task is None:
+        return False
+    assignee = str(task.get("assignee") or "")
+    return bool(assignee and (assignee == agent_id or assignee in aliases))
 
 
 def _wait_for_wake(

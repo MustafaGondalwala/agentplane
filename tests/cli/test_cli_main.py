@@ -2013,6 +2013,79 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     assert rc_plan == 0
     assert "plan.validation_failed" in msg_plan
 
+    # 7) Stop/change events wake the assignee (cancel, block, reassign, rejected, changes_requested)
+    from agentplane.services.workflow import WorkflowEngine
+
+    wf = WorkflowEngine(sdir, knowledge=ks)
+    t_cancel = wf.create_task("t1", "d1", created_by="ap-master")["task_id"]
+    wf.assign_task(t_cancel, "core-1", assigned_by="ap-master")
+    rc_s, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s == 0
+    wf.cancel_task(t_cancel, "stop", actor="ap-master")
+    rc_c, msg_c = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_c == 0
+    assert "task.cancelled" in msg_c
+
+    t_block = wf.create_task("t2", "d2", created_by="ap-master")["task_id"]
+    wf.assign_task(t_block, "core-1", assigned_by="ap-master")
+    rc_s2, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s2 == 0
+    _run_json(
+        ["--config", str(cfg), "--as", "ap-master", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    wf.block_task(t_block, "waiting", actor="ap-master")
+    rc_b, msg_b = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_b == 0
+    assert "task.blocked" in msg_b
+    # Unrelated agent does not wake on task.blocked
+    rc_other, _ = run_listener(sdir, "ap-master", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+    assert rc_other == 2
+
+    rc_s3, _ = _run_json(
+        ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_s3 == 0
+    for kind, ch in (
+        ("task.reassigned", "task"),
+        ("gate.rejected", "gate"),
+        ("gate.changes_requested", "gate"),
+    ):
+        with write_connection(sdir) as conn:
+            bus.publish(
+                conn,
+                channel=ch,
+                from_agent="ap-master",
+                to_agent="core-1",
+                kind=kind,
+                summary=f"{kind} notice",
+                now="2026-01-01T00:00:06Z",
+            )
+        rc_k, msg_k = run_listener(sdir, "core-1", timeout_s=0.05, poll_s=0.01, clock=lambda: START)
+        assert rc_k == 0
+        assert kind in msg_k
+        _run_json(
+            ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+
 
 def test_bus_publish_wake_broadcast_permissions_and_delivery(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
