@@ -46,3 +46,4 @@ jobs:
           uv build
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/py.typed'
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/index.html'
+          python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/assets/'
