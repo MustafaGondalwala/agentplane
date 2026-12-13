@@ -75,7 +75,7 @@ from agentplane.cli.serve import (
     read_daemon_pid,
     start_detached,
 )
-from agentplane.cli.verbs import require_human_terminal, terminal_human
+from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
@@ -723,13 +723,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ask.add_argument("--to", required=True)
     sp_ask.add_argument("--question", required=True)
     sp_ask.add_argument("--order", action="store_true")
-    sp_ask.add_argument("--deadline", type=float, default=30.0)
+    sp_ask.add_argument("--deadline", type=minutes_value, default=30.0)
 
     sp_rep = add(sub, "reply", help="Reply in a thread")
     sp_rep.add_argument("--thread", required=True)
     sp_rep.add_argument("--status", required=True)
     sp_rep.add_argument("--body", required=True)
-    sp_rep.add_argument("--eta", type=float, default=None)
+    sp_rep.add_argument("--eta", type=minutes_value, default=None)
 
     sp_th = add(sub, "thread", help="Thread commands")
     th_sub = sp_th.add_subparsers(dest="th_cmd", required=True)

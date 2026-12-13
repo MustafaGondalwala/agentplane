@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.verbs import AddParser
+from agentplane.cli.verbs import AddParser, minutes_value
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso
 from agentplane.services.talk import Talk
@@ -21,7 +21,9 @@ def add_parsers(add: AddParser, thread_sub: Any, bus_sub: Any) -> None:
     sp = add(thread_sub, "extend", help="Master or human: resume a paused thread")
     sp.add_argument("--id", required=True)
     sp.add_argument("--rounds", type=int, default=20, help="Extra rounds")
-    sp.add_argument("--minutes", type=float, default=30.0, help="New deadline if expired")
+    sp.add_argument(
+        "--minutes", type=minutes_value, default=30.0, help="New deadline if expired (5 or 5m)"
+    )
     sp.add_argument("--note", default="")
 
     sp = add(bus_sub, "poll", help="Events addressed to --as that it has not read")

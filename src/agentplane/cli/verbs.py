@@ -32,6 +32,24 @@ def json_list(raw: str) -> list[Any]:
     return value
 
 
+def minutes_value(raw: str) -> float:
+    """Argparse type: minutes as a number, with an optional m, min or mins suffix (5, 5m, 5 min)."""
+    text = raw.strip().lower()
+    for suffix in ("minutes", "mins", "min", "m"):
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+            break
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"minutes must be a number such as 5 or 5m, not {raw!r}"
+        ) from exc
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"minutes must be more than 0, not {raw!r}")
+    return value
+
+
 def json_object(raw: str) -> dict[str, Any]:
     """Argparse type: a JSON object."""
     try:
