@@ -108,6 +108,14 @@ class RateLimitedError(ApiError):
     http_status = 429
 
 
+class SchemaNewerError(ApiError):
+    """The project database was written by a newer agentplane; nothing was changed."""
+
+    code = "schema_newer"
+    http_status = 409
+    cli_exit = 1
+
+
 class InternalError(ApiError):
     code = "internal"
     http_status = 500

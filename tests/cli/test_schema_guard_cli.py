@@ -1,0 +1,187 @@
+"""Every entry point refuses a newer database and changes nothing (task_4f868ec39e).
+
+The CLI, the hook, listen, doctor, the MCP tool call, the scheduler sweep and the Home list all
+meet the same newer file; each one refuses it with the message, and its bytes stay the same.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.api.errors import SchemaNewerError
+from agentplane.api.routes import ApiRouter
+from agentplane.cli import main as cli_main
+from agentplane.cli.listen import _wait_for_wake
+from agentplane.cli.project import add_project
+from agentplane.mcp.http import McpHttpHandler
+from agentplane.scheduler.loop import DaemonScheduler
+from agentplane.services.home import home_overview
+from agentplane.storage.db import database_file, write_connection
+from agentplane.storage.migrations import NewerDatabaseError
+
+START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
+
+
+def _project(tmp_path: Path, name: str, newer: bool = False) -> tuple[Path, Path]:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / name
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    with write_connection(state):
+        pass
+    if newer:
+        conn = sqlite3.connect(str(database_file(state)))
+        try:
+            conn.execute("PRAGMA user_version = 99")
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    add_project(repo, project_id=name, name=name, config_path=cfg)
+    return cfg, repo
+
+
+def _text(out: str, err: str) -> str:
+    return out + err
+
+
+def test_cli_commands_refuse_a_newer_database_and_keep_its_bytes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+    db = database_file(repo / ".agentplane")
+    before = db.read_bytes()
+
+    for argv in (["task", "list"], ["upgrade"]):
+        rc = cli_main.main(["--config", str(cfg), *argv], env={}, cwd=repo)
+        captured = capsys.readouterr()
+        assert rc != 0, argv
+        assert "99" in _text(captured.out, captured.err), argv
+        assert "Traceback" not in _text(captured.out, captured.err), argv
+
+    assert db.read_bytes() == before
+
+
+def test_doctor_says_ahead_not_behind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+
+    cli_main.main(["--json", "--config", str(cfg), "doctor"], env={}, cwd=repo)
+    captured = capsys.readouterr()
+    text = _text(captured.out, captured.err)
+
+    assert "ahead of this agentplane" in text
+    assert "is behind" not in text
+
+
+def test_the_hook_writes_the_refusal_to_stderr_and_exits_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+
+    def refuse(args: Any, **_: Any) -> Any:
+        raise NewerDatabaseError(99, 7)
+
+    monkeypatch.setattr(cli_main, "_run_command", refuse)
+    rc = cli_main.main(["--config", str(cfg), "hook", "claude", "PreToolUse"], env={}, cwd=repo)
+
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "99" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_listen_ends_with_the_message_and_exit_one(tmp_path: Path) -> None:
+    _cfg, repo = _project(tmp_path, "demo", newer=True)
+    state = repo / ".agentplane"
+    pidfile = tmp_path / "listener.pid"
+    pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    rc, message = _wait_for_wake(
+        state,
+        "worker-2",
+        pidfile,
+        timeout_s=0.1,
+        poll_s=0.01,
+        clk=lambda: START,
+    )
+
+    assert rc == 1
+    assert "99" in message
+
+
+def test_an_mcp_call_to_a_newer_project_is_refused_with_its_message(tmp_path: Path) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+    db = database_file(repo / ".agentplane")
+    before = db.read_bytes()
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    _, body = handler.handle_http(
+        "demo",
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "plane_task", "arguments": {"action": "list"}},
+        },
+        agent_id="worker-2",
+    )
+
+    assert body["error"]["code"] == -32602
+    assert "99" in body["error"]["message"]
+    assert db.read_bytes() == before
+
+
+def test_the_scheduler_skips_a_newer_project_and_logs_it_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+    db = database_file(repo / ".agentplane")
+    before = db.read_bytes()
+    sched = DaemonScheduler(config_path=cfg, clock=lambda: START)
+
+    with caplog.at_level("WARNING"):
+        first = sched.tick_once()
+        second = sched.tick_once()
+
+    assert first["projects"]["demo"] == {"skipped": "newer_database"}
+    assert second["projects"]["demo"] == {"skipped": "newer_database"}
+    skips = [r for r in caplog.records if "scheduler skips project demo" in r.getMessage()]
+    assert len(skips) == 1
+    assert db.read_bytes() == before
+
+
+def test_home_lists_the_other_project_when_one_is_newer(tmp_path: Path) -> None:
+    _project(tmp_path, "broken", newer=True)
+    _project(tmp_path, "current")
+
+    overview = home_overview(
+        [
+            ("broken", "broken", tmp_path / "broken" / ".agentplane"),
+            ("current", "current", tmp_path / "current" / ".agentplane"),
+        ],
+        listener_health_for=lambda _state: None,
+        background_jobs=None,
+        clock=lambda: START,
+    )
+
+    rows = {row["id"]: row for row in overview["projects"]}
+    assert rows["broken"]["readable"] is False
+    assert rows["current"]["readable"] is True
+
+
+def test_the_api_names_the_newer_database_with_a_clear_error(tmp_path: Path) -> None:
+    cfg, _repo = _project(tmp_path, "demo", newer=True)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+
+    with pytest.raises(SchemaNewerError) as refused:
+        router.handle("GET", "/v1/projects/demo/tasks", auth="session")
+
+    assert refused.value.http_status == 409
+    assert refused.value.cli_exit == 1
+    assert "99" in refused.value.message

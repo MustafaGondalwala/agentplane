@@ -10,14 +10,42 @@ taken, so a writer that waited simply finds nothing left to do.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
 from agentplane.storage.schema import ENSURE_COLUMNS_V1, KNOWLEDGE_INDEX_SQL, SCHEMA_V1_SQL
 
-__all__ = ["LATEST_VERSION", "MIGRATIONS", "migrate", "schema_version"]
+__all__ = [
+    "LATEST_VERSION",
+    "MIGRATIONS",
+    "MigrationCopyError",
+    "NewerDatabaseError",
+    "check_not_newer",
+    "migrate",
+    "schema_version",
+]
+
+
+class NewerDatabaseError(RuntimeError):
+    """A database written by a newer agentplane. This program refuses it and changes nothing."""
+
+    def __init__(self, found: int, program: int) -> None:
+        self.found = found
+        self.program = program
+        super().__init__(
+            f"this database is schema version {found}, newer than this agentplane "
+            f"(schema {program}). Nothing was changed. next: upgrade agentplane to a version "
+            f"that knows schema {found}, or restore the copy in backups/ made before that upgrade"
+        )
+
+
+class MigrationCopyError(OSError):
+    """The copy taken before a migration failed. Nothing was migrated."""
 
 
 @dataclass(frozen=True)
@@ -147,13 +175,62 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0])
 
 
-def migrate(conn: sqlite3.Connection) -> int:
-    """Bring the database up to the latest version under one write lock. Return that version."""
+def check_not_newer(conn: sqlite3.Connection) -> None:
+    """Refuse a database written by a newer program. Reads only ``user_version``; writes nothing."""
+    found = schema_version(conn)
+    if found > LATEST_VERSION:
+        raise NewerDatabaseError(found, LATEST_VERSION)
+
+
+def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
+    """Copy the database with the SQLite backup function, so a write-ahead log is included.
+
+    The copy goes to a temporary file and is moved into place only when it is complete, so
+    an earlier good copy is never replaced by a partial one.
+    """
+    row = conn.execute("PRAGMA database_list").fetchone()
+    source_path = str(row[2])
+    if not source_path:
+        raise MigrationCopyError("the database has no file to copy")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        source = sqlite3.connect(source_path)
+        try:
+            dest = sqlite3.connect(str(tmp))
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            source.close()
+        os.replace(tmp, target)
+    except (OSError, sqlite3.Error) as exc:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise MigrationCopyError(
+            f"could not copy the database before the upgrade, so nothing was migrated: {exc}. "
+            f"Nothing was changed. next: free some disk space and run upgrade again"
+        ) from exc
+
+
+def migrate(conn: sqlite3.Connection, *, backup_to: Path | None = None) -> int:
+    """Bring the database up to the latest version under one write lock. Return that version.
+
+    A database from a newer program is refused before anything is written. Before a real
+    migration, one copy is kept at ``backup_to``, taken under the same write lock, so a second
+    program that waited finds the version already current and copies nothing.
+    """
     if schema_version(conn) == LATEST_VERSION:
         return LATEST_VERSION
+    check_not_newer(conn)
     conn.execute("BEGIN IMMEDIATE;")
     try:
         current = schema_version(conn)  # re-read: another writer may have migrated while we waited
+        if current > LATEST_VERSION:
+            raise NewerDatabaseError(current, LATEST_VERSION)
+        if backup_to is not None and 0 < current < LATEST_VERSION:
+            _copy_before_upgrade(conn, backup_to)
         for step in MIGRATIONS:
             if step.version > current:
                 step.apply(conn)
