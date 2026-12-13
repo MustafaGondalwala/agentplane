@@ -1,0 +1,26 @@
+name: Change note
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  note:
+    name: change note
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The check compares the pull request with its base, which needs the history.
+          fetch-depth: 0
+      - name: Check the change note
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 .github/scripts/changes.py check --base "origin/$BASE_REF"
