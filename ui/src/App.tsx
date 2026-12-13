@@ -8,6 +8,7 @@ import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
 import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
+import { JoinPage } from "./pages/JoinPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { ListenersPage } from "./pages/ListenersPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -16,7 +17,7 @@ import { TalkPage, ThreadPage } from "./pages/TalkPage";
 import { TicketPage, TicketsPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
 
-const PAGE_TITLES: Record<string, string> = {
+export const PAGE_TITLES: Record<string, string> = {
   gates: "Gate centre",
   tasks: "Board",
   talk: "Talk",
@@ -25,6 +26,7 @@ const PAGE_TITLES: Record<string, string> = {
   search: "Search",
   health: "Health",
   listeners: "Listeners",
+  join: "Join",
 };
 
 function NotFound() {
@@ -55,6 +57,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "search") return <SearchPage />;
   if (section === "health") return <HealthPage />;
   if (section === "listeners") return <ListenersPage />;
+  if (section === "join") return <JoinPage />;
   return (
     <>
       <h1 class="page-title">Page not found</h1>
