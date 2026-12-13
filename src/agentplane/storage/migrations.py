@@ -10,14 +10,46 @@ taken, so a writer that waited simply finds nothing left to do.
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import os
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
+from agentplane.storage.repo_paths import OutsideRepositoryError, require_inside
 from agentplane.storage.schema import ENSURE_COLUMNS_V1, KNOWLEDGE_INDEX_SQL, SCHEMA_V1_SQL
 
-__all__ = ["LATEST_VERSION", "MIGRATIONS", "migrate", "schema_version"]
+__all__ = [
+    "LATEST_VERSION",
+    "MIGRATIONS",
+    "MigrationCopyError",
+    "NewerDatabaseError",
+    "check_not_newer",
+    "migrate",
+    "schema_version",
+]
+
+
+class NewerDatabaseError(RuntimeError):
+    """A database written by a newer agentplane. This program refuses it and changes nothing."""
+
+    def __init__(self, found: int, program: int) -> None:
+        self.found = found
+        self.program = program
+        super().__init__(
+            f"this database is schema version {found}, newer than this agentplane "
+            f"(schema {program}). Nothing was changed. next: upgrade agentplane to a version "
+            f"that knows schema {found}, or restore the copy made before that upgrade: stop the "
+            f"daemon, delete plane.db-wal and plane.db-shm, then copy "
+            f"backups/plane-before-upgrade.db over plane.db"
+        )
+
+
+class MigrationCopyError(OSError):
+    """The copy taken before a migration failed. Nothing was migrated."""
 
 
 @dataclass(frozen=True)
@@ -147,13 +179,96 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0])
 
 
-def migrate(conn: sqlite3.Connection) -> int:
-    """Bring the database up to the latest version under one write lock. Return that version."""
+def check_not_newer(conn: sqlite3.Connection) -> None:
+    """Refuse a database written by a newer program. Reads only ``user_version``; writes nothing."""
+    found = schema_version(conn)
+    if found > LATEST_VERSION:
+        raise NewerDatabaseError(found, LATEST_VERSION)
+
+
+def _copy_advice(exc: BaseException) -> tuple[str, str]:
+    """The cause of a failed copy, and the step that fits it."""
+    if isinstance(exc, OutsideRepositoryError):
+        return (
+            "the backups folder is a link that leads outside .agentplane",
+            "replace the link with a folder inside .agentplane, then run upgrade again",
+        )
+    if isinstance(exc, (FileExistsError, NotADirectoryError)):
+        return (
+            "backups is a file, not a folder",
+            "move that file aside so agentplane can make the folder, then run upgrade again",
+        )
+    if isinstance(exc, PermissionError):
+        return (
+            "the backups folder cannot be written",
+            "make .agentplane/backups writable, then run upgrade again",
+        )
+    if (isinstance(exc, OSError) and exc.errno == errno.ENOSPC) or (
+        isinstance(exc, sqlite3.Error) and "full" in str(exc).lower()
+    ):
+        return ("the disk is full", "free some disk space, then run upgrade again")
+    return ("the copy failed", "fix the cause named in the message, then run upgrade again")
+
+
+def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
+    """Copy the database with the SQLite backup function, so a write-ahead log is included.
+
+    The copy goes to a temporary file and is moved into place only when it is complete, so
+    an earlier good copy is never replaced by a partial one. The backups folder is checked
+    here, and only when a copy is really made.
+    """
+    row = conn.execute("PRAGMA database_list").fetchone()
+    source_path = str(row[2])
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        if not source_path:
+            raise OSError("the database has no file to copy")
+        require_inside(target.parent.parent, target.parent)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not os.access(target.parent, os.W_OK):
+            raise PermissionError(
+                errno.EACCES, "backups folder is not writable", str(target.parent)
+            )
+        # Whatever sits at the temporary name goes first: a link there would make SQLite write
+        # its target, possibly outside the state folder. unlink removes the link, not the target.
+        tmp.unlink(missing_ok=True)
+        source = sqlite3.connect(source_path)
+        try:
+            dest = sqlite3.connect(str(tmp))
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            source.close()
+        os.replace(tmp, target)
+    except (OSError, sqlite3.Error) as exc:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        cause, fix = _copy_advice(exc)
+        raise MigrationCopyError(
+            f"could not copy the database before the upgrade: {cause} ({exc}). Nothing was "
+            f"migrated and nothing was changed. next: {fix}"
+        ) from exc
+
+
+def migrate(conn: sqlite3.Connection, *, backup_to: Path | None = None) -> int:
+    """Bring the database up to the latest version under one write lock. Return that version.
+
+    A database from a newer program is refused before anything is written. Before a real
+    migration, one copy is kept at ``backup_to``, taken under the same write lock, so a second
+    program that waited finds the version already current and copies nothing.
+    """
     if schema_version(conn) == LATEST_VERSION:
         return LATEST_VERSION
+    check_not_newer(conn)
     conn.execute("BEGIN IMMEDIATE;")
     try:
         current = schema_version(conn)  # re-read: another writer may have migrated while we waited
+        if current > LATEST_VERSION:
+            raise NewerDatabaseError(current, LATEST_VERSION)
+        if backup_to is not None and 0 < current < LATEST_VERSION:
+            _copy_before_upgrade(conn, backup_to)
         for step in MIGRATIONS:
             if step.version > current:
                 step.apply(conn)

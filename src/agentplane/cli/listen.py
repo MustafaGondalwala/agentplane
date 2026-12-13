@@ -13,6 +13,7 @@ from typing import Any
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
 
@@ -112,18 +113,23 @@ def _wait_for_wake(
             return 3, f"[LISTEN agent={agent_id}] pidfile removed"
 
         if database_file(state_dir).exists():
-            with read_connection(state_dir) as conn:
-                aliases = agents_repo.addresses(conn, agent_id)[1:]
-                now = iso(clk())
-                delta = bus.poll(
-                    conn,
-                    agent_id,
-                    now=now,
-                    limit=20,
-                    advance_cursor=False,
-                    aliases=aliases,
-                )
-                inbox = talk.wake_items(conn, agent_id) + tickets.wake_items(conn, agent_id, now)
+            try:
+                with read_connection(state_dir) as conn:
+                    aliases = agents_repo.addresses(conn, agent_id)[1:]
+                    now = iso(clk())
+                    delta = bus.poll(
+                        conn,
+                        agent_id,
+                        now=now,
+                        limit=20,
+                        advance_cursor=False,
+                        aliases=aliases,
+                    )
+                    inbox = talk.wake_items(conn, agent_id) + tickets.wake_items(
+                        conn, agent_id, now
+                    )
+            except NewerDatabaseError as exc:
+                return 1, f"[LISTEN agent={agent_id}] {exc}"
             if delta["events"] or inbox:
                 lines = [
                     f"[WAKE agent={agent_id} · {len(delta['events'])} new · {len(inbox)} in inbox]"

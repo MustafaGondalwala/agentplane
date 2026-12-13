@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
-from agentplane.storage.migrations import migrate
+from agentplane.storage.migrations import check_not_newer, migrate
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
@@ -26,6 +26,8 @@ __all__ = [
 ]
 
 DATABASE_FILENAME: Final = "plane.db"
+# One copy, replaced by the next upgrade: the state before the last migration (ADR-0005).
+BACKUP_BEFORE_UPGRADE: Final = Path("backups") / "plane-before-upgrade.db"
 _CONNECT_TIMEOUT_S: Final = 10.0
 _BUSY_TIMEOUT_MS: Final = 5000
 # Switching a new database to WAL needs an exclusive lock, which the busy timeout does not cover.
@@ -82,10 +84,15 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     state_dir.mkdir(parents=True, exist_ok=True)
     conn = _open(require_inside(state_dir, database_file(state_dir)))
     try:
+        # A newer database is refused before the WAL switch or any other write.
+        check_not_newer(conn)
         _enable_wal(conn)
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        migrate(conn)  # its own write transaction, under the same lock discipline
+        # The backups path is checked only if a copy is really made (inside migrate).
+        migrate(
+            conn, backup_to=state_dir / BACKUP_BEFORE_UPGRADE
+        )  # its own write transaction, under the same lock
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
@@ -111,6 +118,7 @@ def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(str(require_inside(state_dir, path)), timeout=0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
+        check_not_newer(conn)
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
@@ -131,6 +139,7 @@ def read_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
         raise DatabaseNotFoundError(f"plane database does not exist: {path}")
     conn = _open(require_inside(state_dir, path))
     try:
+        check_not_newer(conn)
         yield conn
     finally:
         conn.close()

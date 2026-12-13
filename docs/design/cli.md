@@ -20,7 +20,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below.
+This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence` and `hook` exist and are not listed below. `handover --task ID` prints what the records and git say about one task and writes nothing.
 
 | Command | Purpose | Feature |
 |---|---|---|
@@ -58,6 +58,9 @@ This table is the design. The parser does not yet implement all of it: `task gat
 | `agentplane index [path]` | Build or refresh `.agentplane/index.db` from a scan (rebuildable; not committed to git). `--provider auto\|none\|ollama\|openai-compatible\|stub` (default `auto`: `ollama` when it answers on `127.0.0.1:11434` and has `nomic-embed-text`, else `none`; `stub` is for tests); `--force` re-embeds; a local model runs one job per user (`local-ml.lock` beside the user config) and pauses under memory pressure; the daemon refreshes an existing index every five minutes when files changed; remote OpenAI-compatible hosts need `--allow-remote`, setting `index.allow_remote=true`, or `[index] allow_remote = true` in `<repo>/.agentplane/config.toml` (N6) | ADR-0006, lane D |
 | `agentplane search <query> [path]` | Hybrid search over `index.db`: BM25 keyword rank (any word) and cosine rank merged by reciprocal rank fusion. `--module <name>` boosts that module, `--limit` caps the hits. Keywords only when the index has no vectors, no model is ready or the model lock is busy. An `openai-compatible` index needs `--openai-base-url` here too | ADR-0006, lane D |
 | `agentplane search-eval <queries.jsonl> [path]` | Recall@10 of keyword and hybrid search on a query set of `{"q", "expect": [paths]}` lines. `--provider auto\|none\|stub`, `--state-dir` to keep `index.db` elsewhere; a folder that is not a repository root is indexed from a temporary copy. Baseline in [testing.md](../testing.md) | ADR-0006, lane D |
+
+`sync`, `task board`, `agent list` and `thread show` print short text, the `next:` lines first: one line per
+item, open tasks only on the board, and the agents that work or listen. `--json` prints everything.
 
 **Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict. `submit-qa` needs the task's QA agent (or the `qa_agent` setting); `submit-review` needs the task's reviewer when it has one. Both need a registered agent, or the human. The ticket service decides who may do each `ticket` step, and `ticket verify` takes `--passed` or `--failed`.
 

@@ -1,6 +1,7 @@
 import { ageBetween } from "../format";
 import type {
   AgentListItem,
+  JoinView,
   AttentionItem,
   InProgressItem,
   AttentionKind,
@@ -240,6 +241,24 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     title: str(row.title, id),
     since: str(row.since),
     link: str(row.link),
+  };
+}
+
+export function normalizeJoin(body: unknown): JoinView {
+  const row = isRecord(body) ? body : {};
+  const context = isRecord(row.context) ? row.context : {};
+  return {
+    role: str(row.role),
+    agent_id: str(row.agent_id),
+    module: strOrNull(row.module),
+    prompt: str(row.prompt),
+    context: {
+      text: str(context.text),
+      tokens: numOrNull(context.tokens) ?? 0,
+      omitted: Array.isArray(context.omitted)
+        ? context.omitted.filter((item): item is string => typeof item === "string")
+        : [],
+    },
   };
 }
 

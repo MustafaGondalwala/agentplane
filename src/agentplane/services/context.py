@@ -23,7 +23,7 @@ import json
 import logging
 import shlex
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -60,6 +60,7 @@ __all__ = [
     "est_tokens",
     "for_registration",
     "for_session_start",
+    "live_agent_ids",
     "pack",
 ]
 
@@ -431,18 +432,16 @@ def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _live(
-    agent: str,
-    others: Sequence[Mapping[str, Any]],
-    state_dir: Path,
-    listener_health: ListenerHealth | None,
-) -> str:
-    """The agents that are listening or working, the live master, and a count of the rest."""
-    declared = [
-        row for row in others if row["agent_id"] != agent and row["status"] not in _INACTIVE
-    ]
-    if not declared:
-        return ""
+def _signs(
+    state_dir: Path, listener_health: ListenerHealth | None
+) -> tuple[
+    Callable[[Mapping[str, Any]], datetime | None],
+    Callable[[Mapping[str, Any]], bool],
+    Callable[[Mapping[str, Any]], bool],
+    dict[str, list[tuple[str, datetime | None]]],
+]:
+    """The one rule for which agents count as here: ``sign_of_life``, ``present``, ``shown``
+    and the unfinished work they rest on."""
     seen = {
         str(row["agent_id"]): row
         for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
@@ -482,6 +481,36 @@ def _live(
             for _, moved in work.get(str(row["agent_id"]), [])
             if last or moved
         )
+
+    return sign_of_life, present, shown, work
+
+
+def live_agent_ids(
+    rows: Sequence[Mapping[str, Any]],
+    state_dir: Path,
+    listener_health: ListenerHealth | None,
+) -> set[str]:
+    """Ids of the agents a context pack lists: listening or working, and the live master."""
+    declared = [row for row in rows if row["status"] not in _INACTIVE]
+    if not declared:
+        return set()
+    _, _, shown, _ = _signs(state_dir, listener_health)
+    return {str(row["agent_id"]) for row in declared if shown(row)}
+
+
+def _live(
+    agent: str,
+    others: Sequence[Mapping[str, Any]],
+    state_dir: Path,
+    listener_health: ListenerHealth | None,
+) -> str:
+    """The agents that are listening or working, the live master, and a count of the rest."""
+    declared = [
+        row for row in others if row["agent_id"] != agent and row["status"] not in _INACTIVE
+    ]
+    if not declared:
+        return ""
+    sign_of_life, present, shown, work = _signs(state_dir, listener_health)
 
     listed = [row for row in declared if shown(row)]
     lines: list[str] = []

@@ -13,6 +13,7 @@ const NAV = [
   ["knowledge", "Knowledge"],
   ["health", "Health"],
   ["listeners", "Listeners"],
+  ["join", "Join"],
 ] as const;
 
 export function AppShell({
