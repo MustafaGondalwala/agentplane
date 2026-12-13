@@ -393,11 +393,3 @@ h1, h2, h3, p {
     line-height: var(--t-xs-lh);
   }
 }
-
-/* A prompt or a context pack: wrap its lines so the page never grows past the screen. */
-.join-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-width: 100%;
-  overflow-x: auto;
-}
