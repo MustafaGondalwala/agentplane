@@ -92,6 +92,24 @@ def _setup(state: Path) -> None:
             metadata={},
             now=START.isoformat(),
         )
+    _register(state, "ap-architect")
+
+
+def _register(state: Path, agent_id: str) -> None:
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id=agent_id,
+            role="coding",
+            tier="worker",
+            parent_agent="master",
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
 
 
 def _valid_plan_kwargs() -> dict[str, Any]:
@@ -274,6 +292,86 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
     assert failed["task"]["state"] == "in_progress"
 
 
+def _in_review(wf: WorkflowEngine, **roles: str) -> str:
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human", **roles)
+    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+    wf.submit_work(tid, "ap-core", summary="done", knowledge=_none_knowledge())
+    return tid
+
+
+def _review(wf: WorkflowEngine, tid: str, by: str, kind: str) -> dict[str, Any]:
+    return wf.submit_review(tid, by, kind=kind, verdict="pass", summary="ok")
+
+
+@pytest.mark.parametrize(
+    ("by", "kind", "reason"),
+    [
+        ("ap-other", "code_review", "task's reviewer"),
+        ("ap-qa", "code_review", "task's reviewer"),
+        ("nobody", "code_review", "task's reviewer"),
+        ("ap-other", "qa_test", "task's QA agent"),
+        ("ap-architect", "qa_test", "task's QA agent"),
+        ("nobody", "qa_test", "task's QA agent"),
+    ],
+)
+def test_a_review_from_an_agent_without_the_role_is_refused(
+    tmp_path: Path, by: str, kind: str, reason: str
+) -> None:
+    _setup(tmp_path)
+    _register(tmp_path, "ap-other")
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = _in_review(wf, reviewer="ap-architect", qa_agent="ap-qa")
+
+    with pytest.raises(PermissionError, match=reason):
+        _review(wf, tid, by, kind)
+    assert wf.get_task(tid)["reviews"] == []
+
+
+@pytest.mark.parametrize(
+    ("roles", "by", "kind"),
+    [
+        ({"reviewer": "ghost"}, "ghost", "code_review"),
+        ({"qa_agent": "ghost"}, "ghost", "qa_test"),
+        ({}, "ghost", "code_review"),
+    ],
+)
+def test_an_unregistered_agent_cannot_record_a_review(
+    tmp_path: Path, roles: dict[str, str], by: str, kind: str
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = _in_review(wf, **roles)
+
+    with pytest.raises(PermissionError, match="register it"):
+        _review(wf, tid, by, kind)
+
+
+def test_the_project_qa_agent_covers_a_task_that_names_none(tmp_path: Path) -> None:
+    from agentplane.storage.repositories import settings
+
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = _in_review(wf)
+    with pytest.raises(PermissionError, match="not set"):
+        _review(wf, tid, "ap-qa", "qa_test")
+    with write_connection(tmp_path) as conn:
+        settings.set_setting(conn, "qa_agent", "ap-qa", now=START.isoformat())
+
+    _review(wf, tid, "ap-architect", "code_review")
+    assert _review(wf, tid, "ap-qa", "qa_test")["task"]["state"] == "final_gate"
+
+
+def test_the_human_may_record_both_reviews(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = _in_review(wf, reviewer="ap-architect", qa_agent="ap-qa")
+
+    _review(wf, tid, "human", "code_review")
+    assert _review(wf, tid, "human", "qa_test")["task"]["state"] == "final_gate"
+
+
 def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
     _setup(tmp_path)
     clock = Clock()
@@ -328,7 +426,7 @@ def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
     snap = wf.board_snapshot()
     assert snap["db_exists"] is True
     assert len(snap["tasks"]) == 1
-    assert len(snap["agents"]) == 3
+    assert len(snap["agents"]) == 4
 
     sync = wf.sync_agent("ap-core", advance_cursor=True)
     assert len(sync["actionable_tasks"]) == 1
