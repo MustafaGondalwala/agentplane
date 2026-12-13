@@ -168,6 +168,7 @@ export interface ThreadDetail extends ReadMeta {
 export type TicketState =
   | "reported"
   | "triaged"
+  | "deferred"
   | "assigned"
   | "fixing"
   | "fixed"
@@ -176,7 +177,7 @@ export type TicketState =
   | "rejected"
   | "duplicate";
 
-export type TicketFilter = "open" | "awaiting_verify" | "closed";
+export type TicketFilter = "open" | "awaiting_verify" | "deferred" | "closed";
 
 export interface TicketSummary {
   ticket_id: string;
