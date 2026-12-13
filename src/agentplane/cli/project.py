@@ -509,6 +509,7 @@ _STATE_IGNORES = (
     "client.json",
     "scan.json",
     "scan.md",
+    "overview.json",
     "knowledge/.lock",
 )
 

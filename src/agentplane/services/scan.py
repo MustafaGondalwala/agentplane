@@ -26,6 +26,7 @@ from agentplane.domain.scan import (
     is_excluded_path,
     language_for_path,
 )
+from agentplane.services.overview import OVERVIEW_FILE, build_overview
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
@@ -45,8 +46,19 @@ _ARGPARSE_ADD = re.compile(
 )
 
 
-def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> ScanResult:
+_MAX_READ_BYTES = 1024 * 1024
+
+
+def run_scan(
+    root: Path,
+    *,
+    extra_exclude_dirs: Sequence[str] | None = None,
+    max_files: int | None = None,
+) -> ScanResult:
     """Scan a git repository at ``root`` and return a deterministic ``ScanResult``.
+
+    A file over 1 MiB is listed by size and neither counted nor parsed. ``max_files``
+    keeps only the first N tracked paths and says so in ``warnings``.
 
     Raises ``ScanError`` when ``root`` is not a git repository (SC-11).
     """
@@ -58,6 +70,10 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
     exclude_names = sorted(DEFAULT_EXCLUDE_DIR_NAMES | extra)
 
     tracked = _git_ls_files(repo)
+    warnings: list[str] = []
+    if max_files is not None and len(tracked) > max_files:
+        warnings.append(f"capped at {max_files} of {len(tracked)} tracked files")
+        tracked = tracked[:max_files]
     files: list[FileRecord] = []
     for rel in tracked:
         abs_path = repo / rel
@@ -69,11 +85,11 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
         lines = 0
         if abs_path.is_file() and not excluded:
             try:
-                raw = abs_path.read_bytes()
+                size = abs_path.stat().st_size
+                raw = abs_path.read_bytes() if size <= _MAX_READ_BYTES else b""
             except OSError:
                 raw = b""
-            size = len(raw)
-            if b"\0" not in raw[:8192]:
+            if raw and b"\0" not in raw[:8192]:
                 lines = raw.count(b"\n") + (0 if raw.endswith(b"\n") or not raw else 1)
         files.append(
             FileRecord(
@@ -115,7 +131,7 @@ def run_scan(root: Path, *, extra_exclude_dirs: Sequence[str] | None = None) -> 
         exclude_dir_names=exclude_names,
         entry_points=entry_points,
         agent_docs=agent_docs,
-        warnings=[],
+        warnings=warnings,
     )
 
 
@@ -126,12 +142,17 @@ def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
         "scan_json": state_dir / "scan.json",
         "scan_md": state_dir / "scan.md",
         "modules_toml": state_dir / "modules.proposed.toml",
+        "overview": state_dir / OVERVIEW_FILE,
     }
     for path in paths.values():
         require_inside(state_dir, path)
     paths["scan_json"].write_text(render_scan_json(result), encoding="utf-8")
     paths["scan_md"].write_text(render_scan_md(result), encoding="utf-8")
     paths["modules_toml"].write_text(render_modules_toml(result.modules), encoding="utf-8")
+    paths["overview"].write_text(
+        json.dumps(build_overview(result, Path(result.root)), indent=1, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     return {key: str(path) for key, path in paths.items()}
 
 
@@ -348,7 +369,7 @@ def _find_entry_points(
 def _python_symbols(repo: Path, files: Sequence[FileRecord]) -> list[SymbolRecord]:
     symbols: list[SymbolRecord] = []
     for f in files:
-        if f.language != "python" or not f.path.endswith(".py"):
+        if f.language != "python" or not f.path.endswith(".py") or f.size > _MAX_READ_BYTES:
             continue
         text = _read_text(repo / f.path)
         if not text.strip():
@@ -512,6 +533,8 @@ def _docs_index(repo: Path, files: Sequence[FileRecord]) -> list[DocEntry]:
         if f.language not in {"markdown", "rst"} and not f.path.startswith("docs/"):
             continue
         if not (f.path.endswith(".md") or f.path.endswith(".rst") or f.path.endswith(".mdx")):
+            continue
+        if f.size > _MAX_READ_BYTES:
             continue
         text = _read_text(repo / f.path)
         title = _doc_title(text, f.path)
@@ -747,7 +770,8 @@ def _slug(name: str) -> str:
 
 def _read_text(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as handle:
+            return handle.read(_MAX_READ_BYTES).decode("utf-8", errors="replace")
     except OSError:
         return ""
 

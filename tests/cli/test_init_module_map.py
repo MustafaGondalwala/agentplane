@@ -80,7 +80,7 @@ def test_fresh_project_init_register_pack_has_overview_and_general_entry(
     )
     reg = _run(["agent", "register", "--id", "w1", "--role", "coding"], tmp_path, repo, capsys)
     text = reg["pack"]["text"]
-    assert "what: A tiny recipe organiser." in text
+    assert "A tiny recipe organiser." in text
     assert "python" in text and "test: pytest" in text
     assert "ship-gotcha" in text
     assert "Be kind." in text
@@ -99,14 +99,34 @@ def test_init_never_overwrites_an_existing_module_map(
 
 
 def test_init_without_yes_does_not_write_the_map_and_names_the_command(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _project(tmp_path)
     result = _run(["init", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
     assert result["modules"]["next"] == "agentplane scan --accept"
     assert not (repo / ".agentplane" / "modules.toml").exists()
+    # An agent without a terminal cannot accept the map.
+    rc = main(
+        ["--json", "--config", str(tmp_path / "c.toml"), "scan", "--accept"], env={}, cwd=repo
+    )
+    assert rc != 0
+    capsys.readouterr()
+    assert not (repo / ".agentplane" / "modules.toml").exists()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     _run(["scan", "--accept"], tmp_path, repo, capsys)
     assert (repo / ".agentplane" / "modules.toml").is_file()
+
+
+def test_no_scan_skips_the_scan_and_the_map(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _project(tmp_path)
+    result = _run(
+        ["init", "--yes", "--no-scan", "--id", "recipes", str(repo)], tmp_path, repo, capsys
+    )
+    assert result["modules"]["skipped"] is True
+    assert not (repo / ".agentplane" / "scan.json").exists()
+    assert not (repo / ".agentplane" / "modules.toml").exists()
 
 
 def test_interactive_init_asks_once_for_client_files_and_the_map(

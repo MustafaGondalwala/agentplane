@@ -5,7 +5,9 @@ The estimator is ``len(text) // 4``. Anything that does not fit is named
 selector so the command reads back the same content; that list is part of the
 text and counts toward the budget. Rules and knowledge keep the whole lines that fit. Rules give way
 first, down to a quarter of the budget, then the active list and knowledge, so
-neither a long rules file nor a large knowledge bank crowds out the other.
+neither a long rules file nor a large knowledge bank crowds out the other. The
+module briefs are trimmed by line before the overview, and both before the rules
+are dropped, so a small budget keeps the rules and the overview first.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from agentplane.domain.modules import (
     path_matches,
 )
 from agentplane.services.checkpoints import list_checkpoints
-from agentplane.services.overview import SCAN_COMMAND, project_overview
+from agentplane.services.overview import ASK_HUMAN_SCAN, project_overview
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
@@ -56,7 +58,7 @@ _DISPLAY: tuple[str, ...] = (
     "handoffs",
     "active",
 )
-_TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries"}
+_TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries", "module": "lines"}
 _INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
@@ -115,9 +117,8 @@ def pack(
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
     bodies = {
         "rules": _rules(root),
-        "module": _module_body(loaded, modules, kind, value, tasks)
-        + "\n\n"
-        + project_overview(root),
+        "overview": project_overview(root),
+        "module": _module_body(loaded, modules, kind, value, tasks),
         "knowledge": _knowledge(root, modules),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
@@ -221,35 +222,32 @@ def _read_modules(root: Path) -> ModuleMap | str:
     """Return the parsed map, or a single reference line when the file is missing or bad."""
     path = root / ".agentplane" / "modules.toml"
     if not path.is_file():
-        return f"modules.toml is not in this repo. next: {SCAN_COMMAND}"
+        return f"modules.toml is not in this repo; {ASK_HUMAN_SCAN}"
     if not is_inside(root, path):
         _log.warning("modules.toml at %s leads outside the repository; not read", path)
-        return "modules.toml could not be read. next: fix the TOML in .agentplane/modules.toml"
+        return "modules.toml could not be read; the TOML in .agentplane/modules.toml needs fixing"
     try:
         text = path.read_text(encoding="utf-8")
         return parse_modules(text)
     except (OSError, UnicodeError, ModuleMapError) as exc:
         _log.warning("modules.toml unreadable at %s: %s", path, exc)
-        return "modules.toml could not be read. next: fix the TOML in .agentplane/modules.toml"
+        return "modules.toml could not be read; the TOML in .agentplane/modules.toml needs fixing"
 
 
 def _brief(module: Module) -> str:
-    return "\n".join(
-        [
-            module.title,
-            f"role: {module.role}",
-            f"lead: {module.lead}",
-            f"summary: {module.summary}",
-            f"paths: {', '.join(module.paths)}",
-            f"docs: {', '.join(module.docs)}",
-            f"entry: {', '.join(module.entry)}",
-            f"tests: {', '.join(module.tests)}",
-            f"outputs: {', '.join(module.outputs)}",
-            f"scopes: {', '.join(module.scopes)}",
-            f"depends_on: {', '.join(module.depends_on)}",
-            "symbols: lane D",
-        ]
+    fields = (
+        ("role", module.role),
+        ("lead", module.lead),
+        ("summary", module.summary),
+        ("paths", ", ".join(module.paths)),
+        ("docs", ", ".join(module.docs)),
+        ("entry", ", ".join(module.entry)),
+        ("tests", ", ".join(module.tests)),
+        ("outputs", ", ".join(module.outputs)),
+        ("scopes", ", ".join(module.scopes)),
+        ("depends_on", ", ".join(module.depends_on)),
     )
+    return "\n".join([module.title, *(f"{name}: {value}" for name, value in fields if value)])
 
 
 def _selected(
@@ -282,15 +280,15 @@ def _module_body(
     names = ", ".join(item.name for item in loaded.modules)
     if kind == "role":
         head = (
-            f"modules.toml has no module for role {value}. "
-            f'next: set role = "{value}" on a module in .agentplane/modules.toml'
+            f"modules.toml has no module for role {value}; "
+            f'to fix, a module in .agentplane/modules.toml needs role = "{value}"'
         )
     else:
         name = value if kind == "module" else _task_module(value, tasks)
         if not name:
-            head = f"{value} has no module brief. next: set module on the task"
+            head = f"{value} has no module brief; the task needs a module"
         else:
-            head = f"modules.toml has no module {name}. next: use one of: {names or 'none'}"
+            head = f"modules.toml has no module {name}; known modules: {names or 'none'}"
     return head
 
 
@@ -416,7 +414,7 @@ def _open_work(
     database_missing: bool,
 ) -> str:
     if database_missing:
-        return "plane.db is not in this state dir. next: agentplane init"
+        return "plane.db is not in this state dir; ask the human to run: agentplane init"
     lines: list[str] = []
     matched = False
     for row in tasks:
@@ -498,6 +496,7 @@ def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
         ("active", 0),
         ("knowledge", 0),
         ("module", 0),
+        ("overview", 0),
         ("rules", 0),
         ("handoffs", 0),
         ("open-work", 0),

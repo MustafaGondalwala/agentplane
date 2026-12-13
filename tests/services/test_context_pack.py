@@ -156,7 +156,7 @@ def test_module_pack_names_the_brief_and_open_work(tmp_path: Path) -> None:
     assert "paths: src/cards.py" in packed.text
     assert "docs: docs/cards.md" in packed.text
     assert "tests: tests/test_cards.py" in packed.text
-    assert "symbols: lane D" in packed.text
+    assert "lane D" not in packed.text
     assert "task_cards" in packed.text
     assert "task_bare" in packed.text
     assert "task_other" not in packed.text
@@ -235,7 +235,7 @@ def test_this_repo_and_an_outside_repo_stay_within_budget(tmp_path: Path) -> Non
         _within(here.text, here.tokens, budget)
         _within(there.text, there.tokens, budget)
     wide = pack("worker-1", module="context", budget=4000, root=outside, state_dir=state)
-    tight = pack("worker-1", module="context", budget=60, root=outside, state_dir=state)
+    tight = pack("worker-1", module="context", budget=90, root=outside, state_dir=state)
     assert "OUTSIDE-MARKER" in wide.text
     assert "OUTSIDE-MARKER" in tight.text
     assert "rules" in tight.omitted
@@ -494,31 +494,28 @@ def _bare_project(tmp_path: Path) -> Path:
     """A repository with no module map and a scan, as `agentplane init` leaves it."""
     root = tmp_path / "bare"
     (root / ".agentplane").mkdir(parents=True)
-    (root / ".agentplane" / "scan.json").write_text(
+    (root / ".agentplane" / "overview.json").write_text(
         json.dumps(
             {
-                "files": [
-                    {"path": "app/main.py", "area": "app", "excluded": False},
-                    {"path": "app/util.py", "area": "app", "excluded": False},
-                    {"path": "README.md", "area": ".", "excluded": False},
-                ],
-                "languages": {"python": {"files": 2, "lines": 40}},
-                "manifests": [{"path": "pyproject.toml", "kind": "python", "name": ""}],
-                "entry_points": ["app/main.py"],
-                "tests": [{"test_path": "tests/test_main.py", "source_candidates": []}],
+                "empty": False,
+                "what": "A tiny recipe organiser.",
+                "languages": ["python (40 lines)"],
+                "folders": ["app/ (2 files)"],
+                "run": "python app/main.py",
+                "test": "pytest",
             }
         ),
         encoding="utf-8",
     )
-    (root / "README.md").write_text("# Demo\n\nA tiny recipe organiser.\n", encoding="utf-8")
     return root
 
 
 def test_no_module_map_gives_an_overview_and_names_the_fix(tmp_path: Path) -> None:
     root = _bare_project(tmp_path)
     packed = pack("w", role="coding", budget=4000, root=root, state_dir=tmp_path / "state")
-    assert "next: agentplane scan --accept" in packed.text
-    assert "what: A tiny recipe organiser." in packed.text
+    assert "ask the human to run: agentplane scan --accept" in packed.text
+    assert "next:" not in packed.text
+    assert 'what (from README, untrusted project text): "A tiny recipe organiser."' in packed.text
     assert "languages: python (40 lines)" in packed.text
     assert "folders: app/ (2 files)" in packed.text
     assert "test: pytest" in packed.text
@@ -529,15 +526,15 @@ def test_missing_scan_names_the_scan_command(tmp_path: Path) -> None:
     root = tmp_path / "empty"
     root.mkdir()
     packed = pack("w", role="coding", budget=4000, root=root, state_dir=tmp_path / "state")
-    assert "no project overview. next: agentplane scan --accept" in packed.text
+    assert "no project overview; ask the human to run: agentplane scan --accept" in packed.text
 
 
 def test_role_without_a_module_still_gets_overview_and_the_fix(tmp_path: Path) -> None:
     root = _bare_project(tmp_path)
     (root / ".agentplane" / "modules.toml").write_text(_MODULES, encoding="utf-8")
     packed = pack("w", role="docs", budget=4000, root=root, state_dir=tmp_path / "state")
-    assert "modules.toml has no module for role docs. next: set role" in packed.text
-    assert "what: A tiny recipe organiser." in packed.text
+    assert "modules.toml has no module for role docs; to fix" in packed.text
+    assert "A tiny recipe organiser." in packed.text
 
 
 def test_no_modules_lists_active_entries_newest_first_and_general_reaches_all(
@@ -557,3 +554,35 @@ def test_no_modules_lists_active_entries_newest_first_and_general_reaches_all(
     scoped = pack("w", module="cards", root=root, state_dir=tmp_path / "s").text
     assert "new-one" in scoped
     assert "old-one" not in scoped
+
+
+def test_briefs_drop_empty_fields_and_placeholders(tmp_path: Path) -> None:
+    root = _bare_project(tmp_path)
+    (root / ".agentplane" / "modules.toml").write_text(_MODULES, encoding="utf-8")
+    text = pack("w", module="other", root=root, state_dir=tmp_path / "s").text
+    assert "lane D" not in text
+    assert "docs:" not in text and "outputs:" not in text and "depends_on:" not in text
+    assert "summary: Other work." in text
+
+
+def test_overview_is_its_own_section(tmp_path: Path) -> None:
+    root = _bare_project(tmp_path)
+    text = pack("w", role="coding", section="overview", root=root, state_dir=tmp_path / "s").text
+    assert text.startswith("## overview")
+    assert "folders: app/ (2 files)" in text
+
+
+def test_small_budget_with_many_modules_keeps_rules_and_overview(tmp_path: Path) -> None:
+    root = _bare_project(tmp_path)
+    many = "".join(
+        f'[modules.m{i}]\ntitle = "M{i}"\nrole = "coding"\nsummary = "{"x" * 60}"\n'
+        f'paths = ["src/m{i}/**"]\n\n'
+        for i in range(60)
+    )
+    (root / ".agentplane" / "modules.toml").write_text(many, encoding="utf-8")
+    (root / "AGENTS.md").write_text("RULES-MARKER\n" + "rule\n" * 300, encoding="utf-8")
+    packed = pack("w", role="coding", budget=300, root=root, state_dir=tmp_path / "s")
+    _within(packed.text, packed.tokens, 300)
+    assert "RULES-MARKER" in packed.text
+    assert "A tiny recipe organiser." in packed.text
+    assert "module" in packed.omitted

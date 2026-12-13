@@ -1260,6 +1260,7 @@ def test_init_keeps_the_database_out_of_git_and_is_idempotent(
         "client.json",
         "scan.json",
         "scan.md",
+        "overview.json",
         "knowledge/.lock",
     ]
     rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)

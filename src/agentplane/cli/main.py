@@ -386,6 +386,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write Claude Code client files and the scanned module map without prompting",
     )
     sp.add_argument(
+        "--no-scan",
+        action="store_true",
+        help="Skip the repository scan and the module map (run agentplane scan --accept later)",
+    )
+    sp.add_argument(
         "--autostart",
         action="store_true",
         help="Install a login/user service so the daemon starts after reboot",
@@ -411,7 +416,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_scan.add_argument(
         "--accept",
         action="store_true",
-        help="Also write .agentplane/modules.toml from the proposal when there is none",
+        help="Also write modules.toml from the proposal when there is none (human terminal only)",
     )
 
     # index (lane D2-D4): local; stub/none by default for CI
@@ -745,7 +750,7 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
-        scan_info = _init_scan(repo, sdir)
+        scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
                 repo,
@@ -802,6 +807,8 @@ def _run_command(
             "written": written,
         }
         if args.accept:
+            if not sys.stdin.isatty():
+                raise ForbiddenError("accepting the module map needs an interactive terminal")
             summary["accepted"] = scan_service.promote_modules(repo / ".agentplane")
         return 0, summary, scan_resolved
 
@@ -1743,10 +1750,18 @@ def _init_claude(
     }
 
 
-def _init_scan(repo: Path, state_dir: Path) -> dict[str, Any]:
-    """Scan the repository for init. A failed scan never fails init."""
+_INIT_SCAN_MAX_FILES = 20000
+
+
+def _init_scan(repo: Path, state_dir: Path, *, skip: bool = False) -> dict[str, Any]:
+    """Scan the repository for init. A failed or skipped scan never fails init."""
+    if skip:
+        return {"ok": False, "modules": [], "offered": False, "written": False, "skipped": True}
+    sys.stderr.write("scanning the repository (init --no-scan skips this)...\n")
     try:
-        result = scan_service.run_scan(repo)
+        result = scan_service.run_scan(repo, max_files=_INIT_SCAN_MAX_FILES)
+        for warning in result.warnings:
+            sys.stderr.write(f"scan {warning}; agentplane scan covers the rest\n")
         scan_service.write_scan_outputs(result, state_dir)
     except Exception as exc:  # noqa: BLE001 - init must not fail because of the scan
         sys.stderr.write(f"scan skipped ({exc}). next: agentplane scan --accept\n")
@@ -1758,7 +1773,7 @@ def _init_scan(repo: Path, state_dir: Path) -> dict[str, Any]:
         for m in result.modules:
             sys.stderr.write(f"  {m.name}: {', '.join(m.paths)}\n")
     elif not names:
-        sys.stderr.write("scan found no modules. next: edit .agentplane/modules.toml by hand\n")
+        sys.stderr.write("scan found no modules; .agentplane/modules.toml can be written by hand\n")
     return {"ok": True, "modules": names, "offered": offered, "written": False}
 
 
@@ -1834,6 +1849,7 @@ _PURGE_FILES = (
     "client.json",
     "scan.json",
     "scan.md",
+    "overview.json",
     "modules.proposed.toml",
 )
 _PURGE_DIRS = ("activity", "artifacts", "backups", "listeners")
