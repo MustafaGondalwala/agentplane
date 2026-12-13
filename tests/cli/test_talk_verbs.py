@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli.listen import run_listener
 from agentplane.cli.main import main
 
 
@@ -73,3 +74,22 @@ def test_thread_extend_is_for_a_master_or_a_human_at_a_terminal(
     rc, extended = run("master", "thread", "extend", "--id", tid, "--rounds", "5")
     assert rc == 0, extended
     assert extended["max_rounds"] == thread["max_rounds"] + 5
+
+
+def test_listen_times_out_when_the_only_open_work_is_an_acknowledged_thread(
+    run: Any, tmp_path: Path
+) -> None:
+    state = tmp_path / "repo" / ".agentplane"
+    for agent in ("a", "b"):
+        assert run(agent, "agent", "register", "--id", agent, "--role", "coding")[0] == 0
+    assert run("a", "ask", "--to", "b", "--question", "ready?")[0] == 0
+    thread = run_listener(state, "b", timeout_s=0.1, poll_s=0.05)
+    assert thread[0] == 0
+    tid = next(iter(run("b", "thread", "list")[1]))["thread_id"]
+    for actor, status in (("b", "working"), ("a", "working")):
+        reply = run(
+            actor, "reply", "--thread", tid, "--status", status, "--body", "x", "--eta", "9"
+        )
+        assert reply[0] == 0, reply
+    assert run("b", "sync", "--advance")[0] == 0
+    assert run_listener(state, "b", timeout_s=0.1, poll_s=0.05)[0] == 2

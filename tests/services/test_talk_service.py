@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from agentplane.domain.talk import turn_for
-from agentplane.services.talk import Talk, inbox_items, waiting_items
+from agentplane.services.talk import Talk, inbox_items, waiting_items, wake_items
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents, settings
 from tests.services.test_tickets_service import Clock, RecordingKnowledge
@@ -274,3 +274,25 @@ def test_ask_refuses_an_unknown_recipient_or_sender(tmp_path: Path) -> None:
     # The human and the master role address are read by someone without registering.
     assert talk.ask("human", "ap-qa", "hi")["to_agent"] == "ap-qa"
     assert talk.ask("ap-core", "master", "hi")["to_agent"] == "master"
+
+
+def test_a_working_note_by_the_asker_does_not_wake_a_receiver_who_answered(
+    tmp_path: Path,
+) -> None:
+    _setup(tmp_path)
+    talk = _talk(tmp_path)
+    tid = _ask(talk)
+
+    def woken() -> list[str]:
+        with read_connection(tmp_path) as conn:
+            return [str(item["id"]) for item in wake_items(conn, "ap-qa")]
+
+    assert woken() == [tid]
+    talk.reply(tid, "ap-qa", status="blocked", body="waiting for the human")
+    talk.reply(tid, "ap-core", status="working", body="asking them now", eta_minutes=10)
+    with read_connection(tmp_path) as conn:
+        assert [item["id"] for item in inbox_items(conn, "ap-qa")] == [tid]
+    assert woken() == []
+    talk.reply(tid, "ap-core", status="answered", body="they said yes")
+    with read_connection(tmp_path) as conn:
+        assert wake_items(conn, "ap-qa") == inbox_items(conn, "ap-qa")

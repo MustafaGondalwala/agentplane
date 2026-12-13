@@ -114,15 +114,16 @@ def _wait_for_wake(
         if database_file(state_dir).exists():
             with read_connection(state_dir) as conn:
                 aliases = agents_repo.addresses(conn, agent_id)[1:]
+                now = iso(clk())
                 delta = bus.poll(
                     conn,
                     agent_id,
-                    now=iso(clk()),
+                    now=now,
                     limit=20,
                     advance_cursor=False,
                     aliases=aliases,
                 )
-                inbox = talk.inbox_items(conn, agent_id) + tickets.inbox_items(conn, agent_id)
+                inbox = talk.wake_items(conn, agent_id) + tickets.wake_items(conn, agent_id, now)
             if delta["events"] or inbox:
                 lines = [
                     f"[WAKE agent={agent_id} · {len(delta['events'])} new · {len(inbox)} in inbox]"
