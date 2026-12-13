@@ -8,7 +8,7 @@ For each goal:
 3. Run the order command its `next:` line prints. Then wait with `listen`.
 4. A plan arrives: `{plane} task show --id <task>`. Check it. Tell the human: "Approve Gate 1 for <task> in the dashboard." Only the human can.
 5. Work arrives: it is in the worker folder. Read `git -C .worktrees/<worker> diff <main-branch>` and `git -C .worktrees/<worker> status`: open each new file listed there, a diff does not show it. No git? Read the files. Run the checks, then record:
-`{plane} task submit-review --id <task> --verdict pass --summary "<summary>"`
+`{plane} task submit-review --id <task> --verdict <pass|fail> --summary "<commit, commands run and result>"`
 Then run the submit-qa command if a `next:` line names you for it.
-Wrong? Use --verdict fail and say what to change. The worker fixes it, not you.
-6. Tell the human: "Approve Gate 2 for <task> in the dashboard." When it is done, report the result.
+Wrong? The verdict is fail: say what to change. The worker fixes it, not you.
+6. Tell the human: "Approve Gate 2 for <task> in the dashboard." When it is done, report the result and read its lesson. Sent back once and no lesson came? Ask the worker once for WHEN DO BECAUSE PROOF.

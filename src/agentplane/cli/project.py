@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import secrets
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.api.errors import (
+    ConfigUnreadableError,
     ForbiddenError,
     NotFoundError,
     ProjectMismatchError,
@@ -30,10 +32,12 @@ from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "DEFAULT_PORT",
+    "STATE_IGNORES",
     "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
     "add_project",
+    "config_blocked",
     "configured_port",
     "default_config_path",
     "ensure_bearer_token",
@@ -131,13 +135,30 @@ def _dump_user_config(doc: Mapping[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def config_blocked(action: str, path: Path) -> ConfigUnreadableError:
+    """The one message for a file next to the user config that may not be read or written."""
+    step = f"allow this app to {action} {path.parent}, then run the command again"
+    return ConfigUnreadableError(
+        f"cannot {action} {path}: access is blocked, often by the sandbox of the app that runs "
+        f"this terminal. next: {step} (docs/guide/sandboxed-apps.md)",
+        details={"path": str(path), "allow": str(path.parent), "next": step},
+    )
+
+
 def load_user_config(config_path: Path | None = None) -> dict[str, Any]:
     """Load the user TOML config, returning an empty structure when absent."""
     path = config_path or default_config_path()
-    if not path.is_file():
+    try:
+        # Only a missing file is empty. ``is_file`` would call a blocked one missing, and
+        # the next writer would overwrite it.
+        if not stat.S_ISREG(path.stat().st_mode):
+            return {"daemon": {}, "projects": {}}
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except (FileNotFoundError, NotADirectoryError):
         return {"daemon": {}, "projects": {}}
-    with path.open("rb") as fh:
-        data = tomllib.load(fh)
+    except OSError as exc:
+        raise config_blocked("read", path) from exc
     raw_daemon = data.get("daemon")
     raw_projects = data.get("projects")
     daemon = dict(raw_daemon) if isinstance(raw_daemon, dict) else {}
@@ -147,19 +168,22 @@ def load_user_config(config_path: Path | None = None) -> dict[str, Any]:
 
 def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -> Path:
     path = config_path or default_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    # A temporary file per writer: a shared name lets one writer rename it away from another.
-    fd, name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
-    tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(_dump_user_config(doc))
-        os.chmod(tmp, 0o600)
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
-    os.chmod(path, 0o600)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        # A temporary file per writer: a shared name lets one writer rename it away from another.
+        fd, name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(_dump_user_config(doc))
+            os.chmod(tmp, 0o600)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        os.chmod(path, 0o600)
+    except PermissionError as exc:
+        raise config_blocked("write", path) from exc
     return path
 
 
@@ -499,7 +523,7 @@ def format_project_banner(resolved: ResolvedProject) -> str:
 
 # What is local to one machine (ADR-0005). ``backups/`` holds copies of client
 # config files, which can contain the daemon token.
-_STATE_IGNORES = (
+STATE_IGNORES = (
     "plane.db*",
     "index.db*",
     "local/",
@@ -511,6 +535,7 @@ _STATE_IGNORES = (
     "scan.json",
     "scan.md",
     "overview.json",
+    "modules.proposed.toml",
     "knowledge/.lock",
     # Copied message text can land here; it is machine-local, never shared (ADR-0005).
     "knowledge/candidates.jsonl",
@@ -549,7 +574,7 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
     path = require_inside(state_dir, state_dir / ".gitignore")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     present = {line.strip() for line in text.splitlines()}
-    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    missing = [pattern for pattern in STATE_IGNORES if pattern not in present]
     if missing:
         separator = "\n" if text and not text.endswith("\n") else ""
         path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")

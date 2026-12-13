@@ -95,8 +95,8 @@ class McpHttpHandler:
         payload: Mapping[str, Any],
         *,
         agent_id: str | None = None,
-    ) -> tuple[int, dict[str, Any]]:
-        """Process one JSON-RPC 2.0 request for ``/mcp/{project_id}``."""
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Process one JSON-RPC 2.0 request or notification for ``/mcp/{project_id}``."""
         if not project_id:
             raise ProjectRequiredError(
                 "project is required in the MCP path: use /mcp/{project}",
@@ -105,8 +105,12 @@ class McpHttpHandler:
         rec = get_project(project_id, self._config_path)
         resolved = resolve_project(project_arg=rec.id, env={}, config_path=self._config_path)
 
+        raw_method = payload.get("method")
+        if "id" not in payload and isinstance(raw_method, str) and raw_method:
+            return 202, None
+
         req_id = payload.get("id")
-        method = str(payload.get("method") or "")
+        method = str(raw_method or "")
         params = payload.get("params")
         params_map = params if isinstance(params, Mapping) else {}
 
