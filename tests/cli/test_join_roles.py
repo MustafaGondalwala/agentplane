@@ -60,15 +60,20 @@ def test_an_unknown_role_gets_the_worker_text() -> None:
 
 
 def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) -> None:
-    def git(*argv: str) -> None:
-        subprocess.run(["git", *argv], cwd=tmp_path, check=True, capture_output=True)
+    def git(*argv: str) -> str:
+        done = subprocess.run(  # noqa: S603 - fixed program, arguments from the role texts
+            ["git", *argv],  # noqa: S607
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
 
     git("init", "-q", "-b", "trunk")
-    git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-qm", "x",
-        "--allow-empty")  # fmt: skip
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=tmp_path, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    author = ("-c", "user.name=a", "-c", "user.email=a@example.invalid")
+    git(*author, "commit", "-qm", "x", "--allow-empty")
+    head = git("rev-parse", "HEAD")
     fills = {"branch": "task", "worker": "alice", "main-branch": "trunk", "commit": head}
 
     def commands(role: str) -> list[str]:
