@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 
 from agentplane.api.errors import ApiError
-from agentplane.api.routes import ApiRouter
+from agentplane.api.routes import ApiRouter, _callers
 from agentplane.cli.project import add_project
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import workflow as workflow_repo
 
 
 @pytest.fixture
@@ -86,3 +87,35 @@ def test_master_block_and_unblock_over_rest(project: tuple[ApiRouter, WorkflowEn
     assert flow.get_task(tid)["state"] == "blocked"
     _post(router, tid, "unblock", {"actor": "master"})
     assert flow.get_task(tid)["state"] == before
+
+
+def test_a_reviewer_named_human_on_a_reassignment_is_not_a_human_claim(
+    project: tuple[ApiRouter, WorkflowEngine, str],
+) -> None:
+    # On a reassignment ``reviewer`` names who reviews, not who calls (as on assign).
+    router, flow, tid = project
+    _post(router, tid, "reassign", {"actor": "master", "reviewer": "human"})
+    assert flow.get_task(tid)["reviewer"] == "human"
+
+
+def test_a_reassignment_does_not_count_the_named_reviewer_as_a_caller() -> None:
+    assert _callers(
+        ["tasks", "t1", "actions", "reassign"], {"actor": "master", "reviewer": "x"}
+    ) == {"master"}
+
+
+def test_cancel_refuses_a_cancelled_task(project: tuple[ApiRouter, WorkflowEngine, str]) -> None:
+    _router, flow, tid = project
+    flow.cancel_task(tid, "first")
+    with pytest.raises(ValueError, match="cannot cancel"):
+        flow.cancel_task(tid, "again")
+    assert flow.get_task(tid)["state"] == "cancelled"
+
+
+def test_cancel_refuses_a_done_task(project: tuple[ApiRouter, WorkflowEngine, str]) -> None:
+    _router, flow, tid = project
+    with write_connection(flow.state_dir) as conn:
+        workflow_repo.set_task_state(conn, tid, "done", now="2026-12-13T00:00:00+00:00")
+    with pytest.raises(ValueError, match="cannot cancel"):
+        flow.cancel_task(tid, "late")
+    assert flow.get_task(tid)["state"] == "done"

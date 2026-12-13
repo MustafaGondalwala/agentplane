@@ -1408,6 +1408,8 @@ class WorkflowEngine:
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
+            if task["state"] in ("done", "cancelled"):
+                raise ValueError(f"cannot cancel {task_id}: it is {task['state']!r}")
             repo.set_task_state_and_lease(
                 conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
             )

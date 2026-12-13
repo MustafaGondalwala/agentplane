@@ -68,6 +68,8 @@ _SECRET_KEY_PARTS = ("token", "secret", "password", "api_key")
 _DECLARED_AGENT_STATUSES = ("idle", "busy", "blocked")
 # Body fields that name the caller. Only a dashboard session may put ``human`` in them.
 _CALLER_KEYS = ("actor", "author", "from_agent", "reviewer", "created_by", "assigned_by", "by")
+# Routes whose ``reviewer`` names the reviewer being set, not the caller.
+_REVIEWER_IS_NOT_CALLER = (["actions", "assign"], ["actions", "reassign"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -931,8 +933,8 @@ def _human_via(auth: str | None) -> HumanVia | None:
 def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
     """Refuse a caller without a dashboard session that names itself ``human``."""
     claimed = [body.get(key) for key in _CALLER_KEYS]
-    # On an assignment ``reviewer`` names who will review, not who is calling.
-    if parts[-2:] == ["actions", "assign"]:
+    # On an assignment or reassignment ``reviewer`` names who will review, not who is calling.
+    if parts[-2:] in _REVIEWER_IS_NOT_CALLER:
         claimed[_CALLER_KEYS.index("reviewer")] = None
     # On the agents routes the id is the agent being registered or reporting in.
     if parts[3:] == ["agents"]:
@@ -949,7 +951,9 @@ def _callers(tail: list[str], body: Mapping[str, Any]) -> set[str]:
     ``agent_id``, the path and the query usually name the target of a call, not its
     caller, so only a heartbeat, which an agent sends about itself, counts the path.
     """
-    keys = [key for key in _CALLER_KEYS if key != "reviewer" or tail[-2:] != ["actions", "assign"]]
+    keys = [
+        key for key in _CALLER_KEYS if key != "reviewer" or tail[-2:] not in _REVIEWER_IS_NOT_CALLER
+    ]
     named = [body.get(key) for key in keys]
     if tail[:1] == ["agents"] and tail[2:] == ["actions", "heartbeat"]:
         named.append(tail[1])
