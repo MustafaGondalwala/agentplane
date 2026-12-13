@@ -1,7 +1,8 @@
 """Refuse submitted work that changed files outside the approved plan.
 
 This catches the honest mistakes of small models; it does not try to stop an attacker.
-A project without git, or a repository without a commit, is not checked.
+A project without git is not checked. A repository without a commit is compared with the
+file hashes recorded at approval.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.scan import is_excluded_path
 from agentplane.services.clock import parse_iso
 from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
@@ -91,6 +93,37 @@ def _written_by_the_plane(path: str) -> bool:
     return path.startswith(".agentplane/knowledge/") and path.endswith(".jsonl")
 
 
+def _generated(path: str) -> bool:
+    """True for build and cache output, which a check creates by itself."""
+    folder, _, name = path.rpartition("/")
+    if folder and is_excluded_path(folder):
+        return True
+    return name in (".DS_Store", ".coverage") or name.endswith(".pyc")
+
+
+def _untracked(root: Path) -> set[str]:
+    """Files git neither tracks nor ignores, without the plane's own and generated ones."""
+    listed = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
+    return {
+        p for p in listed.split("\0") if not p.startswith(_SKIP_UNTRACKED) and not _generated(p)
+    }
+
+
+def _listing(root: Path) -> set[str]:
+    """Every file of a repository that counts, committed or not."""
+    tracked = _git(root, "ls-files", "--cached", "-z") or ""
+    return {p for p in {*tracked.split("\0"), *_untracked(root)} if p}
+
+
+def _without_commit(root: Path) -> bool:
+    """True inside a git repository that has no commit yet."""
+    try:
+        inside = _git(root, "rev-parse", "--is-inside-work-tree", allow=(128,))
+    except FileNotFoundError:
+        return False
+    return (inside or "").strip() == "true" and _commit(root, "HEAD") is None
+
+
 def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bool] | None:
     """Files under ``root`` that differ from where the branch left main.
 
@@ -120,8 +153,7 @@ def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bo
     changed: set[str] = set()
     for staged in ((), ("--cached",)):
         changed.update((_git(root, *diff, *staged, base, "--") or "").split("\0"))
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
-    changed.update(p for p in untracked.split("\0") if not p.startswith(_SKIP_UNTRACKED))
+    changed.update(_untracked(root))
     changed.discard("")
     return {p for p in changed if not _written_by_the_plane(p)}, commits_checked
 
@@ -226,6 +258,10 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
             if found is not None:
                 files = {p: _digest(root / p) for p in found[0]}
                 checkouts[str(root)] = {"head": _commit(root, "HEAD"), "files": files}
+            elif _without_commit(root):
+                # Nothing to compare with later, so every file is recorded.
+                files = {p: _digest(root / p) for p in _listing(root)}
+                checkouts[str(root)] = {"head": None, "files": files, "all": True}
     except (OSError, ValueError) as exc:
         log.warning("no baseline for %s: %s", gate["task_id"], exc)
         return None
@@ -236,6 +272,16 @@ def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] 
     """``changed_files`` without what was already there, unchanged, at approval."""
     checkouts: dict[str, Any] = baseline.get("checkouts", {})
     record = checkouts.get(str(root), {})
+    if record.get("all"):
+        # Recorded without a commit: compare file by file, also after a first commit.
+        recorded = record["files"]
+        new = {
+            p
+            for p in _listing(root) | set(recorded)
+            if not _written_by_the_plane(p)
+            and (recorded.get(p) is None or recorded[p] != _digest(root / p))
+        }
+        return new, True
     # A worktree made after approval still has the commit recorded for the repository.
     since = record.get("head") or next((c["head"] for c in checkouts.values()), None)
     found = changed_files(root, since=since)
@@ -288,7 +334,7 @@ def check_submission(
 ) -> str | None:
     """Raise ``ValueError`` when the checkout changed more than was planned or listed.
 
-    Returns a warning when commits could not be checked. A task that is not in progress,
+    Returns a warning when something could not be checked. A task that is not in progress,
     or has no approved plan, is left to the caller.
     """
     try:
@@ -319,7 +365,12 @@ def check_submission(
         if there and any(_planned(p, mine) for p in there[0]):
             root, found = repo_root, there
     if found is None:
-        return None
+        if not _without_commit(root):
+            return None
+        return (
+            "nothing was checked: the repository has no commit, and no file list was recorded "
+            "at approval."
+        )
     changed, commits_checked = found
     plan = [_normal(p, root) for p in entries]
     listed = {_normal(p, root) for p in names}
