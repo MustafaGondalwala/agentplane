@@ -162,26 +162,46 @@ def _truthy(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+_REMOTE_NEEDS_HUMAN = (
+    "a remote embedding host needs the human: in a terminal, run "
+    "agentplane settings set index.allow_remote true (ADR-0008)"
+)
+
+
 def _index_allow_remote(
     repo: Path,
     resolved: ResolvedProject | None,
     *,
-    flag: bool,
+    flag: bool | None,
 ) -> bool:
-    """CLI flag, then plane setting ``index.allow_remote``, then repo config.toml (N6)."""
-    if flag:
-        return True
-    if resolved is not None and database_file(resolved.state_dir).is_file():
-        with read_connection(resolved.state_dir) as conn:
-            if _truthy(settings_repo.get_setting(conn, "index.allow_remote")):
-                return True
+    """Whether a non-loopback embedding host may be used (N6, ADR-0008).
+
+    Only the human grants it, with the plane setting ``index.allow_remote``. The flag
+    (``None`` when not given) and the repository config.toml can only narrow it:
+    ``False`` or ``allow_remote = false`` turns it off. Asking for ``True`` without
+    the human's setting is refused, and the error says where the human sets it.
+    """
+    if flag is False:
+        return False
     cfg_path = repo / ".agentplane" / "config.toml"
     if cfg_path.is_file():
         with cfg_path.open("rb") as fh:
             data = tomllib.load(fh)
         index_cfg = data.get("index")
-        if isinstance(index_cfg, Mapping) and _truthy(index_cfg.get("allow_remote")):
-            return True
+        if (
+            isinstance(index_cfg, Mapping)
+            and "allow_remote" in index_cfg
+            and not _truthy(index_cfg["allow_remote"])
+        ):
+            return False
+    granted = False
+    if resolved is not None and database_file(resolved.state_dir).is_file():
+        with read_connection(resolved.state_dir) as conn:
+            granted = _truthy(settings_repo.get_setting(conn, "index.allow_remote"))
+    if granted:
+        return True
+    if flag:
+        raise ValueError(_REMOTE_NEEDS_HUMAN)
     return False
 
 
@@ -526,8 +546,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_index.add_argument(
         "--allow-remote",
-        action="store_true",
-        help="Permit non-loopback openai-compatible endpoints (N6)",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Use a non-loopback openai-compatible endpoint; only if the human set "
+        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
     )
     sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
@@ -544,8 +566,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp_search.add_argument("--module", default="", help="Boost chunks of this module")
     sp_search.add_argument(
         "--allow-remote",
-        action="store_true",
-        help="Permit non-loopback openai-compatible endpoints (N6)",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Use a non-loopback openai-compatible endpoint; only if the human set "
+        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
     )
     sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
@@ -927,7 +951,7 @@ def _run_command(
                 project_arg=args.project, env=env, cwd=cwd, config_path=cfg
             )
             repo = index_resolved.repo_path
-        allow_remote = _index_allow_remote(repo, index_resolved, flag=bool(args.allow_remote))
+        allow_remote = _index_allow_remote(repo, index_resolved, flag=args.allow_remote)
         try:
             provider = get_provider(
                 args.provider,
@@ -970,7 +994,7 @@ def _run_command(
         state_dir = repo / ".agentplane"
         provider = _query_provider(
             index_service.stored_providers(state_dir),
-            allow_remote=_index_allow_remote(repo, search_resolved, flag=bool(args.allow_remote)),
+            allow_remote=_index_allow_remote(repo, search_resolved, flag=args.allow_remote),
             openai_base_url=str(args.openai_base_url or ""),
             openai_api_key=str(args.openai_api_key or ""),
         )

@@ -6,6 +6,7 @@ project through ``resolve_project`` so there is never a silent default board.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
@@ -13,13 +14,17 @@ import secrets
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agentplane.api.errors import (
+    ApiError,
     ConfigUnreadableError,
     ForbiddenError,
     NotFoundError,
@@ -36,6 +41,7 @@ __all__ = [
     "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
+    "UserConfigLockError",
     "add_project",
     "config_blocked",
     "configured_port",
@@ -60,6 +66,19 @@ DEFAULT_PORT = 8766
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # TOML basic strings may not hold these raw.
 _TOML_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# How long a writer waits for the user config lock before it gives up with a message.
+_LOCK_TIMEOUT_SECONDS = 5.0
+_LOCK_POLL_SECONDS = 0.05
+# One in-process lock per config path, and per path the (depth, fd) this process holds.
+_thread_locks: dict[str, threading.RLock] = {}
+_thread_locks_guard = threading.Lock()
+_held_file_locks: dict[str, tuple[int, int]] = {}
+
+
+class UserConfigLockError(ApiError):
+    """Another agentplane process kept the user config locked for longer than the wait."""
+
+    code = "config_locked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +206,76 @@ def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -
     return path
 
 
+def _take_file_lock(path: Path) -> int:
+    """Lock the sibling ``.<name>.lock`` file for other processes; return its descriptor.
+
+    The kernel releases ``flock`` when the process exits, even after SIGKILL, so a
+    dead writer never leaves the config locked.
+    """
+    lock_path = path.with_name(f".{path.name}.lock")
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise config_blocked("lock", lock_path) from exc
+    deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise UserConfigLockError(
+                        f"the user config {path} is locked by another agentplane process; "
+                        "wait a few seconds and run the command again",
+                        details={"path": str(path)},
+                    ) from None
+                time.sleep(_LOCK_POLL_SECONDS)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+@contextmanager
+def _user_config_lock(config_path: Path | None = None) -> Iterator[None]:
+    """Hold the user config for one load, change and save, across threads and processes.
+
+    A per-path ``RLock`` serialises threads and lets one locked call run another in the
+    same thread. ``flock`` on a sibling file serialises processes. It is taken once per
+    thread, at the outermost call, so nested calls never wait for themselves.
+    """
+    path = config_path or default_config_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise config_blocked("write", path) from exc
+    key = str(path)
+    with _thread_locks_guard:
+        thread_lock = _thread_locks.setdefault(key, threading.RLock())
+    if not thread_lock.acquire(timeout=_LOCK_TIMEOUT_SECONDS):
+        raise UserConfigLockError(
+            f"the user config {path} is busy in this process; wait a few seconds and retry",
+            details={"path": key},
+        )
+    try:
+        depth, fd = _held_file_locks.get(key, (0, -1))
+        if depth == 0:
+            fd = _take_file_lock(path)
+        _held_file_locks[key] = (depth + 1, fd)
+        try:
+            yield
+        finally:
+            depth, fd = _held_file_locks[key]
+            if depth == 1:
+                del _held_file_locks[key]
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            else:
+                _held_file_locks[key] = (depth - 1, fd)
+    finally:
+        thread_lock.release()
+
+
 def configured_port(config_path: Path | None = None) -> int:
     """The daemon port in the user config, or the default when none is recorded."""
     return int(load_user_config(config_path)["daemon"].get("port") or DEFAULT_PORT)
@@ -194,11 +283,12 @@ def configured_port(config_path: Path | None = None) -> int:
 
 def set_daemon_autostart(enabled: bool, config_path: Path | None = None) -> None:
     """Record whether ``init`` installed a login/user service for the daemon."""
-    doc = load_user_config(config_path)
-    daemon = dict(doc.get("daemon") or {})
-    daemon["autostart"] = bool(enabled)
-    doc["daemon"] = daemon
-    _save_user_config(doc, config_path)
+    with _user_config_lock(config_path):
+        doc = load_user_config(config_path)
+        daemon = dict(doc.get("daemon") or {})
+        daemon["autostart"] = bool(enabled)
+        doc["daemon"] = daemon
+        _save_user_config(doc, config_path)
 
 
 def read_bearer_token(config_path: Path | None = None) -> str | None:
@@ -212,17 +302,23 @@ def ensure_bearer_token(
     config_path: Path | None = None, *, rotate: bool = False, port: int | None = None
 ) -> str:
     """Return the daemon bearer token, generating and saving it (mode 0600) if needed."""
-    doc = load_user_config(config_path)
-    daemon = dict(doc.get("daemon") or {})
-    existing = daemon.get("bearer_token")
-    if existing and not rotate and port is None:
-        return str(existing)
-    token = secrets.token_urlsafe(32) if (rotate or not existing) else str(existing)
-    daemon["bearer_token"] = token
-    daemon["port"] = int(port if port is not None else daemon.get("port") or DEFAULT_PORT)
-    doc["daemon"] = daemon
-    _save_user_config(doc, config_path)
-    return token
+    # A token that is already stored needs no write, so a reader in a sandbox still works.
+    existing_doc = load_user_config(config_path)
+    existing_token = (existing_doc.get("daemon") or {}).get("bearer_token")
+    if existing_token and not rotate and port is None:
+        return str(existing_token)
+    with _user_config_lock(config_path):
+        doc = load_user_config(config_path)
+        daemon = dict(doc.get("daemon") or {})
+        existing = daemon.get("bearer_token")
+        if existing and not rotate and port is None:
+            return str(existing)
+        token = secrets.token_urlsafe(32) if (rotate or not existing) else str(existing)
+        daemon["bearer_token"] = token
+        daemon["port"] = int(port if port is not None else daemon.get("port") or DEFAULT_PORT)
+        doc["daemon"] = daemon
+        _save_user_config(doc, config_path)
+        return token
 
 
 def refuse_symlinked_state_dir(path: Path) -> None:
@@ -328,48 +424,50 @@ def add_project(
         repo = repo.parent
     else:
         state_dir = repo / ".agentplane"
-    doc = load_user_config(config_path)
-    projects = dict(doc.get("projects") or {})
-    registered = _state_dir_record(state_dir, projects)
-    if project_id:
-        pid = project_id.strip()
-        other = projects.get(pid)
-        if isinstance(other, Mapping):
-            holder = _record_from_entry(pid, other)
-            if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                raise ProjectIdInUseError(
-                    f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
-                    f"or run: agentplane project remove {pid}"
-                )
-    else:
-        pid = registered.id if registered else _unused_id(repo, projects)
-    if not _ID_RE.match(pid):
-        raise ValueError(f"invalid project id: {pid!r}")
-    kept = registered.name if registered and registered.id == pid else None
-    display = (name or kept or repo.name or pid).strip()
-    db_path = state_dir / "plane.db"
+    with _user_config_lock(config_path):
+        doc = load_user_config(config_path)
+        projects = dict(doc.get("projects") or {})
+        registered = _state_dir_record(state_dir, projects)
+        if project_id:
+            pid = project_id.strip()
+            other = projects.get(pid)
+            if isinstance(other, Mapping):
+                holder = _record_from_entry(pid, other)
+                if holder.state_dir != state_dir and holder.repo_path.is_dir():
+                    raise ProjectIdInUseError(
+                        f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
+                        f"or run: agentplane project remove {pid}"
+                    )
+        else:
+            pid = registered.id if registered else _unused_id(repo, projects)
+        if not _ID_RE.match(pid):
+            raise ValueError(f"invalid project id: {pid!r}")
+        kept = registered.name if registered and registered.id == pid else None
+        display = (name or kept or repo.name or pid).strip()
+        db_path = state_dir / "plane.db"
 
-    projects[pid] = {
-        "name": display,
-        "repo_path": str(repo),
-        "state_dir": str(state_dir),
-        "db_path": str(db_path),
-    }
-    doc["projects"] = projects
-    _save_user_config(doc, config_path)
+        projects[pid] = {
+            "name": display,
+            "repo_path": str(repo),
+            "state_dir": str(state_dir),
+            "db_path": str(db_path),
+        }
+        doc["projects"] = projects
+        _save_user_config(doc, config_path)
     return ProjectRecord(id=pid, name=display, repo_path=repo, state_dir=state_dir, db_path=db_path)
 
 
 def remove_project(project_id: str, config_path: Path | None = None) -> bool:
     """Remove a project from the user-level registry; returns True if it existed."""
-    doc = load_user_config(config_path)
-    projects = dict(doc.get("projects") or {})
-    if project_id not in projects:
-        return False
-    del projects[project_id]
-    doc["projects"] = projects
-    _save_user_config(doc, config_path)
-    return True
+    with _user_config_lock(config_path):
+        doc = load_user_config(config_path)
+        projects = dict(doc.get("projects") or {})
+        if project_id not in projects:
+            return False
+        del projects[project_id]
+        doc["projects"] = projects
+        _save_user_config(doc, config_path)
+        return True
 
 
 def _resolved_from_record(record: ProjectRecord, source: str) -> ResolvedProject:
