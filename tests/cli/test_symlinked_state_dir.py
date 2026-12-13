@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,24 @@ def test_path_verbs_refuse_a_symlinked_state_dir(
     argv = ["--config", str(tmp_path / "config.toml"), *verb, str(repo)]
 
     assert main(argv, env={}, cwd=tmp_path) != 0
+    assert "is a symlink" in capsys.readouterr().err
+    assert sorted(item.name for item in outside.iterdir()) == ["keep.txt"]
+
+
+def test_search_eval_refuses_a_symlinked_state_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    outside = _outside(tmp_path)
+    (repo / ".agentplane").symlink_to(outside, target_is_directory=True)
+    queries = tmp_path / "queries.jsonl"
+    queries.write_text('{"q": "notes", "expect": ["notes.md"]}\n', encoding="utf-8")
+    argv = ["--config", str(tmp_path / "config.toml"), "search-eval", str(queries), str(repo)]
+
+    assert main([*argv, "--provider", "none"], env={}, cwd=tmp_path) != 0
     assert "is a symlink" in capsys.readouterr().err
     assert sorted(item.name for item in outside.iterdir()) == ["keep.txt"]
 
