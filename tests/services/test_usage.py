@@ -343,6 +343,21 @@ def test_antigravity_counts_without_text_and_without_cache_write(tmp_path: Path)
     assert PROMPT.encode() not in stored
 
 
+def test_an_antigravity_task_shows_no_cache_write(tmp_path: Path) -> None:
+    repo, home = _project(tmp_path, enabled=False)
+    _bind(repo, "w1", "ag-1", "antigravity", on=True)
+    with write_connection(repo / ".agentplane") as conn:
+        conn.execute(
+            "INSERT INTO events (ts, channel, from_agent, to_agent, task_id, kind, summary, "
+            "payload_json) VALUES (?, 'task', 'human', 'w1', 't1', 'task.assigned', '', ?)",
+            ((NOW - timedelta(hours=1)).isoformat(), '{"assignee": "w1", "state": "planning"}'),
+        )
+    _antigravity(home, "ag-1", _step(1))
+    usage.collect(repo / ".agentplane", clock=_clock, home=home)
+    total = usage.for_task(repo / ".agentplane", "t1", clock=_clock)
+    assert (total["output"], total["cache_write"], total["partial"]) == (5, None, True)
+
+
 def test_a_linked_antigravity_file_outside_its_folder_is_not_read(tmp_path: Path) -> None:
     repo, home = _project(tmp_path, enabled=False)
     _bind(repo, "w1", "ag-1", "antigravity", on=True)

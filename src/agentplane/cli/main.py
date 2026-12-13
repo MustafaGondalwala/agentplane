@@ -845,7 +845,7 @@ def build_parser() -> argparse.ArgumentParser:
     add(sub, "mcp", help="Removed: MCP is HTTP only (re-run `agentplane init`)")
     add(sub, "mcp-headers", help="Print the daemon auth header for Claude Code's headersHelper")
     add(sub, "doctor", help="Check project, database, and user token config")
-    sp_usage = add(sub, "usage", help="Tokens per agent and model per day")
+    sp_usage = add(sub, "usage", help="Tokens per agent and model per day, and per task")
     sp_usage.add_argument("--days", type=int, default=7)
     return p
 

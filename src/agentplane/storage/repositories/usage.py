@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 __all__ = [
+    "answers_of",
     "bound_runtimes",
     "bound_sessions",
     "delete_before",
@@ -13,6 +14,8 @@ __all__ = [
     "measured_agents",
     "offset",
     "set_offset",
+    "task_events",
+    "task_names",
     "totals",
     "upsert_answer",
 ]
@@ -102,3 +105,26 @@ def measured_agents(conn: sqlite3.Connection) -> set[str]:
         "JOIN usage_offsets o ON o.session_id = s.session_id"
     ).fetchall()
     return {str(row["agent_id"]) for row in rows}
+
+
+def task_events(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The events that start or stop work on a task, oldest first."""
+    return conn.execute(
+        "SELECT task_id, kind, ts, payload_json FROM events "
+        "WHERE task_id IS NOT NULL AND (kind LIKE 'task.%' OR kind LIKE 'gate.%' "
+        "OR kind IN ('plan.submitted', 'review.failed')) ORDER BY seq"
+    ).fetchall()
+
+
+def answers_of(conn: sqlite3.Connection, agent_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT at, client, input, cache_write, cache_read, output "
+        "FROM usage_messages WHERE agent_id = ?",
+        (agent_id,),
+    ).fetchall()
+
+
+def task_names(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """``task id -> (title, state)``."""
+    rows = conn.execute("SELECT task_id, title, state FROM tasks").fetchall()
+    return {str(r["task_id"]): (str(r["title"]), str(r["state"])) for r in rows}
