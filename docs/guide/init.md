@@ -72,6 +72,8 @@ file backups, listeners and scan output) out of git. Do not ignore the whole `.a
 `.gitignore` and files such as `modules.toml` and `knowledge/` are meant to be committed so that your team
 shares them ([ADR-0005](../adr/0005-context-and-knowledge-store.md)).
 
+`init` also ignores `knowledge/candidates.jsonl`, because it can hold text copied from messages. Running `init` again on an older project adds that line. If git already tracks the file, `init` prints the one command for you to run, `git rm --cached .agentplane/knowledge/candidates.jsonl`. `init` never changes git itself.
+
 ## Check it
 
 ```sh

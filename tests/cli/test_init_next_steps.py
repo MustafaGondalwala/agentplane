@@ -62,7 +62,7 @@ def test_the_last_lines_say_what_to_do_next(
     tail = "\n".join(lines[-4:])
     assert "agentplane join --role master" in tail
     assert "agentplane join --role worker" in tail
-    assert "Commit these files: AGENTS.md .mcp.json .claude/settings.json" in tail
+    assert "Commit these files: .agentplane/.gitignore .claude/settings.json .mcp.json" in tail
     assert lines[-1].startswith("Open dashboard:") is terminal
     assert ("pair#" in out.getvalue() + err.getvalue()) is terminal
 
@@ -107,3 +107,61 @@ def test_a_foreground_daemon_is_recorded_while_it_runs(tmp_path: Path) -> None:
         daemon.send_signal(signal.SIGTERM)
         daemon.wait(timeout=30)
     assert not (tmp_path / "daemon.pid").exists()
+
+
+def _footer(tmp_path: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> str:
+    assert _init(tmp_path, *flags) == 0
+    err = capsys.readouterr().err
+    return err[err.index("\nNext, in the chat") - 600 :] if "\nNext, in the chat" in err else err
+
+
+def _listed(footer: str, start: str) -> str:
+    return next((line for line in footer.splitlines() if line.startswith(start)), "")
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (".mcp.json", '{"mcpServers": {"other": {"headers": {"Authorization": "Bearer S"}}}}'),
+        (".claude/settings.json", '{"env": {"KEY": "S"}}'),
+        ("AGENTS.md", "# Rules\n\nkey: S\n"),
+    ],
+)
+def test_a_file_with_more_than_init_wrote_is_not_offered_for_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    content: str,
+) -> None:
+    _fake_daemon(monkeypatch)
+    path = tmp_path / "app" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+    footer = _footer(tmp_path, capsys, "--yes")
+
+    assert name not in _listed(footer, "Commit these files").split()
+    assert name in _listed(footer, "Check these for secrets").split()
+
+
+def test_ignored_files_and_files_init_did_not_write_are_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_daemon(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+
+    # No terminal and no --yes: the client files are not written.
+    footer = _footer(tmp_path, capsys)
+    assert ".mcp.json" not in _listed(footer, "Commit these files")
+    assert ".mcp.json" not in _listed(footer, "Check these for secrets")
+
+    repo = tmp_path / "app"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    (repo / ".gitignore").write_text(".mcp.json\n", encoding="utf-8")
+    footer = _footer(tmp_path, capsys, "--yes")
+    assert ".mcp.json" not in _listed(footer, "Commit these files")
+    assert ".mcp.json" not in _listed(footer, "Check these for secrets")
+    assert "AGENTS.md" in _listed(footer, "Commit these files")

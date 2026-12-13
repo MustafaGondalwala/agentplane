@@ -1261,6 +1261,7 @@ def test_init_keeps_the_database_out_of_git_and_is_idempotent(
         "overview.json",
         "modules.proposed.toml",
         "knowledge/.lock",
+        "knowledge/candidates.jsonl",
     ]
     rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
     assert rc == 0

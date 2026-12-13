@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import secrets
+import subprocess
 import tempfile
 import tomllib
 from collections.abc import Mapping
@@ -29,6 +30,7 @@ from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "DEFAULT_PORT",
+    "STATE_IGNORES",
     "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
@@ -498,7 +500,7 @@ def format_project_banner(resolved: ResolvedProject) -> str:
 
 # What is local to one machine (ADR-0005). ``backups/`` holds copies of client
 # config files, which can contain the daemon token.
-_STATE_IGNORES = (
+STATE_IGNORES = (
     "plane.db*",
     "index.db*",
     "local/",
@@ -512,7 +514,32 @@ _STATE_IGNORES = (
     "overview.json",
     "modules.proposed.toml",
     "knowledge/.lock",
+    # Copied message text can land here; it is machine-local, never shared (ADR-0005).
+    "knowledge/candidates.jsonl",
 )
+
+
+_CANDIDATES_REL = ".agentplane/knowledge/candidates.jsonl"
+
+
+def candidates_git_notice(repo: Path) -> str | None:
+    """The one command for the human when git already tracks candidates.jsonl, else ``None``.
+
+    Read-only: it asks git whether the file is tracked and never changes the index.
+    The human decides whether to untrack it.
+    """
+    try:
+        done = subprocess.run(  # noqa: S603
+            ["git", "-C", str(repo), "ls-files", "--error-unmatch", "--", _CANDIDATES_REL],  # noqa: S607
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return f"git rm --cached {_CANDIDATES_REL}"
 
 
 def ensure_state_gitignore(state_dir: Path) -> Path:
@@ -524,7 +551,7 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
     path = require_inside(state_dir, state_dir / ".gitignore")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     present = {line.strip() for line in text.splitlines()}
-    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    missing = [pattern for pattern in STATE_IGNORES if pattern not in present]
     if missing:
         separator = "\n" if text and not text.endswith("\n") else ""
         path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")

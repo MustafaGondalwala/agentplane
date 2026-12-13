@@ -10,6 +10,12 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
+In Claude Code, `agent register` also binds the chat to the agent, from `CLAUDE_CODE_SESSION_ID`, so hook
+activity counts for it. Other clients set no id that agentplane knows; the output shows the `bind` command.
+
+A new agent does not read the history: it starts at the latest event, or just before the first one about an
+open task of its own. Asks, orders, tickets and tasks that wait for it still show.
+
 The `master` tier may assign tasks, and triage and assign tickets. Only the human gives it: `--tier master`
 works only at an interactive terminal, and an agent that tries it is refused. Without a terminal, register
 `master` without `--tier`, then have the human run `agentplane agent grant master --tier master` at an
@@ -25,7 +31,7 @@ Print a prompt and paste it into the new chat:
 agentplane join --role core
 ```
 
-The default id is `<role>-1`; use `--id` for another one. The prompt tells the chat to register, keep a
+The default id is `<role>-1`; use `--id` for another one. The prompt is a short common part (register, listen, messages) plus the text of the role: `master`, `worker`, `qa` or `research`. Any other role gets the worker text. The prompt tells the chat to register, keep a
 listener running and acknowledge every message first.
 
 Restart Claude Code chats after `init`, so they load the MCP servers and hooks, and approve the project's

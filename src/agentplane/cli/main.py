@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -35,8 +36,10 @@ from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
+    STATE_IGNORES,
     ResolvedProject,
     add_project,
+    candidates_git_notice,
     configured_port,
     default_config_path,
     ensure_bearer_token,
@@ -72,6 +75,9 @@ from agentplane.embeddings.host import (
     model_slot,
 )
 from agentplane.runtimes.client_config import (
+    AGENTS_BLOCK,
+    CLIENT_MANIFEST,
+    HEADERS_HELPER,
     MARKER_END,
     MARKER_START,
     ClaudeCodeWriter,
@@ -101,6 +107,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
+from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -763,6 +770,10 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
+        notice = candidates_git_notice(repo)
+        if notice is not None:
+            # git already tracks candidates.jsonl: init does not touch git; the human runs this.
+            summary["knowledge_git"] = f"candidates.jsonl is tracked by git; you run: {notice}"
         scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
@@ -1192,6 +1203,14 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                session = bind_on_register(
+                    conn,
+                    agent_id=args.id,
+                    actor=actor.strip(),
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                    now=now,
+                )
             reg_pack = for_registration(
                 args.id,
                 role=args.role,
@@ -1202,6 +1221,7 @@ def _run_command(
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
+            out["session"] = session
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
@@ -1714,13 +1734,6 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
 
 
 _FOOTER = "_footer"
-_COMMITTED_BY_INIT = (
-    "AGENTS.md",
-    ".mcp.json",
-    ".claude/settings.json",
-    ".agentplane/.gitignore",
-    ".agentplane/modules.toml",
-)
 _LOGIN_ITEM_NOTE = "(--yes also installs a login item; add --no-autostart to leave it out)"
 
 
@@ -1731,12 +1744,90 @@ class _HeldLink(io.StringIO):
         return sys.stdout.isatty() and sys.stderr.isatty()
 
 
+def _only_ours(repo: Path, name: str, text: str) -> bool:
+    """True when ``name`` holds nothing but what ``init`` writes, so no value of the user."""
+    if name == "AGENTS.md":
+        return text.strip() == AGENTS_BLOCK.strip()
+    if name == ".agentplane/.gitignore":
+        return {line for line in text.splitlines() if line} <= set(STATE_IGNORES)
+    if name == ".agentplane/modules.toml":
+        proposed = repo / ".agentplane" / "modules.proposed.toml"
+        return (
+            proposed.is_file()
+            and text.splitlines()[1:] == proposed.read_text(encoding="utf-8").splitlines()[1:]
+        )
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if name == ".mcp.json":
+        servers = data.get("mcpServers") if set(data) == {"mcpServers"} else None
+        if not isinstance(servers, dict) or set(servers) != {"agentplane"}:
+            return False
+        entry = servers["agentplane"]
+        return (
+            set(entry) == {"type", "url", "headersHelper"}
+            and entry["headersHelper"] == HEADERS_HELPER
+            and str(entry["url"]).startswith("http://127.0.0.1:")
+        )
+    ours = [{"type": "command", "command": hook_command(event)} for event in EVENT_MAP["claude"]]
+    hooks = data.get("hooks") if set(data) == {"hooks"} else None
+    return isinstance(hooks, dict) and all(
+        set(group) == {"hooks"} and all(entry in ours for entry in group["hooks"])
+        for groups in hooks.values()
+        for group in groups
+    )
+
+
+def _ignored_by_git(repo: Path, name: str) -> bool:
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed argv
+            ["git", "-C", str(repo), "check-ignore", "-q", name],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _init_files(repo: Path) -> tuple[list[str], list[str]]:
+    """Files ``init`` wrote that git would take: safe to commit, and to check first."""
+    written = [".agentplane/.gitignore", ".agentplane/modules.toml"]
+    manifest = repo / ".agentplane" / CLIENT_MANIFEST
+    if manifest.is_file():
+        # The manifest names only what init wrote; other paths in it are not trusted.
+        listed = json.loads(manifest.read_text(encoding="utf-8")).get("files") or []
+        written += [
+            name
+            for name in ("AGENTS.md", ".mcp.json", ".claude/settings.json")
+            if any(isinstance(e, dict) and e.get("path") == name for e in listed)
+        ]
+    safe: list[str] = []
+    check: list[str] = []
+    for name in sorted(written):
+        path = repo / name
+        if not path.is_file() or path.is_symlink() or _ignored_by_git(repo, name):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if name.endswith("modules.toml") and not text.startswith("# Accepted from agentplane"):
+            continue
+        (safe if _only_ours(repo, name, text) else check).append(name)
+    return safe, check
+
+
 def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
     """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
     lines = [""]
-    written = [name for name in _COMMITTED_BY_INIT if (repo / name).is_file()]
-    if written:
-        lines.append(f"Commit these files: {' '.join(written)}")
+    safe, check = _init_files(repo)
+    if safe:
+        lines.append(f"Commit these files: {' '.join(safe)}")
+    if check:
+        lines.append(
+            "Check these for secrets before you commit, they hold more than init wrote: "
+            + " ".join(check)
+        )
     lines.append("Next, in the chat that leads the work: agentplane join --role master")
     lines.append("Then in each worker chat:            agentplane join --role worker")
     if daemon.get("already"):
