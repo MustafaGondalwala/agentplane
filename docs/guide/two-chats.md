@@ -10,6 +10,9 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
+A new agent starts at the latest event, so it does not read the history; asks, orders, tickets and tasks
+that wait for it still show.
+
 The `master` tier may assign tasks, and triage and assign tickets. Only the human gives it: `--tier master`
 works only at an interactive terminal, and an agent that tries it is refused. Without a terminal, register
 `master` without `--tier`, then have the human run `agentplane agent grant master --tier master` at an

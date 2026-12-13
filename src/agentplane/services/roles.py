@@ -21,6 +21,7 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import parse_iso, utc_now
 from agentplane.storage.repositories.agents import get_agent, list_agents, set_tier, upsert_agent
+from agentplane.storage.repositories.events import latest_seq, set_cursor
 from agentplane.storage.repositories.monitor import all_presence
 from agentplane.storage.repositories.settings import get_setting, set_setting
 
@@ -157,6 +158,9 @@ def register_agent(
 ) -> dict[str, Any]:
     """Register or re-register an agent. Without ``tier`` the stored one is kept.
 
+    A new agent starts at the latest event, not at the history; open threads, tickets and
+    tasks still reach it through its inbox and ``sync``.
+
     Changing whether the agent is a ``master`` needs the human.
     """
     existing = get_agent(conn, agent_id)
@@ -182,6 +186,8 @@ def register_agent(
         metadata=metadata,
         now=now,
     )
+    if existing is None:
+        set_cursor(conn, agent_id, latest_seq(conn), now=now)
     if changes_master and human_via is not None:
         _publish_tier(conn, agent_id, old, new, human_via, now)
     return row

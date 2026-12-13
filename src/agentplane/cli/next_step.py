@@ -351,6 +351,10 @@ def _lines(conn: sqlite3.Connection, args: argparse.Namespace, result: Any, me: 
         return [(me, head), *_wake(conn, me, _unread_tasks(conn, me))]
     if not isinstance(result, dict):
         return []
+    if cmd == "agent" and args.ag_cmd == "register" and result.get("agent_id") == me:
+        # A listen does not wake for what happened before the agent registered.
+        tasks = repo.tasks_for_agent_sync(conn, me)
+        return _wake(conn, me, [str(t["task_id"]) for t in tasks])
     if cmd == "sync":
         woken = [e.get("task_id") for e in result.get("events", [])]
         tasks = [t.get("task_id") for t in result.get("actionable_tasks", [])]
