@@ -33,6 +33,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `sync`, `task board`, `agent list` and `thread show` print short text with the `next:` lines first; `--json` prints what they printed before.
 - `agentplane join` prints the right text for each role: master, worker, QA and research each get their own rules after a shared head. QA and research chats are no longer told to send a plan and wait for Gate 1.
 - A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
+- Handing in work asks for a lesson: the printed `submit-work` command no longer comes with a filled-in empty lesson list, and the `next:` line asks for one after work was sent back or the worker had to ask. Reviewers are told to open new files, which `git diff` does not show.
 - An agent that runs commands or makes REST or MCP calls no longer looks stale an hour after it registered: that activity updates its `last_seen`, at most once a minute.
 - `agent register` binds the Claude Code chat to the agent, so its activity counts without a separate `bind`; other clients get the command to run.
 

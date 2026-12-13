@@ -213,6 +213,76 @@ def _registered_worktree(agent: dict[str, Any] | None) -> object:
     return agent["metadata"].get("worktree") if agent else None
 
 
+def _read(folder: Path, *args: str) -> str | None:
+    """One git command that only reads; ``None`` when git cannot answer."""
+    try:
+        return _git(folder, "--no-optional-locks", *args, allow=(1, 128))
+    except (ValueError, OSError):
+        return None
+
+
+def worktrees(repo_root: Path) -> dict[Path, str | None]:
+    """Every work tree of the repository with its branch (``None`` when detached)."""
+    found: dict[Path, str | None] = {}
+    tree: Path | None = None
+    for line in (_read(repo_root, "worktree", "list", "--porcelain") or "").splitlines():
+        if line.startswith("worktree "):
+            tree = Path(line.removeprefix("worktree ")).resolve()
+            found[tree] = None
+        elif tree is not None and line.startswith("branch "):
+            found[tree] = line.removeprefix("branch ").removeprefix("refs/heads/")
+    return found
+
+
+def agent_folder(repo_root: Path, agent_id: str, agent: dict[str, Any] | None) -> Path | None:
+    """The agent's own work tree; ``None`` when it has none besides the repository."""
+    try:
+        tree = _checkout(repo_root, agent_id, _registered_worktree(agent))
+    except (ValueError, OSError):
+        return None
+    return None if tree == repo_root else tree
+
+
+def head_of(folder: Path) -> tuple[str | None, str | None]:
+    """``(branch, commit)`` of a checkout; each is ``None`` when git cannot say."""
+    branch = _read(folder, "symbolic-ref", "--quiet", "--short", "HEAD")
+    commit = _read(folder, "rev-parse", "--verify", "--quiet", "HEAD")
+    return (branch or "").strip() or None, (commit or "").strip() or None
+
+
+def submitted_head(state_dir: Path, agent_id: str) -> tuple[str | None, str | None]:
+    """``head_of`` the checkout that ``check_submission`` looks at for this agent."""
+    repo_root = state_dir.absolute().parent
+    try:
+        with read_connection(state_dir) as conn:
+            agent = agents_repo.get_agent(conn, agent_id)
+    except DatabaseNotFoundError:
+        return None, None
+    return head_of(agent_folder(repo_root, agent_id, agent) or repo_root)
+
+
+def commit_line(folder: Path, ref: str) -> str | None:
+    """``<short id> <subject>`` of the last commit on ``ref``."""
+    out = _read(folder, "log", "-1", "--format=%h %s", ref, "--")
+    return (out or "").strip() or None
+
+
+def uncommitted(folder: Path) -> list[str] | None:
+    """Changed and untracked files of a work tree; ``None`` when git cannot say."""
+    out = _read(folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    if out is None:
+        return None
+    return [entry[3:] for entry in out.split("\0") if entry]
+
+
+def unpushed(folder: Path, ref: str) -> int | None:
+    """Commits of ``ref`` on no remote; ``None`` without a remote, where nothing can be said."""
+    if not (_read(folder, "remote") or "").strip():
+        return None
+    out = _read(folder, "rev-list", "--count", ref, "--not", "--remotes", "--")
+    return int(out) if out and out.strip().isdigit() else None
+
+
 def _digest(path: Path) -> str | None:
     """What ``path`` holds now; ``None`` when it cannot be told, so it never matches."""
     try:
