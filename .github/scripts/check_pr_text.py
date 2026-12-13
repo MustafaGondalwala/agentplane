@@ -51,7 +51,13 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("agent id", re.compile(r"\bagy-[a-z0-9]+(?:-[a-z0-9]+)*\b", re.IGNORECASE)),
     ("agent id", re.compile(r"\bdev-mcp-agent-\d+\b", re.IGNORECASE)),
-    ("model name", re.compile(rf"\b(?:claude|anthropic)[ -]?(?:{_MODEL})\b", re.IGNORECASE)),
+    # vendor and family, or vendor, version and family: Claude Sonnet, Claude 5.5 Sonnet.
+    (
+        "model name",
+        re.compile(
+            rf"\b(?:claude|anthropic)[ -]?(?:\d+(?:[.-]\d+)*[ -]?)?(?:{_MODEL})\b", re.IGNORECASE
+        ),
+    ),
     ("model name", re.compile(rf"\b(?:{_MODEL})[ -]\d", re.IGNORECASE)),
     ("model name", re.compile(r"\b(?:gpt|gemini)-\d", re.IGNORECASE)),
     (
@@ -60,9 +66,12 @@ RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "Generated-with line",
+        # At the start of a line, after an optional symbol such as the robot emoji. A sentence
+        # about a tool, mid-line, is not a trailer.
         re.compile(
-            r"generated (?:with|by)\s+\[?(?:claude|anthropic|chatgpt|gpt|copilot|cursor)\b",
-            re.IGNORECASE,
+            r"^\s*(?:\W\s*)?generated (?:with|by)\s+"
+            r"\[?(?:claude|anthropic|chatgpt|gpt|copilot|cursor)\b",
+            re.IGNORECASE | re.MULTILINE,
         ),
     ),
 )
