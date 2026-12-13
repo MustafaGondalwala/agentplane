@@ -27,6 +27,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
 - After a failed review or QA the worker's `next:` line says who sent the work back and why, instead of `Gate 1 is approved`. The line also names the task and the check that proves it is done.
 - A context pack no longer spends half its size on agents that are not there: it lists only agents that are listening or working, plus a live master, and counts the rest. With more than five matching knowledge entries it shows titles and the command that prints them in full.
+- `agentplane join` prints the right text for each role: master, worker, QA and research each get their own rules after a shared head. QA and research chats are no longer told to send a plan and wait for Gate 1.
 - A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
 
 ### Added

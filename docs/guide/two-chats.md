@@ -28,7 +28,7 @@ Print a prompt and paste it into the new chat:
 agentplane join --role core
 ```
 
-The default id is `<role>-1`; use `--id` for another one. The prompt tells the chat to register, keep a
+The default id is `<role>-1`; use `--id` for another one. The prompt is a short common part (register, listen, messages) plus the text of the role: `master`, `worker`, `qa` or `research`. Any other role gets the worker text. The prompt tells the chat to register, keep a
 listener running and acknowledge every message first.
 
 Restart Claude Code chats after `init`, so they load the MCP servers and hooks, and approve the project's
