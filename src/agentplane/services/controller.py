@@ -49,9 +49,9 @@ _NUDGE_MINUTES = 10
 _CONTROLLER = "controller"
 
 
-def _master(conn: sqlite3.Connection) -> str:
-    """The registered master agent; the ``master_address`` alias only when none is registered."""
-    return registered_master(conn) or master_address(conn)
+def _master(conn: sqlite3.Connection, now: datetime, created_by: str | None = None) -> str:
+    """The master to address now; the ``master_address`` alias only when none is registered."""
+    return registered_master(conn, created_by=created_by, now=now) or master_address(conn)
 
 
 def _setting_float(conn: sqlite3.Connection, key: str, default: float) -> float:
@@ -314,7 +314,6 @@ def _review_waits(
     conn: sqlite3.Connection,
     *,
     now: datetime,
-    master: str,
     mon_by_id: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Tasks in review, and who must record the verdict each one still lacks.
@@ -333,6 +332,7 @@ def _review_waits(
         wait = repo.review_wait_since(conn, task_id)
         since = parse_iso(wait[0]) if wait else None
         waited = since is None or (now - since).total_seconds() / 60.0 >= wait_min
+        master = _master(conn, now, str(task.get("created_by") or ""))
         for kind, verb, who in pending_reviews(conn, task, master):
             details: dict[str, Any] = {"task_id": task_id, "review_kind": kind, "verb": verb}
             if wait is not None and since is not None:
@@ -386,7 +386,7 @@ def _collect_items(
     repo_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    master = _master(conn)
+    master = _master(conn, now)
     qa = qa_agent(conn)
     mon_by_id = {str(a["agent_id"]): a for a in mon_status.get("agents", [])}
     active_eta = repo.active_eta_agents(conn, now_iso=now.isoformat())
@@ -520,7 +520,7 @@ def _collect_items(
             )
         )
 
-    items.extend(_review_waits(conn, now=now, master=master, mon_by_id=mon_by_id))
+    items.extend(_review_waits(conn, now=now, mon_by_id=mon_by_id))
 
     if repo_root is not None:
         items.extend(
@@ -541,7 +541,7 @@ def _dispatch_nudges(
     now: datetime,
     actor: str,
 ) -> list[dict[str, Any]]:
-    master = _master(conn)
+    master = _master(conn, now)
     cooldown_min = _setting_float(conn, "controller_nudge_cooldown_min", 15.0)
     max_nudges = int(_setting_float(conn, "controller_max_nudges", 2.0))
     now_iso = now.isoformat()
@@ -677,7 +677,9 @@ def reconcile(
         )
         repo.replace_plan(conn, items, now_iso=now_iso)
         dispatched = (
-            _dispatch_nudges(conn, items, now=now, actor=actor or _master(conn)) if apply else []
+            _dispatch_nudges(conn, items, now=now, actor=actor or _master(conn, now))
+            if apply
+            else []
         )
     return {"items": items, "dispatched": dispatched, "generated_at": now_iso}
 

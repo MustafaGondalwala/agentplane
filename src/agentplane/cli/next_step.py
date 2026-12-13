@@ -70,8 +70,8 @@ def _verdict_command(agent: str, verb: str, task_id: str) -> str:
     return _cmd(agent, f'task {verb} --id {task_id} --verdict pass --summary "<summary>"')
 
 
-def _master_id(conn: sqlite3.Connection, me: str) -> str:
-    return registered_master(conn, me) or "master-1"
+def _master_id(conn: sqlite3.Connection, me: str, created_by: str | None = None) -> str:
+    return registered_master(conn, me, created_by=created_by) or "master-1"
 
 
 def _last_gate(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
@@ -172,7 +172,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     task = repo.get_task(conn, task_id)
     if task is None:
         return []
-    master = _master_id(conn, me)
+    master = _master_id(conn, me, str(task["created_by"] or ""))
     worker = str(task["assignee"] or "")
     state = task["state"]
     show = _cmd(worker or master, f"task show --id {task_id}")

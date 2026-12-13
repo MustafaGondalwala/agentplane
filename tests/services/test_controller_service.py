@@ -578,3 +578,45 @@ def test_rework_resets_wait_and_nudge_count(tmp_path: Path) -> None:
         _round(tmp_path, clock)
     assert len(_nudges_to(tmp_path, "master-1")) == before + 2
     assert escalations() == 2
+
+
+def _add_live_master(tmp_path: Path, clock: Clock) -> None:
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="master-2", role="coordination", tier="master", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=clock().isoformat(),
+        )  # fmt: skip
+
+
+def test_the_live_master_is_nudged_when_the_old_one_is_gone(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    clock.advance(90)
+    _add_live_master(tmp_path, clock)
+    down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
+    for _ in range(4):
+        _round(tmp_path, clock, down)
+    assert _nudges_to(tmp_path, "master-2")
+    assert not _nudges_to(tmp_path, "master-1")
+    assert _human_alerts(tmp_path) == 0
+
+
+def test_the_plan_line_names_the_live_master(tmp_path: Path) -> None:
+    from agentplane.cli import next_step
+
+    _setup_master1(tmp_path)
+    wf_svc = workflow.WorkflowEngine(tmp_path, knowledge=_NullKnowledge())
+    task_id = str(wf_svc.create_task("Plan", "Plan")["task_id"])
+    wf_svc.assign_task(task_id, "ap-core", assigned_by="human")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'plan_review' WHERE task_id = ?", (task_id,))
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="master-2", role="coordination", tier="master", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=datetime.now(UTC).isoformat(),
+        )  # fmt: skip
+        ((who, _line), _wait) = next_step._task_lines(conn, task_id, "ap-core")
+    assert who == "master-2"

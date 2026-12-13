@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
+from agentplane.services.clock import parse_iso, utc_now
 from agentplane.storage.repositories.agents import get_agent, list_agents, set_tier, upsert_agent
+from agentplane.storage.repositories.monitor import all_presence
 from agentplane.storage.repositories.settings import get_setting, set_setting
 
 __all__ = [
@@ -48,18 +51,50 @@ def master_address(conn: sqlite3.Connection) -> str:
     return get_setting(conn, "master_address") or "master"
 
 
-def registered_master(conn: sqlite3.Connection, me: str = "") -> str | None:
-    """The master agent in the registry: ``me`` when it is one, else the first master tier.
+def registered_master(
+    conn: sqlite3.Connection,
+    me: str = "",
+    *,
+    created_by: str | None = None,
+    now: datetime | None = None,
+) -> str | None:
+    """The master agent to address, from the registry.
 
-    None when no master is registered; callers pick their own fallback (the
-    ``master_address`` alias is not a registered agent and may not review).
+    ``me`` when it is a master. Else ``created_by`` (the master that made the task) when
+    it is a master that is not offline or quarantined. Else the master active most
+    recently that is not offline, stale or quarantined. Else the first master. None when
+    no master is registered; callers pick their own fallback (the ``master_address``
+    alias is not a registered agent and may not review).
     """
     if me and me != HUMAN and is_moderator(conn, me):
         return me
-    for row in list_agents(conn):
-        if row["tier"] == "master":
-            return str(row["agent_id"])
-    return None
+    masters = [row for row in list_agents(conn) if row["tier"] == "master"]
+    if not masters:
+        return None
+    presence = all_presence(conn)
+    current = now or utc_now()
+    stale_after = timedelta(minutes=float(get_setting(conn, "stuck_stale_minutes") or 60))
+    present: list[tuple[datetime, str]] = []
+    live: list[tuple[datetime, str]] = []
+    for row in masters:
+        agent_id = str(row["agent_id"])
+        seen = parse_iso(row["last_seen"])
+        beat = presence.get(agent_id, {})
+        event = parse_iso(beat.get("last_event_at"))
+        ended = beat.get("state") == "offline" and event and (seen is None or event >= seen)
+        if row["status"] in ("offline", "quarantined") or ended:
+            continue
+        activity = max((t for t in (seen, event) if t), default=None)
+        if activity is None:
+            continue
+        present.append((activity, agent_id))
+        if row["status"] != "stale" and current - activity < stale_after:
+            live.append((activity, agent_id))
+    if any(agent_id == created_by for _, agent_id in present):
+        return created_by
+    if live:
+        return max(live, key=lambda item: item[0])[1]
+    return str(masters[0]["agent_id"])
 
 
 def qa_agent(conn: sqlite3.Connection) -> str | None:
