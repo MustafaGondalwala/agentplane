@@ -17,6 +17,7 @@ from agentplane.services import monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
@@ -83,7 +84,7 @@ def project_overview(
             threads = talk_repo.open_threads(conn)
             tickets_open = _tickets_open(conn)
             last_at = _last_event_at(conn)
-    except (sqlite3.DatabaseError, OSError) as exc:
+    except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
 
