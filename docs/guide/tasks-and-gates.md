@@ -17,6 +17,8 @@ agentplane task board
 agentplane task pending-gates
 ```
 
+`task board` lists open tasks with the paths they hold; add `--json` for the whole board.
+
 `create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act
 as the agent named by `--as`. Only a `master` or the human can assign a task. This command, like every
 other, accepts `--as human` only at an interactive terminal.

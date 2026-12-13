@@ -10,6 +10,8 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
+`agent list` names the agents that work or listen; add `--json` for every agent and every field.
+
 The `master` tier may assign tasks, and triage and assign tickets. Only the human gives it: `--tier master`
 works only at an interactive terminal, and an agent that tries it is refused. Without a terminal, register
 `master` without `--tier`, then have the human run `agentplane agent grant master --tier master` at an
