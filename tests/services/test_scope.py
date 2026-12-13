@@ -10,6 +10,8 @@ import pytest
 
 from agentplane.services import scope
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection
+from agentplane.storage.repositories import workflow as workflow_repo
 
 PLAN = ["src/a.py", "docs"]
 REPORT = {"candidates": [], "none_reason": "Nothing new.", "used": []}
@@ -256,15 +258,58 @@ def test_files_already_changed_at_approval_are_not_counted(tmp_path: Path) -> No
     assert _submit(flow, tid, [])["task"]["state"] == "in_review"
 
 
-def test_files_of_another_unfinished_task_are_not_counted(tmp_path: Path) -> None:
+def _finish(flow: WorkflowEngine, tid: str, files: list[str]) -> None:
+    _submit(flow, tid, files)
+    for kind in ("code_review", "qa_test"):
+        flow.submit_review(tid, "human", kind=kind, verdict="pass", summary="ok")
+
+
+def test_an_old_task_waiting_at_gate_2_does_not_excuse(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, old = _task(repo, ["src"])
+    _finish(flow, old, [])
+    assert flow.get_task(old)["state"] == "final_gate"
+    _, tid = _task(repo, ["src/a.py"])
+    _write(repo, "src/b.py")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_a_task_that_finished_during_this_one_excuses(tmp_path: Path) -> None:
     repo = _project(tmp_path)
     flow, tid = _task(repo, ["src/a.py"])
     _, other = _task(repo, ["src/b.py"])
     _write(repo, "src/b.py")
-    flow.cancel_task(other, "not needed")
-    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
-    _task(repo, ["src/b.py"])
+    _finish(flow, other, ["src/b.py"])
+    gate = flow.pending_gates(gate_type="final_go_ahead")[0]["gate_id"]
+    flow.decide_gate(gate, decision="approved")
+    assert flow.get_task(other)["state"] == "done"
     assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+@pytest.mark.parametrize(("end", "excuses"), [("block", True), ("cancel", False)])
+def test_a_blocked_task_excuses_and_a_cancelled_one_never(
+    tmp_path: Path, end: str, excuses: bool
+) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo, ["src/a.py"])
+    _, other = _task(repo, ["src/b.py"])
+    _write(repo, "src/b.py")
+    (flow.block_task if end == "block" else flow.cancel_task)(other, "stop")
+    if excuses:
+        assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+    else:
+        assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_the_baseline_is_not_returned_to_agents(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    _write(repo, "notes.txt")
+    flow, tid = _task(repo)
+    seen = [flow.get_task(tid), flow.board_snapshot(), flow.sync_agent("dev")]
+    assert "notes.txt" not in str(seen)
+    assert "'baseline'" not in str(seen)
+    with read_connection(repo / ".agentplane") as conn:
+        assert "notes.txt" in workflow_repo.first_approval(conn, tid)[1]["files"]
 
 
 def test_a_commit_made_directly_on_main_after_approval_is_counted(tmp_path: Path) -> None:

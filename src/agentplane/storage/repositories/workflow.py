@@ -138,6 +138,14 @@ def row_to_review(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _public_payload(raw: str) -> Any:
+    """A gate payload without the baseline, which only the submit check reads."""
+    payload = _loads(raw, {})
+    if isinstance(payload, dict):
+        payload.pop("baseline", None)
+    return payload
+
+
 def row_to_gate(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "gate_id": row["gate_id"],
@@ -147,7 +155,7 @@ def row_to_gate(row: sqlite3.Row) -> dict[str, Any]:
         "requested_by": row["requested_by"],
         "decided_by": row["decided_by"],
         "decision_note": row["decision_note"],
-        "payload": _loads(row["payload_json"], {}),
+        "payload": _public_payload(row["payload_json"]),
         "created_at": row["created_at"],
         "decided_at": row["decided_at"],
     }
@@ -507,24 +515,41 @@ def plans_for_task(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any
     return [row_to_plan(row) for row in rows]
 
 
-def approved_plans_of_other_open_tasks(
-    conn: sqlite3.Connection, task_id: str
-) -> list[dict[str, Any]]:
-    """The latest approved plan of every other task that is not done or cancelled."""
+def approved_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
+    """The latest approved plan of every other task not cancelled, with how far its work got."""
     rows = conn.execute(
         """
-        SELECT p.* FROM plans p
+        SELECT p.*, t.state AS task_state, t.prev_state AS task_prev_state,
+               t.updated_at AS task_updated_at,
+               (SELECT e.ts FROM events e
+                 WHERE e.task_id = p.task_id AND e.kind = 'task.ready_for_review'
+                 ORDER BY e.seq DESC LIMIT 1) AS submitted_at
+        FROM plans p
         JOIN tasks t ON t.task_id = p.task_id
         WHERE p.status = 'approved'
           AND p.task_id != ?
-          AND t.state NOT IN ('done', 'cancelled')
+          AND t.state != 'cancelled'
           AND p.version = (
               SELECT MAX(version) FROM plans WHERE task_id = p.task_id AND status = 'approved'
           )
         """,
         (task_id,),
     ).fetchall()
-    return [row_to_plan(row) for row in rows]
+    extra = ("task_state", "task_prev_state", "task_updated_at", "submitted_at")
+    return [{**row_to_plan(row), **{key: row[key] for key in extra}} for row in rows]
+
+
+def first_approval(conn: sqlite3.Connection, task_id: str) -> tuple[str | None, dict[str, Any]]:
+    """When Gate 1 was first approved for ``task_id``, and the baseline recorded then."""
+    row = conn.execute(
+        "SELECT decided_at, payload_json FROM gates "
+        "WHERE task_id = ? AND gate_type = 'plan_approval' AND status = 'approved' "
+        "ORDER BY decided_at ASC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        return None, {}
+    return row["decided_at"], _loads(row["payload_json"], {}).get("baseline") or {}
 
 
 def set_gate_payload(conn: sqlite3.Connection, gate_id: str, payload_json: str) -> None:

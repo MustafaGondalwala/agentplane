@@ -71,7 +71,8 @@ Some changes are not counted against the worker:
 
 - A file that was already changed when Gate 1 was first approved, while its content stays the same. The
   approval records those files and the commit the checkout was at.
-- A file outside the plan that the approved plan of another unfinished task covers.
+- A file outside the plan that the approved plan of another task covers, when that task was still being
+  worked on after this task's first Gate 1 approval. A cancelled task never counts.
 
 For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
 

@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.services.clock import parse_iso
 from agentplane.services.roles import master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -25,6 +26,7 @@ __all__ = ["approval_baseline", "changed_files", "check_submission"]
 log = logging.getLogger(__name__)
 
 _GIT_TIMEOUT_S = 30
+_ACTIVE = ("in_progress", "plan_review")
 _BASES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 # The plane's own state and the agents' worktrees are not part of anyone's work.
 _SKIP_UNTRACKED = (".agentplane/", ".worktrees/")
@@ -194,6 +196,17 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
     return {"root": str(root), "head": head, "files": {p: _digest(root / p) for p in changed}}
 
 
+def _overlapped(other: dict[str, Any], since: str | None) -> bool:
+    """True when the other task was still being worked on after ``since``."""
+    state = other["task_state"]
+    if state in _ACTIVE:
+        return True
+    paused = state == "blocked" and other["task_prev_state"] in _ACTIVE
+    ended = other["task_updated_at"] if paused else other["submitted_at"]
+    start, end = parse_iso(since), parse_iso(ended)
+    return start is not None and end is not None and end > start
+
+
 def _refusal(
     task_id: str, outside: Sequence[str], unlisted: Sequence[str], author: str, master: str
 ) -> str:
@@ -236,15 +249,12 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
             agent_id = str(task["assignee"] or author)
             agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
-            gates = repo.gates_for_task(conn, task_id)
-            others = repo.approved_plans_of_other_open_tasks(conn, task_id)
+            approved_at, baseline = repo.first_approval(conn, task_id)
+            others = repo.approved_plans_of_other_tasks(conn, task_id)
     except DatabaseNotFoundError:
         return
     metadata = agent["metadata"] if agent else {}
     root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
-    baseline: dict[str, Any] = next(
-        (g["payload"]["baseline"] for g in gates if "baseline" in g["payload"]), {}
-    )
     changed = changed_files(root, since=baseline.get("head"))
     if changed is None:
         return
@@ -252,7 +262,11 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
     changed = {p for p in changed if before.get(p) is None or before[p] != _digest(root / p)}
     plan = [_normal(str(p), root) for p in approved[-1]["files_to_touch"] if str(p).strip()]
     elsewhere = [
-        _normal(str(p), root) for o in others for p in o["files_to_touch"] if str(p).strip()
+        _normal(str(p), root)
+        for o in others
+        if _overlapped(o, approved_at)
+        for p in o["files_to_touch"]
+        if str(p).strip()
     ]
     changed = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
     listed = {_normal(str(p), root) for p in reported if str(p).strip()}

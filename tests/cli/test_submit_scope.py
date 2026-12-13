@@ -62,6 +62,8 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     assert "ask --to" in err
     assert "submit-plan --id" in err
     assert flow.get_task(tid)["state"] == "in_progress"
+    assert main([*argv[:4], "task", "show", "--id", tid], env={}, cwd=repo) == 0
+    assert "baseline" not in capsys.readouterr().out
 
     wider = flow.submit_plan(
         tid,
