@@ -14,7 +14,6 @@ from pathlib import Path
 
 from agentplane.services.roles import master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
-from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["changed_files", "check_submission"]
@@ -63,7 +62,13 @@ def _base(root: Path, head: str) -> str:
         if merge:
             count = _git(root, "rev-list", "--count", f"{merge.strip()}..{head}")
             found.append((int(count or 0), merge.strip()))
-    return min(found)[1] if found else head
+    if not found:
+        # Comparing with HEAD instead would pass every committed file without a word.
+        raise ValueError(
+            "cannot check the changed files: no origin/HEAD, main or master branch shares "
+            "history with HEAD, so committed work cannot be found. Ask the master."
+        )
+    return min(found)[1]
 
 
 def changed_files(root: Path) -> set[str] | None:
@@ -95,7 +100,7 @@ def changed_files(root: Path) -> set[str] | None:
 
 
 def _normal(path: str, root: Path) -> str:
-    text = path.strip().replace("\\", "/")
+    text = path.strip().replace("\\", "/").removesuffix("/**")
     if os.path.isabs(text):
         text = os.path.relpath(os.path.realpath(text), os.path.realpath(root))
     return os.path.normpath(text).replace("\\", "/")
@@ -114,21 +119,28 @@ def _prefix(folder: Path) -> str:
         return ""
 
 
-def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
-    """The agent's registered worktree, else ``.worktrees/<agent>``, else the repository."""
-    candidates: list[Path] = []
-    if isinstance(registered, str) and registered.strip():
-        candidates.append(repo_root / registered.strip())
-    if Path(agent_id).name == agent_id:
-        candidates.append(repo_root / ".worktrees" / agent_id)
-    found = next((path for path in candidates if path.is_dir()), None)
-    if found is None:
+def _checkout(repo_root: Path, agent_id: str) -> Path:
+    """``.worktrees/<agent>`` when it is a worktree of this repository, else the repository.
+
+    Nothing the agent registers about itself is used.
+    """
+    tree = repo_root / ".worktrees" / agent_id
+    if Path(agent_id).name != agent_id or not (tree / ".git").is_file():
+        return repo_root
+    try:
+        listed = _git(repo_root, "worktree", "list", "--porcelain", allow=(128,)) or ""
+    except FileNotFoundError:
+        return repo_root
+    tops = {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    }
+    if tree.resolve() not in tops:
         return repo_root
     # A project below the top of its repository is that far down in a worktree too.
     below = _prefix(repo_root)
-    if below and not _prefix(found) and (found / below).is_dir():
-        return found / below
-    return found
+    return tree / below if below and (tree / below).is_dir() else tree
 
 
 def _refusal(outside: Sequence[str], unlisted: Sequence[str], author: str, master: str) -> str:
@@ -163,12 +175,10 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
             if not approved:
                 return
             agent_id = str(task["assignee"] or author)
-            agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
     except DatabaseNotFoundError:
         return
-    metadata = agent["metadata"] if agent else {}
-    root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
+    root = _checkout(state_dir.absolute().parent, agent_id)
     changed = changed_files(root)
     if changed is None:
         return

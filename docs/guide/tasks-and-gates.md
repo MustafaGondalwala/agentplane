@@ -57,15 +57,17 @@ agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done
   --knowledge-json '{"candidates":[],"none_reason":"routine change","used":[]}'
 ```
 
-`submit-work` checks the checkout of the assignee with git: its registered worktree, else
-`.worktrees/<agent>`, else the repository itself. It looks at what was committed since the branch left main,
+`submit-work` checks the checkout of the assignee with git: `.worktrees/<agent>` when it is a worktree of
+the repository, else the repository itself. It looks at what was committed since the branch left main,
 and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
 file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
-a directory. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
-a repository without a commit, is not checked. Undo only changes you made yourself; if you did not make one,
+a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
+a repository without a commit, is not checked. A repository where no `origin/HEAD`, `main` or `master`
+branch shares history with `HEAD` refuses the work. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
-A project in a subfolder of a repository is checked within that folder only. An old, empty
-`.worktrees/<agent>` is checked even when the work was done in the repository root, so remove it first.
+A project in a subfolder of a repository is checked within that folder only. An old
+`.worktrees/<agent>` worktree is checked even when the work was done in the repository root, so remove it
+first.
 
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other

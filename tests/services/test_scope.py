@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
-from agentplane.services import scope
+from agentplane.services import roles, scope
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import write_connection
 
 PLAN = ["src/a.py", "docs"]
 REPORT = {"candidates": [], "none_reason": "Nothing new.", "used": []}
@@ -206,3 +207,51 @@ def test_a_project_in_a_subfolder_of_a_repository_is_checked(
     assert "not in the approved plan: src/extra.py\n" in _refused(flow, tid, ["src/a.py"])
     (work / "src" / "extra.py").unlink()
     assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+@pytest.mark.parametrize("folder", ["empty", "own repository", "registered"])
+def test_a_folder_the_agent_made_or_named_does_not_replace_the_repository(
+    tmp_path: Path, folder: str
+) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    decoy = tmp_path / "decoy" if folder == "registered" else repo / ".worktrees" / "dev"
+    decoy.mkdir(parents=True)
+    if folder == "own repository":
+        _git(decoy, "init", "-q")
+    if folder == "registered":
+        with write_connection(repo / ".agentplane") as conn:
+            roles.register_agent(
+                conn,
+                agent_id="dev",
+                role="coding",
+                tier=None,
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={"worktree": str(decoy)},
+                human_via=None,
+                now="2026-12-13T00:00:00+00:00",
+            )
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_a_main_branch_with_another_name_does_not_pass_silently(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    _git(repo, "branch", "-m", "main", "trunk")
+    flow, tid = _task(repo)
+    _git(repo, "checkout", "-q", "-b", "work")
+    _write(repo, "src/b.py")
+    _git(repo, "commit", "-q", "-a", "-m", "extra")
+    with pytest.raises(ValueError, match="no origin/HEAD, main or master"):
+        _submit(flow, tid, [])
+
+
+def test_a_plan_entry_may_end_in_two_stars(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo, ["src/**"])
+    _write(repo, "src/b.py")
+    assert _submit(flow, tid, ["src/b.py"])["task"]["state"] == "in_review"
