@@ -185,8 +185,9 @@ def register_agent(
 
     Changing whether the agent is a ``master`` needs the human.
     """
-    validate_agent_id(agent_id)
     existing = get_agent(conn, agent_id)
+    if existing is None:
+        validate_agent_id(agent_id)
     old = str(existing["tier"]) if existing else None
     new = tier or old or "worker"
     changes_master = (old == "master") != (new == "master")

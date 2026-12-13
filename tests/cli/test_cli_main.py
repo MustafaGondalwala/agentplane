@@ -1859,3 +1859,52 @@ def test_cli_agent_register_refuses_invalid_agent_id(
     )
     assert rc_reg != 0
     assert "invalid agent id" in err["error"]["message"]
+
+
+def test_cli_register_and_join_allow_legacy_agent_id_already_on_board(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentplane.storage.db import write_connection
+    from agentplane.storage.repositories.agents import upsert_agent
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    with write_connection(repo / ".agentplane") as conn:
+        upsert_agent(
+            conn,
+            agent_id="Legacy.Agent",
+            role="worker",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now="2026-01-01T00:00:00Z",
+        )
+    rc_reg, reg_body = _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "Legacy.Agent", "--role", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_reg == 0
+    assert reg_body["result"]["agent_id"] == "Legacy.Agent"
+
+    rc_join, join_body = _run_json(
+        ["--config", str(cfg), "join", "--role", "worker", "--id", "Legacy.Agent"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_join == 0
+    assert join_body["result"]["agent_id"] == "Legacy.Agent"

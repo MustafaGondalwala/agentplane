@@ -154,6 +154,7 @@ def test_register_agent_refuses_invalid_id(tmp_path: Path, bad_id: str) -> None:
 
 
 def test_legacy_agent_id_already_on_board_keeps_working(tmp_path: Path) -> None:
+    from agentplane.services.roles import register_agent
     from agentplane.storage.repositories.agents import get_agent, list_agents, upsert_agent
 
     with write_connection(tmp_path) as conn:
@@ -172,3 +173,18 @@ def test_legacy_agent_id_already_on_board_keeps_working(tmp_path: Path) -> None:
         )
         assert get_agent(conn, "Legacy.Agent") is not None
         assert [a["agent_id"] for a in list_agents(conn)] == ["Legacy.Agent"]
+        reregistered = register_agent(
+            conn,
+            agent_id="Legacy.Agent",
+            role="worker",
+            tier=None,
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            human_via=None,
+            now=NOW,
+        )
+        assert reregistered["agent_id"] == "Legacy.Agent"

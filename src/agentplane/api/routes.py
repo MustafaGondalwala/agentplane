@@ -467,6 +467,7 @@ class ApiRouter:
             role=role,
             agent_id=_first_qs(qs, "agent") or None,
             module=module,
+            state_dir=resolved.state_dir,
         )
         # The pack takes exactly one of module or role: the module when one is given.
         built = context_pack(
