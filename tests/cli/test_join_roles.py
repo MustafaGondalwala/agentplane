@@ -1,0 +1,92 @@
+"""``agentplane join`` gives each role its own text."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agentplane.cli.join import build_join_prompt
+from agentplane.cli.main import build_parser
+
+_ROLES = ("master", "worker", "qa", "research")
+_SPAN = re.compile(r"`(agentplane [^`]+)`")
+
+
+def _prompt(role: str) -> str:
+    return build_join_prompt(project_id="demo", role=role, agent_id="alice")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_every_printed_command_is_one_the_cli_accepts(role: str) -> None:
+    prompt = _prompt(role)
+    assert "{" not in prompt.replace('{"candidates"', "")
+    for command in _SPAN.findall(prompt):
+        filled = re.sub(r"<minutes>", "5", command)
+        filled = re.sub(r"<\w+>", "x", filled)
+        build_parser().parse_args(shlex.split(filled)[1:])
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_a_prompt_is_short_and_names_nothing_of_this_repository(role: str) -> None:
+    prompt = _prompt(role)
+    assert len(prompt) < 4000
+    for word in ("uv run", "8766", "ap-master"):
+        assert word not in prompt
+    for shared in ("ready", "never guess", "fails twice", "WHEN <what you meet>"):
+        assert shared in prompt
+
+
+def test_each_role_holds_its_own_rules_only() -> None:
+    worker, qa, research = _prompt("worker"), _prompt("qa"), _prompt("research")
+    for text in ("git worktree", "temporary HOME", "planned files", "draft", "submit-plan"):
+        assert text in worker
+    for text in ("own checkout", "git log -1", "names the commit", "Never pass", "submit-qa"):
+        assert text in qa
+    for text in ("no coding task", "sources first", "apart from opinion", "one page"):
+        assert text in research
+    assert "submit-work" not in qa and "submit-plan" not in research
+    assert "submit-work" not in research
+    assert "never create or edit a project file" in _prompt("master")
+
+
+def test_an_unknown_role_gets_the_worker_text() -> None:
+    assert "You are a WORKER" in _prompt("coding")
+    assert "Team skills" in _prompt("coding")
+    assert "Team skills" not in _prompt("qa")
+
+
+def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) -> None:
+    def git(*argv: str) -> str:
+        done = subprocess.run(  # noqa: S603 - fixed program, arguments from the role texts
+            ["git", *argv],  # noqa: S607
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "trunk")
+    author = ("-c", "user.name=a", "-c", "user.email=a@example.invalid")
+    git(*author, "commit", "-qm", "x", "--allow-empty")
+    head = git("rev-parse", "HEAD")
+    fills = {"branch": "task", "worker": "alice", "main-branch": "trunk", "commit": head}
+
+    def commands(role: str) -> list[str]:
+        found = re.findall(r"`(git [^`]+)`", _prompt(role))
+        for name, value in fills.items():
+            found = [command.replace(f"<{name}>", value) for command in found]
+        assert found, role
+        return found
+
+    for role, agent in (("worker", "alice"), ("master", "alice"), ("qa", "bob")):
+        for command in commands(role):
+            # The second task takes a new branch name in the same folder.
+            command = command.replace("switch -c task", "switch -c second-task")
+            if role == "qa":
+                command = command.replace("alice", agent)
+            git(*shlex.split(command)[1:])

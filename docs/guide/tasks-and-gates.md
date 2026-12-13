@@ -25,6 +25,8 @@ other, accepts `--as human` only at an interactive terminal.
 
 There is no command to decide a gate: you do that on the [dashboard](dashboard.md).
 
+The `next:` line for a worker on a task names the task and the check in the approved plan that proves it is done. When a review or QA sends the work back, the line says who sent it back and why.
+
 ## One task from start to end
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).

@@ -297,7 +297,7 @@ def _short_text(
     if resolved is None:
         return None
     if args.cmd == "sync":
-        return render.sync(result)
+        return render.sync(result, advanced=bool(args.advance))
     if args.cmd == "task" and args.ts_cmd == "board":
         return render.task_board(result)
     if args.cmd == "thread" and args.th_cmd == "show":

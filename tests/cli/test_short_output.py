@@ -189,6 +189,10 @@ def test_many_unread_events_and_rows_are_cut_and_counted() -> None:
     assert "  199 a chat.note" in text and "  0 a chat.note" not in text
     assert "10 more not shown. All: sync --json" in text
 
+    advanced = render.sync({"events": events, "unread_count": 900}, advanced=True)
+    assert "now marked read: sync will not show them again" in advanced
+    assert "without --advance" not in advanced
+
 
 def test_the_agent_list_uses_the_answer_when_the_database_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

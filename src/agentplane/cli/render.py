@@ -44,7 +44,7 @@ def _fitting(lines: Sequence[str], budget: int) -> int:
     return len(lines)
 
 
-def _events(result: Mapping[str, Any]) -> list[str]:
+def _events(result: Mapping[str, Any], advanced: bool) -> list[str]:
     """The unread events, shortened to fit; when they cannot, the newest ones."""
     events = result.get("events") or []
     if not events:
@@ -58,16 +58,20 @@ def _events(result: Mapping[str, Any]) -> list[str]:
     left_out = len(lines) - kept
     out = [f"events ({len(events)} of {result.get('unread_count') or len(events)} unread):"]
     if left_out:
+        # After --advance they are read: no sync shows them again, so say so.
         out.append(
-            f"  {left_out} older events left out. All: sync --json --limit {len(events)}, "
+            f"  {left_out} older events left out and now marked read: sync will not show them "
+            "again. Open work is below and in thread show and task show."
+            if advanced
+            else f"  {left_out} older events left out. All: sync --json --limit {len(events)}, "
             "without --advance"
         )
     return out + lines[left_out:]
 
 
-def sync(result: Mapping[str, Any]) -> str:
+def sync(result: Mapping[str, Any], *, advanced: bool = False) -> str:
     """One line per unread event, task, gate, inbox item and awaited reply."""
-    out = _events(result)
+    out = _events(result, advanced)
     sections: list[tuple[str, list[str]]] = [
         (
             "tasks",
