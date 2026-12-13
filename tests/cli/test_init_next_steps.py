@@ -203,3 +203,24 @@ def test_odd_user_json_is_not_ours_and_does_not_crash_init(
     assert "Traceback" not in err
     if code == 0:
         assert name not in _listed(err, "Commit these files").split()
+
+
+def test_a_note_in_the_header_of_the_module_map_is_not_ours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_daemon(monkeypatch)
+    repo = tmp_path / "app"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)  # noqa: S603, S607
+    name = ".agentplane/modules.toml"
+    assert name in _listed(_footer(tmp_path, capsys, "--yes"), "Commit these files").split()
+
+    path = repo / name
+    first, _, rest = path.read_text(encoding="utf-8").partition("\n")
+    path.write_text(f"{first} token=S\n{rest}", encoding="utf-8")
+    footer = _footer(tmp_path, capsys, "--yes")
+
+    assert name not in _listed(footer, "Commit these files").split()
+    assert name in _listed(footer, "Check these for secrets").split()

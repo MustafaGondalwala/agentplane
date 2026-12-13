@@ -1735,6 +1735,7 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
 
 
 _FOOTER = "_footer"
+_ACCEPTED_HEADER = "# Accepted from agentplane scan. Edit freely; scan never overwrites this file."
 _LOGIN_ITEM_NOTE = "(--yes also installs a login item; add --no-autostart to leave it out)"
 
 
@@ -1763,10 +1764,11 @@ def _matches_init(repo: Path, name: str, text: str) -> bool:
         return {line for line in text.splitlines() if line} <= set(STATE_IGNORES)
     if name == ".agentplane/modules.toml":
         proposed = repo / ".agentplane" / "modules.proposed.toml"
-        return (
-            proposed.is_file()
-            and text.splitlines()[1:] == proposed.read_text(encoding="utf-8").splitlines()[1:]
-        )
+        if not proposed.is_file():
+            return False
+        # The whole file, its header line too: anything written there is the user's.
+        rest = proposed.read_text(encoding="utf-8").splitlines()[1:]
+        return text.splitlines() == [_ACCEPTED_HEADER, *rest]
     data = json.loads(text)
     if name == ".mcp.json":
         servers = data.get("mcpServers") if set(data) == {"mcpServers"} else None
