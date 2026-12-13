@@ -143,7 +143,10 @@ def test_two_chats_finish_a_task_using_only_printed_commands(
     assert any("approve Gate 2" in line for line in tested["next"])
     plane.approve("final_go_ahead")
 
-    assert any("is done. Tell the human" in line for line in plane.wake(_M))
+    assert any(
+        "is done. Tell the human" in line
+        for line in plane.result(f"agentplane --as {_M} sync")["next"]
+    )
 
 
 def test_every_command_in_both_playbooks_runs_as_printed(
@@ -328,10 +331,12 @@ def test_a_gate_2_rejection_tells_the_master_to_tell_the_human(
     plane.result(plane.next(reviewed["next"], _M, "task submit-qa"))
     plane.approve("final_go_ahead", "rejected", "not wanted")
 
-    told = plane.wake(_M)
+    told = plane.result(f"agentplane --as {_M} sync")["next"]
 
     assert any('rejected at Gate 2: "not wanted". Tell the human' in line for line in told)
-    assert "Stop: write no more code" in " ".join(plane.wake(_W))
+    assert "Stop: write no more code" in " ".join(
+        plane.result(f"agentplane --as {_W} sync")["next"]
+    )
 
 
 def test_qa_waits_for_the_review_and_goes_to_the_human_when_no_agent_may(

@@ -50,7 +50,7 @@ Each chat runs its listener as a background command:
 agentplane --as core-1 listen
 ```
 
-It exits when something arrives, and that exit is what wakes the chat.
+It exits when something needing this agent arrives (an ask, order, thread reply, actionable task/gate/review/ticket, an alert for it, or a `--wake` broadcast from a human or master). Other events such as broadcasts (`task.done`, `goal.*`), `*.closed`, and `*.extended` do not wake `listen` and stay visible in `sync --json` and on the dashboard. That exit is what wakes the chat.
 
 | Exit code | Meaning |
 |---|---|

@@ -167,3 +167,56 @@ describe("TaskView cancelled task with linked pull requests", () => {
     expect(view.textContent).toContain("A linked pull request");
   });
 });
+
+describe("TaskView unknown task", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows one error and no pull request box for a task that does not exist", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const message = "unknown task: task_9";
+    const noop = () => Promise.resolve();
+    render(
+      <LocationProvider>
+        <TaskView
+          projectId="core"
+          projectName="Core"
+          phase="error"
+          detail={null}
+          error={message}
+          asOf={null}
+          onRetry={() => {}}
+          pullsPhase="error"
+          pulls={null}
+          pullsError={message}
+          pullsAsOf={null}
+          onRetryPulls={() => {}}
+          onDecide={noop}
+          onLink={noop}
+        />
+      </LocationProvider>,
+      container,
+    );
+    const occurrences = container.textContent?.split(message).length ?? 1;
+    expect(occurrences - 1).toBe(1);
+    expect(container.querySelector("#pr-heading")).toBeNull();
+  });
+});
+
+describe("TaskView names the actor in review and blocked", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the server's next action for a task in review", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_review", next_action: "ap-qa reviews the work" } }));
+    expect(view.textContent).toContain("ap-qa reviews the work");
+  });
+
+  it("shows who unblocks a blocked task", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "blocked", next_action: "master unblocks the task" } }));
+    expect(view.textContent).toContain("master unblocks the task");
+  });
+});
+

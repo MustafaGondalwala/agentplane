@@ -70,11 +70,12 @@ export function TaskView({
   const gate = task?.state === "plan_review" ? 1 : task?.state === "final_gate" ? 2 : null;
   // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
   const started = current >= 3;
-  // With no task loaded there is no state to judge by, so the pull request box still shows its own error.
+  // An unknown task shows one error, the task's own, so the pull request box appears only for a loaded task.
   // A cancelled task keeps its box when it has linked pull requests: the records are shown whatever the stage.
   const hasRecords = (pulls?.prs.length ?? 0) > 0;
-  const showPulls = !task || started || hasRecords;
-  const actor = task ? nextActor(task) : null;
+  const showPulls = Boolean(task) && (started || hasRecords);
+  // Before Gate 1 the page says who acts; later, the server's sentence names the actor (review, blocked).
+  const actor = task ? (nextActor(task) ?? (task.next_action || null)) : null;
   return (
     <>
       <p>

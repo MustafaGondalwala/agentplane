@@ -12,10 +12,13 @@ from typing import Any
 
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.roles import is_moderator
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import workflow as workflow_repo
 
 __all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
 
@@ -93,6 +96,70 @@ def _stamp_exit(pidfile: Path, pid: int) -> None:
         log.debug("could not stamp listener exit on %s: %s", pidfile, exc)
 
 
+def _poll_wake_events(
+    conn: Any,
+    agent_id: str,
+    *,
+    now: str,
+    aliases: list[str],
+    local_seen_seq: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Scan unread events past ``local_seen_seq`` without moving the sync cursor."""
+    scan_from = max(events_repo.get_cursor(conn, agent_id), local_seen_seq)
+    wake_events: list[dict[str, Any]] = []
+    batch_limit = 200
+    while True:
+        delta = bus.poll(
+            conn,
+            agent_id,
+            now=now,
+            since_seq=scan_from,
+            limit=batch_limit,
+            advance_cursor=False,
+            aliases=aliases,
+        )
+        rows = delta["events"]
+        if not rows:
+            break
+        moderators = {
+            str(ev["from_agent"])
+            for ev in rows
+            if ev.get("to_agent") == "all"
+            and isinstance(ev.get("payload"), Mapping)
+            and ev["payload"].get("wake") is True
+            and is_moderator(conn, str(ev.get("from_agent") or ""))
+        }
+        for ev in rows:
+            if bus.is_wake_event(ev, moderator_senders=moderators) or _is_assigned_task_block(
+                conn, ev, agent_id, aliases
+            ):
+                wake_events.append(ev)
+        scan_from = max(scan_from, max(int(ev["seq"]) for ev in rows))
+        local_seen_seq = max(local_seen_seq, scan_from)
+        if len(rows) < batch_limit:
+            break
+    return wake_events, local_seen_seq
+
+
+def _is_assigned_task_block(
+    conn: Any,
+    ev: Mapping[str, Any],
+    agent_id: str,
+    aliases: list[str],
+) -> bool:
+    """Wake the task's assignee when ``task.blocked`` is broadcast to ``all``."""
+    if ev.get("kind") != "task.blocked" or ev.get("to_agent") != "all":
+        return False
+    task_id = ev.get("task_id")
+    if not task_id:
+        return False
+    task = workflow_repo.get_task(conn, str(task_id))
+    if task is None:
+        return False
+    assignee = str(task.get("assignee") or "")
+    return bool(assignee and (assignee == agent_id or assignee in aliases))
+
+
 def _wait_for_wake(
     state_dir: Path,
     agent_id: str,
@@ -103,6 +170,7 @@ def _wait_for_wake(
 ) -> tuple[int, str]:
     my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
+    local_seen_seq = 0
     while True:
         # Check supersession
         try:
@@ -117,24 +185,28 @@ def _wait_for_wake(
                 with read_connection(state_dir) as conn:
                     aliases = agents_repo.addresses(conn, agent_id)[1:]
                     now = iso(clk())
-                    delta = bus.poll(
+                    wake_events, local_seen_seq = _poll_wake_events(
                         conn,
                         agent_id,
                         now=now,
-                        limit=20,
-                        advance_cursor=False,
                         aliases=aliases,
+                        local_seen_seq=local_seen_seq,
                     )
-                    inbox = talk.wake_items(conn, agent_id) + tickets.wake_items(
-                        conn, agent_id, now
-                    )
+                    inbox = [
+                        item
+                        for item in (
+                            talk.wake_items(conn, agent_id)
+                            + tickets.wake_items(conn, agent_id, now)
+                        )
+                        if item.get("action") in ("reply", "moderate", "fix", "decide", "verify")
+                    ]
             except NewerDatabaseError as exc:
                 return 1, f"[LISTEN agent={agent_id}] {exc}"
-            if delta["events"] or inbox:
+            if wake_events or inbox:
                 lines = [
-                    f"[WAKE agent={agent_id} · {len(delta['events'])} new · {len(inbox)} in inbox]"
+                    f"[WAKE agent={agent_id} · {len(wake_events)} new · {len(inbox)} in inbox]"
                 ]
-                for ev in delta["events"][:5]:
+                for ev in wake_events[:5]:
                     lines.append(
                         f"  - #{ev['seq']} {ev['kind']} from {ev['from_agent']}: {ev['summary']}"
                     )
