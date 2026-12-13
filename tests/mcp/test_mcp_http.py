@@ -605,3 +605,221 @@ def test_mcp_propose_refuses_evidence_that_is_not_a_path(tmp_path: Path) -> None
     assert body["error"]["code"] == -32602
     assert "evidence is required" in body["error"]["message"]
     assert "looks like a repository file path" in body["error"]["message"]
+
+
+def _raw_mcp_post(
+    conn: http.client.HTTPConnection,
+    path: str,
+    body: dict[str, Any],
+    *,
+    headers: dict[str, str],
+) -> tuple[int, bytes, dict[str, str]]:
+    conn.request("POST", path, body=json.dumps(body).encode("utf-8"), headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+    return resp.status, raw, resp_headers
+
+
+def test_mcp_http_matches_agent_header_case_insensitively(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="tester",
+            role="coding",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+
+    srv = DaemonServer(
+        port=0,
+        auth=AuthManager("tok", clock=lambda: START),
+        router=ApiRouter(config_path=cfg, clock=lambda: START),
+        mcp_handler=McpHttpHandler(config_path=cfg, clock=lambda: START),
+    )
+    srv.start_background()
+    try:
+        for header_name in ("x-agentplane-agent", "X-AGENTPLANE-AGENT", "X-AgentPlane-Agent"):
+            http_conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+            try:
+                status, raw, _ = _raw_mcp_post(
+                    http_conn,
+                    "/mcp/demo",
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "plane_health"},
+                    },
+                    headers={
+                        "Authorization": "Bearer tok",
+                        "Content-Type": "application/json",
+                        header_name: "tester",
+                    },
+                )
+            finally:
+                http_conn.close()
+            assert status == 200, header_name
+            parsed = json.loads(raw.decode("utf-8"))
+            envelope = json.loads(parsed["result"]["content"][0]["text"])
+            assert envelope["_plane_delta"]["agent_id"] == "tester"
+
+        http_conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        try:
+            st_mismatch, raw_mismatch, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "plane_bus",
+                        "arguments": {"action": "sync", "agent_id": "other"},
+                    },
+                },
+                headers={
+                    "Authorization": "Bearer tok",
+                    "Content-Type": "application/json",
+                    "x-agentplane-agent": "tester",
+                },
+            )
+            assert st_mismatch == 403
+            assert json.loads(raw_mismatch.decode("utf-8"))["error"]["code"] == "forbidden"
+
+            st_human, raw_human, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "plane_ticket", "arguments": {"action": "list"}},
+                },
+                headers={
+                    "Authorization": "Bearer tok",
+                    "Content-Type": "application/json",
+                    "x-agentplane-agent": "human",
+                },
+            )
+            assert st_human == 403
+            assert json.loads(raw_human.decode("utf-8"))["error"]["code"] == "forbidden"
+        finally:
+            http_conn.close()
+    finally:
+        srv.stop()
+
+
+def test_mcp_http_notifications_return_202_with_empty_body(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="tester",
+            role="coding",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+
+    srv = DaemonServer(
+        port=0,
+        auth=AuthManager("tok", clock=lambda: START),
+        router=ApiRouter(config_path=cfg, clock=lambda: START),
+        mcp_handler=McpHttpHandler(config_path=cfg, clock=lambda: START),
+    )
+    srv.start_background()
+    auth_headers = {"Authorization": "Bearer tok", "Content-Type": "application/json"}
+    try:
+        http_conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        try:
+            st_init_notif, raw_init_notif, hdrs_notif = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers=auth_headers,
+            )
+            assert st_init_notif == 202
+            assert raw_init_notif == b""
+            assert hdrs_notif.get("content-length") == "0"
+
+            # Reuse the same persistent HTTP/1.1 connection right after the 202 empty response.
+            st_cancel_notif, raw_cancel_notif, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/cancelled",
+                    "params": {"requestId": 1},
+                },
+                headers=auth_headers,
+            )
+            assert st_cancel_notif == 202
+            assert raw_cancel_notif == b""
+
+            st_list, raw_list, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                headers=auth_headers,
+            )
+            assert st_list == 200
+            assert "tools" in json.loads(raw_list.decode("utf-8"))["result"]
+
+            # Requests carrying an id (even null) or missing a method are not notifications.
+            st_with_null_id, raw_with_null_id, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {"jsonrpc": "2.0", "id": None, "method": "notifications/initialized"},
+                headers=auth_headers,
+            )
+            assert st_with_null_id == 200
+            assert json.loads(raw_with_null_id.decode("utf-8"))["error"]["code"] == -32601
+
+            st_empty_obj, raw_empty_obj, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {},
+                headers=auth_headers,
+            )
+            assert st_empty_obj == 200
+            assert json.loads(raw_empty_obj.decode("utf-8"))["error"]["code"] == -32601
+
+            st_bare, raw_bare, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp",
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers=auth_headers,
+            )
+            assert st_bare == 400
+            assert json.loads(raw_bare.decode("utf-8"))["error"]["code"] == "project_required"
+
+            st_unauth, _, _ = _raw_mcp_post(
+                http_conn,
+                "/mcp/demo",
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers={"Content-Type": "application/json"},
+            )
+            assert st_unauth == 401
+        finally:
+            http_conn.close()
+    finally:
+        srv.stop()

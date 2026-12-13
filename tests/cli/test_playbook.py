@@ -28,7 +28,9 @@ _VALUES = {
     "summary": "add a greet function",
     "tests": "python app.py passed",
     "reason": "nothing new",
+    "knowledge": '{"candidates": [], "none_reason": "nothing new", "used": []}',
     "minutes": "5",
+    "pass|fail": "pass",
     "plan": "do it",
     "answer": "done",
     "question": "which file",
@@ -328,7 +330,7 @@ def test_a_gate_2_rejection_tells_the_master_to_tell_the_human(
 
     told = plane.wake(_M)
 
-    assert any("rejected at Gate 2: not wanted. Tell the human" in line for line in told)
+    assert any('rejected at Gate 2: "not wanted". Tell the human' in line for line in told)
     assert "Stop: write no more code" in " ".join(plane.wake(_W))
 
 
@@ -422,7 +424,7 @@ def test_a_failed_verdict_says_who_sent_the_work_back_and_why(
     assert f'Sent back by {_M} at {stage}: "the empty case is missed' in line
     assert '..."' in line
     assert "Gate 1 is approved" not in line
-    assert "Goal: t. Done when: " in line
+    assert 'Goal: "t". Done when: "' in line
     assert "\n" not in line and "\x1b" not in line and "`rm -rf /`" not in line
     assert len(line) < 1000
 
@@ -446,7 +448,8 @@ def _widen(plane: _Plane, decision: str = "rejected") -> None:
 
 
 _NOT_APPROVED = (
-    "The human did not approve the wider plan: too wide. The earlier approved plan stays in force."
+    'The human did not approve the wider plan: "too wide". '
+    "The earlier approved plan stays in force."
 )
 _HUMAN_SAYS = {
     "approved": "Gate 1 is approved.",
@@ -528,7 +531,7 @@ def test_a_newer_decision_of_the_human_comes_before_an_older_failed_verdict(
 
     line = _worker_line(plane)
 
-    human = line.index("The human did not approve the wider plan: too wide.")
+    human = line.index('The human did not approve the wider plan: "too wide".')
     assert human < line.index("Still open from")
     assert '"no test"' in line
 
@@ -543,7 +546,7 @@ def test_a_later_failed_review_replaces_an_earlier_decision_of_the_human(
     engine.submit_review(plane.task, _M, kind="code_review", verdict="pass", summary="ok")
     engine.submit_review(plane.task, _M, kind="qa_test", verdict="pass", summary="ok")
     plane.approve("final_go_ahead", "changes_requested", "rename it")
-    assert "The human asked for changes: rename it." in _worker_line(plane)
+    assert 'The human asked for changes: "rename it".' in _worker_line(plane)
 
     engine.submit_work(
         plane.task,
@@ -558,3 +561,52 @@ def test_a_later_failed_review_replaces_an_earlier_decision_of_the_human(
 
     assert f'Sent back by {_M} at review: "still"' in line
     assert "rename it" not in line
+
+
+def test_the_hand_in_command_holds_no_filled_in_lesson_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    woken = plane.wake(_W)
+    plane.result(plane.next(woken, _W, "reply"))
+    plane.result(plane.next(woken, _W, "task submit-plan"))
+    plane.wake(_M)
+    plane.approve("plan_approval")
+
+    line = _worker_line(plane)
+
+    assert "--knowledge-json '<knowledge>'" in line
+    assert "Write down what you learned" not in line
+
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+    plane.run(f'agentplane --as {_W} ask --to {_M} --question "{plane.task}: which port?"')
+    asked = _worker_line(plane)
+    assert "Write down what you learned" in asked and "WHEN <what you met>" not in asked
+    assert "WHEN <what you meet>" in asked
+    engine.submit_work(
+        plane.task, _W, summary="done", changed_files=["app.py"],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )  # fmt: skip
+    engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="no test")
+    assert "Write down what you learned" in _worker_line(plane)
+
+
+def test_the_review_line_says_to_read_new_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    lines = _to_review(plane)
+
+    assert any("open every new file it lists" in line for line in lines)
+
+
+def test_no_printed_command_holds_a_ready_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    told = "\n".join(str(line) for line in _to_review(plane))
+    assert "--verdict <pass|fail>" in told
+    assert "--verdict pass" not in told and "--verdict fail" not in told

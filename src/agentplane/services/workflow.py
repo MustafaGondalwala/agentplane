@@ -38,7 +38,7 @@ from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
-from agentplane.services.scope import approval_baseline, check_submission
+from agentplane.services.scope import approval_baseline, check_submission, submitted_head
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -1105,6 +1105,14 @@ class WorkflowEngine:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
         warning = check_submission(self.state_dir, task_id, author, changed_files or [])
+        # Recorded for the handover: the board otherwise knows no branch or commit of a task.
+        branch, commit = submitted_head(self.state_dir, author)
+        handed_in = {
+            "changed_files": changed_files or [],
+            "test_summary": test_summary,
+            "branch": branch,
+            "commit": commit,
+        }
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1141,7 +1149,7 @@ class WorkflowEngine:
                 summary=f"Work ready for review on {task_id}: {summary.strip()}",
                 now=now,
                 task_id=task_id,
-                payload={"changed_files": changed_files or [], "test_summary": test_summary},
+                payload=handed_in,
             )
             if qa_target != reviewer_target:
                 bus.publish(
@@ -1153,7 +1161,7 @@ class WorkflowEngine:
                     summary=f"Work ready for QA on {task_id}: {summary.strip()}",
                     now=now,
                     task_id=task_id,
-                    payload={"changed_files": changed_files or [], "test_summary": test_summary},
+                    payload=handed_in,
                 )
             self._knowledge.note_changed(
                 conn,
