@@ -433,8 +433,8 @@ def _worker_line(plane: _Plane) -> str:
     return str(line)
 
 
-def _widen(plane: _Plane) -> None:
-    """A wider plan from the worker, which the human turns down."""
+def _widen(plane: _Plane, decision: str = "rejected") -> None:
+    """A wider plan from the worker, and what the human decides about it."""
     step = '["app.py: add greet(); check: python app.py"]'
     command = (
         f"agentplane --as {_W} task submit-plan --id {plane.task} --summary add-a-second-file "
@@ -442,7 +442,72 @@ def _widen(plane: _Plane) -> None:
         '--outputs-json \'["app.py", "other.py"]\' --test-plan-json \'["python app.py"]\''
     )
     plane.run(command)
-    plane.approve("plan_approval", "rejected", "too wide")
+    plane.approve("plan_approval", decision, "too wide")
+
+
+_NOT_APPROVED = (
+    "The human did not approve the wider plan: too wide. The earlier approved plan stays in force."
+)
+_HUMAN_SAYS = {
+    "approved": "Gate 1 is approved.",
+    "rejected": _NOT_APPROVED,
+    "changes_requested": _NOT_APPROVED,
+}
+
+
+@pytest.mark.parametrize("when", ["before", "after", "resubmitted"])
+@pytest.mark.parametrize("decision", sorted(_HUMAN_SAYS))
+@pytest.mark.parametrize("kind", ["code_review", "qa_test"])
+def test_a_failed_verdict_stays_open_until_the_work_is_handed_in_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    decision: str,
+    when: str,
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    _to_review(plane)
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+
+    def submit() -> None:
+        engine.submit_work(
+            plane.task,
+            _W,
+            summary="again",
+            changed_files=["app.py"],
+            knowledge={"candidates": [], "none_reason": "test"},
+        )
+
+    def fail(reason: str) -> None:
+        if kind == "qa_test":
+            engine.submit_review(plane.task, _M, kind="code_review", verdict="pass", summary="ok")
+        engine.submit_review(plane.task, _M, kind=kind, verdict="fail", summary=reason)
+
+    if when == "before":
+        engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="first")
+        submit()
+        engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="redo")
+        _widen(plane, decision)
+        submit()
+        fail("open one")
+    else:
+        fail("open one")
+        _widen(plane, decision)
+        if when == "resubmitted":
+            submit()
+            fail("new one")
+
+    line = _worker_line(plane)
+
+    stage = "QA" if kind == "qa_test" else "review"
+    if when == "after":
+        assert f'{_HUMAN_SAYS[decision]} Still open from {_M} at {stage}: "open one".' in line
+    else:
+        latest = "open one" if when == "before" else "new one"
+        assert f'Sent back by {_M} at {stage}: "{latest}".' in line
+        assert "Still open" not in line and "wider plan" not in line
 
 
 @pytest.mark.parametrize("kind", ["code_review", "qa_test"])

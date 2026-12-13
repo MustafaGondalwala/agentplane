@@ -130,12 +130,12 @@ def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
                 f"The human did not approve the wider plan: {note}. "
                 "The earlier approved plan stays in force."
             )
-    # A verdict newer than the gate means the work was handed in again since.
-    if review and (not gate or reviewed_at > str(gate["decided_at"])):
-        return f"Sent back by {review}."
-    if human and review:
-        return f"{human} Still open from {review}."
-    return human or "Gate 1 is approved."
+    if not review:
+        return human or "Gate 1 is approved."
+    # A failed verdict stays open until the next submit-work, whatever the human decides.
+    if gate and str(gate["decided_at"]) >= reviewed_at:
+        return f"{human or 'Gate 1 is approved.'} Still open from {review}."
+    return f"Sent back by {review}."
 
 
 def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
