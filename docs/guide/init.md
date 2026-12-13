@@ -29,7 +29,8 @@ agentplane init --no-autostart
    shows the module map it proposes. If the project has no `.agentplane/modules.toml`, the same answer
    that applies the client files writes the map there. **`init --yes` now also writes `modules.toml`**:
    it is your consent to the map that was printed. An existing `modules.toml` is never overwritten. A scan
-   that fails or finds nothing does not fail `init`. `--no-scan` skips this step.
+   that fails or finds nothing does not fail `init`. `--no-scan` skips this step. A folder or file whose name
+   holds a control or format character is left out of the map, with a warning that shows the name escaped.
 5. Starts the daemon on `127.0.0.1:8766`.
 
 In a script or any other non-interactive shell, client files and the module map are written only with

@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12:39 UTC), including those that reached `main` through a stacked branch.
 
 ### Fixed
+- A folder or file name with a control or format character no longer reaches `modules.toml`, a context pack or the terminal through the scan, and a linked `modules.toml` no longer makes `init` exit half done.
 - `agentplane init` runs the scan, shows the proposed module map and, on the same yes as the client files (or `--yes`), writes `.agentplane/modules.toml` when there is none; it never overwrites one, and a failed scan does not fail `init`. `agentplane scan --accept` does the same later and needs an interactive terminal (a chat is told to ask the human). `init` caps its scan (20,000 files, 1 MiB per file) and has `--no-scan`; the pack reads a small `overview.json` written at scan time.
 - A new chat's context pack no longer shrinks to the rules in a fresh project: without a module map, or for a role with no module, it carries a project overview from the scan and the active knowledge entries newest first; entries of scope `general` reach every chat; each gap names the command that fixes it.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.

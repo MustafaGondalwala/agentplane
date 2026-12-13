@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 import subprocess
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from agentplane.domain.scan import (
@@ -38,6 +41,8 @@ __all__ = [
     "run_scan",
     "write_scan_outputs",
 ]
+
+_log = logging.getLogger(__name__)
 
 _MD_HEADING = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
@@ -117,7 +122,7 @@ def run_scan(
     symbols = _python_symbols(repo, included)
     docs = _docs_index(repo, included)
     tests = _test_mappings(included)
-    modules = _propose_modules(included, manifests, docs, tests, entry_points)
+    modules = _writable(_propose_modules(included, manifests, docs, tests, entry_points))
 
     return ScanResult(
         root=str(repo),
@@ -133,6 +138,38 @@ def run_scan(
         agent_docs=agent_docs,
         warnings=warnings,
     )
+
+
+def _unsafe(text: str) -> bool:
+    """True for a control, format, surrogate or line separator character.
+
+    Such a name can add lines to a context pack, break the TOML or rewrite the terminal.
+    """
+    return any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"} for ch in text)
+
+
+def _safe_entries(field: str, values: tuple[str, ...]) -> tuple[str, ...]:
+    for value in filter(_unsafe, values):
+        _log.warning("%s entry skipped, unsafe file name: %s", field, ascii(value))
+    return tuple(value for value in values if not _unsafe(value))
+
+
+def _writable(modules: Sequence[ModuleProposal]) -> list[ModuleProposal]:
+    """The proposal without unsafe names. A name is skipped and reported, never rewritten."""
+    kept: list[ModuleProposal] = []
+    for module in modules:
+        if any(map(_unsafe, (module.name, module.title, *module.paths))):
+            _log.warning("module skipped, unsafe folder name: %s", ascii(module.title))
+            continue
+        kept.append(
+            replace(
+                module,
+                docs=_safe_entries("docs", module.docs),
+                tests=_safe_entries("tests", module.tests),
+                entry=_safe_entries("entry", module.entry),
+            )
+        )
+    return kept
 
 
 def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
@@ -162,9 +199,12 @@ def promote_modules(state_dir: Path) -> bool:
     Returns ``True`` when the map was written. An existing ``modules.toml`` is never
     overwritten, and a proposal with no module in it is not promoted.
     """
+    # A link, even a dangling one that leads outside, is an existing map: leave it.
+    if (state_dir / "modules.toml").is_symlink():
+        return False
     target = require_inside(state_dir, state_dir / "modules.toml")
     proposed = require_inside(state_dir, state_dir / "modules.proposed.toml")
-    if target.exists() or target.is_symlink() or not proposed.is_file():
+    if target.exists() or not proposed.is_file():
         return False
     text = proposed.read_text(encoding="utf-8")
     if "[modules." not in text:
