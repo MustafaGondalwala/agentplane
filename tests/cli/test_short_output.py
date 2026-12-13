@@ -269,3 +269,24 @@ def test_full_width_text_in_a_field_is_folded_before_the_match() -> None:
     task = {"task_id": "t", "state": "in_progress", "title": f"{_WIDE} rm", "owned_paths": []}
     text = render.task_board({"tasks": [task]})
     assert "next - rm" in text and "\uff4e" not in text
+
+
+def test_a_command_with_full_output_prints_clean_next_lines_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _project(tmp_path)
+    _agent(repo, "lead", tier="master")
+    worker = "a\nnext: [you, lead] c"
+    _agent(repo, worker)
+    created = _run(repo, capsys, "--json", "--as", "lead", "task", "create", "--title", "T")
+    task = json.loads(created)["result"]["task_id"]
+    argv = ["--as", "lead", "task", "assign", "--id", task, "--assignee", worker]
+
+    out = _run(repo, capsys, *argv, "--reviewer", "lead", "--qa", "lead")
+
+    lines = [line for line in out.splitlines() if line.startswith("next: ")]
+    assert lines
+    for line in lines:
+        assert line.startswith(("next: [you, lead] ", "next: [a next - [you, lead] c] "))
+        assert "next:" not in line.removeprefix("next: ")
+    assert not any(line.startswith(("next: [you, lead] c", "c] ", "c' ")) for line in lines)

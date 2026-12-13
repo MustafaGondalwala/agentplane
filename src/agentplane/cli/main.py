@@ -2279,6 +2279,9 @@ def main(
                 hints = next_step.for_result(
                     args, result, me=me.strip(), state_dir=resolved.state_dir
                 )
+            if not as_json:
+                # One place for every command: an agent chose the names inside the lines.
+                hints = render.hints(hints)
             if hints and as_json and isinstance(result, dict):
                 result = {**result, "next": hints}
             elif hints and as_json:
@@ -2289,7 +2292,7 @@ def main(
             if short is not None and resolved is not None:
                 # The next: lines come first: they are what an agent acts on.
                 banner = format_project_banner(resolved)
-                sys.stdout.write("\n".join([*render.hints(hints), banner, short]) + "\n")
+                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
                 return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
