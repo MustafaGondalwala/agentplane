@@ -11,6 +11,8 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - End every commit message with your own session's `Co-Authored-By:` line (K12).
 - Open every PR as a **draft** (`gh pr create --draft`) with a description and test summary (K8, K15). Push all commits before requesting review.
 
+- A PR that changes the UI build (`ui/`) rebuilds and commits `src/agentplane/web/` ([releasing](releasing.md) §1).
+
 ## 3. Review and merge gate
 - **Architect review:** structural/ADR PRs receive `REVIEW PASS on <full-sha> (FULL DIFF: <files>)`.
 - **QA gate:** `ap-qa` verifies the full diff and CI checks, posts `QA PASS on <full-sha> … FULL DIFF covered: <files>`, and runs `gh pr ready <n>` (K15, K16).

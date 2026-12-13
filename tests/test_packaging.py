@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_sdist_and_wheel_both_carry_the_built_dashboard() -> None:
-    build = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    build = build["tool"]["hatch"]["build"]
+def test_committed_dashboard_is_complete() -> None:
+    web = _ROOT / "src" / "agentplane" / "web"
+    page = (web / "index.html").read_text(encoding="utf-8")
+    referenced = set(re.findall(r'(?:src|href)="/(assets/[^"]+)"', page))
+    present = {path.relative_to(web).as_posix() for path in (web / "assets").iterdir()}
 
-    for target in ("sdist", "wheel"):
-        settings = build.get("targets", {}).get(target, {})
-        artifacts = settings.get("artifacts", build.get("artifacts", []))
-        assert "src/agentplane/web/**" in artifacts, target
+    assert referenced
+    assert referenced == present
+
+
+def test_dashboard_is_not_ignored() -> None:
+    # hatchling reads .gitignore: an ignored bundle would be left out of the wheel.
+    ignored = (_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+    assert not [line for line in ignored if line.startswith(("src/", "web", "assets"))]
 
 
 def test_sdist_ships_only_listed_paths() -> None:
@@ -33,3 +41,10 @@ def test_ci_builds_the_wheel_from_the_sdist() -> None:
 
     assert "uv build\n" in ci
     assert "uv build --wheel" not in ci
+
+
+def test_ci_refuses_a_stale_dashboard() -> None:
+    ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    check = "git status --porcelain -- src/agentplane/web"
+    assert ci.index("pnpm build\n") < ci.index(check)
