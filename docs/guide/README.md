@@ -13,5 +13,6 @@ Read in this order:
 5. [Tickets](tickets.md)
 6. [Dashboard and pairing](dashboard.md)
 7. [Troubleshooting](troubleshooting.md)
+8. [Team skills](skills.md)
 
 Every command accepts `--help`. The guide was checked on macOS with Claude Code; Linux was not checked.
