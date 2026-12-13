@@ -14,7 +14,7 @@ from agentplane.cli.main import main
 
 
 @pytest.fixture
-def run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Any:
+def run(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> Any:
     repo = tmp_path / "repo"
     (repo / ".agentplane").mkdir(parents=True)
     cfg = str(tmp_path / "config.toml")
@@ -26,8 +26,12 @@ def run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Any:
         body = json.loads((captured.out if rc == 0 else captured.err).strip().splitlines()[-1])
         return rc, body["result"] if rc == 0 else body["error"]
 
-    for key, value in (("qa_agent", "qa"), ("master_address", "master")):
-        assert _run("", "settings", "set", key, value)[0] == 0
+    # Only the human may grant rights: these run as at an interactive terminal.
+    with monkeypatch.context() as patch:
+        patch.setattr(sys.stdin, "isatty", lambda: True)
+        for key, value in (("qa_agent", "qa"), ("master_address", "master")):
+            assert _run("", "settings", "set", key, value)[0] == 0
+        assert _run("", "agent", "register", "--id", "master", "--tier", "master")[0] == 0
     return _run
 
 

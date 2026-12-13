@@ -8,6 +8,7 @@ Soft wall-clock budget: 300 seconds.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,6 +55,7 @@ def test_five_minute_two_chats_ask_answer(
     e2e_workspace: dict[str, object],
     e2e_daemon: StartedDaemon,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fresh repo → init → daemon → two chats register/ask/ack-ETA/answer/close."""
     started = time.monotonic()
@@ -97,7 +99,7 @@ def test_five_minute_two_chats_ask_answer(
 
     # Register master first so lead parents resolve.
     for aid, tier, parent in (
-        ("master", "master", None),
+        ("master", "lead", None),
         ("chat-a", "lead", "master"),
         ("chat-b", "lead", "master"),
     ):
@@ -107,6 +109,13 @@ def test_five_minute_two_chats_ask_answer(
         rc_r, reg_out, _ = _run_json(argv, env=env, cwd=repo, capsys=capsys)
         assert rc_r == 0, reg_out
         _assert_project_named(reg_out, step=f"register {aid}")
+
+    # The human grants master once, at a terminal (ADR-0008).
+    with monkeypatch.context() as patch:
+        patch.setattr(sys.stdin, "isatty", lambda: True)
+        grant = [*g, "agent", "grant", "master", "--tier", "master"]
+        rc_g, grant_out, _ = _run_json(grant, env=env, cwd=repo, capsys=capsys)
+    assert rc_g == 0, grant_out
 
     rc_ask, ask_out, _ = _run_json(
         [*g, "--as", "chat-a", "ask", "--to", "chat-b", "--question", "ping from five-minute e2e?"],

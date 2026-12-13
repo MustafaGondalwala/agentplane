@@ -43,6 +43,21 @@ def _request(
         conn.close()
 
 
+def _register(
+    port: int, auth: AuthManager, project: str, agents: tuple[tuple[str, str], ...]
+) -> None:
+    """Register agents from a dashboard session: only the human may make a master."""
+    session = auth.exchange_pair_code(auth.create_pair_code())
+    headers = {
+        "Cookie": f"ap_session={session.session_id}",
+        "X-AgentPlane-CSRF": session.csrf_token,
+    }
+    for aid, tier in agents:
+        body = {"agent_id": aid, "role": "coding", "tier": tier}
+        path = f"/v1/projects/{project}/agents"
+        assert _request(port, "POST", path, body=body, headers=headers)[0] == 200
+
+
 @pytest.fixture()
 def daemon(tmp_path: Path) -> Any:
     cfg = tmp_path / "config.toml"
@@ -114,7 +129,7 @@ def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
 
 
 def test_rest_v1_end_to_end_flows(daemon: Any) -> None:
-    srv, _, _ = daemon
+    srv, auth, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}
 
     # Unauthenticated -> 401
@@ -122,16 +137,7 @@ def test_rest_v1_end_to_end_flows(daemon: Any) -> None:
     assert st_401 == 401
     assert b_401["error"]["code"] == "unauthorized"
 
-    # Register agents
-    for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
-        st, _, _ = _request(
-            srv.port,
-            "POST",
-            "/v1/projects/demo/agents",
-            body={"agent_id": aid, "role": "coding", "tier": tier},
-            headers=auth_hdr,
-        )
-        assert st == 200
+    _register(srv.port, auth, "demo", (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")))
 
     # Heartbeat validation (ADR-0004)
     st_bad_hb, _, b_bad_hb = _request(
@@ -226,15 +232,9 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         assert _request(srv.port, "GET", "/v1/projects", headers=auth_hdr)[0] == 200
         assert _request(srv.port, "GET", "/v1/projects/proj", headers=auth_hdr)[0] == 200
 
-        # Register agents
-        for aid, tier in (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa")):
-            _request(
-                srv.port,
-                "POST",
-                "/v1/projects/proj/agents",
-                body={"agent_id": aid, "role": "coding", "tier": tier},
-                headers=auth_hdr,
-            )
+        _register(
+            srv.port, auth, "proj", (("master", "master"), ("ap-core", "lead"), ("ap-qa", "qa"))
+        )
 
         assert _request(srv.port, "GET", "/v1/projects/proj/agents", headers=auth_hdr)[0] == 200
 
@@ -429,18 +429,58 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         srv.stop()
 
 
-def test_controller_status_and_quarantine(daemon: Any) -> None:
+def test_goals_are_created_and_listed_over_rest(daemon: Any) -> None:
     srv, _, _ = daemon
     auth_hdr = {"Authorization": "Bearer test-bearer"}
-    for aid, tier in (("master", "master"), ("ap-core", "lead")):
-        st, _, _ = _request(
-            srv.port,
-            "POST",
-            "/v1/projects/demo/agents",
-            body={"agent_id": aid, "role": "coding", "tier": tier},
-            headers=auth_hdr,
-        )
-        assert st == 200
+    goals = "/v1/projects/demo/goals"
+
+    status, _, made = _request(
+        srv.port,
+        "POST",
+        goals,
+        body={"title": "Ship it", "acceptance": ["tests pass"], "created_by": "ap-master"},
+        headers=auth_hdr,
+    )
+    assert status == 200
+    goal_id = made["goal"]["goal_id"]
+    status, _, task = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/tasks",
+        body={"title": "First step", "goal_id": goal_id, "created_by": "ap-master"},
+        headers=auth_hdr,
+    )
+    assert (status, task["task"]["goal_id"]) == (200, goal_id)
+
+    status, _, listed = _request(srv.port, "GET", f"{goals}?status=doing", headers=auth_hdr)
+    assert status == 200
+    (goal,) = listed["goals"]
+    assert (goal["goal_id"], goal["tasks_total"], goal["acceptance"]) == (
+        goal_id,
+        1,
+        ["tests pass"],
+    )
+
+    for wrong in (
+        {"parent_id": {"a": 1}},
+        {"owner": ["x"]},
+        {"title": 5},
+        {"priority": {"a": 1}},
+        {"acceptance": "tests pass"},
+    ):
+        body = {"title": "t", "created_by": "ap-master", **wrong}
+        status, _, refused = _request(srv.port, "POST", goals, body=body, headers=auth_hdr)
+        assert (status, refused["error"]["code"]) == (409, "invalid_transition"), wrong
+    blank = {"title": " ", "created_by": "ap-master"}
+    assert _request(srv.port, "POST", goals, body=blank, headers=auth_hdr)[0] == 409
+    assert _request(srv.port, "GET", f"{goals}?status=nope", headers=auth_hdr)[0] == 422
+    assert _request(srv.port, "DELETE", goals, headers=auth_hdr)[0] in {404, 405, 501}
+
+
+def test_controller_status_and_quarantine(daemon: Any) -> None:
+    srv, auth, _ = daemon
+    auth_hdr = {"Authorization": "Bearer test-bearer"}
+    _register(srv.port, auth, "demo", (("master", "master"), ("ap-core", "lead")))
 
     st_get, _, body = _request(srv.port, "GET", "/v1/projects/demo/controller", headers=auth_hdr)
     assert st_get == 200
@@ -484,7 +524,7 @@ def test_controller_status_and_quarantine(daemon: Any) -> None:
 
 
 def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) -> None:
-    srv, _, cfg = daemon
+    srv, sessions, cfg = daemon
     state = cfg.parent / "demo" / ".agentplane"
     wf = WorkflowEngine(state, clock=lambda: START)
     task = wf.create_task("Split the goal", "One step")["task_id"]
@@ -518,7 +558,7 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
         )
         return status, payload
 
-    assert post("/agents", {"agent_id": "master", "tier": "master"})[0] == 200
+    _register(srv.port, sessions, "demo", (("master", "master"),))
     status, made = post("/work", {"task_id": task})
     assert status == 200
     close = f"/work/{made['items'][0]['item_id']}/close"
@@ -576,15 +616,12 @@ def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any
 
 
 def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
-    srv, _, cfg = daemon
+    srv, sessions, cfg = daemon
     repo = cfg.parent / "demo"
     (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
     hdr = {"Authorization": "Bearer test-bearer"}
     tasks = "/v1/projects/demo/tasks"
-    master = {"agent_id": "master", "tier": "master"}
-    assert (
-        _request(srv.port, "POST", "/v1/projects/demo/agents", body=master, headers=hdr)[0] == 200
-    )
+    _register(srv.port, sessions, "demo", (("master", "master"),))
     spec = {"title": "Spec", "created_by": "master"}
     created = _request(srv.port, "POST", tasks, body=spec, headers=hdr)[2]
     base = f"{tasks}/{created['task']['task_id']}/actions"

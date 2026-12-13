@@ -97,6 +97,10 @@
       "path": "/v1/projects/{project}/agents/{agent}/actions/heartbeat"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project}/agents/{agent}/actions/grant"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project}/threads"
     },
@@ -170,6 +174,14 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project}/goals"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/goals"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project}/tasks"
     },
     {
@@ -183,6 +195,18 @@
     {
       "method": "POST",
       "path": "/v1/projects/{project}/tasks/{task}/actions/{action}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project}/tasks/{task}/pulls"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/tasks/{task}/pulls"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/tasks/{task}/pulls/{number}/actions/verdict"
     },
     {
       "method": "GET",

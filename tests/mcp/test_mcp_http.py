@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agentplane.api.auth import AuthManager
-from agentplane.api.errors import ForbiddenError
+from agentplane.api.errors import ForbiddenError, InvalidStatusError, InvalidTransitionError
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
@@ -370,3 +370,59 @@ def test_mcp_publish_cannot_impersonate(tmp_path: Path, arguments: dict[str, str
         )
     with read_connection(state) as conn:
         assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+
+
+def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="master",
+            role="coding",
+            tier="master",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def call(**arguments: object) -> dict[str, object]:
+        status, body = handler.handle_http(
+            "demo",
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "plane_task", "arguments": arguments},
+            },
+            agent_id="master",
+        )
+        assert status == 200
+        return body
+
+    made = json.loads(
+        call(action="create_goal", title="Ship it", created_by="human")["result"]["content"][0][
+            "text"
+        ]
+    )
+    listed = json.loads(call(action="list_goals", status="todo")["result"]["content"][0]["text"])
+
+    assert [g["goal_id"] for g in listed["result"]] == [made["result"]["goal_id"]]
+    with read_connection(repo / ".agentplane") as conn:
+        creators = [
+            row["from_agent"]
+            for row in conn.execute("SELECT from_agent FROM events WHERE kind = 'goal.created'")
+        ]
+    assert creators == ["master"]
+    assert "goal title is required" in call(action="create_goal", title=" ")["error"]["message"]
+    with pytest.raises(InvalidTransitionError, match="parent_id must be a string"):
+        call(action="create_goal", title="t", parent_id={"a": 1})
+    with pytest.raises(InvalidStatusError, match="goal status"):
+        call(action="list_goals", status={"a": 1})

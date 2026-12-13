@@ -12,13 +12,14 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 |---|---|---|
 | Projects | `/v1/projects` | Registry: list, register (`project.registered`), show |
 | Health | `/v1/health` | Daemon version, uptime, database status per project |
-| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004) |
+| Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004). Re-registering without `tier` keeps it. Giving or removing tier `master` needs a browser session: `POST …/agents/{agent}/actions/grant` with `{"tier": …}` (ADR-0008) |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
+| Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`; a field of the wrong JSON type is refused. `owner` is who the goal is for and defaults to `human`; `created_by` is the caller, and a bearer call must send it. A task joins a goal through its `goal_id` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
 | Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
-| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned |
+| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
 | Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
 
@@ -109,6 +110,13 @@ List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `s
 - `GET /v1/projects/{id}/tickets/concerns?status=` lists concerns, newest first.
 - `POST /v1/projects/{id}/tickets/concerns` adds `notified` (the QA agent told, or null) and `notice` to the concern it returns, as the CLI and MCP do.
 - `POST /v1/projects/{id}/controller/actions/{nudge|alert|escalate|quarantine|release}` body `{agent_id, note?, to?, actor?}`; `actor` defaults to `human` for a browser session only; a bearer call must name itself. A quarantine is lifted by the human or another registered moderator, and registering again or a heartbeat does not lift it. A second nudge within 10 minutes is `429 rate_limited`; `escalate` needs `to` (`master` or `human`) and a note. `release` returns the agent to `idle` and does not give back the tasks or tickets quarantine took.
+
+## Pull request records (M13)
+
+- `GET /v1/projects/{id}/tasks/{t}/pulls` returns `{prs, gate2_ready, gate2_blockers}`.
+- `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; `actor` defaults to `human` for a browser session only, and a bearer call must name itself. A field left out keeps its value, and a new link without a state is a draft. A new `head_sha` without `ci` resets CI to `pending`.
+- `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
+- Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR reads `gate2_ready: true` and can be approved from the dashboard or the API.
 
 ## 8. Dispatch packet
 

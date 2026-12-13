@@ -80,6 +80,7 @@ check-typed-exception = true
 "tests/services/test_index.py" = ["S603", "S607"]
 "tests/services/test_index_job.py" = ["S603", "S607"]
 "tests/services/test_search.py" = ["S603", "S607"]
+"tests/services/test_search_eval.py" = ["S603", "S607"]
 # E2e fixtures `git init` a temp repo for the five-minute journey.
 "tests/e2e/conftest.py" = ["S603", "S607"]
 # Embedding HTTP clients use urllib to loopback / opted-in remotes (ADR-0006).

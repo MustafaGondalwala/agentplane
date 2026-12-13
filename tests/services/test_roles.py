@@ -21,7 +21,7 @@ def test_master_address_defaults_to_master(tmp_path: Path) -> None:
         assert master_address(conn) == "master"
 
 
-def test_moderators_are_humans_the_master_address_and_master_tier_agents(tmp_path: Path) -> None:
+def test_moderators_are_humans_and_master_tier_agents(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         agents.upsert_agent(
             conn,
@@ -50,6 +50,6 @@ def test_moderators_are_humans_the_master_address_and_master_tier_agents(tmp_pat
             now="t",
         )
         assert is_moderator(conn, "human") is True
-        assert is_moderator(conn, "master") is True
+        assert is_moderator(conn, "master") is False
         assert is_moderator(conn, "dev-mcp-agent-1") is True
         assert is_moderator(conn, "ap-core") is False

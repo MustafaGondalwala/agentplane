@@ -144,7 +144,7 @@
     },
     {
       "name": "plane_task",
-      "description": "Read tasks and submit plans. Actions: list (optional state, assignee); board; submit_plan (task_id, summary, steps, inputs, outputs, test_plan, files_to_touch; optional risks, no_code_changes, require_spec). The plan's author is you.",
+      "description": "Read tasks, submit plans, create and list goals. Actions: list (optional state, assignee); board; submit_plan (task_id, summary, steps, inputs, outputs, test_plan, files_to_touch; optional risks, no_code_changes, require_spec; the plan's author is you); create_goal (title; optional description, priority, acceptance, parent_id, owner); list_goals (optional status).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,7 +154,47 @@
             "enum": [
               "list",
               "board",
-              "submit_plan"
+              "submit_plan",
+              "create_goal",
+              "list_goals"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "create_goal: the goal, one line."
+          },
+          "description": {
+            "type": "string",
+            "description": "create_goal: the detail."
+          },
+          "priority": {
+            "type": "integer",
+            "description": "create_goal: default 2."
+          },
+          "acceptance": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "create_goal: acceptance criteria."
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "create_goal: id of the parent goal."
+          },
+          "owner": {
+            "type": "string",
+            "description": "create_goal: who the goal is for, not the caller. Default: human."
+          },
+          "status": {
+            "type": "string",
+            "description": "list_goals: only this status.",
+            "enum": [
+              "todo",
+              "doing",
+              "blocked",
+              "done",
+              "cancelled"
             ]
           },
           "state": {

@@ -1,4 +1,4 @@
-"""``agentplane task`` write verbs over ``WorkflowEngine`` (docs/design/cli.md).
+"""``agentplane task`` write verbs over the task services (docs/design/cli.md).
 
 Gate decisions are deliberately not here: the CLI cannot prove who runs it.
 """
@@ -9,7 +9,9 @@ import argparse
 from typing import Any
 
 from agentplane.cli.verbs import AddParser, json_list, json_object
+from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS
 from agentplane.domain.workflow import REVIEW_VERDICTS
+from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 
 __all__ = ["add_parsers", "run"]
@@ -59,10 +61,37 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         sp.add_argument("--findings-json", type=json_list, default=[])
         sp.add_argument("--tests-json", type=json_list, default=[])
 
+    sp = add(sub, "link-pr", help="Link a pull request to a task, or update it")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--number", type=int, required=True)
+    sp.add_argument("--title", default=None)
+    sp.add_argument("--head", default=None, help="Head commit SHA")
+    sp.add_argument("--state", choices=PR_STATES, default=None)
+    sp.add_argument("--ci", choices=CI_STATUSES, default=None)
+    sp = add(sub, "pr-verdict", help="QA agent: verdict on a linked PR's head")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--number", type=int, required=True)
+    sp.add_argument("--verdict", choices=QA_VERDICTS, required=True)
+    sp.add_argument("--head", required=True)
 
-def run(args: argparse.Namespace, wf: WorkflowEngine, *, actor: str) -> Any:
+
+def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, actor: str) -> Any:
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
+    if verb == "link-pr":
+        return pulls.link(
+            args.id,
+            args.number,
+            by=actor,
+            title=args.title,
+            head_sha=args.head,
+            state=args.state,
+            ci=args.ci,
+        )
+    if verb == "pr-verdict":
+        return pulls.verdict(
+            args.id, args.number, verdict=args.verdict, head_sha=args.head, by=actor
+        )
     if verb == "create":
         return wf.create_task(
             args.title,
