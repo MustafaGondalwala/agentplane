@@ -751,7 +751,10 @@ def test_a_silent_assignee_is_kept_for_a_day_then_counted(tmp_path: Path) -> Non
         _sent(state, agent_id, timedelta(hours=hours))
     text = pack("newcomer", module="cards", root=root, state_dir=state).text
     active = text.split("## active")[1]
-    assert "thinking [coding] active: no owned paths (working on: task_thinking)" in active
+    assert (
+        "thinking [coding] active: no owned paths (working on: task_thinking; silent since "
+        in active
+    )
     assert "gone [" not in active
     assert "1 more not listening or working." in active
 
@@ -812,7 +815,8 @@ def test_unfinished_work_keeps_a_silent_agent_listed(tmp_path: Path, work: str) 
             else:
                 conn.execute("UPDATE tasks SET state = ?", (states[work],))
     text = pack("newcomer", module="cards", root=root, state_dir=state).text
-    assert "holder [coding]" in text.split("## active")[1]
+    line = next(row for row in text.splitlines() if row.startswith("holder [coding]"))
+    assert "silent since " in line
 
 
 def test_a_new_registration_and_a_long_event_log_keep_agents_listed(tmp_path: Path) -> None:

@@ -14,7 +14,7 @@ are listening or working, plus a live master, and a long knowledge list is one
 line per entry. ``--section`` prints either one whole. Working is not listening,
 so a recent event or registration counts, and so does unfinished work (a task, a
 review, a ticket, an order in hand) unless both the work and its agent have been
-silent for a day.
+silent for a day; such a line says since when the agent is silent.
 """
 
 from __future__ import annotations
@@ -42,6 +42,8 @@ from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.clock import parse_iso, utc_now
 from agentplane.services.overview import ASK_HUMAN_SCAN, project_overview
 from agentplane.services.ports import ListenerHealth
+from agentplane.services.roles import registered_master
+from agentplane.services.workflow import pending_reviews
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
@@ -451,22 +453,33 @@ def _live(
         sent = _last_sent(conn, now - _HELD_WORK)
         stale = _stale_window(conn)
 
-    def shown(row: Mapping[str, Any]) -> bool:
+    def sign_of_life(row: Mapping[str, Any]) -> datetime | None:
         name = str(row["agent_id"])
-        observed = seen.get(name, {})
+        times = (
+            sent.get(name),
+            parse_iso(row.get("last_seen")),
+            parse_iso(seen.get(name, {}).get("last_event_at")),
+        )
+        return max((t for t in times if t), default=None)
+
+    def present(row: Mapping[str, Any]) -> bool:
+        observed = seen.get(str(row["agent_id"]), {})
         activity = observed.get("observed_activity")
         if observed.get("listener") == "up" or activity == "active":
             return True
         if row.get("tier") == "master" and activity == "quiet":
             return True
-        times = (sent.get(name), parse_iso(row.get("last_seen")))
-        last = max((t for t in times if t), default=None)
-        if last is not None and now - last <= stale:
+        last = sign_of_life(row)
+        return last is not None and now - last <= stale
+
+    def shown(row: Mapping[str, Any]) -> bool:
+        if present(row):
             return True
         # Work keeps its agent for a day after either of the two last moved.
+        last = sign_of_life(row)
         return any(
             now - max(t for t in (last, moved) if t) <= _HELD_WORK
-            for _, moved in work.get(name, [])
+            for _, moved in work.get(str(row["agent_id"]), [])
             if last or moved
         )
 
@@ -474,8 +487,15 @@ def _live(
     lines: list[str] = []
     for row in listed:
         line = _active(agent, [row])
-        tasks = sorted({item for item, _ in work.get(str(row["agent_id"]), []) if item})
-        lines.append(f"{line} (working on: {', '.join(tasks)})" if tasks else line)
+        notes: list[str] = []
+        items = sorted({item for item, _ in work.get(str(row["agent_id"]), []) if item})
+        if items:
+            notes.append(f"working on: {', '.join(items)}")
+        if not present(row):
+            last = sign_of_life(row)
+            since = f"since {last:%Y-%m-%d %H:%M} UTC" if last else "so far"
+            notes.append(f"silent {since}")
+        lines.append(f"{line} ({'; '.join(notes)})" if notes else line)
     hidden = len(declared) - len(listed)
     if hidden:
         lines.append(f"{hidden} more not listening or working. All agents: agentplane status")
@@ -500,9 +520,10 @@ def _unfinished_work(conn: sqlite3.Connection) -> dict[str, list[tuple[str, date
     for state in _OWNED_STATES:
         for row in tasks(state):
             add(row["assignee"], row["task_id"], row["updated_at"])
+    master = registered_master(conn) or ""
     for row in tasks("in_review"):
-        for key in ("reviewer", "qa_agent"):
-            add(row.get(key), row["task_id"], row["updated_at"])
+        for _, _, who in pending_reviews(conn, row, master):
+            add(who, row["task_id"], row["updated_at"])
     for ticket in ticket_repo.list_tickets(
         conn, state=None, owner=None, module=None, include_closed=False, limit=1000
     ):
