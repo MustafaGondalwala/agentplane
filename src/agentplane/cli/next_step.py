@@ -126,12 +126,26 @@ def _unblock_line(thread: dict[str, Any]) -> Line:
     return (asker, f"{thread['to_agent']} is blocked. Unblock it: {_cmd(asker, answer)}")
 
 
-def _order_open(conn: sqlite3.Connection, task_id: str, worker: str) -> bool:
-    """True when ``worker`` still has an open thread about the task to answer."""
-    return any(
-        thread["to_agent"] == worker and task_id in str(thread["subject"])
-        for thread in talk_repo.waiting_threads(conn, worker)
-    )
+def _master_hears(
+    conn: sqlite3.Connection, task_id: str, worker: str, master: str, since: str
+) -> bool:
+    """True when the master was told after ``since``, or an open order will tell it.
+
+    A closed thread counts: the line must not come back once the master has read the
+    news. A question asked before ``since`` does not count.
+    """
+    threads = talk_repo.list_threads(conn, agent_id=worker, status=None, kind=None, limit=1000)
+    for thread in threads:
+        if {thread["from_agent"], thread["to_agent"]} != {worker, master}:
+            continue
+        if task_id not in str(thread["subject"]):
+            continue
+        if thread["status"] == "open" and thread["to_agent"] == worker:
+            return True
+        messages = talk_repo.messages_after(conn, str(thread["thread_id"]))
+        if any(m["author"] == worker and m["created_at"] >= since for m in messages):
+            return True
+    return False
 
 
 def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
@@ -243,7 +257,11 @@ def _cancelled_lines(
     gate = _last_gate(conn, task_id)
     stop = f"{why} Stop: write no more code for it."
     # Only the assignee hears of a Gate 1 rejection, so it has to wake the master.
-    if gate and gate["gate_type"] == "plan_approval" and not _order_open(conn, task_id, worker):
+    if (
+        gate
+        and gate["gate_type"] == "plan_approval"
+        and not _master_hears(conn, task_id, worker, master, str(gate["decided_at"]))
+    ):
         tell = f"ask --to {shlex.quote(master)} --question {shlex.quote(why)}"
         stop += f" Tell the master: {_cmd(worker, tell)}"
     return [*lines, (worker, stop)]

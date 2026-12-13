@@ -287,9 +287,32 @@ def test_a_gate_1_rejection_without_an_order_tells_the_worker_to_tell_the_master
     plane.wake(_M)
     plane.approve("plan_approval", "rejected")
 
-    plane.run(plane.next(plane.wake(_W), _W, "ask"))
+    plane.thread = plane.result(plane.next(plane.wake(_W), _W, "ask"))["thread_id"]
+    told = plane.wake(_M)
+    assert any("rejected at Gate 1" in line for line in told)
+    plane.run(plane.next(told, _M, "reply"))
 
-    assert any("rejected at Gate 1" in line for line in plane.wake(_M))
+    woken = plane.wake(_W)
+    assert " ask " not in _commands(woken)
+    plane.run(plane.next(woken, _W, "thread close"))
+    later = plane.result(f"agentplane --as {_W} sync")["next"]
+    assert " ask " not in _commands(later)
+
+
+def test_a_question_asked_before_the_rejection_does_not_hide_it_from_the_master(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    for agent in (_M, _W):
+        plane.run(f"agentplane --as {agent} agent register --id {agent}")
+    plane.run(f"agentplane agent grant {_M} --tier master")
+    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
+    plane.run(f'agentplane --as {_W} ask --to {_M} --question "<task>: which file"')
+    plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
+    plane.approve("plan_approval", "rejected")
+
+    assert plane.next(plane.wake(_W), _W, "ask")
 
 
 def test_a_gate_2_rejection_tells_the_master_to_tell_the_human(
