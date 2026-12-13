@@ -823,3 +823,27 @@ def test_mcp_http_notifications_return_202_with_empty_body(tmp_path: Path) -> No
             http_conn.close()
     finally:
         srv.stop()
+
+
+@pytest.mark.parametrize("bad_id", ["bad\nid", "bad[id]", "bad id"])
+def test_mcp_register_refuses_invalid_agent_id(tmp_path: Path, bad_id: str) -> None:
+    from agentplane.api.errors import UnauthorizedError
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane"):
+        pass
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+    with pytest.raises(UnauthorizedError, match="not registered"):
+        handler.handle_http(
+            "demo",
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "plane_health", "arguments": {}},
+            },
+            agent_id=bad_id,
+        )

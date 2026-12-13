@@ -130,3 +130,45 @@ def test_with_no_activity_known_the_first_master_is_chosen(tmp_path: Path) -> No
         _master_agent(conn, "first", minutes_ago=30, status="offline")
         _master_agent(conn, "second", minutes_ago=5, status="quarantined")
         assert registered_master(conn, now=NOW) == "first"
+
+
+@pytest.mark.parametrize("bad_id", ["bad\nid", "bad[id]", "bad id", "BadId", "-bad"])
+def test_register_agent_refuses_invalid_id(tmp_path: Path, bad_id: str) -> None:
+    from agentplane.services.roles import register_agent
+
+    with write_connection(tmp_path) as conn, pytest.raises(ValueError, match="invalid agent id"):
+        register_agent(
+            conn,
+            agent_id=bad_id,
+            role="worker",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            human_via=None,
+            now=NOW,
+        )
+
+
+def test_legacy_agent_id_already_on_board_keeps_working(tmp_path: Path) -> None:
+    from agentplane.storage.repositories.agents import get_agent, list_agents, upsert_agent
+
+    with write_connection(tmp_path) as conn:
+        upsert_agent(
+            conn,
+            agent_id="Legacy.Agent",
+            role="worker",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=NOW,
+        )
+        assert get_agent(conn, "Legacy.Agent") is not None
+        assert [a["agent_id"] for a in list_agents(conn)] == ["Legacy.Agent"]

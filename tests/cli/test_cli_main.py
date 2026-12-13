@@ -1835,3 +1835,27 @@ def test_uninstall_keeps_a_login_item_it_cannot_read(
     assert rc == 0
     assert "cannot read" in body["result"]["autostart"]["detail"]
     assert unit.is_file()
+
+
+@pytest.mark.parametrize("bad_id", ["bad\nid", "bad[id]", "bad id"])
+def test_cli_agent_register_refuses_invalid_agent_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bad_id: str
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    rc_reg, err = _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", bad_id, "--role", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_reg != 0
+    assert "invalid agent id" in err["error"]["message"]

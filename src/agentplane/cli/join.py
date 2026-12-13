@@ -9,6 +9,7 @@ from typing import Any
 
 from agentplane.cli.next_step import plan_command, work_command
 from agentplane.cli.skill_verbs import skill_lines
+from agentplane.domain.agents import validate_agent_id
 
 __all__ = ["build_join_prompt", "join_payload"]
 
@@ -30,7 +31,7 @@ def build_join_prompt(
     role in ``agentplane/roles``; an unknown role gets the worker text. Sentences are
     short so a small model follows them.
     """
-    aid = (agent_id or "").strip() or f"{role}-1"
+    aid = validate_agent_id(agent_id if agent_id is not None and agent_id != "" else f"{role}-1")
     quoted = shlex.quote(aid)
     plane = f"agentplane --as {quoted}"
     register = f"{plane} agent register --id {quoted} --role {shlex.quote(role)}"
@@ -141,7 +142,7 @@ def join_payload(
     module: str | None = None,
 ) -> dict[str, Any]:
     """JSON shape for ``agentplane --json join``."""
-    aid = (agent_id or "").strip() or f"{role}-1"
+    aid = validate_agent_id(agent_id if agent_id is not None and agent_id != "" else f"{role}-1")
     prompt = build_join_prompt(
         project_id=project_id,
         role=role,
