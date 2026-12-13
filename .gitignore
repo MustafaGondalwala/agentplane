@@ -18,7 +18,7 @@ build/
 # Node (UI)
 node_modules/
 ui/dist/
-src/agentplane/web/
+# src/agentplane/web/ is build output but committed, so a git install has the dashboard.
 # OS / editors
 .DS_Store
 .idea/

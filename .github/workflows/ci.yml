@@ -40,6 +40,14 @@ jobs:
           pnpm typecheck
           pnpm test:coverage
           pnpm build
+      - name: Committed dashboard matches ui/
+        run: |
+          changed="$(git status --porcelain -- src/agentplane/web)"
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::src/agentplane/web is stale. Run 'pnpm build' in ui/ and commit the result."
+            exit 1
+          fi
       - name: Build wheel and check contents
         run: |
           # Without --wheel, so the wheel is built from the sdist, as a release is.

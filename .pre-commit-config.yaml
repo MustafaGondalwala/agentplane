@@ -1,3 +1,5 @@
+# Build output must stay byte-for-byte what `pnpm build` wrote (CI compares it).
+exclude: ^src/agentplane/web/
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

@@ -1,0 +1,2 @@
+# Built dashboard: keep the bytes `pnpm build` wrote, and collapse it in GitHub diffs.
+src/agentplane/web/** -text linguist-generated=true

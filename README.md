@@ -20,15 +20,7 @@ Do not run `pip install agentplane` or `uv tool install agentplane`: the package
 different project. If your shell cannot find `agentplane` afterwards, run `uv tool update-shell` and open a new
 terminal.
 
-An install from the git URL has no dashboard, because the UI is not built. To include it, install from a clone
-instead (needs Node 22 and [pnpm](https://pnpm.io/)):
-
-```sh
-git clone https://github.com/MustafaGondalwala/agentplane
-cd agentplane
-(cd ui && pnpm install --frozen-lockfile && pnpm build)
-uv tool install --force --python 3.12 .
-```
+The install includes the dashboard; you do not need Node.
 
 ### 2. Set up your repository
 
