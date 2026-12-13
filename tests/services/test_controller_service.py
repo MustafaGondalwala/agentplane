@@ -293,3 +293,41 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
         tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
     )
     assert not [item for item in drafted["items"] if item["health"] == "pr_not_draft"]
+
+
+def test_owned_paths_judges_each_submission_against_its_own_task(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+
+    def start(title: str, owned: str) -> str:
+        task_id = str(wf_svc.create_task(title, title, owned_paths=[owned])["task_id"])
+        wf_svc.assign_task(task_id, "ap-core", assigned_by="human")
+        return task_id
+
+    def submit(task_id: str, path: str) -> None:
+        with write_connection(tmp_path) as conn:
+            conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
+        wf_svc.submit_work(
+            task_id,
+            "ap-core",
+            summary="done",
+            changed_files=[path],
+            knowledge={"candidates": [], "none_reason": "test"},
+        )
+
+    def unowned() -> list[list[str]]:
+        res = controller.reconcile(tmp_path, clock=clock, apply=False, repo_path=tmp_path)
+        return [i["details"]["paths"] for i in res["items"] if i["health"] == "unowned_paths"]
+
+    first = start("First", "src/a/")
+    submit(first, "src/a/one.py")
+    second = start("Second", "src/b/")
+    assert unowned() == []
+
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'done' WHERE task_id = ?", (first,))
+    assert unowned() == []
+
+    submit(second, "src/a/stray.py")
+    assert unowned() == [["src/a/stray.py"]]

@@ -169,6 +169,7 @@ def _collect_policy_items(
     """K11 worktree, K14 project binding, K15 draft-until-QA, and owned_paths.
 
     K15 reads the linked pull requests and owned_paths reads submit-work events.
+    A submission is judged against its own task's paths; finished tasks are not.
     K11 and K14 read agent metadata, which no agentplane client writes: they fire
     only for a client that reports ``worktree`` or ``bound_project`` at register.
     """
@@ -178,7 +179,9 @@ def _collect_policy_items(
     for pull in repo.ready_pulls_of_open_tasks(conn):
         if pull["qa_verdict"] != "PASS" or is_stale(pull):
             early.setdefault(str(pull["assignee"]), []).append(pull)
-    changed_events = repo.changed_files_by_agent(conn)
+    submissions: dict[str, list[dict[str, Any]]] = {}
+    for submission in repo.submissions_of_open_tasks(conn):
+        submissions.setdefault(submission["agent_id"], []).append(submission)
     tasks_by_agent: dict[str, list[dict[str, Any]]] = {}
     for task in repo.open_tasks_for_reconcile(conn):
         assignee = task.get("assignee")
@@ -254,39 +257,40 @@ def _collect_policy_items(
                 )
             )
 
-        changed: list[str] = []
-        meta_files = meta.get("changed_files")
-        if isinstance(meta_files, list):
-            changed.extend(str(path) for path in meta_files)
-        for path in changed_events.get(aid, []):
-            if path not in changed:
-                changed.append(path)
         task_owned: list[str] = []
         for task in assigned:
             task_owned.extend(_json_list(task.get("owned_paths_json")))
         agent_owned = _json_list(agent.get("owned_paths"))
-        constraints = [group for group in (task_owned, agent_owned) if group]
-        if changed and constraints:
-            outside = [
+        # Register metadata names no task, so it is judged against all open tasks.
+        meta_files = meta.get("changed_files")
+        checks = [([str(path) for path in meta_files], task_owned)] if meta_files else []
+        checks.extend(
+            (sent["changed_files"], _json_list(sent["owned_paths_json"]))
+            for sent in submissions.get(aid, [])
+        )
+        outside: list[str] = []
+        for files, owned in checks:
+            constraints = [group for group in (owned, agent_owned) if group]
+            outside.extend(
                 path
-                for path in changed
-                if any(not _file_owned(path, group) for group in constraints)
-            ]
-            if outside:
-                items.append(
-                    _item(
-                        f"agent:{aid}:owned_paths",
-                        "agent",
-                        aid,
-                        declared,
-                        "unowned_paths",
-                        priority=1,
-                        next_step=f"{aid} edited paths outside its owned_paths",
-                        next_actor=aid,
-                        auto_action="nudge",
-                        details={"paths": outside, "rule": "owned_paths"},
-                    )
+                for path in files
+                if path not in outside and any(not _file_owned(path, g) for g in constraints)
+            )
+        if outside:
+            items.append(
+                _item(
+                    f"agent:{aid}:owned_paths",
+                    "agent",
+                    aid,
+                    declared,
+                    "unowned_paths",
+                    priority=1,
+                    next_step=f"{aid} edited paths outside its owned_paths",
+                    next_actor=aid,
+                    auto_action="nudge",
+                    details={"paths": outside, "rule": "owned_paths"},
                 )
+            )
     return items
 
 
