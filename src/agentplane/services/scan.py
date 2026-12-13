@@ -33,6 +33,7 @@ __all__ = [
     "render_modules_toml",
     "render_scan_json",
     "render_scan_md",
+    "promote_modules",
     "run_scan",
     "write_scan_outputs",
 ]
@@ -132,6 +133,23 @@ def write_scan_outputs(result: ScanResult, state_dir: Path) -> dict[str, str]:
     paths["scan_md"].write_text(render_scan_md(result), encoding="utf-8")
     paths["modules_toml"].write_text(render_modules_toml(result.modules), encoding="utf-8")
     return {key: str(path) for key, path in paths.items()}
+
+
+def promote_modules(state_dir: Path) -> bool:
+    """Copy ``modules.proposed.toml`` to ``modules.toml`` unless a map exists already.
+
+    Returns ``True`` when the map was written. An existing ``modules.toml`` is never
+    overwritten, and a proposal with no module in it is not promoted.
+    """
+    target = require_inside(state_dir, state_dir / "modules.toml")
+    proposed = require_inside(state_dir, state_dir / "modules.proposed.toml")
+    if target.exists() or target.is_symlink() or not proposed.is_file():
+        return False
+    text = proposed.read_text(encoding="utf-8")
+    if "[modules." not in text:
+        return False
+    target.write_text(text.replace("# Proposed by agentplane scan. Review and copy to modules.toml when approved.", "# Accepted from agentplane scan. Edit freely; scan never overwrites this file."), encoding="utf-8")
+    return True
 
 
 def render_scan_json(result: ScanResult) -> str:

@@ -27,6 +27,7 @@ from agentplane.domain.modules import (
     path_matches,
 )
 from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.overview import SCAN_COMMAND, project_overview
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
@@ -106,7 +107,7 @@ def pack(
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
     bodies = {
         "rules": _rules(root),
-        "module": _module_body(loaded, modules, kind, value, tasks),
+        "module": _module_body(root, loaded, modules, kind, value, tasks),
         "knowledge": _knowledge(root, modules),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
@@ -210,16 +211,16 @@ def _read_modules(root: Path) -> ModuleMap | str:
     """Return the parsed map, or a single reference line when the file is missing or bad."""
     path = root / ".agentplane" / "modules.toml"
     if not path.is_file():
-        return "modules.toml is not in this repo"
+        return f"modules.toml is not in this repo. next: {SCAN_COMMAND}"
     if not is_inside(root, path):
         _log.warning("modules.toml at %s leads outside the repository; not read", path)
-        return "modules.toml could not be read"
+        return "modules.toml could not be read. next: fix the TOML in .agentplane/modules.toml"
     try:
         text = path.read_text(encoding="utf-8")
         return parse_modules(text)
     except (OSError, UnicodeError, ModuleMapError) as exc:
         _log.warning("modules.toml unreadable at %s: %s", path, exc)
-        return "modules.toml could not be read"
+        return "modules.toml could not be read. next: fix the TOML in .agentplane/modules.toml"
 
 
 def _brief(module: Module) -> str:
@@ -258,6 +259,7 @@ def _task_module(task_id: str, tasks: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _module_body(
+    root: Path,
     loaded: ModuleMap | str,
     modules: Sequence[Module],
     kind: str,
@@ -265,26 +267,36 @@ def _module_body(
     tasks: Sequence[Mapping[str, Any]],
 ) -> str:
     if isinstance(loaded, str):
-        return loaded
+        return f"{loaded}\n\n{project_overview(root)}"
     if modules:
         return "\n\n".join(_brief(item) for item in modules)
+    names = ", ".join(item.name for item in loaded.modules)
     if kind == "role":
-        return f"modules.toml has no module for role {value}"
-    name = value if kind == "module" else _task_module(value, tasks)
-    if not name:
-        return f"{value} has no module brief"
-    return f"modules.toml has no module {name}"
+        head = (
+            f"modules.toml has no module for role {value}. "
+            f"next: set role = \"{value}\" on a module in .agentplane/modules.toml"
+        )
+    else:
+        name = value if kind == "module" else _task_module(value, tasks)
+        if not name:
+            head = f"{value} has no module brief. next: set module on the task"
+        else:
+            head = f"modules.toml has no module {name}. next: use one of: {names or 'none'}"
+    return f"{head}\n\n{project_overview(root)}"
 
 
 def _knowledge(root: Path, modules: Sequence[Module]) -> str:
     """One line per active entry that shares a scope or cites a file of the modules.
+
+    Entries of scope ``general`` reach every pack. With no module selected, every
+    active entry is listed, newest first.
 
     The entries file is read directly, so a pack is never behind it and never
     writes the database. When it cannot be folded nothing is listed, because a
     later line may have withdrawn an entry.
     """
     path = root / ".agentplane" / "knowledge" / "entries.jsonl"
-    if not modules or not path.is_file():
+    if not path.is_file():
         return ""
     if not is_inside(root, path):
         _log.warning("knowledge entries at %s lead outside the repository; not read", path)
@@ -296,7 +308,7 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
         _log.warning("knowledge unreadable at %s: %s", path, exc)
         return "knowledge entries could not be read: .agentplane/knowledge/entries.jsonl"
     lines = text.splitlines()
-    scopes = {scope for item in modules for scope in item.scopes}
+    scopes = {scope for item in modules for scope in item.scopes} | {"general"}
     patterns = [pattern for item in modules for pattern in item.paths]
     found: list[tuple[str, str]] = []
     for record in records:
@@ -305,7 +317,7 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
         raw = json.loads(lines[record.line_no - 1])
         cited = _cited(raw.get("evidence"))
         files = [rel_path(item.split(":", 1)[0]) for item in cited]
-        if not scopes.intersection(record.scopes) and not any(
+        if modules and not scopes.intersection(record.scopes) and not any(
             path_matches(file, pattern) for file in files for pattern in patterns
         ):
             continue
@@ -393,7 +405,7 @@ def _open_work(
     database_missing: bool,
 ) -> str:
     if database_missing:
-        return "plane.db is not in this state dir"
+        return "plane.db is not in this state dir. next: agentplane init"
     lines: list[str] = []
     matched = False
     for row in tasks:
