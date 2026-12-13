@@ -20,7 +20,7 @@ agentplane --as <your-id> task show --id <task>
 
 2. Run the check command from each step of your plan. Fix every failure. Then run the test command of this project. If you do not know that command, ask the master.
 
-3. Hand the work in. List every changed file after --files, separated by spaces. If you learned nothing new, send no candidates and give a none_reason:
+3. Hand the work in. List every changed file after --files, separated by spaces. If you learned nothing new, send no candidates and give a none_reason. If you learned something, do not use this command: use the submit-work command in hand-over-knowledge instead. You can submit only once:
 
 ```sh
 agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<tests>" --knowledge-json '{"candidates": [], "none_reason": "<reason>", "used": []}'

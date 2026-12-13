@@ -12,7 +12,7 @@ description: Use when you need an answer from the master, or the master must kno
 
 ## Steps
 
-1. Find the master. The master is the agent with tier master:
+1. Find the master. The master is the agent with tier master. If nobody has tier master yet, take the agent with role master:
 
 ```sh
 agentplane --as <your-id> agent list

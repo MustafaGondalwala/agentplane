@@ -42,6 +42,16 @@ agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --f
 agentplane --as <your-id> listen
 ```
 
+6. When listen returns, mark your inbox read and follow the next line it prints:
+
+```sh
+agentplane --as <your-id> sync --advance
+```
+
+Gate 1 is approved only when a next line or task show says so. Until then, write no code.
+
+Inside a quoted value, use no apostrophe. Write the words out instead.
+
 ## Never do
 
 - Do not write code before the human approves Gate 1.

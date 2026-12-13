@@ -12,10 +12,10 @@ description: Use when you stop before a task is done, or finish one and must rec
 
 ## Steps
 
-1. Write a checkpoint for your module. Say what is done, where it stands, the next step, and any blocker:
+1. Write a checkpoint for your module. Use the module name from `.agentplane/modules.toml`, or `general` when the project has no module map. Say what is done, where it stands, and the next step. Add --blockers only when there is a blocker:
 
 ```sh
-agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" --state "<where it stands>" --next "<next step>" --blockers "<blocker>" --files <file>
+agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" --state "<where it stands>" --next "<next step>" --files <file>
 ```
 
 2. When you hand in finished work, put what you learned in --knowledge-json. Each candidate is an object, not a string. It has:

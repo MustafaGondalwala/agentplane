@@ -12,10 +12,10 @@ description: Use when you find a problem outside your task, such as a bug or a g
 
 ## Steps
 
-1. Raise a concern. Give a title, what you saw, and the module:
+1. Raise a concern. Give a title, what you saw, the module, and the file that shows the problem. The module is a name from `.agentplane/modules.toml`, or `general` when that file has no such name. A concern with any other module can never become a ticket:
 
 ```sh
-agentplane --as <your-id> ticket raise-concern --title "<title>" --body "<what you saw and how to reproduce it>" --module <module>
+agentplane --as <your-id> ticket raise-concern --title "<title>" --body "<what you saw and how to reproduce it>" --module <module> --evidence <file>
 ```
 
 2. Check the concerns that are still open:
