@@ -571,6 +571,8 @@ class WorkflowEngine:
             new_assignee = assignee or task["assignee"]
             if (reviewer or task["reviewer"]) == new_assignee:
                 raise ValueError("reviewer must differ from the assignee")
+            if qa_agent and qa_agent == new_assignee:
+                raise ValueError("the tester must differ from the assignee")
             repo.reassign_task(
                 conn,
                 task_id,
@@ -1329,8 +1331,11 @@ class WorkflowEngine:
             }
 
     def block_task(self, task_id: str, reason: str, *, actor: str | None = None) -> dict[str, Any]:
+        """Master/human: stop a task. Its state is remembered for unblock."""
         now = self._now()
         with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, actor or ""):
+                raise PermissionError("only a master or the human can block a task")
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
@@ -1366,6 +1371,8 @@ class WorkflowEngine:
         """
         now = self._now()
         with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, actor or ""):
+                raise PermissionError("only a master or the human can unblock a task")
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
@@ -1395,11 +1402,16 @@ class WorkflowEngine:
             return updated
 
     def cancel_task(self, task_id: str, reason: str, *, actor: str = "human") -> dict[str, Any]:
+        """Master/human: cancel a task; it never returns to planning."""
         now = self._now()
         with write_connection(self.state_dir) as conn:
+            if not is_moderator(conn, actor):
+                raise PermissionError("only a master or the human can cancel a task")
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
+            if task["state"] in ("done", "cancelled"):
+                raise ValueError(f"cannot cancel {task_id}: it is {task['state']!r}")
             repo.set_task_state_and_lease(
                 conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
             )

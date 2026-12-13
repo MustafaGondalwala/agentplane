@@ -410,10 +410,12 @@ def test_unblock_returns_only_to_the_state_the_task_was_blocked_in(tmp_path: Pat
         wf.block_task(tid, "still waiting", actor="master")
     for target in ("in_progress", "final_gate", "done"):
         with pytest.raises(ValueError, match="can only be unblocked to 'planning'"):
-            wf.unblock_task(tid, actor="ap-core", target_state=target)
+            wf.unblock_task(tid, actor="master", target_state=target)
     assert wf.get_task(tid)["state"] == "blocked"
+    with pytest.raises(PermissionError, match="only a master or the human"):
+        wf.unblock_task(tid, actor="ap-core", target_state="planning")
 
-    assert wf.unblock_task(tid, target_state="planning")["state"] == "planning"
+    assert wf.unblock_task(tid, actor="master", target_state="planning")["state"] == "planning"
 
 
 def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:

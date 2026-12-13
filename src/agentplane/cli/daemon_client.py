@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from agentplane.api.errors import ApiError, DaemonUnreachableError
 from agentplane.cli.project import ResolvedProject, is_registered, load_user_config
-from agentplane.cli.task_verbs import plan_fields
+from agentplane.cli.task_verbs import ADMIN_VERBS, admin_fields, plan_fields
 from agentplane.domain.talk import HUMAN
 
 __all__ = ["execute_over_http"]
@@ -175,6 +175,16 @@ def _http_command(
         _raise_for_status(status, body)
         body.pop("project", None)
         return 0, body
+    if cmd == "task" and args.ts_cmd in ADMIN_VERBS and actor:
+        status, body = _request(
+            "POST",
+            f"/v1/projects/{pid}/tasks/{args.id}/actions/{args.ts_cmd}",
+            port=port,
+            token=token,
+            body=admin_fields(args, actor),
+        )
+        _raise_for_status(status, body)
+        return 0, body.get("task", body)
     if cmd == "work" and args.work_cmd == "ready":
         query = urlencode({"module": args.module}) if args.module else ""
         path = f"/v1/projects/{pid}/work/ready" + (f"?{query}" if query else "")

@@ -14,7 +14,7 @@ from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 
-__all__ = ["add_parsers", "plan_fields", "refusal", "run"]
+__all__ = ["ADMIN_VERBS", "add_parsers", "admin_fields", "plan_fields", "refusal", "run"]
 
 _REVIEW_KIND = {"submit-review": "code_review", "submit-qa": "qa_test"}
 
@@ -61,6 +61,22 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         sp.add_argument("--findings-json", type=json_list, default=[])
         sp.add_argument("--tests-json", type=json_list, default=[])
 
+    sp = add(sub, "reassign", help="Master or human: change the assignee, reviewer or tester")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--assignee", default=None)
+    sp.add_argument("--reviewer", default=None)
+    sp.add_argument("--qa", default=None, help="The tester (QA agent) for this task")
+    sp.add_argument("--note", default="")
+    sp = add(sub, "cancel", help="Master or human: cancel a task")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--reason", required=True)
+    sp = add(sub, "block", help="Master or human: block a task until it is unblocked")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--reason", required=True)
+    sp = add(sub, "unblock", help="Master or human: return a blocked task to its state")
+    sp.add_argument("--id", required=True)
+    sp.add_argument("--target-state", default=None)
+
     sp = add(sub, "link-pr", help="Link a pull request to a task, or update it")
     sp.add_argument("--id", required=True)
     sp.add_argument("--number", type=int, required=True)
@@ -88,6 +104,24 @@ def plan_fields(args: argparse.Namespace) -> dict[str, Any]:
         "require_spec": args.require_spec,
         "no_code_changes": args.no_code_changes,
     }
+
+
+ADMIN_VERBS = ("reassign", "cancel", "block", "unblock")
+
+
+def admin_fields(args: argparse.Namespace, actor: str) -> dict[str, Any]:
+    """The body of a master or human admin verb, as the daemon route reads it."""
+    if args.ts_cmd == "reassign":
+        return {
+            "actor": actor,
+            "assignee": args.assignee,
+            "reviewer": args.reviewer,
+            "qa_agent": args.qa,
+            "note": args.note,
+        }
+    if args.ts_cmd == "unblock":
+        return {"actor": actor, "target_state": args.target_state}
+    return {"actor": actor, "reason": args.reason}
 
 
 def refusal(result: dict[str, Any]) -> str | None:
@@ -130,6 +164,21 @@ def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, act
         return wf.assign_task(
             args.id, args.assignee, reviewer=args.reviewer, qa_agent=args.qa, assigned_by=actor
         )
+    if verb == "reassign":
+        return wf.reassign_task(
+            args.id,
+            actor,
+            assignee=args.assignee,
+            reviewer=args.reviewer,
+            qa_agent=args.qa,
+            note=args.note,
+        )
+    if verb == "cancel":
+        return wf.cancel_task(args.id, args.reason, actor=actor)
+    if verb == "block":
+        return wf.block_task(args.id, args.reason, actor=actor)
+    if verb == "unblock":
+        return wf.unblock_task(args.id, actor=actor, target_state=args.target_state)
     if verb == "submit-plan":
         return wf.submit_plan(args.id, actor, **plan_fields(args))
     if verb == "submit-work":
