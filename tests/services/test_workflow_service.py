@@ -688,3 +688,29 @@ def test_only_a_moderator_can_assign_a_task(tmp_path: Path) -> None:
     )
 
     assert wf.assign_task(tid, "ap-core", assigned_by="master")["assignee"] == "ap-core"
+
+
+def test_a_revised_plan_can_add_a_file_inside_the_assigned_paths(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _setup(repo / ".agentplane")
+    _write_sources(repo)
+    wf = WorkflowEngine(repo / ".agentplane", clock=Clock())
+    assigned = ["src/**", "tests/**"]
+    task_id = wf.create_task("Spec the change", "Require a work spec", owned_paths=assigned)[
+        "task_id"
+    ]
+    wf.assign_task(task_id, "ap-core", assigned_by="human")
+
+    only_test = {**_spec_steps()[1], "depends_on": []}
+    first = _submit_steps(wf, task_id, [only_test])
+    assert first["plan"]["status"] == "pending_approval", first["validation"]
+    changed = wf.decide_gate(
+        first["gate"]["gate_id"], decision="changes_requested", decided_by="human"
+    )
+    assert changed["task"]["owned_paths"] == assigned
+
+    second = _submit_steps(wf, task_id, _spec_steps())
+    assert second["plan"]["status"] == "pending_approval", second["validation"]
+
+    approved = wf.decide_gate(second["gate"]["gate_id"], decision="approved", decided_by="human")
+    assert approved["task"]["owned_paths"] == ["src/x.py", "tests/test_x.py"]
