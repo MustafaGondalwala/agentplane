@@ -128,6 +128,33 @@ The daemon and the login item are shared by all your repositories. `uninstall` k
 another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
 daemon. `.agentplane/` with the database stays in place.
 
+### Update
+
+Stop the daemon first. There is no stop command: kill the process whose pid is in `~/.config/agentplane/daemon.pid`.
+The daemon is shared by all your repositories, so they all wait until you start it again.
+
+```sh
+kill "$(cat ~/.config/agentplane/daemon.pid)"
+```
+
+Reinstall the new version from git, or from a clone after you pull it:
+
+```sh
+uv tool install --reinstall git+https://github.com/MustafaGondalwala/agentplane
+```
+
+Then run `agentplane upgrade` in each project. When the database is from an older version, `upgrade` first copies
+it to `backups/plane-before-upgrade.db` inside `.agentplane/`, so you can go back to that copy if the new version
+has a problem.
+
+Start the daemon again:
+
+```sh
+agentplane serve --detach
+```
+
+A chat that was listening may need `agentplane listen` started again after the restart.
+
 ## Requirements
 
 - Python 3.11, 3.12 or 3.13
