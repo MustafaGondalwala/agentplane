@@ -64,7 +64,7 @@ The package `src/agentplane` is layered (K3). Dependencies point inward only:
 
 Two rules keep the layers honest:
 
-- **Ports.** When a service needs something from outside (listener health, background jobs, an embedding provider, a knowledge sink), the port is an interface in `services/ports.py`. The caller passes an implementation in; `BackgroundJobs` has none yet. Services never import `runtimes`.
+- **Ports.** When a service needs something from outside (listener health, background jobs, an embedding provider, a knowledge sink), the port is an interface in `services/ports.py`. The caller passes an implementation in; `BackgroundJobs` has none yet: the daemon passes `None` (`cli/compose.py`), so the `bg_crashed` stuck rule and the `heavy_job` badge stay inactive until an implementation exists. Services never import `runtimes`.
 - **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services. The CLI and the daemon both use a `KnowledgeStore` as the knowledge sink. One shared composition root is the target.
 - **Adapters.** `embeddings/` holds the embedding provider adapters (ADR-0006). `cli` builds a provider and passes it to `services/index.py` through the port in `services/ports.py`.
 
