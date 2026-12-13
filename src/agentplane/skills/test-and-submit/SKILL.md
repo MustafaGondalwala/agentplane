@@ -20,10 +20,10 @@ agentplane --as <your-id> task show --id <task>
 
 2. Run the check command from each step of your plan. Fix every failure. Then run the test command of this project. If you do not know that command, ask the master.
 
-3. Hand the work in. List every changed file in --files. Use an empty candidates list and a reason if you learned nothing new:
+3. Hand the work in. List every changed file after --files, separated by spaces. If you learned nothing new, send no candidates and give a none_reason:
 
 ```sh
-agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> --tests "<tests>" --knowledge-json '{"candidates": [], "none_reason": "<reason>", "used": []}'
+agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<tests>" --knowledge-json '{"candidates": [], "none_reason": "<reason>", "used": []}'
 ```
 
 4. Report the result to the master:

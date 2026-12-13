@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from importlib import resources
@@ -10,6 +11,7 @@ import pytest
 
 from agentplane.cli.main import build_parser
 from agentplane.cli.skill_verbs import SKILL_NAMES, skill_lines, skill_text
+from agentplane.domain.knowledge import validate_report
 
 HEADINGS = ["## When to use", "## Steps", "## Never do", "## Proof it is done", "## If stuck"]
 MAX_LINES = 70  # one short page
@@ -64,6 +66,21 @@ def test_every_command_in_steps_parses_with_the_real_parser(name: str) -> None:
         argv = shlex.split(filled)
         assert argv[0] == "agentplane", command
         parser.parse_args(argv[1:])  # an unknown command or flag exits with an error
+
+
+def test_every_knowledge_report_in_a_skill_passes_the_real_validator() -> None:
+    reports = []
+    for name in SKILL_NAMES:
+        for command in _steps_commands(skill_text(name)):
+            if "--knowledge-json" not in command:
+                continue
+            filled = PLACEHOLDER.sub("1", command)
+            argv = shlex.split(filled)
+            reports.append(argv[argv.index("--knowledge-json") + 1])
+    assert len(reports) == 2  # test-and-submit and hand-over-knowledge
+    for raw in reports:
+        result = validate_report(json.loads(raw))
+        assert result.errors == (), raw
 
 
 def test_no_skill_names_a_real_agent_or_runs_repo_tools() -> None:

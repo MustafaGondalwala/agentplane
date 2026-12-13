@@ -18,22 +18,22 @@ description: Use when the master gives you a task. Read it and send a plan befor
 agentplane --as <your-id> sync
 ```
 
-2. Read the task:
-
-```sh
-agentplane --as <your-id> task show --id <task>
-```
-
-3. Acknowledge the order. Say you are working and give an ETA in minutes:
+2. Acknowledge the order first. Say you are working and give an ETA in minutes:
 
 ```sh
 agentplane --as <your-id> reply --thread <thread> --status working --eta <minutes> --body "<plan>"
 ```
 
-4. Send your plan. Each step names a file, what to change, how, and the check command:
+3. Read the task:
 
 ```sh
-agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --files <file> --steps-json '["<step>"]' --inputs-json '["<file>"]' --outputs-json '["<file>"]' --test-plan-json '["<check>"]'
+agentplane --as <your-id> task show --id <task>
+```
+
+4. Send your plan. Each step names a file, what to change, how, and the check command. List every file after --files, separated by spaces:
+
+```sh
+agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --files <file> <file2> --steps-json '["<step>"]' --inputs-json '["<file>"]' --outputs-json '["<file>"]' --test-plan-json '["<check>"]'
 ```
 
 5. Wait for Gate 1. Use listen. Do not write code yet:
