@@ -59,6 +59,8 @@ Vector scoring is plain-Python cosine over a candidate set: the top 500 keyword 
 
 A retrieval set of questions with known answer files (starting from `demon:knowledge/retrieval_eval.jsonl`) runs in CI against a small fixture repository with a stub provider, and on demand against real repositories. The target is recall@10 of at least 0.8 on the origin repository.
 
+**Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository; see [testing.md](../testing.md#retrieval-quality-adr-0006-section-6)). The 0.8 target moves to after 1.0.0. The target above is kept as originally written.
+
 ## Consequences
 
 Positive:
