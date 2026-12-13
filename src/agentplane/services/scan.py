@@ -148,6 +148,11 @@ def _unsafe(text: str) -> bool:
     return any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"} for ch in text)
 
 
+def _poses(title: str) -> bool:
+    """True when a title, on a pack line of its own, would read as an order or a header."""
+    return title.lstrip().lower().startswith(("next:", "#"))
+
+
 def _safe_entries(field: str, values: tuple[str, ...]) -> tuple[str, ...]:
     for value in filter(_unsafe, values):
         _log.warning("%s entry skipped, unsafe file name: %s", field, ascii(value))
@@ -158,7 +163,7 @@ def _writable(modules: Sequence[ModuleProposal]) -> list[ModuleProposal]:
     """The proposal without unsafe names. A name is skipped and reported, never rewritten."""
     kept: list[ModuleProposal] = []
     for module in modules:
-        if any(map(_unsafe, (module.name, module.title, *module.paths))):
+        if _poses(module.title) or any(map(_unsafe, (module.name, module.title, *module.paths))):
             _log.warning("module skipped, unsafe folder name: %s", ascii(module.title))
             continue
         kept.append(
