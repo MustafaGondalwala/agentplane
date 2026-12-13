@@ -17,7 +17,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`; a field of the wrong JSON type is refused. `owner` is who the goal is for and defaults to `human`; `created_by` is the caller, and a bearer call must send it. A task joins a goal through its `goal_id` |
 | Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources |
-| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
+| Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided only by the human. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. A Gate 2 approval may send `expected_head_sha`, the head the human was shown; it gets `409` if the linked head has changed. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
@@ -34,7 +34,7 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 - **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).
 - **The browser** sends a session cookie: name `ap_session`, `HttpOnly`, `SameSite=Strict`, 12 hours. Changing requests also send the CSRF header `X-AgentPlane-CSRF`, issued with the session (ADR-0002).
 - **Pairing** uses `POST /v1/auth/pair` with the one-time code from the link fragment. It succeeds once.
-- `GET /v1/auth/session` returns `{csrf_token}` to a request with a valid session cookie, so a second tab can write. It refuses a bearer token and a foreign `Origin`, and the daemon sends no CORS headers.
+- The CSRF token is returned by `POST /v1/auth/pair` only; no route gives it out for a cookie. The pair page keeps it in `localStorage` (`ap_csrf`), which is scoped to the origin including the port, so a second tab of the dashboard can write (ADR-0002).
 - Requests without valid credentials get `401`. Requests with a bad `Host` or `Origin` get `403` (ADR-0002 §7).
 
 ## 3. Errors

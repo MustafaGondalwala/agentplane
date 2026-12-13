@@ -24,7 +24,7 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.pulls import gate2_blockers
+from agentplane.domain.pulls import gate2_blockers, head_moved
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
@@ -756,7 +756,13 @@ class WorkflowEngine:
         decided_by: str = "human",
         note: str = "",
         lease_ttl_sec: int = 1800,
+        expected_head_sha: str | None = None,
     ) -> dict[str, Any]:
+        """Record the human's decision on a pending gate.
+
+        ``expected_head_sha`` is the pull request head the approver was shown. A Gate 2
+        approval is refused when the linked head is no longer that commit.
+        """
         if decision not in GATE_DECISIONS:
             raise ValueError(f"invalid gate decision: {decision!r}; expected {GATE_DECISIONS}")
         now_dt = self._clock()
@@ -810,6 +816,7 @@ class WorkflowEngine:
                     assignee=assignee,
                     note=note,
                     now=now,
+                    expected_head_sha=expected_head_sha,
                 )
             else:
                 raise ValueError(f"unsupported gate_type: {gate_type!r}")
@@ -899,11 +906,18 @@ class WorkflowEngine:
         assignee: str,
         note: str,
         now: str,
+        expected_head_sha: str | None,
     ) -> None:
         task_id = task["task_id"]
         if decision == "approved":
             # Linked pull requests must all be cleared; a task without one is allowed (M13).
-            blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
+            pulls = pulls_repo.list_for_task(conn, task_id)
+            if expected_head_sha and head_moved(pulls, expected_head_sha):
+                raise ValueError(
+                    "Gate 2 cannot be approved: the pull request head changed after this "
+                    "page was loaded. Reload the page and review the new commit."
+                )
+            blockers = gate2_blockers(pulls)
             if blockers:
                 raise ValueError(f"Gate 2 cannot be approved: {'; '.join(blockers)}")
             repo.set_task_state_and_lease(

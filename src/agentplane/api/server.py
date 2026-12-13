@@ -51,7 +51,8 @@ _PAIR_HTML = """<!doctype html>
   });
   if (res.ok) {
     const data = await res.json();
-    sessionStorage.setItem("ap_csrf", data.csrf_token || "");
+    // Web storage is per origin, port included; the cookie is not (ADR-0002).
+    localStorage.setItem("ap_csrf", data.csrf_token || "");
     window.location.replace("/");
   } else {
     el.textContent = "Invalid or expired link. In a terminal, run agentplane serve --detach.";
@@ -176,11 +177,6 @@ class _RequestHandler(BaseHTTPRequestHandler):
                     {"csrf_token": session.csrf_token, "expires_in": 43200},
                     extra_headers={"Set-Cookie": self.server.auth.session_cookie_header(session)},
                 )
-                return
-
-            if path == "/v1/auth/session" and method == "GET":
-                token = self.server.auth.session_csrf(headers, port=port)
-                self._send_json(200, {"csrf_token": token})
                 return
 
             if path.startswith("/v1/"):

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.pulls import is_stale
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, monitor
 from agentplane.services.clock import Clock, parse_iso, utc_now
@@ -165,10 +166,18 @@ def _collect_policy_items(
     repo_root: Path,
     master: str,
 ) -> list[dict[str, Any]]:
-    """K11 worktree, K14 project binding, K15 draft-until-QA, and owned_paths."""
+    """K11 worktree, K14 project binding, K15 draft-until-QA, and owned_paths.
+
+    K15 reads the linked pull requests and owned_paths reads submit-work events.
+    K11 and K14 read agent metadata, which no agentplane client writes: they fire
+    only for a client that reports ``worktree`` or ``bound_project`` at register.
+    """
     items: list[dict[str, Any]] = []
     board = (project_id or settings_repo.get_setting(conn, "project_id") or "").strip()
-    qa_passed = repo.passed_qa_task_ids(conn)
+    early: dict[str, list[dict[str, Any]]] = {}
+    for pull in repo.ready_pulls_of_open_tasks(conn):
+        if pull["qa_verdict"] != "PASS" or is_stale(pull):
+            early.setdefault(str(pull["assignee"]), []).append(pull)
     changed_events = repo.changed_files_by_agent(conn)
     tasks_by_agent: dict[str, list[dict[str, Any]]] = {}
     for task in repo.open_tasks_for_reconcile(conn):
@@ -223,28 +232,27 @@ def _collect_policy_items(
                 )
             )
 
-        if meta.get("pr_draft") is False:
-            waiting = [
-                str(task["task_id"])
-                for task in assigned
-                if str(task.get("state") or "") not in ("done", "cancelled")
-                and str(task["task_id"]) not in qa_passed
-            ]
-            if waiting:
-                items.append(
-                    _item(
-                        f"agent:{aid}:k15",
-                        "agent",
-                        aid,
-                        declared,
-                        "pr_not_draft",
-                        priority=1,
-                        next_step=f"{aid} marked a PR ready before QA passed (K15)",
-                        next_actor=aid,
-                        auto_action="nudge",
-                        details={"tasks": waiting, "rule": "K15"},
-                    )
+        if aid in early:
+            numbers = [int(pull["number"]) for pull in early[aid]]
+            named = ", ".join(f"#{number}" for number in numbers)
+            items.append(
+                _item(
+                    f"agent:{aid}:k15",
+                    "agent",
+                    aid,
+                    declared,
+                    "pr_not_draft",
+                    priority=1,
+                    next_step=f"{aid}: {named} ready without a QA PASS on its head (K15)",
+                    next_actor=aid,
+                    auto_action="nudge",
+                    details={
+                        "prs": numbers,
+                        "tasks": sorted({str(pull["task_id"]) for pull in early[aid]}),
+                        "rule": "K15",
+                    },
                 )
+            )
 
         changed: list[str] = []
         meta_files = meta.get("changed_files")

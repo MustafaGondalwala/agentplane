@@ -12,7 +12,7 @@ from typing import Any
 
 from agentplane.storage.repositories import events
 
-__all__ = ["poll", "publish"]
+__all__ = ["poll", "publish", "stats"]
 
 
 def publish(
@@ -100,3 +100,10 @@ def poll(
         "unread_count": unread,
         "events": rows,
     }
+
+
+def stats(conn: sqlite3.Connection | None) -> dict[str, Any]:
+    """Return bus counters; all zero without a connection (no database yet)."""
+    if conn is None:
+        return {"total_events": 0, "latest_seq": 0, "channels": {}, "cursors": 0}
+    return events.event_stats(conn)
