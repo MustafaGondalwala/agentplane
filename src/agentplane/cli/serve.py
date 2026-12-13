@@ -243,7 +243,9 @@ def start_detached(
     return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
 
 
-def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
+def _serve_foreground(
+    args: argparse.Namespace, *, pair_code: str = "", record_pid: bool = False
+) -> int:
     if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
         os.write(1, b"daemon: import compose\n")
     from agentplane.cli.compose import build_daemon
@@ -280,7 +282,23 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
             sys.stdout.write(f"{hint}\n")
     sys.stdout.flush()
 
-    runtime.serve_forever()
+    # A foreground daemon is recorded too, so that init and doctor see it. Only on the
+    # configured port, which is where they look for it.
+    pid_path = daemon_pid_path(args.config)
+    record_pid = (
+        record_pid
+        and args.port == configured_port(args.config)
+        and read_daemon_pid(args.config) is None
+    )
+    if record_pid:
+        pid_path.parent.mkdir(parents=True, exist_ok=True)
+        pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        os.chmod(pid_path, 0o600)
+    try:
+        runtime.serve_forever()
+    finally:
+        if record_pid and read_daemon_pid(args.config) == os.getpid():
+            pid_path.unlink(missing_ok=True)
     return 0
 
 
@@ -422,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if port_open(args.port):
         sys.stderr.write(port_busy_detail(args.port, args.config) + "\n")
         return 1
-    return _serve_foreground(args)
+    return _serve_foreground(args, record_pid=True)
 
 
 if __name__ == "__main__":

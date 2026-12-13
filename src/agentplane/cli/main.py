@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import platform
@@ -382,7 +383,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--yes",
         action="store_true",
-        help="Write Claude Code client files and the scanned module map without prompting",
+        help=(
+            "Write Claude Code client files and the scanned module map without prompting, and "
+            "install a login item that starts the daemon (skip it with --no-autostart)"
+        ),
     )
     sp.add_argument(
         "--no-scan",
@@ -775,7 +779,9 @@ def _run_command(
             raise
         _init_accept_map(sdir, scan_info, summary["client"].pop("map_accepted"), bool(args.yes))
         summary["modules"] = scan_info
-        daemon = start_detached(port=port, config_path=cfg, link_to=sys.stderr)
+        # The link is held back so that it can be the last thing on screen.
+        link = _HeldLink()
+        daemon = start_detached(port=port, config_path=cfg, link_to=link)
         summary["daemon"] = daemon
         if not daemon["ok"]:
             return 1, summary, resolved
@@ -785,6 +791,7 @@ def _run_command(
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
         )
+        summary[_FOOTER] = _init_next_steps(repo, daemon, link.getvalue())
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -1697,6 +1704,39 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
     return 0
 
 
+_FOOTER = "_footer"
+_COMMITTED_BY_INIT = (
+    "AGENTS.md",
+    ".mcp.json",
+    ".claude/settings.json",
+    ".agentplane/.gitignore",
+    ".agentplane/modules.toml",
+)
+_LOGIN_ITEM_NOTE = "(--yes also installs a login item; add --no-autostart to leave it out)"
+
+
+class _HeldLink(io.StringIO):
+    """Keeps the dashboard link. A terminal only when both output streams are one."""
+
+    def isatty(self) -> bool:
+        return sys.stdout.isatty() and sys.stderr.isatty()
+
+
+def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
+    """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
+    lines = [""]
+    written = [name for name in _COMMITTED_BY_INIT if (repo / name).is_file()]
+    if written:
+        lines.append(f"Commit these files: {' '.join(written)}")
+    lines.append("Next, in the chat that leads the work: agentplane join --role master")
+    lines.append("Then in each worker chat:            agentplane join --role worker")
+    if daemon.get("already"):
+        lines.append(f"Dashboard: {daemon['detail']}")
+    elif link:
+        lines.append(link.strip())
+    return "\n".join(lines) + "\n"
+
+
 def _init_claude(
     repo: Path,
     *,
@@ -1730,7 +1770,7 @@ def _init_claude(
             sys.stderr.write("\n")
     if not yes:
         if not sys.stdin.isatty():
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
             return {
                 "detected": True,
                 "applied": [],
@@ -1741,7 +1781,7 @@ def _init_claude(
         question = "Apply these client changes" + (" and write modules.toml" if map_offered else "")
         answer = input(f"{question}? [y/N] ").strip().lower()
         if answer not in {"y", "yes"}:
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
             return {
                 "detected": True,
                 "applied": [],
@@ -2054,9 +2094,13 @@ def main(
             elif hints and as_json:
                 result = "\n".join([str(result), *hints])
                 hints = []
+            footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
                 sys.stdout.write("\n".join(hints) + "\n")
+            if footer:
+                sys.stdout.flush()
+                sys.stderr.write(footer)
         return rc
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)

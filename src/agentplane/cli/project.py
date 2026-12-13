@@ -510,6 +510,7 @@ _STATE_IGNORES = (
     "scan.json",
     "scan.md",
     "overview.json",
+    "modules.proposed.toml",
     "knowledge/.lock",
 )
 
