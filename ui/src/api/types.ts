@@ -55,6 +55,14 @@ export interface DaemonStatus {
   doctor: DoctorCheck[];
 }
 
+export interface JoinView {
+  role: string;
+  agent_id: string;
+  module: string | null;
+  prompt: string;
+  context: { text: string; tokens: number; omitted: string[] };
+}
+
 export interface InProgressItem {
   id: string;
   project: string;

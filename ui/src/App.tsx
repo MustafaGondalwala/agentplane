@@ -8,6 +8,7 @@ import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
 import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
+import { JoinPage } from "./pages/JoinPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { ListenersPage } from "./pages/ListenersPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -55,6 +56,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "search") return <SearchPage />;
   if (section === "health") return <HealthPage />;
   if (section === "listeners") return <ListenersPage />;
+  if (section === "join") return <JoinPage />;
   return (
     <>
       <h1 class="page-title">Page not found</h1>
