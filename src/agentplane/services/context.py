@@ -10,8 +10,10 @@ module briefs are trimmed by line before the overview, and both before the rules
 are dropped, so a small budget keeps the rules and the overview first.
 
 The pack stays short and nothing is lost: the active list holds only agents that
-are listening or busy, plus a live master, and a long knowledge list is one line
-per entry. ``--section`` prints either one whole.
+are listening or working, plus a live master, and a long knowledge list is one
+line per entry. ``--section`` prints either one whole. Working is not listening,
+so a recent event counts, and so does a task in progress unless its assignee has
+been silent for a day.
 """
 
 from __future__ import annotations
@@ -19,8 +21,10 @@ from __future__ import annotations
 import json
 import logging
 import shlex
+import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +38,15 @@ from agentplane.domain.modules import (
 )
 from agentplane.services import monitor
 from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.clock import parse_iso, utc_now
 from agentplane.services.overview import ASK_HUMAN_SCAN, project_overview
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import events as event_repo
 from agentplane.storage.repositories import sessions as session_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -70,6 +77,10 @@ _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 # Up to this many matching entries keep their summary in a pack.
 _FULL_ENTRIES = 5
+# How far back the event log is read, and how long a task in progress keeps its
+# silent assignee on the list.
+_EVENTS_READ = 5000
+_HELD_TASK = timedelta(hours=24)
 
 
 class ContextError(ValueError):
@@ -418,7 +429,7 @@ def _live(
     state_dir: Path,
     listener_health: ListenerHealth | None,
 ) -> str:
-    """The agents that are listening or busy, the live master, and a count of the rest."""
+    """The agents that are listening or working, the live master, and a count of the rest."""
     declared = [
         row for row in others if row["agent_id"] != agent and row["status"] not in _INACTIVE
     ]
@@ -428,20 +439,63 @@ def _live(
         str(row["agent_id"]): row
         for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
     }
+    with read_connection(state_dir) as conn:
+        held = _held_tasks(conn)
+        sent = _last_sent(conn)
+        stale = _stale_window(conn)
+    now = utc_now()
 
     def shown(row: Mapping[str, Any]) -> bool:
-        observed = seen.get(str(row["agent_id"]), {})
+        name = str(row["agent_id"])
+        observed = seen.get(name, {})
         activity = observed.get("observed_activity")
+        silent = now - sent[name] if name in sent else None
         if observed.get("listener") == "up" or activity == "active":
+            return True
+        if silent is not None and (silent <= stale or (name in held and silent <= _HELD_TASK)):
             return True
         return row.get("tier") == "master" and activity == "quiet"
 
     listed = [row for row in declared if shown(row)]
-    lines = [_active(agent, listed)] if listed else []
+    lines: list[str] = []
+    for row in listed:
+        line = _active(agent, [row])
+        tasks = held.get(str(row["agent_id"]))
+        lines.append(f"{line} (in progress: {', '.join(tasks)})" if tasks else line)
     hidden = len(declared) - len(listed)
     if hidden:
-        lines.append(f"{hidden} more not listening or busy. All agents: agentplane status")
+        lines.append(f"{hidden} more not listening or working. All agents: agentplane status")
     return "\n".join(lines)
+
+
+def _held_tasks(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Task ids in progress, by assignee."""
+    rows = workflow_repo.list_tasks(
+        conn, state="in_progress", assignee=None, goal_id=None, limit=1000
+    )
+    held: dict[str, list[str]] = {}
+    for row in rows:
+        if row["assignee"]:
+            held.setdefault(str(row["assignee"]), []).append(str(row["task_id"]))
+    return held
+
+
+def _last_sent(conn: sqlite3.Connection) -> dict[str, datetime]:
+    """When each agent last published an event; a thread message publishes one."""
+    first = max(0, event_repo.latest_seq(conn) - _EVENTS_READ)
+    last: dict[str, datetime] = {}
+    for event in event_repo.list_after_seq(conn, from_seq=first, limit=_EVENTS_READ):
+        at = parse_iso(str(event["ts"]))
+        if at is not None:
+            last[str(event["from_agent"])] = at
+    return last
+
+
+def _stale_window(conn: sqlite3.Connection) -> timedelta:
+    try:
+        return timedelta(minutes=float(settings_repo.get_setting(conn, "stuck_stale_minutes")))
+    except ValueError:
+        return timedelta(minutes=60)
 
 
 def _open_rows(

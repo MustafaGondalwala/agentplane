@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from agentplane.services.checkpoints import write_checkpoint
+from agentplane.services.clock import utc_now
 from agentplane.services.context import (
     ContextError,
     est_tokens,
@@ -17,7 +19,7 @@ from agentplane.services.context import (
 )
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents, sessions, talk, tickets, workflow
+from agentplane.storage.repositories import agents, events, sessions, talk, tickets, workflow
 
 _REPO = Path(__file__).resolve().parents[2]
 _NOW = "2026-12-12T06:00:00Z"
@@ -532,7 +534,7 @@ def test_agents_that_are_not_listening_are_counted_not_listed(tmp_path: Path) ->
     active = packed.text.split("## active")[1]
     assert "boss [coding] active" in active
     assert "old-" not in active
-    assert "50 more not listening or busy. All agents: agentplane status" in active
+    assert "50 more not listening or working. All agents: agentplane status" in active
     whole = pack(
         "worker-1",
         module="cards",
@@ -658,3 +660,95 @@ def test_small_budget_with_many_modules_keeps_rules_and_overview(tmp_path: Path)
     assert "RULES-MARKER" in packed.text
     assert "A tiny recipe organiser." in packed.text
     assert "module" in packed.omitted
+
+
+def _sent(state: Path, agent_id: str, ago: timedelta) -> None:
+    with write_connection(state) as conn:
+        events.insert_event(
+            conn,
+            ts=(utc_now() - ago).isoformat(),
+            channel="chat",
+            from_agent=agent_id,
+            to_agent="all",
+            kind="chat.note",
+            summary="hello",
+            task_id=None,
+            payload={},
+        )
+
+
+def _working(state: Path, task_id: str, assignee: str) -> None:
+    with write_connection(state) as conn:
+        workflow.insert_task(
+            conn,
+            task_id=task_id,
+            goal_id=None,
+            title="Work",
+            description="d",
+            role="coding",
+            module="cards",
+            priority=1,
+            owned_paths_json="[]",
+            artifacts_dir="a",
+            created_by="human",
+            now=_NOW,
+        )
+        workflow.assign_task(
+            conn,
+            task_id,
+            assignee=assignee,
+            reviewer=None,
+            qa_agent=None,
+            state="in_progress",
+            now=_NOW,
+        )
+
+
+def busy_board(state: Path) -> None:
+    """A board as it really looks: a few agents at work and many long gone."""
+    _agent(state, "idle-worker")
+    _agent(state, "busy-worker")
+    _agent(state, "tester-1")
+    _agent(state, "tester-2")
+    _agent(state, "boss", tier="master")
+    for n in range(45):
+        _agent(state, f"old-{n}")
+        _sent(state, f"old-{n}", timedelta(days=4))
+    for task_id in ("task_a", "task_b", "task_c"):
+        _working(state, task_id, "busy-worker")
+    _working(state, "task_old", "old-0")
+    _sent(state, "busy-worker", timedelta(minutes=4))
+    _sent(state, "tester-1", timedelta(minutes=3))
+    _sent(state, "tester-2", timedelta(minutes=4))
+
+
+def test_working_agents_are_listed_without_a_listener_or_hooks(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    busy_board(state)
+    health = _Listening("idle-worker", "boss")
+    packed = pack("newcomer", module="cards", root=root, state_dir=state, listener_health=health)
+    active = packed.text.split("## active")[1]
+    for name in ("idle-worker", "tester-1", "tester-2", "boss"):
+        assert f"{name} [coding] active" in active
+    line = next(row for row in active.splitlines() if row.startswith("busy-worker "))
+    for task_id in ("task_a", "task_b", "task_c"):
+        assert task_id in line
+    assert "old-" not in active
+    assert "45 more not listening or working." in active
+
+
+def test_a_silent_assignee_is_kept_for_a_day_then_counted(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    for agent_id, hours in (("thinking", 3), ("gone", 30)):
+        _agent(state, agent_id)
+        _working(state, f"task_{agent_id}", agent_id)
+        _sent(state, agent_id, timedelta(hours=hours))
+    text = pack("newcomer", module="cards", root=root, state_dir=state).text
+    active = text.split("## active")[1]
+    assert "thinking [coding] active: no owned paths (in progress: task_thinking)" in active
+    assert "gone [" not in active
+    assert "1 more not listening or working." in active
