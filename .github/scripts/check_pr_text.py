@@ -44,7 +44,11 @@ _AI_VENDOR = "claude|anthropic|openai|gpt|gemini|copilot|cursor|codex"
 # (kind, pattern). Claude Code and Cursor on their own are product words and pass.
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("agent id", re.compile(rf"\bap-(?:{_ROLE})(?:-[a-z0-9]+)*\b", re.IGNORECASE)),
-    ("agent id", re.compile(r"\bworker-\d+\b", re.IGNORECASE)),
+    # join makes <role>-<number> ids by default, so every such role is refused.
+    (
+        "agent id",
+        re.compile(r"\b(?:worker|qa|knowledge|research|coding|master)-\d+\b", re.IGNORECASE),
+    ),
     ("agent id", re.compile(r"\bagy-[a-z0-9]+(?:-[a-z0-9]+)*\b", re.IGNORECASE)),
     ("agent id", re.compile(r"\bdev-mcp-agent-\d+\b", re.IGNORECASE)),
     ("model name", re.compile(rf"\b(?:claude|anthropic)[ -]?(?:{_MODEL})\b", re.IGNORECASE)),
