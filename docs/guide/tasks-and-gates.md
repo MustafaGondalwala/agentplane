@@ -25,6 +25,17 @@ There is no command to decide a gate: you do that on the [dashboard](dashboard.m
 
 The `next:` line for a worker on a task names the task and the check in the approved plan that proves it is done. When a review or QA sends the work back, the line says who sent it back and why.
 
+## Take a task over
+
+```sh
+agentplane handover --task <task_id>
+```
+
+It prints the state, plan, verdicts, open threads, pull request and what git says about the work, in at
+most 4000 characters (`--json` has everything). It changes nothing and works when the assignee is gone.
+What the board never recorded prints as `unknown`: the branch and commit are recorded by `submit-work`.
+A checkpoint of the assignee is shown apart, as a claim.
+
 ## One task from start to end
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).

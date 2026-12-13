@@ -26,7 +26,15 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import goal_verbs, next_step, skill_verbs, talk_verbs, task_verbs, ticket_verbs
+from agentplane.cli import (
+    goal_verbs,
+    handover_verbs,
+    next_step,
+    skill_verbs,
+    talk_verbs,
+    task_verbs,
+    ticket_verbs,
+)
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -90,7 +98,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor, search_eval
+from agentplane.services import bus, controller, handover, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -586,6 +594,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_resume.add_argument("--module", default=None)
     sp_resume.add_argument("--agent", default=None)
     sp_resume.add_argument("--limit", type=int, default=3)
+
+    sp_ho = add(sub, "handover", help="Show what the board and git know about a task")
+    sp_ho.add_argument("--task", required=True, help="Task id")
 
     sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
     sp_ctx.add_argument("--module", default=None)
@@ -1257,6 +1268,10 @@ def _run_command(
     if cmd == "status":
         st = monitor.status(state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir))
         return 0, st if args.as_json else monitor.format_status(st), resolved
+
+    if cmd == "handover":
+        data = handover.gather(sdir, args.task)
+        return 0, data if args.as_json else handover_verbs.render(data), resolved
 
     sink = _knowledge(resolved, clock=clock)
 
