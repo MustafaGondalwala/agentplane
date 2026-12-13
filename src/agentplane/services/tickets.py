@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
+from agentplane.domain.modules import (
+    ModuleMap,
+    ModuleMapError,
+    parse_modules,
+    strip_line_suffix,
+)
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.tickets import SEVERITIES, TERMINAL_STATES, TICKET_STATES
 from agentplane.services import bus
@@ -216,7 +221,7 @@ class TicketDesk:
                 "next: use a name from that file, or general"
             )
         for path in evidence:
-            found = module_map.primary(path)
+            found = module_map.primary(strip_line_suffix(path))
             if found:
                 return found
         return "general"
@@ -336,6 +341,9 @@ class TicketDesk:
             raise ValueError("raised_by and title are required")
         if severity_hint and severity_hint not in SEVERITIES:
             raise ValueError(f"severity_hint must be one of {SEVERITIES}")
+        if module:
+            # Refuse an unknown module now, the same way triage does, not when QA accepts it.
+            module = self._resolve_module(module, [])
         concern_id = new_id("cnc")
         with write_connection(self.state_dir) as conn:
             repo.insert_concern(
