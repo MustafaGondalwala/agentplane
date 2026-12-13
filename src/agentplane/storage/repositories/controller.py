@@ -10,7 +10,6 @@ from typing import Any
 __all__ = [
     "acquire_lease",
     "active_eta_agents",
-    "changed_files_by_agent",
     "current_lease",
     "get_nudge",
     "list_plan",
@@ -213,13 +212,19 @@ def ready_pulls_of_open_tasks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def changed_files_by_agent(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    """Return the latest ``task.ready_for_review`` changed-files list per author."""
+def submissions_of_open_tasks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Return each author's latest submitted files per unfinished task.
+
+    Every row has ``agent_id``, ``task_id``, ``changed_files`` and that task's
+    ``owned_paths_json``.
+    """
     rows = conn.execute(
-        "SELECT from_agent, payload_json FROM events "
-        "WHERE kind = 'task.ready_for_review' ORDER BY seq ASC"
+        "SELECT e.from_agent, e.task_id, e.payload_json, t.owned_paths_json "
+        "FROM events e JOIN tasks t ON t.task_id = e.task_id "
+        "WHERE e.kind = 'task.ready_for_review' AND t.state NOT IN ('done', 'cancelled') "
+        "ORDER BY e.seq ASC"
     ).fetchall()
-    out: dict[str, list[str]] = {}
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         try:
             payload = json.loads(row["payload_json"] or "{}")
@@ -227,8 +232,13 @@ def changed_files_by_agent(conn: sqlite3.Connection) -> dict[str, list[str]]:
             payload = {}
         files = payload.get("changed_files") if isinstance(payload, dict) else None
         if isinstance(files, list):
-            out[str(row["from_agent"])] = [str(path) for path in files]
-    return out
+            latest[(str(row["from_agent"]), str(row["task_id"]))] = {
+                "agent_id": str(row["from_agent"]),
+                "task_id": str(row["task_id"]),
+                "changed_files": [str(path) for path in files],
+                "owned_paths_json": row["owned_paths_json"],
+            }
+    return list(latest.values())
 
 
 def quarantine_agent_rows(
