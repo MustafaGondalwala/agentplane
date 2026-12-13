@@ -268,6 +268,14 @@ class McpHttpHandler:
                     module=args.get("module"),
                     evidence=list(args.get("evidence") or []),
                 )
+            if action == "unassign":
+                return ticket_svc.unassign(
+                    str(args.get("ticket_id") or ""), actor, note=str(args.get("note") or "")
+                )
+            if action == "defer":
+                return ticket_svc.defer(
+                    str(args.get("ticket_id") or ""), actor, reason=str(args.get("reason") or "")
+                )
 
         if name == "plane_task":
             if action == "create_goal":

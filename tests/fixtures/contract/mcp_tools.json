@@ -82,7 +82,7 @@
     },
     {
       "name": "plane_ticket",
-      "description": "List tickets or raise a concern to QA. Actions: list (optional state, owner); raise_concern (title; optional body, module, evidence).",
+      "description": "List tickets, raise a concern to QA, or (master only) return a ticket to triaged or defer it. Actions: list (optional state, owner); raise_concern (title; optional body, module, evidence); unassign (ticket_id; optional note); defer (ticket_id, reason).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -91,7 +91,9 @@
             "description": "What to do.",
             "enum": [
               "list",
-              "raise_concern"
+              "raise_concern",
+              "unassign",
+              "defer"
             ]
           },
           "state": {
@@ -100,6 +102,7 @@
             "enum": [
               "reported",
               "triaged",
+              "deferred",
               "assigned",
               "fixing",
               "fixed",
@@ -131,6 +134,18 @@
               "type": "string"
             },
             "description": "raise_concern: path:line references."
+          },
+          "ticket_id": {
+            "type": "string",
+            "description": "unassign, defer: the ticket."
+          },
+          "note": {
+            "type": "string",
+            "description": "unassign: optional note."
+          },
+          "reason": {
+            "type": "string",
+            "description": "defer: why the ticket waits; required."
           },
           "agent_id": {
             "type": "string",
