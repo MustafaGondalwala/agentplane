@@ -27,7 +27,7 @@ def _clip(text: object, limit: int) -> str:
     return one if len(one) <= limit else one[: limit - 3] + "..."
 
 
-_PREFIX = re.compile(r"^next: \[[^\]]*\] ")
+_START = "next: "
 _NEXT = re.compile(r"(?i)next:")
 
 
@@ -39,18 +39,23 @@ def _visible(text: str) -> str:
 
 
 def _line(text: str, indent: str = "") -> str:
-    """``text`` as one line in which nothing an agent wrote reads as a next: line."""
-    return indent + _NEXT.sub("next -", _visible(" ".join(text.split())))
+    """``text`` as one line in which nothing an agent wrote reads as a next: line.
+
+    Compatibility forms, such as full-width letters and colon, are folded first.
+    """
+    plain = unicodedata.normalize("NFKC", text)
+    return indent + _NEXT.sub("next -", _visible(" ".join(plain.split())))
 
 
 def hints(lines: Sequence[str]) -> list[str]:
-    """The ``next:`` lines with only their own prefix left as an instruction."""
-    out: list[str] = []
-    for line in lines:
-        prefix = _PREFIX.match(line)
-        start = prefix.group() if prefix else ""
-        out.append(start + _line(line[len(start) :]))
-    return out
+    """The ``next:`` lines with only their own first word left as an instruction.
+
+    Everything after it is cleaned, the name in the brackets too: an agent chose it.
+    """
+    return [
+        _START + _line(line.removeprefix(_START)) if line.startswith(_START) else _line(line)
+        for line in lines
+    ]
 
 
 def _paths(row: Mapping[str, Any], limit: int) -> str:
