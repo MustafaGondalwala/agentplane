@@ -121,6 +121,13 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _send_empty(self, status: int) -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     def _send_html(self, status: int, html: str) -> None:
         raw = html.encode("utf-8")
         self.send_response(status)
@@ -157,19 +164,19 @@ class _RequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
-        headers = {k: v for k, v in self.headers.items()}
+        headers = {k.lower(): v for k, v in self.headers.items()}
         project_meta: dict[str, Any] | None = None
 
         try:
             port = self._port()
             if path == "/pair" and method == "GET":
-                self.server.auth.check_host(headers.get("Host"), port=port)
+                self.server.auth.check_host(headers.get("host"), port=port)
                 self._send_html(200, _PAIR_HTML)
                 return
 
             if path == "/v1/auth/pair" and method == "POST":
-                self.server.auth.check_host(headers.get("Host"), port=port)
-                self.server.auth.check_origin(headers.get("Origin"), port=port)
+                self.server.auth.check_host(headers.get("host"), port=port)
+                self.server.auth.check_origin(headers.get("origin"), port=port)
                 body = self._read_json_body(_MAX_PAIR_BODY_BYTES)
                 session = self.server.auth.exchange_pair_code(str(body.get("code") or ""))
                 self._send_json(
@@ -208,9 +215,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
                         project_id
                     ).to_meta()
                 body = self._read_json_body()
-                agent_hdr = headers.get("X-AgentPlane-Agent")
+                agent_hdr = headers.get("x-agentplane-agent")
                 st_code, rpc_resp = handler.handle_http(project_id, body, agent_id=agent_hdr)
-                self._send_json(st_code, rpc_resp)
+                if rpc_resp is None:
+                    self._send_empty(st_code)
+                else:
+                    self._send_json(st_code, rpc_resp)
                 return
 
             if method == "GET" and self._try_static(path):

@@ -7,6 +7,7 @@ import {
   normalizeGates,
   normalizeHealth,
   normalizeHome,
+  normalizeJoin,
   normalizeProject,
   normalizeKnowledge,
   normalizeProjectHealth,
@@ -24,6 +25,7 @@ import { USE_HEALTH_MOCKS, USE_TICKET_MOCK_OVERLAY } from "./mocks/mode";
 import { mockProjectHealth } from "./mocks/health";
 import { enrichTicketsWithMockFields } from "./mocks/tickets";
 import type {
+  JoinView,
   AgentListItem,
   Concern,
   ControllerModel,
@@ -420,4 +422,10 @@ export async function controllerAction(
   if (!row) return null;
   const model = normalizeController({ rows: [row], project: record.project, as_of: record.as_of, seq: record.seq });
   return model.rows[0] ?? null;
+}
+
+/** The text agentplane join prints for a role, and that role's context pack. */
+export async function loadJoin(projectId: string, role: string): Promise<JoinView> {
+  const path = `${projectPath(projectId, "join")}?role=${encodeURIComponent(role)}`;
+  return normalizeJoin(await requestJson(path, { projectId }));
 }

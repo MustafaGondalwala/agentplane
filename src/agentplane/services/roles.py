@@ -46,6 +46,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "master_address",
     "index.allow_remote",
     "knowledge.require_report",
+    "usage.read_transcripts",
 )
 
 

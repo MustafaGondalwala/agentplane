@@ -52,3 +52,6 @@ agentplane serve --rotate          # changes the token and exits; add --port if 
 The running daemon drops the old token and every dashboard session on its next request. There is no
 need to run `init` again: `.mcp.json` does not hold the token. Restart your chats so that they read the
 new one. To pair a browser again, [get a new link](dashboard.md#pair-a-browser).
+
+`cannot read ... config.toml: access is blocked`: the app sandboxes its terminal. See
+[Apps that sandbox their terminal](sandboxed-apps.md).

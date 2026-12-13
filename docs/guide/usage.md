@@ -1,0 +1,26 @@
+# Token use
+
+agentplane can count the tokens each agent used, per model and day. It is **off** until you turn it on:
+
+```sh
+agentplane settings set usage.read_transcripts true    # your own terminal; an agent cannot do this
+agentplane usage --days 7
+```
+
+## What is read
+
+The transcripts Claude Code keeps on this machine, `~/.claude/projects/*/<session>.jsonl` and the files of its
+subagents, and only for chats bound to an agent of this project. `agent register` binds a Claude Code chat.
+The daemon reads about 1 MiB every 10 seconds, so a first read of a 100 MB transcript takes about 17 minutes.
+
+## What is stored
+
+For each answer: its message id, time, agent, client, model and four counts (input, cache write, cache read,
+output). Nothing else: no prompt, answer, tool text, file path or command line. It stays in the project
+database on this machine and is deleted after 90 days.
+
+## Limits
+
+- Claude Code only. Agents in Cursor or Antigravity, and agents with no bound chat, are listed as not measured.
+- The transcript format is not a published interface. A line that cannot be read is skipped.
+- Turning the setting off stops the reading. Counts already stored are still deleted when they are 90 days old.

@@ -1,6 +1,6 @@
 # Git workflow standard
 
-Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: K8, K11, K12, K15, K16
+Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: K8, K11, K12 (amended by ADR-0010), K15, K16; ADR-0010
 
 ## 1. Worktrees and branches
 - Work only in `<repo>/.worktrees/<agent-id>` (K11). Keep the shared repo root on `main`.
@@ -8,7 +8,7 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 
 ## 2. Commits and PRs
 - Use **Conventional Commits** (`feat(scope): …`, `fix(scope): …`, `docs(scope): …`, `chore(scope): …`) (K8).
-- End every commit message with your own session's `Co-Authored-By:` line (K12).
+- Do not put an agent id, a model name, an AI `Co-Authored-By:` trailer or a Generated-with line in a PR title, PR body, branch name or commit message (ADR-0010). The `pr-text` CI check enforces it. Product words such as the Claude Code integration are allowed.
 - Open every PR as a **draft** (`gh pr create --draft`) with a description and test summary (K8, K15). Push all commits before requesting review.
 
 - A PR that changes the UI build (`ui/`) rebuilds and commits `src/agentplane/web/` ([releasing](releasing.md) §1).

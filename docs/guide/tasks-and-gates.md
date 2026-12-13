@@ -17,6 +17,8 @@ agentplane task board
 agentplane task pending-gates
 ```
 
+`task board` lists open tasks with the paths they hold; add `--json` for the whole board.
+
 `create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act
 as the agent named by `--as`. Only a `master` or the human can assign a task. This command, like every
 other, accepts `--as human` only at an interactive terminal.
@@ -24,6 +26,17 @@ other, accepts `--as human` only at an interactive terminal.
 There is no command to decide a gate: you do that on the [dashboard](dashboard.md).
 
 The `next:` line for a worker on a task names the task and the check in the approved plan that proves it is done. When a review or QA sends the work back, the line says who sent it back and why.
+
+## Take a task over
+
+```sh
+agentplane handover --task <task_id>
+```
+
+It prints the state, plan, verdicts, open threads, pull request and what git says about the work, in at
+most 4000 characters (`--json` has everything). It changes nothing and works when the assignee is gone.
+What the board never recorded prints as `unknown`: the branch and commit are recorded by `submit-work`.
+A checkpoint of the assignee is shown apart, as a claim.
 
 ## One task from start to end
 
