@@ -450,7 +450,7 @@ def test_long_rules_and_knowledge_are_trimmed_not_dropped(tmp_path: Path, place:
     _repo(root, rules="FIRST-RULE\n" + ("rule line\n" * 3000))
     state = tmp_path / "state"
     _board(state)
-    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(200)])
+    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(600)])
     packed = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
     _within(packed.text, packed.tokens, 4000)
     assert "FIRST-RULE" in packed.text
@@ -483,11 +483,83 @@ def test_active_lists_other_agents_and_their_paths(tmp_path: Path) -> None:
                 metadata={},
                 now=_NOW,
             )
-    text = pack("worker-1", module="cards", root=root, state_dir=state).text
+    text = pack(
+        "worker-1", module="cards", root=root, state_dir=state, listener_health=_Listening("peer")
+    ).text
     active = text.split("## active")[1]
     assert "peer [coding] busy: src/peer.py" in active
     assert "src/worker-1.py" not in active
     assert "gone" not in active
+
+
+class _Listening:
+    """Listener health that is up for the named agents only."""
+
+    def __init__(self, *up: str) -> None:
+        self._up = up
+
+    def state(self, agent_id: str) -> dict[str, object]:
+        return {"health": "up" if agent_id in self._up else "down", "down_since": None}
+
+
+def _agent(state: Path, agent_id: str, *, tier: str = "lead", status: str = "active") -> None:
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id=agent_id,
+            role="coding",
+            tier=tier,
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status=status,
+            owned_paths=[],
+            metadata={},
+            now=_NOW,
+        )
+
+
+def test_agents_that_are_not_listening_are_counted_not_listed(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    for n in range(50):
+        _agent(state, f"old-{n}")
+    _agent(state, "boss", tier="master")
+    health = _Listening("boss")
+    packed = pack("worker-1", module="cards", root=root, state_dir=state, listener_health=health)
+    active = packed.text.split("## active")[1]
+    assert "boss [coding] active" in active
+    assert "old-" not in active
+    assert "50 more not listening or busy. All agents: agentplane status" in active
+    whole = pack(
+        "worker-1",
+        module="cards",
+        section="active",
+        root=root,
+        state_dir=state,
+        listener_health=health,
+    )
+    assert "old-49 [coding] active" in whole.text
+
+
+def test_entries_keep_their_summary_up_to_five_then_show_titles(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(5)])
+    five = pack("worker-1", module="cards", root=root, state_dir=state).text
+    assert "A summary long enough" in five
+    assert "Titles only" not in five
+    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(6)])
+    six = pack("worker-1", module="cards", root=root, state_dir=state).text
+    assert "entry-5 [gotcha] Title entry-5" in six
+    assert "A summary long enough" not in six
+    command = "agentplane context --module cards --section knowledge"
+    assert command in six
+    whole = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
+    assert whole.text.count("A summary long enough") == 6
 
 
 def _bare_project(tmp_path: Path) -> Path:

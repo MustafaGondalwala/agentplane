@@ -8,6 +8,10 @@ first, down to a quarter of the budget, then the active list and knowledge, so
 neither a long rules file nor a large knowledge bank crowds out the other. The
 module briefs are trimmed by line before the overview, and both before the rules
 are dropped, so a small budget keeps the rules and the overview first.
+
+The pack stays short and nothing is lost: the active list holds only agents that
+are listening or busy, plus a live master, and a long knowledge list is one line
+per entry. ``--section`` prints either one whole.
 """
 
 from __future__ import annotations
@@ -28,8 +32,10 @@ from agentplane.domain.modules import (
     parse_modules,
     path_matches,
 )
+from agentplane.services import monitor
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.overview import ASK_HUMAN_SCAN, project_overview
+from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
@@ -62,6 +68,8 @@ _TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries", "module"
 _INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
+# Up to this many matching entries keep their summary in a pack.
+_FULL_ENTRIES = 5
 
 
 class ContextError(ValueError):
@@ -92,6 +100,7 @@ def pack(
     section: str | None = None,
     root: Path,
     state_dir: Path,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack:
     """Build a pack for ``agent`` from ``root`` and the plane database in ``state_dir``.
 
@@ -99,7 +108,8 @@ def pack(
     ceiling (default 4000). A missing ``.agentplane/modules.toml`` is one line in
     the module section, not an error. A missing database is one line in open work.
     ``section`` returns that one section whole, whatever the budget; it is how an
-    omitted section is read.
+    omitted section is read. ``listener_health`` says who is listening; without
+    it, only recent activity counts.
     """
     if not isinstance(agent, str) or not agent.strip():
         raise ContextError("agent is required")
@@ -115,20 +125,23 @@ def pack(
     )
     loaded = _read_modules(root)
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
+    selector = f"--{kind} {shlex.quote(value)}"
     bodies = {
         "rules": _rules(root),
         "overview": project_overview(root),
         "module": _module_body(loaded, modules, kind, value, tasks),
-        "knowledge": _knowledge(root, modules),
+        "knowledge": _knowledge(root, modules, None if section == "knowledge" else selector),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
-        "active": _active(agent, others),
+        "active": _active(agent, others)
+        if section == "active"
+        else _live(agent, others, state_dir, listener_health),
     }
     if section is not None:
         body = bodies[section].strip()
         text = f"## {section}\n\n{body}\n" if body else ""
         return Pack(text=text, tokens=est_tokens(text), omitted=())
-    return _fit(bodies, budget, f"--{kind} {shlex.quote(value)}")
+    return _fit(bodies, budget, selector)
 
 
 def for_registration(
@@ -139,6 +152,7 @@ def for_registration(
     root: Path,
     state_dir: Path,
     budget: int = _DEFAULT_BUDGET,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack:
     """Pack for ``agent register`` and ``bind``.
 
@@ -147,9 +161,23 @@ def for_registration(
     and ``omitted`` on the command result.
     """
     if isinstance(module, str) and module.strip():
-        return pack(agent, module=module.strip(), budget=budget, root=root, state_dir=state_dir)
+        return pack(
+            agent,
+            module=module.strip(),
+            budget=budget,
+            root=root,
+            state_dir=state_dir,
+            listener_health=listener_health,
+        )
     chosen = role.strip() if isinstance(role, str) and role.strip() else "coding"
-    return pack(agent, role=chosen, budget=budget, root=root, state_dir=state_dir)
+    return pack(
+        agent,
+        role=chosen,
+        budget=budget,
+        root=root,
+        state_dir=state_dir,
+        listener_health=listener_health,
+    )
 
 
 def for_session_start(
@@ -158,6 +186,7 @@ def for_session_start(
     root: Path,
     state_dir: Path,
     budget: int = _DEFAULT_BUDGET,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack | None:
     """Pack for a session-start hook, or ``None`` when the session is unbound.
 
@@ -180,7 +209,14 @@ def for_session_start(
     role = "coding"
     if row is not None and isinstance(row.get("role"), str) and row["role"].strip():
         role = row["role"].strip()
-    return pack(agent, role=role, budget=budget, root=root, state_dir=state_dir)
+    return pack(
+        agent,
+        role=role,
+        budget=budget,
+        root=root,
+        state_dir=state_dir,
+        listener_health=listener_health,
+    )
 
 
 def _require_path(value: object, label: str) -> Path:
@@ -292,8 +328,12 @@ def _module_body(
     return head
 
 
-def _knowledge(root: Path, modules: Sequence[Module]) -> str:
+def _knowledge(root: Path, modules: Sequence[Module], selector: str | None) -> str:
     """One line per active entry that shares a scope or cites a file of the modules.
+
+    With a ``selector`` and more than ``_FULL_ENTRIES`` matches, a line is the id,
+    kind and title, under a line naming the command that prints them whole.
+    ``selector`` None always prints them whole.
 
     Entries of scope ``general`` reach every pack. With no module selected, every
     active entry is listed, newest first.
@@ -317,7 +357,7 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
     lines = text.splitlines()
     scopes = {scope for item in modules for scope in item.scopes} | {"general"}
     patterns = [pattern for item in modules for pattern in item.paths]
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, str]] = []
     for record in records:
         if record.status != "active":
             continue
@@ -336,9 +376,13 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
         )
         if cited:
             line += f" (evidence: {', '.join(cited)})"
-        found.append((when, " ".join(line.split())))
+        short = f"- {record.record_id} [{record.kind}] {raw.get('title', '')}"
+        found.append((when, " ".join(line.split()), " ".join(short.split())))
     found.sort(key=lambda item: item[0], reverse=True)
-    return "\n".join(line for _, line in found)
+    if selector is None or len(found) <= _FULL_ENTRIES:
+        return "\n".join(full for _, full, _ in found)
+    head = f"Titles only. Full text: agentplane context {selector} --section knowledge"
+    return "\n".join([head, *(short for _, _, short in found)])
 
 
 def _cited(evidence: object) -> list[str]:
@@ -365,6 +409,38 @@ def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
             continue
         owned = ", ".join(str(item) for item in row["owned_paths"]) or "no owned paths"
         lines.append(f"{row['agent_id']} [{row['role']}] {row['status']}: {owned}")
+    return "\n".join(lines)
+
+
+def _live(
+    agent: str,
+    others: Sequence[Mapping[str, Any]],
+    state_dir: Path,
+    listener_health: ListenerHealth | None,
+) -> str:
+    """The agents that are listening or busy, the live master, and a count of the rest."""
+    declared = [
+        row for row in others if row["agent_id"] != agent and row["status"] not in _INACTIVE
+    ]
+    if not declared:
+        return ""
+    seen = {
+        str(row["agent_id"]): row
+        for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
+    }
+
+    def shown(row: Mapping[str, Any]) -> bool:
+        observed = seen.get(str(row["agent_id"]), {})
+        activity = observed.get("observed_activity")
+        if observed.get("listener") == "up" or activity == "active":
+            return True
+        return row.get("tier") == "master" and activity == "quiet"
+
+    listed = [row for row in declared if shown(row)]
+    lines = [_active(agent, listed)] if listed else []
+    hidden = len(declared) - len(listed)
+    if hidden:
+        lines.append(f"{hidden} more not listening or busy. All agents: agentplane status")
     return "\n".join(lines)
 
 

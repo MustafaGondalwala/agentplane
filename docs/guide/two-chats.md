@@ -15,6 +15,8 @@ works only at an interactive terminal, and an agent that tries it is refused. Wi
 `master` without `--tier`, then have the human run `agentplane agent grant master --tier master` at an
 interactive terminal. `ask` refuses an id that is not registered.
 
+A new chat gets a context pack. It lists only agents that are listening or busy, plus a live master, and counts the rest; `agentplane status` shows all of them. With more than five matching knowledge entries it shows titles only, and names the `agentplane context ... --section knowledge` command that prints them in full.
+
 ## Start the second chat
 
 Print a prompt and paste it into the new chat:

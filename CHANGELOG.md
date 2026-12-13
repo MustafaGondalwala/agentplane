@@ -19,6 +19,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `task submit-work` refuses work that changed files outside the approved plan, or that `--files` leaves out, when the project uses git.
 - An assignee can widen a plan in progress with a new `submit-plan` and Gate 1. `task submit-work` no longer counts files that were already changed at approval, or files in the plan of a task worked on at the same time.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
+- A context pack no longer spends half its size on agents that are not there: it lists only agents that are listening or busy, plus a live master, and counts the rest. With more than five matching knowledge entries it shows titles and the command that prints them in full.
 
 ### Added
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
