@@ -8,7 +8,7 @@ version = "0.0.1"
 description = "Local coordination layer and control plane for teams of AI coding agents."
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 requires-python = ">=3.11"
 # Runtime: standard library only (KICKOFF K2). Keep this list empty.
 dependencies = []
