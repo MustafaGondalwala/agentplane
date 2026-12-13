@@ -33,6 +33,7 @@ from agentplane.cli import (
     handover_verbs,
     next_step,
     render,
+    search_format,
     skill_verbs,
     talk_verbs,
     task_verbs,
@@ -329,6 +330,9 @@ def _short_text(
     args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
 ) -> str | None:
     """The short form of a command an agent reads often, or None for every other command."""
+    if args.cmd == "search":
+        repo = resolved.repo_path if resolved is not None else Path(args.path or ".").expanduser()
+        return search_format.text(result, repo.resolve())
     if resolved is None:
         return None
     if args.cmd == "sync":
@@ -992,24 +996,33 @@ def _run_command(
             )
             repo = search_resolved.repo_path
         state_dir = repo / ".agentplane"
+        # No index yet: say so, and do not create an empty index.db by searching.
+        indexed = (state_dir / "index.db").is_file()
         provider = _query_provider(
-            index_service.stored_providers(state_dir),
+            index_service.stored_providers(state_dir) if indexed else set(),
             allow_remote=_index_allow_remote(repo, search_resolved, flag=args.allow_remote),
             openai_base_url=str(args.openai_base_url or ""),
             openai_api_key=str(args.openai_api_key or ""),
         )
-        local_model = provider is not None and loads_local_model(provider.name)
-        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
-        with model_slot(lock_path) if local_model else nullcontext(True) as free:
-            hits = index_service.search(
-                state_dir,
-                args.query,
-                provider=provider if free else None,
-                module=str(args.module or ""),
-                limit=int(args.limit),
-            )
-        found = [hit.as_dict() for hit in hits]
-        return 0, {"query": args.query, "hits": found}, search_resolved
+        found: list[dict[str, Any]] = []
+        if indexed:
+            local_model = provider is not None and loads_local_model(provider.name)
+            lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+            with model_slot(lock_path) if local_model else nullcontext(True) as free:
+                hits = index_service.search(
+                    state_dir,
+                    args.query,
+                    provider=provider if free else None,
+                    module=str(args.module or ""),
+                    limit=int(args.limit),
+                )
+            found = [hit.as_dict() for hit in hits]
+        provider_name = provider.name if provider is not None else "none"
+        return (
+            0,
+            {"query": args.query, "hits": found, "indexed": indexed, "provider": provider_name},
+            search_resolved,
+        )
 
     if cmd == "search-eval":
         eval_resolved: ResolvedProject | None
@@ -2355,10 +2368,10 @@ def main(
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
             short = None if as_json or rc != 0 else _short_text(args, result, resolved)
-            if short is not None and resolved is not None:
+            if short is not None:
                 # The next: lines come first: they are what an agent acts on.
-                banner = format_project_banner(resolved)
-                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
+                banner = format_project_banner(resolved) if resolved is not None else ""
+                sys.stdout.write("\n".join([*hints, *([banner] if banner else []), short]) + "\n")
                 return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
