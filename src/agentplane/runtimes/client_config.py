@@ -140,21 +140,15 @@ def render_diff(planned: Sequence[PlannedFile]) -> str:
 def _preview(item: PlannedFile) -> tuple[str, str]:
     """What the diff of ``item`` is made from: nothing in it that ``init`` did not write."""
     if item.kind == "agents":
-        # The rest of AGENTS.md is the user's, and so is an edited old block.
-        old = _block(item.before or "")
-        new = _block(item.after)
-        if old == new:
+        # Only the constant block is printed: nothing is cut out of the file, where a
+        # lone marker could take the user's text with it.
+        before = item.before or ""
+        if AGENTS_BLOCK in before:
             return "", ""
-        return ("(earlier agentplane block, not shown)\n" if old else ""), new
+        replaced = MARKER_START in before and MARKER_END in before
+        return ("(earlier agentplane block, not shown)\n" if replaced else ""), AGENTS_BLOCK
     shown = _own_values(item.after)
     return _masked(item.before, shown), _masked(item.after, shown)
-
-
-def _block(text: str) -> str:
-    start, end = text.find(MARKER_START), text.find(MARKER_END)
-    if start < 0 or end < start:
-        return ""
-    return text[start : end + len(MARKER_END)] + "\n"
 
 
 def _own_values(after: str) -> frozenset[str]:

@@ -97,3 +97,26 @@ def test_content_that_cannot_be_masked_is_not_printed(kind: str, before: str) ->
     text = render_diff([planned])
     assert "tok-env" not in text
     assert "not shown" in text
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "agentplane writes <!-- agentplane:start --> markers.\n\nprod token: tok-notes\n",
+        "<!-- agentplane:start -->\ntok-notes\n",
+        "<!-- agentplane:end -->\ntok-notes\n<!-- agentplane:start -->\n",
+    ],
+    ids=["in a sentence", "own line", "end before start"],
+)
+def test_a_lone_marker_does_not_print_the_users_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], notes: str
+) -> None:
+    repo = _project(tmp_path)
+    (repo / "AGENTS.md").write_text(notes, encoding="utf-8")
+    config = ["--config", str(tmp_path / "c.toml")]
+
+    assert main([*config, "init", "--yes", "--id", "app", str(repo)], env={}, cwd=repo) == 0
+
+    shown = capsys.readouterr()
+    assert "tok-notes" not in shown.out + shown.err
+    assert "+## agentplane" in shown.err
