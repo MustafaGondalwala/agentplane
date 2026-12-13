@@ -263,7 +263,11 @@ def _collect_policy_items(
         agent_owned = _json_list(agent.get("owned_paths"))
         # Register metadata names no task, so it is judged against all open tasks.
         meta_files = meta.get("changed_files")
-        checks = [([str(path) for path in meta_files], task_owned)] if meta_files else []
+        checks = (
+            [([str(path) for path in meta_files], task_owned)]
+            if isinstance(meta_files, list)
+            else []
+        )
         checks.extend(
             (sent["changed_files"], _json_list(sent["owned_paths_json"]))
             for sent in submissions.get(aid, [])

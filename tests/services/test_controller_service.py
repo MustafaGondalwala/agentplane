@@ -331,3 +331,19 @@ def test_owned_paths_judges_each_submission_against_its_own_task(tmp_path: Path)
 
     submit(second, "src/a/stray.py")
     assert unowned() == [["src/a/stray.py"]]
+
+
+@pytest.mark.parametrize("changed_files", [5, "src/a.py"])
+def test_reconcile_ignores_non_list_changed_files_metadata(
+    tmp_path: Path, changed_files: object
+) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    _rewrite_agent(tmp_path, "ap-core", metadata={"changed_files": changed_files})
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/b/"])
+    wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
+
+    res = controller.reconcile(tmp_path, clock=clock, apply=False, repo_path=tmp_path)
+
+    assert not [item for item in res["items"] if item["health"] == "unowned_paths"]
