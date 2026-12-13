@@ -18,8 +18,14 @@ _ACTION = {
 }
 
 
-def actor_for(state: str, *, worker: str, master: str, reviewer: str = "") -> str:
-    """The agent who acts next in ``state``; empty when nobody does (done, cancelled)."""
+def actor_for(
+    state: str, *, worker: str, master: str, reviewer: str = "", review_actor: str = ""
+) -> str:
+    """The agent who acts next in ``state``; empty when nobody does (done, cancelled).
+
+    In review, ``review_actor`` is the agent the review still waits for (the same one the
+    next: lines name), so the board and the next: lines agree.
+    """
     if state == "intake" or state == "plan_review" or state == "final_gate":
         return master
     if state == "blocked":
@@ -27,13 +33,17 @@ def actor_for(state: str, *, worker: str, master: str, reviewer: str = "") -> st
     if state in ("assigned", "planning", "in_progress"):
         return worker
     if state == "in_review":
-        return reviewer or master
+        return review_actor or reviewer or master
     return ""
 
 
-def next_action_for(state: str, *, worker: str, master: str, reviewer: str = "") -> str:
-    """One short sentence for the board, such as ``worker-2 does the work``; empty when none."""
-    actor = actor_for(state, worker=worker, master=master, reviewer=reviewer)
+def next_action_for(
+    state: str, *, worker: str, master: str, reviewer: str = "", review_actor: str = ""
+) -> str:
+    """One short sentence for the board, such as ``a worker does the work``; empty when none."""
+    actor = actor_for(
+        state, worker=worker, master=master, reviewer=reviewer, review_actor=review_actor
+    )
     if not actor or state not in _ACTION:
         return ""
     if state in ("assigned", "planning", "in_progress") and not worker:

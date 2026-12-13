@@ -55,3 +55,15 @@ def test_a_blocked_task_carries_its_reason_until_it_is_unblocked(tmp_path: Path)
     unblocked = wf.get_task(task_id)
     assert unblocked["blocked_reason"] is None
     assert unblocked["next_action"] != "master unblocks the task"
+
+
+def test_in_review_names_the_agent_the_next_verdict_waits_for() -> None:
+    """After the code review passed, the board names the tester the next: lines name."""
+    tester = next_action_for(
+        "in_review", worker="ap-core", master="master", reviewer="master", review_actor="ap-qa"
+    )
+    assert tester == "ap-qa reviews the work"
+    nobody_named = next_action_for(
+        "in_review", worker="ap-core", master="master", reviewer="master"
+    )
+    assert nobody_named == "master reviews the work"

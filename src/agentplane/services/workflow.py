@@ -251,11 +251,17 @@ def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[di
         conn, [str(task["task_id"]) for task in tasks if task["state"] == "blocked"]
     )
     for task in tasks:
+        review_actor = ""
+        if task["state"] == "in_review":
+            # The agent the next verdict waits for, as the next: lines name it.
+            waiting = pending_reviews(conn, task, master)
+            review_actor = (waiting[0][2] or "human") if waiting else ""
         task["next_action"] = next_action_for(
             str(task["state"]),
             worker=str(task.get("assignee") or ""),
             master=master,
             reviewer=str(task.get("reviewer") or ""),
+            review_actor=review_actor,
         )
         task["blocked_reason"] = (
             reasons.get(str(task["task_id"]), "") or None if task["state"] == "blocked" else None
