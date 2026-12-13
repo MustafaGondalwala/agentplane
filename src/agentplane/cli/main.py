@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -68,14 +69,15 @@ from agentplane.cli.project import (
     resolve_project,
     set_daemon_autostart,
 )
-from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import (
+    _new_link_hint,
     port_blocked,
     port_busy_detail,
     port_open,
     read_daemon_pid,
     start_detached,
 )
+from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
@@ -270,6 +272,25 @@ def _session_id(payload: Mapping[str, Any]) -> str:
     return str(raw).strip()
 
 
+def _bind_hint(runtime: str, session_id: str, state_dir: Path) -> str | None:
+    """How to bind a chat that has no session id variable, so that nothing else can.
+
+    The id goes into the model's context, so only one that looks like an id is repeated.
+    """
+    if runtime not in ("cursor", "antigravity") or not _PLAIN_ID.fullmatch(session_id):
+        return None
+    try:
+        with read_connection(state_dir) as conn:
+            if sessions_repo.resolve_session(conn, session_id) is not None:
+                return None
+    except (DatabaseNotFoundError, sqlite3.OperationalError):
+        return None
+    return (
+        "This chat is not bound to an agentplane agent. Once registered, bind it: agentplane "
+        f"bind --agent <your-agent-id> --session {session_id} --runtime {runtime}"
+    )
+
+
 def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
     actor = getattr(args, "as_agent", None) or env.get("AGENT_PLANE_AGENT_ID") or ""
     actor = actor.strip()
@@ -301,6 +322,7 @@ def _emit_ok(
 
 
 log = logging.getLogger(__name__)
+_PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 
 
 def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
@@ -907,7 +929,9 @@ def _run_command(
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
         )
-        summary[_FOOTER] = _init_next_steps(repo, daemon, link.getvalue())
+        summary[_FOOTER] = _init_next_steps(
+            repo, daemon, link.getvalue(), autostart=summary["autostart"]
+        )
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -1167,6 +1191,8 @@ def _run_command(
                 hook_out["pack"] = _pack_dict(start_pack)
                 # Cursor (and clients that honor it) inject this into the first turn.
                 hook_out["additional_context"] = start_pack.text
+            elif hint := _bind_hint(args.runtime, _session_id(payload), sdir):
+                hook_out["additional_context"] = hint
         if mapped == "stop":
             hook_out["reminder"] = _STOP_REMINDER
             if args.runtime == "cursor":
@@ -1596,6 +1622,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
         _doctor_client(resolved),
         _doctor_hooks(resolved),
         _doctor_autostart(config_path),
+        _doctor_dashboard(config_path),
         _doctor_listeners(resolved),
         _doctor_schema(resolved),
         _doctor_roles(resolved),
@@ -1615,6 +1642,23 @@ def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
             _NEXT_DETACH,
         )
     return _check("daemon", True, f"daemon running (pid {pid})", None)
+
+
+def _doctor_dashboard(config_path: Path | None) -> dict[str, Any]:
+    """The dashboard address of a running daemon, and what a human does for a new link.
+
+    The address is the base page only. A login link is never printed here (ADR-0002 §8).
+    """
+    pid = read_daemon_pid(config_path)
+    if pid is None:
+        return _check("dashboard", True, "no daemon running, so no dashboard", None)
+    port = configured_port(config_path)
+    return _check(
+        "dashboard",
+        True,
+        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(pid, port, config_path)}",
+        None,
+    )
 
 
 def _doctor_port(config_path: Path | None) -> dict[str, Any]:
@@ -1979,7 +2023,13 @@ def _init_files(repo: Path) -> tuple[list[str], list[str]]:
     return safe, check
 
 
-def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
+def _init_next_steps(
+    repo: Path,
+    daemon: Mapping[str, Any],
+    link: str,
+    *,
+    autostart: Mapping[str, Any] | None = None,
+) -> str:
     """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
     lines = [""]
     safe, check = _init_files(repo)
@@ -1989,6 +2039,13 @@ def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
         lines.append(
             "Check these for secrets before you commit, they hold more than init wrote: "
             + " ".join(check)
+        )
+    if autostart is not None and autostart.get("ok") and not autostart.get("skipped"):
+        # Installed without a question when --yes was given, so say it: it runs at every login.
+        lines.append(
+            "A login item now starts the daemon at every login. agentplane uninstall removes this "
+            "project's hook and MCP config, and the login item only when no other registered "
+            "project needs it."
         )
     lines.append("Next, in the chat that leads the work: agentplane join --role master")
     lines.append("Then in each worker chat:            agentplane join --role worker")

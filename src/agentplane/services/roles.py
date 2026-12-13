@@ -47,6 +47,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "index.allow_remote",
     "knowledge.require_report",
     "usage.read_transcripts",
+    "usage.read_antigravity",
 )
 
 
