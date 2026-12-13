@@ -21,6 +21,7 @@ from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHea
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.storage.db import database_file
+from agentplane.storage.migrations import NewerDatabaseError
 
 __all__ = ["DaemonScheduler"]
 
@@ -46,6 +47,7 @@ class DaemonScheduler:
         self._interval_s = max(0.1, float(interval_s))
         self._clock = clock or utc_now
         self._knowledge = knowledge
+        self._newer_logged: set[str] = set()
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
@@ -120,6 +122,12 @@ class DaemonScheduler:
                         "dispatched": len(ctrl["dispatched"]),
                     },
                 }
+            except NewerDatabaseError as exc:
+                # Skipped on every sweep; logged once per project, since a retry cannot help.
+                if rec.id not in self._newer_logged:
+                    self._newer_logged.add(rec.id)
+                    log.warning("scheduler skips project %s: %s", rec.id, exc)
+                summary["projects"][rec.id] = {"skipped": "newer_database"}
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
                 log.warning("scheduler tick failed for project %s: %s", rec.id, exc)
                 summary["projects"][rec.id] = {"error": str(exc)}

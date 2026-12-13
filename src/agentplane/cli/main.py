@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import logging
 import os
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,7 +28,16 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import goal_verbs, next_step, skill_verbs, talk_verbs, task_verbs, ticket_verbs
+from agentplane.cli import (
+    goal_verbs,
+    handover_verbs,
+    next_step,
+    render,
+    skill_verbs,
+    talk_verbs,
+    task_verbs,
+    ticket_verbs,
+)
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -90,13 +101,19 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, monitor, search_eval, usage
+from agentplane.services import bus, controller, handover, monitor, search_eval, usage
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.context import Pack, for_registration, for_session_start, pack
+from agentplane.services.context import (
+    Pack,
+    for_registration,
+    for_session_start,
+    live_agent_ids,
+    pack,
+)
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.ports import EmbeddingProvider
@@ -113,8 +130,18 @@ from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import LATEST_VERSION, schema_version
+from agentplane.storage.db import (
+    DatabaseNotFoundError,
+    database_file,
+    read_connection,
+    write_connection,
+)
+from agentplane.storage.migrations import (
+    LATEST_VERSION,
+    MigrationCopyError,
+    NewerDatabaseError,
+    schema_version,
+)
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
@@ -250,6 +277,49 @@ def _emit_ok(
         sys.stdout.write(result + "\n")
     else:
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+
+
+log = logging.getLogger(__name__)
+
+
+def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
+    """The registry with the context pack's rule, else what the answer itself says.
+
+    ``--no-fallback`` promises not to open the database, and a sandbox may refuse it
+    after the daemon has answered.
+    """
+    if not args.no_fallback:
+        try:
+            with read_connection(sdir) as conn:
+                rows = agents_repo.list_agents(conn)
+            return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+        except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
+            log.debug("agent list from the answer, the database could not be read: %s", exc)
+    live = {
+        str(row["agent_id"])
+        for row in result
+        if row.get("listener") == "up"
+        or row.get("observed_activity") == "active"
+        or (row.get("tier") == "master" and row.get("observed_activity") == "quiet")
+    }
+    return render.agent_list(result, live)
+
+
+def _short_text(
+    args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
+) -> str | None:
+    """The short form of a command an agent reads often, or None for every other command."""
+    if resolved is None:
+        return None
+    if args.cmd == "sync":
+        return render.sync(result, advanced=bool(args.advance))
+    if args.cmd == "task" and args.ts_cmd == "board":
+        return render.task_board(result)
+    if args.cmd == "thread" and args.th_cmd == "show":
+        return render.thread_show(result)
+    if args.cmd == "agent" and args.ag_cmd == "list":
+        return _short_agent_list(args, result, resolved.state_dir)
+    return None
 
 
 def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
@@ -586,6 +656,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_resume.add_argument("--module", default=None)
     sp_resume.add_argument("--agent", default=None)
     sp_resume.add_argument("--limit", type=int, default=3)
+
+    sp_ho = add(sub, "handover", help="Show what the board and git know about a task")
+    sp_ho.add_argument("--task", required=True, help="Task id")
 
     sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
     sp_ctx.add_argument("--module", default=None)
@@ -1005,7 +1078,25 @@ def _run_command(
         )
 
     if cmd == "doctor":
-        report = _doctor_report(resolved, config_path=cfg)
+        try:
+            report = _doctor_report(resolved, config_path=cfg)
+        except NewerDatabaseError as err:
+            # Another check read the database first: still say ahead, not behind.
+            report = {
+                "ok": False,
+                "message": (
+                    f"schema version {err.found} is ahead of this agentplane ({err.program})"
+                ),
+                "checks": [
+                    _check(
+                        "schema",
+                        False,
+                        f"schema version {err.found} is ahead of this agentplane ({err.program}). "
+                        "Nothing was changed. next: upgrade agentplane",
+                        "upgrade agentplane",
+                    )
+                ],
+            }
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
@@ -1073,6 +1164,10 @@ def _run_command(
 
     if cmd == "checkpoint":
         actor = _identity(args, env)
+        # A newer database is refused before anything is written, the checkpoint file included.
+        if database_file(resolved.state_dir).exists():
+            with read_connection(resolved.state_dir):
+                pass
         cp = write_checkpoint(
             root=resolved.repo_path,
             agent=actor,
@@ -1259,6 +1354,10 @@ def _run_command(
     if cmd == "status":
         st = monitor.status(state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir))
         return 0, st if args.as_json else monitor.format_status(st), resolved
+
+    if cmd == "handover":
+        data = handover.gather(sdir, args.task)
+        return 0, data if args.as_json else handover_verbs.render(data), resolved
 
     sink = _knowledge(resolved, clock=clock)
 
@@ -1641,8 +1740,17 @@ def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
             f"project database is missing. next: {_CLIENT_NEXT}",
             _CLIENT_NEXT,
         )
-    with read_connection(resolved.state_dir) as conn:
-        version = schema_version(conn)
+    try:
+        with read_connection(resolved.state_dir) as conn:
+            version = schema_version(conn)
+    except NewerDatabaseError as err:
+        return _check(
+            "schema",
+            False,
+            f"schema version {err.found} is ahead of this agentplane ({err.program}). "
+            "Nothing was changed. next: upgrade agentplane",
+            "upgrade agentplane",
+        )
     if version != LATEST_VERSION:
         return _check(
             "schema",
@@ -2212,12 +2320,21 @@ def main(
                 hints = next_step.for_result(
                     args, result, me=me.strip(), state_dir=resolved.state_dir
                 )
+            if not as_json:
+                # One place for every command: an agent chose the names inside the lines.
+                hints = render.hints(hints)
             if hints and as_json and isinstance(result, dict):
                 result = {**result, "next": hints}
             elif hints and as_json:
                 result = "\n".join([str(result), *hints])
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
+            short = None if as_json or rc != 0 else _short_text(args, result, resolved)
+            if short is not None and resolved is not None:
+                # The next: lines come first: they are what an agent acts on.
+                banner = format_project_banner(resolved)
+                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
+                return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
                 sys.stdout.write("\n".join(hints) + "\n")
@@ -2228,6 +2345,19 @@ def main(
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
         return err.cli_exit
+    except MigrationCopyError as err:
+        # The copy before a migration failed: nothing was migrated and nothing was changed.
+        _emit_err("upgrade_failed", str(err), resolved=None, as_json=as_json)
+        return 1
+    except NewerDatabaseError as err:
+        message = str(err)
+        if args.cmd == "hook":
+            # The runtime is not blocked, and nothing is written.
+            sys.stderr.write(f"agentplane: {message}\n")
+            return 0
+        refused: dict[str, Any] = {"found": err.found, "program": err.program}
+        _emit_err("schema_newer", message, details=refused, resolved=None, as_json=as_json)
+        return 1
     except ConfigUnreadableError as err:
         if args.cmd == "doctor":
             details = {"checks": [_check("config", False, err.message, err.details["next"])]}
