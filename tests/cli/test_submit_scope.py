@@ -78,7 +78,7 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     flow.decide_gate(wider, decision="rejected", note="keep it small")
     with read_connection(repo / ".agentplane") as conn:
         lines = _task_lines(conn, tid, "dev")
-    assert "did not approve the wider plan: keep it small" in lines[0][1]
+    assert 'did not approve the wider plan: "keep it small"' in lines[0][1]
 
 
 def test_the_rest_route_refuses_extra_changes(tmp_path: Path) -> None:

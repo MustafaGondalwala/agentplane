@@ -18,7 +18,7 @@ description: Use when you stop before a task is done, or finish one and must rec
 agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" --state "<where it stands>" --next "<next step>" --files <file>
 ```
 
-2. When you hand in finished work, put what you learned in --knowledge-json. Each candidate is an object, not a string. It has:
+2. When you hand in finished work, put what you learned in --knowledge-json. Say each lesson as: WHEN <file, command or error> DO <what> BECAUSE <why>, PROOF <file:line, PR or output>. The WHEN and DO are the title, BECAUSE is the summary, PROOF is the evidence. Each candidate is an object, not a string. It has:
 - kind: one of gotcha, invariant, decision, contract, benchmark
 - scopes: a list with at least one module or area
 - title: one line
