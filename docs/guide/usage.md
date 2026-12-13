@@ -19,6 +19,18 @@ For each answer: its message id, time, agent, client, model and four counts (inp
 output). Nothing else: no prompt, answer, tool text, file path or command line. It stays in the project
 database on this machine and is deleted after 90 days.
 
+## Tokens per task
+
+`agentplane usage` also lists the tasks worked on in those days, and the task page of the dashboard shows the
+same numbers. They are worked out when you ask, from the stored counts and the task's history:
+
+- Only the assignee is counted. Reviewer, tester and master time is not.
+- An answer counts to a task when it was the one task the agent was working on: from assignment or Gate 1 to the
+  plan or work being handed in, and again after a failed review or requested changes.
+- With two or more tasks open for one agent, the answer counts to none of them. Nothing is split.
+- `known: false` means no count can be tied to the task. `partial: true` means some of its time has none.
+- A task's numbers cover all the counts still kept, not only the days asked for.
+
 ## Limits
 
 - Claude Code only. Agents in Cursor or Antigravity, and agents with no bound chat, are listed as not measured.

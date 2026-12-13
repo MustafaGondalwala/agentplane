@@ -5,6 +5,10 @@ project are read, in bounded pieces. From each line it takes the message id, the
 model and four counts. No prompt, answer, tool text, path, file name or command line is
 stored or logged: an id or a model name that does not look like one is not kept. The
 transcript format is not a published interface: a line that does not parse is skipped.
+
+Tokens per task are worked out when asked, from the stored counts and the task events: an
+answer counts to a task when that was the one task its agent was working on at the time.
+Only the assignee is counted.
 """
 
 from __future__ import annotations
@@ -14,8 +18,9 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterator
-from datetime import UTC, timedelta
+from bisect import bisect_right
+from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +30,7 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import usage as repo
 
-__all__ = ["SETTING", "collect", "report"]
+__all__ = ["SETTING", "collect", "for_task", "report"]
 
 SETTING = "usage.read_transcripts"
 _CLIENT = "claude"
@@ -48,6 +53,10 @@ _FIELDS = (
 )
 
 Answer = tuple[str, str, str, tuple[int, int, int, int]]
+# A task, and when its assignee started and stopped working on it (None: still is).
+Window = tuple[str, str, datetime, datetime | None]
+_WORKING_STATES = ("assigned", "planning", "in_progress")
+_COUNTS = ("input", "cache_write", "cache_read", "output")
 
 _log = logging.getLogger(__name__)
 
@@ -175,22 +184,158 @@ def collect(
     return seen
 
 
+def _windows(events: Sequence[sqlite3.Row]) -> list[Window]:
+    holder: dict[str, str] = {}
+    since: dict[str, datetime] = {}
+    approved: set[str] = set()  # tasks whose plan was approved once
+    windows: list[Window] = []
+    for event in events:
+        task_id, kind, at = str(event["task_id"]), str(event["kind"]), parse_iso(event["ts"])
+        try:
+            payload = json.loads(event["payload_json"])
+        except ValueError:
+            payload = {}
+        if at is None or not isinstance(payload, dict):
+            continue
+        agent = holder.get(task_id)
+        working = task_id in since
+        if kind in ("task.assigned", "task.reassigned"):
+            agent = str(payload.get("assignee") or "") or agent
+            if kind == "task.assigned":
+                working = str(payload.get("state")) in _WORKING_STATES
+        elif kind in ("gate.approved", "gate.changes_requested", "review.failed"):
+            working = True
+            if kind == "gate.approved" and payload.get("gate_type") == "plan_approval":
+                approved.add(task_id)
+        elif kind == "gate.rejected":
+            # A rejected wider plan leaves the approved one in force; any other rejection ends it.
+            working = payload.get("gate_type") == "plan_approval" and task_id in approved
+        elif kind == "task.unblocked":
+            working = str(payload.get("state")) in _WORKING_STATES
+        elif kind in (
+            "plan.submitted",
+            "task.ready_for_review",
+            "task.blocked",
+            "task.done",
+            "task.cancelled",
+        ):
+            working = False
+        if task_id in since and (not working or agent != holder.get(task_id)):
+            windows.append((task_id, holder[task_id], since.pop(task_id), at))
+        if agent is None:
+            continue
+        holder[task_id] = agent
+        if working and task_id not in since:
+            since[task_id] = at
+    windows.extend((task_id, holder[task_id], at, None) for task_id, at in since.items())
+    return windows
+
+
+def _segments(windows: Sequence[Window]) -> tuple[list[datetime], list[tuple[str, ...]]]:
+    """Cut time at every start and stop: the tasks open from each cut to the next."""
+    cuts = sorted({w[2] for w in windows} | {w[3] for w in windows if w[3] is not None})
+    open_from = [
+        tuple(sorted({w[0] for w in windows if w[2] <= cut and (w[3] is None or cut < w[3])}))
+        for cut in cuts
+    ]
+    return cuts, open_from
+
+
+def _task_totals(
+    conn: sqlite3.Connection, *, only: str | None, since: str, clock: Clock
+) -> dict[str, dict[str, Any]]:
+    """What each task is known to have cost, over every answer still kept.
+
+    A task is listed when an answer dated ``since`` or later fell into its time.
+    """
+    windows = _windows(repo.task_events(conn))
+    wanted = {w[0] for w in windows if only is None or w[0] == only}
+    agents = sorted({w[1] for w in windows if w[0] in wanted})
+    measured = repo.measured_agents(conn)
+    oldest_kept = clock() - _KEEP
+    totals: dict[str, dict[str, Any]] = {
+        task_id: {
+            "agents": sorted({w[1] for w in windows if w[0] == task_id}),
+            "known": False,
+            # Some of its time has no counts: an unmeasured agent, or older than the counts.
+            "partial": any(
+                w[1] not in measured or w[2] < oldest_kept for w in windows if w[0] == task_id
+            ),
+            "recent": False,
+            "answers": 0,
+            **dict.fromkeys(_COUNTS),
+        }
+        for task_id in wanted
+    }
+    for agent_id in agents:
+        cuts, open_from = _segments([w for w in windows if w[1] == agent_id])
+        for row in repo.answers_of(conn, agent_id):
+            at = parse_iso(row["at"])
+            index = bisect_right(cuts, at) - 1 if at is not None else -1
+            tasks = open_from[index] if index >= 0 else ()
+            for task_id in tasks:
+                if task_id not in totals:
+                    continue
+                total = totals[task_id]
+                total["recent"] = total["recent"] or str(row["at"]) >= since
+                if len(tasks) > 1:
+                    total["partial"] = True  # several tasks open: not split, not guessed
+                    continue
+                total["known"] = True
+                total["answers"] += 1
+                for name in _COUNTS:
+                    total[name] = (total[name] or 0) + row[name]
+    return totals
+
+
+def for_task(state_dir: Path, task_id: str, *, clock: Clock = utc_now) -> dict[str, Any]:
+    """The assignee's tokens on one task; ``known`` is false when no count can be tied to it."""
+    try:
+        with read_connection(state_dir) as conn:
+            total = _task_totals(conn, only=task_id, since="", clock=clock).get(task_id)
+    except (DatabaseNotFoundError, sqlite3.OperationalError):
+        total = None
+    if total is None:
+        total = {"agents": [], "known": False, "partial": False, "answers": 0}
+        total.update(dict.fromkeys(_COUNTS))
+    total.pop("recent", None)
+    return total
+
+
 def report(state_dir: Path, *, days: int = 7, clock: Clock = utc_now) -> dict[str, Any]:
-    """Totals per agent, model and day, and the agents that are not measured."""
+    """Totals per agent, model and day, per task, and the agents that are not measured."""
     days = max(1, min(int(days), _KEEP.days))
     since = (clock() - timedelta(days=days - 1)).astimezone(UTC).date().isoformat()
-    empty: dict[str, Any] = {"enabled": False, "days": days, "rows": [], "not_measured": []}
+    empty: dict[str, Any] = {
+        "enabled": False,
+        "days": days,
+        "rows": [],
+        "tasks": [],
+        "not_measured": [],
+    }
     try:
         with read_connection(state_dir) as conn:
             enabled = settings_repo.get_setting(conn, SETTING) == "true"
             rows = repo.totals(conn, since)
             measured = repo.measured_agents(conn)
             agents = [str(a["agent_id"]) for a in agents_repo.list_agents(conn)]
+            names = repo.task_names(conn)
+            per_task = _task_totals(conn, only=None, since=since, clock=clock)
     except (DatabaseNotFoundError, sqlite3.OperationalError):
         return empty
     return {
         "enabled": enabled,
         "days": days,
         "rows": rows,
+        "tasks": [
+            {
+                "task_id": task_id,
+                "title": names[task_id][0],
+                "state": names[task_id][1],
+                **{key: value for key, value in total.items() if key != "recent"},
+            }
+            for task_id, total in sorted(per_task.items())
+            if total["recent"] and task_id in names
+        ],
         "not_measured": sorted(a for a in agents if a not in measured),
     }
