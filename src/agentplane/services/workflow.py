@@ -38,6 +38,7 @@ from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
+from agentplane.services.scope import approval_baseline, check_submission
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -258,7 +259,8 @@ class WorkflowEngine:
                 task = repo.get_task(conn, task_id)
         except DatabaseNotFoundError:
             return None
-        if task is None:
+        # In progress, the owned paths are the approved plan: a wider plan is not held to them.
+        if task is None or task["state"] == "in_progress":
             return None
         owned = [str(path) for path in task.get("owned_paths") or [] if str(path).strip()]
         return owned or None
@@ -673,7 +675,12 @@ class WorkflowEngine:
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
-            if task["state"] not in ("assigned", "planning"):
+            widening = (
+                task["state"] == "in_progress"
+                and task["assignee"] == author
+                and any(p["status"] == "approved" for p in repo.plans_for_task(conn, task_id))
+            )
+            if task["state"] not in ("assigned", "planning") and not widening:
                 raise ValueError(f"cannot submit plan in state {task['state']!r}")
             version = repo.max_plan_version(conn, task_id) + 1
             plan_status = "pending_approval" if validation["valid"] else "validation_failed"
@@ -754,7 +761,8 @@ class WorkflowEngine:
                     payload={"plan_id": pid, "gate_id": gid, "artifact": str(art_path)},
                 )
             else:
-                repo.set_task_state(conn, task_id, "planning", now=now)
+                if not widening:
+                    repo.set_task_state(conn, task_id, "planning", now=now)
                 bus.publish(
                     conn,
                     channel="plan",
@@ -799,6 +807,8 @@ class WorkflowEngine:
         now_dt = self._clock()
         now = now_dt.isoformat()
         exp = (now_dt + timedelta(seconds=max(1, int(lease_ttl_sec)))).isoformat()
+        # Git runs before the write lock is taken.
+        baseline = approval_baseline(self.state_dir, gate_id) if decision == "approved" else None
 
         with write_connection(self.state_dir) as conn:
             gate = repo.get_gate(conn, gate_id)
@@ -823,6 +833,9 @@ class WorkflowEngine:
                 decision_note=note,
                 decided_at=now,
             )
+
+            if baseline is not None:
+                repo.set_gate_payload(conn, gate_id, _dumps({**payload, "baseline": baseline}))
 
             if gate_type == "plan_approval":
                 self._apply_plan_gate_decision(
@@ -872,7 +885,38 @@ class WorkflowEngine:
         now: str,
     ) -> None:
         task_id = task["task_id"]
-        if decision == "approved":
+        widening = any(
+            p["status"] == "approved" and p["plan_id"] != plan_id
+            for p in repo.plans_for_task(conn, task_id)
+        )
+        if widening and decision != "approved":
+            # The earlier approved plan and its owned paths stay in force.
+            if plan_id:
+                repo.set_plan_status(conn, plan_id, decision)
+            repo.set_task_state_and_lease(
+                conn,
+                task_id,
+                state="in_progress",
+                lease_owner=assignee,
+                lease_expires_at=exp,
+                now=now,
+            )
+            outcome = "REJECTED" if decision == "rejected" else "changes requested"
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=decided_by,
+                to_agent=assignee,
+                kind=f"gate.{decision}",
+                summary=(
+                    f"Gate 1 {outcome} for the wider plan of {task_id}; "
+                    f"the earlier plan stays in force: {note or 'no note'}"
+                ),
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": "plan_approval", "note": note},
+            )
+        elif decision == "approved":
             if plan_id:
                 repo.set_plan_status(conn, plan_id, "approved")
                 # Only an approved plan narrows the assigned scope: a revised plan
@@ -1032,6 +1076,7 @@ class WorkflowEngine:
     ) -> dict[str, Any]:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
+        warning = check_submission(self.state_dir, task_id, author, changed_files or [])
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1100,7 +1145,10 @@ class WorkflowEngine:
                     parent_agent=None,
                     now=now,
                 )
-            return {"task": repo.get_task(conn, task_id), "event": ev_rev}
+            result: dict[str, Any] = {"task": repo.get_task(conn, task_id), "event": ev_rev}
+            if warning:
+                result["warnings"] = [warning]
+            return result
 
     def submit_review(
         self,

@@ -218,6 +218,11 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         start = "Gate 1 is approved."
         if gate and gate["gate_type"] != "plan_approval" and gate["status"] != "approved":
             start = f"The human asked for changes: {_clean(gate['decision_note'])}."
+        elif gate and gate["status"] != "approved":
+            start = (
+                "The human did not approve the wider plan: "
+                f"{_clean(gate['decision_note'])}. The earlier approved plan stays in force."
+            )
         return [
             (
                 worker,

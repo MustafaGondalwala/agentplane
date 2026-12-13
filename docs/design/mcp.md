@@ -1,15 +1,15 @@
 # MCP design: tools, transports and binding
 
-Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP, stdio shim), K14 (project binding), [ADR-0003](../adr/0003-project-resolution.md) · Feature rows: F15, F28, F29
+Status: proposed (owner: ap-architect) · Decisions: K4 (MCP over HTTP; the stdio shim was removed by [ADR-0009](../adr/0009-mcp-http-only.md)), K14 (project binding), [ADR-0003](../adr/0003-project-resolution.md) · Feature rows: F15, F28, F29
 
 ## 1. Transports
 
 | Transport | Endpoint | Used by |
 |---|---|---|
-| HTTP | `POST /mcp/{project}` on the daemon, JSON-RPC 2.0 | Clients with HTTP MCP support |
-| stdio | `agentplane mcp --project <id>` | Clients without HTTP MCP. Same tool schemas (F28) |
+| HTTP | `POST /mcp/{project}` on the daemon, JSON-RPC 2.0 | Every MCP client. The only transport (ADR-0009) |
 
-`agentplane init --yes` writes the Claude Code HTTP entry as `http://127.0.0.1:<port>/mcp/<project-id>` and the stdio fallback as `agentplane mcp --project <project-id>`. Neither value is a filesystem path.
+There is no stdio transport. MCP needs the daemon: when it is down, start it with `agentplane serve --detach`. `agentplane mcp` (the old stdio command) exits with status 2 and tells the user to use HTTP and re-run `agentplane init`. The CLI's direct-database fallback is unchanged.
+`agentplane init --yes` writes the Claude Code HTTP entry as `http://127.0.0.1:<port>/mcp/<project-id>` only. The value is not a filesystem path. Re-running `init` removes the old `agentplane-stdio` entry, but only when it is the one agentplane wrote (command `agentplane`, args starting with `mcp`); other servers are never touched.
 
 **No token in the repository.** `.mcp.json` is a file that gets committed, so the HTTP entry carries `"headersHelper": "agentplane mcp-headers"` and no `headers` (ticket `tkt_bbdf248c0b`). Claude Code runs the helper on each connection, after the user has trusted the folder. The helper reads the user config and prints `{"Authorization": "Bearer <token>"}`.
 
@@ -19,7 +19,6 @@ The URL in `.mcp.json` comes from the repository, so the helper must not trust i
 
 Both transports refuse requests that do not name a resolvable project (ADR-0003 §5). The bare `/mcp` path is answered with an error that names the per-project form; K4's wording is refined by ADR-0003 and needs the master's and human's agreement to amend K4.
 
-Standard output is the protocol channel for the stdio shim. Nothing else may be written to stdout; logs go to stderr (`docs/standards/errors-and-logging.md`).
 
 ## 2. Tool catalogue (v0.1)
 
@@ -92,4 +91,6 @@ These are enforced in the tool layer and tested there (`docs/testing.md` section
 - Contract tests for every tool's schema and envelope.
 - Project binding: foreign project id refused; unbound session refused; env fallback reported.
 - Ack-first rules: rejected without status, body or ETA.
-- Stdio shim: stdout carries only protocol messages; a bad request gets a JSON-RPC error.
+- Old `agentplane mcp` command: exit 2, nothing on stdout, a message on stderr naming HTTP, `agentplane init` and `agentplane serve --detach`.
+- `agentplane mcp-headers` with the daemon down: exit 1 and `next: agentplane serve --detach`.
+- A real temporary daemon answers `tools/list` and `tools/call` with the header `mcp-headers` prints.
