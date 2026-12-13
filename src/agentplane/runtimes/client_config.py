@@ -115,14 +115,18 @@ def hook_command(event: str) -> str:
 
 
 def render_diff(planned: Sequence[PlannedFile]) -> str:
-    """Unified diff of every planned client file."""
+    """Unified diff of the planned changes, safe to print.
+
+    Only values ``init`` writes itself are shown; every other value is masked, because it
+    may be a token. The files themselves are written from ``PlannedFile.after`` unmasked.
+    """
     chunks: list[str] = []
     for item in planned:
-        before = "" if item.before is None else item.before
+        before, after = _preview(item)
         from_name = "/dev/null" if item.created else item.relative
         diff = difflib.unified_diff(
             before.splitlines(keepends=True),
-            item.after.splitlines(keepends=True),
+            after.splitlines(keepends=True),
             fromfile=from_name,
             tofile=item.relative,
         )
@@ -131,6 +135,51 @@ def render_diff(planned: Sequence[PlannedFile]) -> str:
             text += "\n"
         chunks.append(text)
     return "".join(chunks)
+
+
+def _preview(item: PlannedFile) -> tuple[str, str]:
+    """What the diff of ``item`` is made from: nothing in it that ``init`` did not write."""
+    if item.kind == "agents":
+        # Only the constant block is printed: nothing is cut out of the file, where a
+        # lone marker could take the user's text with it.
+        before = item.before or ""
+        if AGENTS_BLOCK in before:
+            return "", ""
+        replaced = MARKER_START in before and MARKER_END in before
+        return ("(earlier agentplane block, not shown)\n" if replaced else ""), AGENTS_BLOCK
+    shown = _own_values(item.after)
+    return _masked(item.before, shown), _masked(item.after, shown)
+
+
+def _own_values(after: str) -> frozenset[str]:
+    """The strings ``init`` puts into a JSON client file."""
+    values = {"http", "command", HEADERS_HELPER}
+    values.update(hook_command(event) for event in EVENT_MAP["claude"])
+    data = json.loads(after)
+    servers = data.get("mcpServers")
+    if isinstance(servers, dict) and isinstance(servers.get(_HTTP_SERVER), dict):
+        values.add(servers[_HTTP_SERVER]["url"])
+    return frozenset(values)
+
+
+def _masked(text: str | None, shown: frozenset[str]) -> str:
+    if text is None:
+        return ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "(current content, not shown)\n"
+
+    def mask(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: mask(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        if value is None or isinstance(value, bool) or (isinstance(value, str) and value in shown):
+            return value
+        return "***"
+
+    return json.dumps(mask(data), indent=2) + "\n"
 
 
 def fallback_paths() -> tuple[Path, ...]:

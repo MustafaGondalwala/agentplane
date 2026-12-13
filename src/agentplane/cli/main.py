@@ -23,7 +23,7 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import goal_verbs, next_step, talk_verbs, task_verbs, ticket_verbs
+from agentplane.cli import goal_verbs, next_step, skill_verbs, talk_verbs, task_verbs, ticket_verbs
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -506,6 +506,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Agent id (default: <role>-1)",
     )
 
+    sp_skill = add(sub, "skill", help="List or show the team skills (read-only)")
+    skill_sub = sp_skill.add_subparsers(dest="skill_cmd", required=True)
+    add(skill_sub, "list", help="One line per skill: name and when to use it")
+    sp_skill_show = add(skill_sub, "show", help="Print one skill")
+    sp_skill_show.add_argument("name")
+
     sp_serve = add(sub, "serve", help="Run the local daemon")
     sp_serve.add_argument("--port", type=int)
     sp_serve.add_argument("--rotate", action="store_true")
@@ -724,6 +730,10 @@ def _run_command(
     # ``--as`` is self-declared, so a claim to be the human counts only at a terminal.
     claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
     require_human_terminal(claimed)
+
+    if cmd == "skill":
+        # Read-only and project-free: the skill files ship in the package.
+        return 0, skill_verbs.run(args), None
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
@@ -998,7 +1008,10 @@ def _run_command(
         mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
         if mapped == "session_start":
             start_pack = for_session_start(
-                _session_id(payload), root=resolved.repo_path, state_dir=sdir
+                _session_id(payload),
+                root=resolved.repo_path,
+                state_dir=sdir,
+                listener_health=FileListenerHealth(sdir),
             )
             if start_pack is not None:
                 hook_out["pack"] = _pack_dict(start_pack)
@@ -1020,7 +1033,11 @@ def _run_command(
         if bind_row is not None and isinstance(bind_row.get("role"), str):
             bind_role = bind_row["role"]
         bind_pack = for_registration(
-            args.agent, role=bind_role, root=resolved.repo_path, state_dir=sdir
+            args.agent,
+            role=bind_role,
+            root=resolved.repo_path,
+            state_dir=sdir,
+            listener_health=FileListenerHealth(sdir),
         )
         return (
             0,
@@ -1102,6 +1119,7 @@ def _run_command(
             section=args.section,
             root=resolved.repo_path,
             state_dir=sdir,
+            listener_health=FileListenerHealth(sdir),
         )
         return 0, _pack_dict(ctx_pack), resolved
 
@@ -1173,6 +1191,7 @@ def _run_command(
                 module=args.module,
                 root=resolved.repo_path,
                 state_dir=sdir,
+                listener_health=FileListenerHealth(sdir),
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
@@ -2025,6 +2044,9 @@ def main(
         if args.cmd == "join" and not as_json and isinstance(result, dict):
             # Paste prompt only — no project banner (humans copy the whole stdout).
             sys.stdout.write(str(result.get("prompt") or ""))
+            return rc
+        if args.cmd == "skill" and not as_json and isinstance(result, dict):
+            sys.stdout.write(skill_verbs.as_text(result))
             return rc
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
             _emit_hook(args.runtime, result)

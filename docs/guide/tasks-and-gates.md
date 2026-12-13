@@ -65,8 +65,12 @@ When the worktree has no changes and the repository has changes to files of the 
 work was done in the repository, and that is checked. It looks at what was committed since the branch left main,
 and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
 file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
-a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
-a repository without a commit, is not checked. Where no `origin/HEAD`, `main` or `master` branch
+a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git
+is not checked. A repository without a commit is compared with the hashes of all files recorded at Gate 1, or warns when
+none were recorded. Untracked files that tools generate do not count: `__pycache__`, `node_modules`, `.venv`,
+`dist`, `build`, `vendor` and the other folders `agentplane scan` leaves out, `.DS_Store`, `.coverage` and
+`.pyc` files. A new source file in a folder named `build`, `dist` or `vendor` is therefore not checked until
+git tracks it. Where no `origin/HEAD`, `main` or `master` branch
 shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
 commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
 `.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived

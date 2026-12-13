@@ -8,6 +8,13 @@ first, down to a quarter of the budget, then the active list and knowledge, so
 neither a long rules file nor a large knowledge bank crowds out the other. The
 module briefs are trimmed by line before the overview, and both before the rules
 are dropped, so a small budget keeps the rules and the overview first.
+
+The pack stays short and nothing is lost: the active list holds only agents that
+are listening or working, plus a live master, and a long knowledge list is one
+line per entry. ``--section`` prints either one whole. Working is not listening,
+so a recent event or registration counts, and so does unfinished work (a task, a
+review, a ticket, an order in hand) unless both the work and its agent have been
+silent for a day; such a line says since when the agent is silent.
 """
 
 from __future__ import annotations
@@ -15,8 +22,10 @@ from __future__ import annotations
 import json
 import logging
 import shlex
+import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +37,19 @@ from agentplane.domain.modules import (
     parse_modules,
     path_matches,
 )
+from agentplane.services import monitor
 from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.clock import parse_iso, utc_now
 from agentplane.services.overview import ASK_HUMAN_SCAN, project_overview
+from agentplane.services.ports import ListenerHealth
+from agentplane.services.roles import registered_master
+from agentplane.services.workflow import pending_reviews
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agent_repo
+from agentplane.storage.repositories import events as event_repo
 from agentplane.storage.repositories import sessions as session_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -62,6 +78,13 @@ _TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries", "module"
 _INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
+# Up to this many matching entries keep their summary in a pack.
+_FULL_ENTRIES = 5
+# How long unfinished work keeps a silent agent on the list. The event log is read
+# back that far, a page at a time.
+_HELD_WORK = timedelta(hours=24)
+_EVENT_PAGE = 5000
+_OWNED_STATES = ("assigned", "planning", "plan_review", "in_progress", "blocked")
 
 
 class ContextError(ValueError):
@@ -92,6 +115,7 @@ def pack(
     section: str | None = None,
     root: Path,
     state_dir: Path,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack:
     """Build a pack for ``agent`` from ``root`` and the plane database in ``state_dir``.
 
@@ -99,7 +123,8 @@ def pack(
     ceiling (default 4000). A missing ``.agentplane/modules.toml`` is one line in
     the module section, not an error. A missing database is one line in open work.
     ``section`` returns that one section whole, whatever the budget; it is how an
-    omitted section is read.
+    omitted section is read. ``listener_health`` says who is listening; without
+    it, only recent activity counts.
     """
     if not isinstance(agent, str) or not agent.strip():
         raise ContextError("agent is required")
@@ -115,20 +140,27 @@ def pack(
     )
     loaded = _read_modules(root)
     modules = () if isinstance(loaded, str) else _selected(loaded, kind, value, tasks)
+    selector = f"--{kind} {shlex.quote(value)}"
     bodies = {
         "rules": _rules(root),
         "overview": project_overview(root),
         "module": _module_body(loaded, modules, kind, value, tasks),
-        "knowledge": _knowledge(root, modules),
+        "knowledge": _knowledge(
+            root,
+            modules,
+            None if section == "knowledge" else f"--as {shlex.quote(agent)} context {selector}",
+        ),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
-        "active": _active(agent, others),
+        "active": _active(agent, others)
+        if section == "active"
+        else _live(agent, others, state_dir, listener_health),
     }
     if section is not None:
         body = bodies[section].strip()
         text = f"## {section}\n\n{body}\n" if body else ""
         return Pack(text=text, tokens=est_tokens(text), omitted=())
-    return _fit(bodies, budget, f"--{kind} {shlex.quote(value)}")
+    return _fit(bodies, budget, selector)
 
 
 def for_registration(
@@ -139,6 +171,7 @@ def for_registration(
     root: Path,
     state_dir: Path,
     budget: int = _DEFAULT_BUDGET,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack:
     """Pack for ``agent register`` and ``bind``.
 
@@ -147,9 +180,23 @@ def for_registration(
     and ``omitted`` on the command result.
     """
     if isinstance(module, str) and module.strip():
-        return pack(agent, module=module.strip(), budget=budget, root=root, state_dir=state_dir)
+        return pack(
+            agent,
+            module=module.strip(),
+            budget=budget,
+            root=root,
+            state_dir=state_dir,
+            listener_health=listener_health,
+        )
     chosen = role.strip() if isinstance(role, str) and role.strip() else "coding"
-    return pack(agent, role=chosen, budget=budget, root=root, state_dir=state_dir)
+    return pack(
+        agent,
+        role=chosen,
+        budget=budget,
+        root=root,
+        state_dir=state_dir,
+        listener_health=listener_health,
+    )
 
 
 def for_session_start(
@@ -158,6 +205,7 @@ def for_session_start(
     root: Path,
     state_dir: Path,
     budget: int = _DEFAULT_BUDGET,
+    listener_health: ListenerHealth | None = None,
 ) -> Pack | None:
     """Pack for a session-start hook, or ``None`` when the session is unbound.
 
@@ -180,7 +228,14 @@ def for_session_start(
     role = "coding"
     if row is not None and isinstance(row.get("role"), str) and row["role"].strip():
         role = row["role"].strip()
-    return pack(agent, role=role, budget=budget, root=root, state_dir=state_dir)
+    return pack(
+        agent,
+        role=role,
+        budget=budget,
+        root=root,
+        state_dir=state_dir,
+        listener_health=listener_health,
+    )
 
 
 def _require_path(value: object, label: str) -> Path:
@@ -292,8 +347,12 @@ def _module_body(
     return head
 
 
-def _knowledge(root: Path, modules: Sequence[Module]) -> str:
+def _knowledge(root: Path, modules: Sequence[Module], reread: str | None) -> str:
     """One line per active entry that shares a scope or cites a file of the modules.
+
+    With a ``reread`` command and more than ``_FULL_ENTRIES`` matches, a line is the id,
+    kind and title, under a line naming the command that prints them whole.
+    ``reread`` None always prints them whole.
 
     Entries of scope ``general`` reach every pack. With no module selected, every
     active entry is listed, newest first.
@@ -317,7 +376,7 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
     lines = text.splitlines()
     scopes = {scope for item in modules for scope in item.scopes} | {"general"}
     patterns = [pattern for item in modules for pattern in item.paths]
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, str]] = []
     for record in records:
         if record.status != "active":
             continue
@@ -336,9 +395,13 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
         )
         if cited:
             line += f" (evidence: {', '.join(cited)})"
-        found.append((when, " ".join(line.split())))
+        short = f"- {record.record_id} [{record.kind}] {raw.get('title', '')}"
+        found.append((when, " ".join(line.split()), " ".join(short.split())))
     found.sort(key=lambda item: item[0], reverse=True)
-    return "\n".join(line for _, line in found)
+    if reread is None or len(found) <= _FULL_ENTRIES:
+        return "\n".join(full for _, full, _ in found)
+    head = f"Titles only. Full text: agentplane {reread} --section knowledge"
+    return "\n".join([head, *(short for _, _, short in found)])
 
 
 def _cited(evidence: object) -> list[str]:
@@ -366,6 +429,139 @@ def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
         owned = ", ".join(str(item) for item in row["owned_paths"]) or "no owned paths"
         lines.append(f"{row['agent_id']} [{row['role']}] {row['status']}: {owned}")
     return "\n".join(lines)
+
+
+def _live(
+    agent: str,
+    others: Sequence[Mapping[str, Any]],
+    state_dir: Path,
+    listener_health: ListenerHealth | None,
+) -> str:
+    """The agents that are listening or working, the live master, and a count of the rest."""
+    declared = [
+        row for row in others if row["agent_id"] != agent and row["status"] not in _INACTIVE
+    ]
+    if not declared:
+        return ""
+    seen = {
+        str(row["agent_id"]): row
+        for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
+    }
+    now = utc_now()
+    with read_connection(state_dir) as conn:
+        work = _unfinished_work(conn)
+        sent = _last_sent(conn, now - _HELD_WORK)
+        stale = _stale_window(conn)
+
+    def sign_of_life(row: Mapping[str, Any]) -> datetime | None:
+        name = str(row["agent_id"])
+        times = (
+            sent.get(name),
+            parse_iso(row.get("last_seen")),
+            parse_iso(seen.get(name, {}).get("last_event_at")),
+        )
+        return max((t for t in times if t), default=None)
+
+    def present(row: Mapping[str, Any]) -> bool:
+        observed = seen.get(str(row["agent_id"]), {})
+        activity = observed.get("observed_activity")
+        if observed.get("listener") == "up" or activity == "active":
+            return True
+        if row.get("tier") == "master" and activity == "quiet":
+            return True
+        last = sign_of_life(row)
+        return last is not None and now - last <= stale
+
+    def shown(row: Mapping[str, Any]) -> bool:
+        if present(row):
+            return True
+        # Work keeps its agent for a day after either of the two last moved.
+        last = sign_of_life(row)
+        return any(
+            now - max(t for t in (last, moved) if t) <= _HELD_WORK
+            for _, moved in work.get(str(row["agent_id"]), [])
+            if last or moved
+        )
+
+    listed = [row for row in declared if shown(row)]
+    lines: list[str] = []
+    for row in listed:
+        line = _active(agent, [row])
+        notes: list[str] = []
+        items = sorted({item for item, _ in work.get(str(row["agent_id"]), []) if item})
+        if items:
+            notes.append(f"working on: {', '.join(items)}")
+        if not present(row):
+            last = sign_of_life(row)
+            since = f"since {last:%Y-%m-%d %H:%M} UTC" if last else "so far"
+            notes.append(f"silent {since}")
+        lines.append(f"{line} ({'; '.join(notes)})" if notes else line)
+    hidden = len(declared) - len(listed)
+    if hidden:
+        lines.append(f"{hidden} more not listening or working. All agents: agentplane status")
+    return "\n".join(lines)
+
+
+def _unfinished_work(conn: sqlite3.Connection) -> dict[str, list[tuple[str, datetime | None]]]:
+    """``(task or ticket id, when it last moved)`` per agent that owes something on it.
+
+    An order in hand has no id to show, so its item is "".
+    """
+    work: dict[str, list[tuple[str, datetime | None]]] = {}
+
+    def add(agent_id: object, item: object, moved: object) -> None:
+        if agent_id:
+            when = parse_iso(str(moved)) if moved else None
+            work.setdefault(str(agent_id), []).append((str(item), when))
+
+    def tasks(state: str) -> list[dict[str, Any]]:
+        return workflow_repo.list_tasks(conn, state=state, assignee=None, goal_id=None, limit=1000)
+
+    for state in _OWNED_STATES:
+        for row in tasks(state):
+            add(row["assignee"], row["task_id"], row["updated_at"])
+    master = registered_master(conn) or ""
+    for row in tasks("in_review"):
+        for _, _, who in pending_reviews(conn, row, master):
+            add(who, row["task_id"], row["updated_at"])
+    for ticket in ticket_repo.list_tickets(
+        conn, state=None, owner=None, module=None, include_closed=False, limit=1000
+    ):
+        if ticket["state"] in ("assigned", "fixing"):
+            add(ticket["owner"], ticket["ticket_id"], ticket["updated_at"])
+    for thread in talk_repo.list_threads(
+        conn, agent_id=None, status="open", kind="order", limit=1000
+    ):
+        receiver = str(thread["to_agent"])
+        if talk_repo.has_message_by(conn, str(thread["thread_id"]), receiver):
+            add(receiver, "", thread["updated_at"])
+    return work
+
+
+def _last_sent(conn: sqlite3.Connection, since: datetime) -> dict[str, datetime]:
+    """When each agent last published an event after ``since``; a message publishes one."""
+    last: dict[str, datetime] = {}
+    top = event_repo.latest_seq(conn)
+    while top > 0:
+        first = max(0, top - _EVENT_PAGE)
+        page = event_repo.list_after_seq(conn, from_seq=first, limit=top - first)
+        times = [parse_iso(str(event["ts"])) for event in page]
+        for event, at in zip(page, times, strict=True):
+            sender = str(event["from_agent"])
+            if at is not None and at >= since and (sender not in last or at > last[sender]):
+                last[sender] = at
+        # Events are appended as they happen: stop once a page starts before the horizon.
+        if times and times[0] is not None and times[0] < since:
+            break
+        top = first
+    return last
+
+
+def _stale_window(conn: sqlite3.Connection) -> timedelta:
+    try:
+        return timedelta(minutes=float(settings_repo.get_setting(conn, "stuck_stale_minutes")))
+    except ValueError:
+        return timedelta(minutes=60)
 
 
 def _open_rows(
