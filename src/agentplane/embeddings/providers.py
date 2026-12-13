@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
+from agentplane.domain.chunk import EmbeddingRejectedError
+
 __all__ = [
     "NoneEmbeddingProvider",
     "OllamaEmbeddingProvider",
@@ -26,6 +28,10 @@ _OLLAMA_DIM = 768
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _OLLAMA_URL = "http://127.0.0.1:11434/api/embeddings"
 _OLLAMA_MODEL = "nomic-embed-text"
+# An over-long input is halved until the model takes it, but not below this.
+_MIN_TRUNCATED = 500
+# Statuses that blame the input. Ollama answers 500 for one over its context length.
+_REJECTED_STATUS = frozenset({400, 413, 422, 500})
 # What a failed or non-HTTP exchange raises (``HTTPException`` is not an ``OSError``).
 _HTTP_ERRORS = (urllib.error.URLError, http.client.HTTPException, ValueError, OSError)
 
@@ -84,8 +90,11 @@ class OllamaEmbeddingProvider:
         return _OLLAMA_DIM
 
     def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
-        out: list[list[float]] = []
-        for text in texts:
+        return [self._embed_one(text) for text in texts]
+
+    def _embed_one(self, text: str) -> list[float]:
+        """Embed ``text``, cutting its end off while the model says it is too long."""
+        while True:
             payload = json.dumps({"model": self._model, "prompt": text}).encode("utf-8")
             req = urllib.request.Request(
                 self._url,
@@ -96,13 +105,19 @@ class OllamaEmbeddingProvider:
             try:
                 with _open(req, timeout_s=self._timeout) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                detail = _error_detail(exc)
+                if "context length" in detail and len(text) > _MIN_TRUNCATED:
+                    text = text[: max(_MIN_TRUNCATED, len(text) // 2)]
+                    continue
+                raise _http_failure("ollama", exc, detail) from exc
             except _HTTP_ERRORS as exc:
                 raise RuntimeError(f"ollama embed failed: {exc}") from exc
-            vec = body.get("embedding")
-            if not isinstance(vec, list) or not vec:
-                raise RuntimeError("ollama embed returned no embedding")
-            out.append([float(x) for x in vec])
-        return out
+        vec = body.get("embedding")
+        if not isinstance(vec, list) or not vec:
+            raise RuntimeError("ollama embed returned no embedding")
+        return [float(x) for x in vec]
 
 
 class OpenAICompatibleEmbeddingProvider:
@@ -146,6 +161,8 @@ class OpenAICompatibleEmbeddingProvider:
         try:
             with _open(req, timeout_s=self._timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise _http_failure("openai-compatible", exc, _error_detail(exc)) from exc
         except _HTTP_ERRORS as exc:
             raise RuntimeError(f"openai-compatible embed failed: {exc}") from exc
         data = body.get("data")
@@ -216,6 +233,19 @@ def get_provider(
             allow_remote=allow_remote,
         )
     raise ValueError(f"unknown embedding provider: {name}")
+
+
+def _error_detail(exc: urllib.error.HTTPError) -> str:
+    """The start of an error response body, or nothing when it cannot be read."""
+    try:
+        return exc.read(500).decode("utf-8", errors="replace").strip()
+    except (http.client.HTTPException, OSError):
+        return ""
+
+
+def _http_failure(provider: str, exc: urllib.error.HTTPError, detail: str) -> RuntimeError:
+    kind = EmbeddingRejectedError if exc.code in _REJECTED_STATUS else RuntimeError
+    return kind(f"{provider} embed failed: {exc} {detail}".rstrip())
 
 
 def _stub_vec(text: str) -> list[float]:
