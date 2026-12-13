@@ -918,7 +918,7 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
     assert "Keep this." in agents
     assert "<!-- agentplane:start -->" in agents
-    assert "agentplane listen" in agents
+    assert "agentplane --as <id> listen" in agents
     assert (repo / ".agentplane" / "backups").is_dir()
 
     rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)

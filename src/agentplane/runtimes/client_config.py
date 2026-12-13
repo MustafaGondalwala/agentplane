@@ -51,9 +51,12 @@ _STDIO_SERVER = "agentplane-stdio"
 _MCP_SERVERS = (_HTTP_SERVER, _STDIO_SERVER)
 
 _AGENTS_BODY = (
-    "Register with `agentplane agent register`, then keep `agentplane listen` running. "
+    "Pick an agent id and pass it as `--as <id>` on every command. "
+    "Register with `agentplane --as <id> agent register --id <id> --role <role>`, "
+    "then keep `agentplane --as <id> listen` running. "
     "Acknowledge every ask first with a status and an ETA. "
-    "Context for this checkout comes from the session-start hook and from `agentplane sync`."
+    "Context for this checkout comes from the session-start hook and from "
+    "`agentplane --as <id> sync`."
 )
 AGENTS_BLOCK = f"{MARKER_START}\n## agentplane\n\n{_AGENTS_BODY}\n{MARKER_END}\n"
 
