@@ -42,7 +42,7 @@ Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's co
 
 Every tool accepts the same identity rules (§4) and returns the same envelope (§3).
 
-`plane_task` `submit_plan` takes `task_id`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The author is the calling agent. The flags must be JSON booleans. The checks are those of `POST …/tasks/{id}/actions/submit-plan` (`docs/design/api.md` §9).
+`plane_task` `submit_plan` takes `task_id`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The author is the calling agent. The flags must be JSON booleans. The checks are those of `POST …/tasks/{id}/actions/submit-plan` (`docs/design/api.md` §10).
 
 ## 3. Result envelope
 
