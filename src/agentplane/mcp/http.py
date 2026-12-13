@@ -130,9 +130,11 @@ class McpHttpHandler:
         if method == "tools/call":
             try:
                 return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
-            except (NewerDatabaseError, MigrationCopyError) as exc:
-                # Refused before the tool writes anything; a failed copy says why it failed.
+            except NewerDatabaseError as exc:
+                # Refused before the tool writes anything.
                 return 200, _jsonrpc_err(req_id, -32602, str(exc))
+            except MigrationCopyError as exc:
+                return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
 
         return 200, _jsonrpc_err(req_id, -32601, f"method not found: {method}")
 
@@ -176,8 +178,11 @@ class McpHttpHandler:
             result = self._dispatch_tool(name, args_map, resolved, actor)
         except ApiError:
             raise
-        except (NewerDatabaseError, MigrationCopyError) as exc:
+        except NewerDatabaseError as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
+        except MigrationCopyError as exc:
+            # Same JSON-RPC error as the CLI and REST: the upgrade did not start, nothing changed.
+            return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
         except (KeyError, PermissionError, ValueError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
         record_activity(resolved.state_dir, actor, clock=self._clock)

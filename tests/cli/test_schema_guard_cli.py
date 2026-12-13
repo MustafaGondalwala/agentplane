@@ -290,6 +290,7 @@ def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> 
 
     assert "error" in body
     assert body["error"]["code"] == -32602
+    assert body["error"]["message"].startswith("upgrade_failed: ")
     assert "backups is a file" in body["error"]["message"]
     assert "Nothing was migrated" in body["error"]["message"]
 
