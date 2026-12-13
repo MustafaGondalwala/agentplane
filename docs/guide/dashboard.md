@@ -27,7 +27,7 @@ A second tab in the same browser can act too.
 
 | Page | State today |
 |---|---|
-| Gate centre | Gate 1 works. Gate 2 approval is not available yet |
+| Gate centre | Gate 1 and Gate 2 approval work. Gate 2 lists what blocks it, such as a missing QA pass on a linked pull request |
 | Board | Tasks by state |
 | Talk | Threads; ask and close as the human, and reply on threads you are part of |
 | Tickets | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |

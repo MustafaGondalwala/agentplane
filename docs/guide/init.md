@@ -72,7 +72,8 @@ Port 8766 is the default. To use another one, put it in the config file **before
 port = 9000
 ```
 
-`agentplane serve` reads that setting too. `agentplane init --port 9000` writes it for you.
+`agentplane serve` reads that setting too, so pass `--port` to `serve` only to use a different port for one
+run. `agentplane init --port 9000` writes the setting for you.
 
 ## Remove it
 

@@ -17,7 +17,7 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 | A1 | Two chats answer each other in under five minutes on a clean Mac, from the README only | Unverified | #53 (five-minute e2e test), #126 (README quick start). No clean-Mac run is recorded. |
 | A2 | A context pack on register answers the module quiz (9 of 10) inside the budget | Unverified | #58, #61, #74, #122 (quiz scoring). No quiz run is recorded. |
 | A3 | Submit-work requires a knowledge report, and packs include only active entries | Unverified | #73, #92, #94. |
-| A4 | Scan and hybrid search work, and keyword search works when no embedding provider is installed | Unverified | #45, #64, #104 (keyword fallback without FTS5). |
+| A4 | Scan and hybrid search work, and keyword search works when no embedding provider is installed | Unverified | #45, #64, #104 (keyword fallback without FTS5). **Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository, see [testing.md](testing.md#retrieval-quality-adr-0006-section-6)); the 0.8 recall target moves to after 1.0.0. |
 | A5 | Dispatch packets go to agents and subagents without starting a process | Unverified | #75, #79, #87. |
 | A6 | `validate_plan` enforces work specs when the plan sets `require_spec` | Unverified | #52, #96. |
 | A7 | The dogfood week has zero wrong-project actions and zero gate decisions recorded by an agent | Unverified | #95, #144. No dogfood record is in the repository. |
