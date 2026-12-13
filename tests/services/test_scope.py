@@ -151,13 +151,11 @@ def test_the_refusal_never_prints_a_destructive_command(tmp_path: Path) -> None:
         assert command not in message
 
 
-@pytest.mark.parametrize("state", ["no git", "no commit", "no git binary"])
+@pytest.mark.parametrize("state", ["no git", "no git binary"])
 def test_a_project_without_a_comparable_git_is_not_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     repo = _project(tmp_path, git=state == "no git binary")
-    if state == "no commit":
-        _git(repo, "init", "-q", "-b", "main")
     flow, tid = _task(repo)
     _write(repo, "src/b.py")
     if state == "no git binary":
@@ -479,3 +477,57 @@ def test_the_knowledge_log_the_plane_writes_never_counts(tmp_path: Path) -> None
     _write(repo, ".agentplane/modules.toml")
     _git(repo, "add", "-f", ".agentplane/modules.toml")
     assert scope.changed_files(repo) == ({".agentplane/modules.toml"}, True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "__pycache__/a.cpython-311.pyc",
+        "src/.pytest_cache/v/x",
+        "node_modules/pkg/index.js",
+        "pkg.egg-info/PKG-INFO",
+        ".DS_Store",
+        "docs/.coverage",
+        "src/a.pyc",
+    ],
+)
+def test_untracked_generated_files_do_not_count(tmp_path: Path, name: str) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, name)
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_a_tracked_file_in_a_generated_folder_counts(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    _write(repo, "build/script.py")
+    _git(repo, "add", "-f", "build/script.py")
+    _git(repo, "commit", "-q", "-m", "tracked build script")
+    flow, tid = _task(repo)
+    _write(repo, "build/script.py", "changed\n")
+    assert "not in the approved plan: build/script.py" in _refused(flow, tid, [])
+
+
+@pytest.mark.parametrize("change", ["new", "edit", "delete", "after first commit"])
+def test_a_repository_without_a_commit_is_checked(tmp_path: Path, change: str) -> None:
+    repo = _project(tmp_path, git=False)
+    _git(repo, "init", "-q", "-b", "main")
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py", "planned\n")
+    name = "src/new.py" if change == "new" else "src/b.py"
+    if change == "delete":
+        (repo / name).unlink()
+    else:
+        _write(repo, name, "changed\n")
+    if change == "after first commit":
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "first")
+    _write(repo, "__pycache__/a.pyc")
+    assert f"not in the approved plan: {name}\n" in _refused(flow, tid, ["src/a.py"])
+
+
+def test_without_a_commit_and_without_a_record_the_result_warns(tmp_path: Path) -> None:
+    repo = _project(tmp_path, git=False)
+    flow, tid = _task(repo)  # approved before there was a repository
+    _git(repo, "init", "-q", "-b", "main")
+    assert "nothing was checked" in _submit(flow, tid, [])["warnings"][0]

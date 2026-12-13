@@ -1013,7 +1013,10 @@ def _run_command(
         mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
         if mapped == "session_start":
             start_pack = for_session_start(
-                _session_id(payload), root=resolved.repo_path, state_dir=sdir
+                _session_id(payload),
+                root=resolved.repo_path,
+                state_dir=sdir,
+                listener_health=FileListenerHealth(sdir),
             )
             if start_pack is not None:
                 hook_out["pack"] = _pack_dict(start_pack)
@@ -1035,7 +1038,11 @@ def _run_command(
         if bind_row is not None and isinstance(bind_row.get("role"), str):
             bind_role = bind_row["role"]
         bind_pack = for_registration(
-            args.agent, role=bind_role, root=resolved.repo_path, state_dir=sdir
+            args.agent,
+            role=bind_role,
+            root=resolved.repo_path,
+            state_dir=sdir,
+            listener_health=FileListenerHealth(sdir),
         )
         return (
             0,
@@ -1117,6 +1124,7 @@ def _run_command(
             section=args.section,
             root=resolved.repo_path,
             state_dir=sdir,
+            listener_health=FileListenerHealth(sdir),
         )
         return 0, _pack_dict(ctx_pack), resolved
 
@@ -1188,6 +1196,7 @@ def _run_command(
                 module=args.module,
                 root=resolved.repo_path,
                 state_dir=sdir,
+                listener_health=FileListenerHealth(sdir),
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
