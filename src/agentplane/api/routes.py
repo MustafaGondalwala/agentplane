@@ -799,6 +799,8 @@ class ApiRouter:
                     changed_files=list(body.get("changed_files") or []),
                     test_summary=str(body.get("test_summary") or ""),
                     knowledge=knowledge if isinstance(knowledge, dict) else None,
+                    # Held to the same rules as the folder the command line is run in.
+                    folder=Path(str(body["checkout"])) if body.get("checkout") else None,
                 )
             if action == "submit-review":
                 return svc.submit_review(

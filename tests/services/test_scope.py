@@ -534,3 +534,50 @@ def test_without_a_commit_and_without_a_record_the_result_warns(tmp_path: Path) 
     flow, tid = _task(repo)  # approved before there was a repository
     _git(repo, "init", "-q", "-b", "main")
     assert "nothing was checked" in _submit(flow, tid, [])["warnings"][0]
+
+
+def _from(flow: WorkflowEngine, tid: str, folder: Path, files: list[str]) -> dict[str, Any]:
+    return flow.submit_work(
+        tid, "dev", summary="done", changed_files=files, knowledge=REPORT, folder=folder
+    )
+
+
+def test_the_worktree_it_is_run_in_is_checked_when_it_holds_the_work(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    stale = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "old", str(stale))
+    _write(stale, "src/b.py")
+    _git(stale, "commit", "-q", "-a", "-m", "another task")
+    tree = repo / ".worktrees" / "dev-second"
+    _git(repo, "worktree", "add", "-q", "-b", "second", str(tree))
+    _write(tree, "src/a.py")
+
+    done = _from(flow, tid, tree / "src", ["src/a.py"])
+
+    assert done["task"]["state"] == "in_review"
+    assert done["event"]["payload"]["branch"] == "second"
+
+
+@pytest.mark.parametrize("where", ["clean worktree", "other repository", "no folder"])
+def test_standing_in_another_folder_avoids_nothing(tmp_path: Path, where: str) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(tree, "src/a.py")
+    _write(tree, "src/b.py")
+    other = tmp_path / "elsewhere"
+    if where == "clean worktree":
+        _git(repo, "worktree", "add", "-q", "-b", "clean", str(other))
+    elif where == "other repository":
+        other.mkdir()
+        _git(other, "init", "-q", "-b", "main")
+        _write(other, "src/a.py")
+
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py") as caught:
+        _from(flow, tid, other, ["src/a.py"])
+
+    message = str(caught.value)
+    assert f"Checked: {tree.resolve()} (work)" in message.replace(str(tree), str(tree.resolve()))
+    assert "run submit-work inside it" in message

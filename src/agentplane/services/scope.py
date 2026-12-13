@@ -373,6 +373,20 @@ def _overlapped(other: dict[str, Any], since: str | None) -> bool:
     return start is not None and end is not None and end > start
 
 
+def _run_tree(repo_root: Path, folder: Path | None) -> Path | None:
+    """The top of the worktree of this repository that ``folder`` lies in, if it does."""
+    if folder is None or not folder.is_dir():
+        return None
+    top = _read(folder, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return None
+    tree = Path(top.strip()).resolve()
+    if tree not in worktrees(repo_root):
+        return None
+    below = _prefix(repo_root)
+    return tree / below if below and (tree / below).is_dir() else tree
+
+
 def _refusal(
     task_id: str, outside: Sequence[str], unlisted: Sequence[str], author: str, master: str
 ) -> str:
@@ -400,21 +414,28 @@ def _refusal(
 
 
 def check_submission(
-    state_dir: Path, task_id: str, author: str, reported: Sequence[str]
-) -> str | None:
+    state_dir: Path,
+    task_id: str,
+    author: str,
+    reported: Sequence[str],
+    *,
+    folder: Path | None = None,
+) -> tuple[str | None, Path | None]:
     """Raise ``ValueError`` when the checkout changed more than was planned or listed.
 
-    Returns a warning when something could not be checked. A task that is not in progress,
-    or has no approved plan, is left to the caller.
+    ``folder`` is where the command was run. Its worktree is checked when it is one of
+    this repository and holds work of the task, so a clean or unrelated folder is never
+    chosen. Returns a warning when something could not be checked, and the folder that
+    was. A task that is not in progress, or has no approved plan, is left to the caller.
     """
     try:
         with read_connection(state_dir) as conn:
             task = repo.get_task(conn, task_id)
             if task is None or task["state"] != "in_progress":
-                return None
+                return None, None
             approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
             if not approved:
-                return None
+                return None, None
             agent_id = str(task["assignee"] or author)
             agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
@@ -422,25 +443,34 @@ def check_submission(
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
     except DatabaseNotFoundError:
-        return None
+        return None, None
     entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
     names = [str(p) for p in reported if str(p).strip()]
     repo_root = state_dir.absolute().parent
-    root = _checkout(repo_root, agent_id, _registered_worktree(agent))
-    found = _new_changes(root, baseline)
-    if root != repo_root and not (found and found[0]):
-        # An unused worktree beside work done in the repository: check the repository.
-        there = _new_changes(repo_root, baseline)
-        mine = [_normal(p, repo_root) for p in (*entries, *names)]
-        if there and any(_planned(p, mine) for p in there[0]):
-            root, found = repo_root, there
+
+    def holds_work(tree: Path, changes: tuple[set[str], bool] | None) -> bool:
+        mine = [_normal(p, tree) for p in (*entries, *names)]
+        return changes is not None and any(_planned(p, mine) for p in changes[0])
+
+    run = _run_tree(repo_root, folder)
+    found = _new_changes(run, baseline) if run else None
+    if run and holds_work(run, found):
+        root = run
+    else:
+        root = _checkout(repo_root, agent_id, _registered_worktree(agent))
+        found = _new_changes(root, baseline)
+        if root != repo_root and not (found and found[0]):
+            # An unused worktree beside work done in the repository: check the repository.
+            there = _new_changes(repo_root, baseline)
+            if holds_work(repo_root, there):
+                root, found = repo_root, there
     if found is None:
         if not _without_commit(root):
-            return None
+            return None, root
         return (
             "nothing was checked: the repository has no commit, and no file list was recorded "
             "at approval."
-        )
+        ), root
     changed, commits_checked = found
     plan = [_normal(p, root) for p in entries]
     listed = {_normal(p, root) for p in names}
@@ -457,10 +487,15 @@ def check_submission(
     if outside or unlisted:
         if not may_see:
             raise PermissionError("only the assignee, a master or the human may submit this work")
-        raise ValueError(_refusal(task_id, outside, unlisted, author, master))
+        refusal = _refusal(task_id, outside, unlisted, author, master)
+        branch = head_of(root)[0] or "no branch"
+        raise ValueError(
+            f"{refusal}\nChecked: {root} ({branch}). To check another folder of this "
+            "repository, run submit-work inside it."
+        )
     if commits_checked:
-        return None
+        return None, root
     return (
         "commits were not checked: no origin/HEAD, main or master branch, and no commit "
         "recorded at approval, to compare with. Only uncommitted files were checked."
-    )
+    ), root
