@@ -17,7 +17,10 @@ def test_an_installed_login_item_is_named_with_the_command_that_removes_it(tmp_p
         autostart={"ok": True, "detail": "autostart unit at /x/unit"},
     )
     assert "A login item now starts the daemon at every login." in text
-    assert "agentplane uninstall" in text
+    # Uninstall removes this project's config, and the login item only when nothing else needs it.
+    assert "agentplane uninstall removes this project's hook and MCP config" in text
+    assert "no other registered project needs it" in text
+    assert "To remove it" not in text
 
 
 def test_no_login_item_line_when_autostart_is_skipped(tmp_path: Path) -> None:

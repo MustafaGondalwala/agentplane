@@ -2006,7 +2006,9 @@ def _init_next_steps(
     if autostart is not None and autostart.get("ok") and not autostart.get("skipped"):
         # Installed without a question when --yes was given, so say it: it runs at every login.
         lines.append(
-            "A login item now starts the daemon at every login. To remove it: agentplane uninstall"
+            "A login item now starts the daemon at every login. agentplane uninstall removes this "
+            "project's hook and MCP config, and the login item only when no other registered "
+            "project needs it."
         )
     lines.append("Next, in the chat that leads the work: agentplane join --role master")
     lines.append("Then in each worker chat:            agentplane join --role worker")
