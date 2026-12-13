@@ -171,3 +171,23 @@ def list_after_seq(
         (int(from_seq), max(1, int(limit))),
     ).fetchall()
     return [row_to_event(row) for row in rows]
+
+
+def latest_block_reasons(conn: sqlite3.Connection, task_ids: list[str]) -> dict[str, str]:
+    """The reason of the newest ``task.blocked`` event for each task in ``task_ids``."""
+    if not task_ids:
+        return {}
+    rows = conn.execute(
+        "SELECT task_id, payload_json FROM events "  # noqa: S608 - placeholders only
+        f"WHERE kind = 'task.blocked' AND task_id IN ({_placeholders(len(task_ids))}) "
+        "ORDER BY seq",
+        tuple(task_ids),
+    ).fetchall()
+    reasons: dict[str, str] = {}
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        reasons[str(row["task_id"])] = str(payload.get("reason") or "")
+    return reasons

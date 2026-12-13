@@ -39,6 +39,7 @@ from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
 from agentplane.services.scope import approval_baseline, check_submission, submitted_head
+from agentplane.services.task_next import next_action_for
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -236,6 +237,25 @@ def latest_verdicts(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
 
 
 _REVIEW_VERBS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
+
+
+def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add ``next_action`` (who acts next) and ``blocked_reason`` to each task row, in place."""
+    master = master_address(conn)
+    reasons = events_repo.latest_block_reasons(
+        conn, [str(task["task_id"]) for task in tasks if task["state"] == "blocked"]
+    )
+    for task in tasks:
+        task["next_action"] = next_action_for(
+            str(task["state"]),
+            worker=str(task.get("assignee") or ""),
+            master=master,
+            reviewer=str(task.get("reviewer") or ""),
+        )
+        task["blocked_reason"] = (
+            reasons.get(str(task["task_id"]), "") or None if task["state"] == "blocked" else None
+        )
+    return tasks
 
 
 def pending_reviews(
@@ -1444,6 +1464,7 @@ class WorkflowEngine:
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
+            _with_next(conn, [task])
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
@@ -1460,8 +1481,9 @@ class WorkflowEngine:
         if not database_file(self.state_dir).exists():
             return []
         with read_connection(self.state_dir) as conn:
-            return repo.list_tasks(
-                conn, state=state, assignee=assignee, goal_id=goal_id, limit=limit
+            return _with_next(
+                conn,
+                repo.list_tasks(conn, state=state, assignee=assignee, goal_id=goal_id, limit=limit),
             )
 
     def pending_gates(self, *, gate_type: str | None = None) -> list[dict[str, Any]]:
@@ -1483,7 +1505,9 @@ class WorkflowEngine:
             }
         with read_connection(self.state_dir) as conn:
             goals = [self._goal_with_progress(conn, g) for g in repo.list_goals(conn, status=None)]
-            tasks = repo.list_tasks(conn, state=None, assignee=None, goal_id=None, limit=200)
+            tasks = _with_next(
+                conn, repo.list_tasks(conn, state=None, assignee=None, goal_id=None, limit=200)
+            )
             by_state: dict[str, list[dict[str, Any]]] = {s: [] for s in TASK_STATES}
             for t in tasks:
                 by_state.setdefault(t["state"], []).append(t)
