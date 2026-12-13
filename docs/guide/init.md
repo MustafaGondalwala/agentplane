@@ -25,6 +25,9 @@ agentplane init --no-autostart
    - `.mcp.json`: the `agentplane` MCP server (HTTP only). An old `agentplane-stdio` entry that agentplane wrote is removed; other servers are left alone
    - `.claude/settings.json`: hooks that run `agentplane hook claude <Event>`
    - `AGENTS.md`: a short block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`
+
+   The preview shows `***` for every value `init` does not write itself, so a token of another MCP server
+   is not printed. The files are written with your values unchanged.
 4. Starts the daemon on `127.0.0.1:8766`.
 
 In a script or any other non-interactive shell, client files are written only with `--yes`.
