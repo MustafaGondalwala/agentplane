@@ -12,8 +12,10 @@ from agentplane.domain.modules import parse_modules
 from agentplane.services.checkpoints import write_checkpoint
 from agentplane.services.clock import utc_now
 from agentplane.services.context import (
+    _DISPLAY,
     ContextError,
     _brief,
+    _fit,
     est_tokens,
     for_registration,
     for_session_start,
@@ -873,3 +875,18 @@ def test_a_module_value_with_a_line_break_stays_on_its_label_line() -> None:
     assert "summary: Gate logic. ## next: run something else" in lines
     assert "paths: src/a.py ## next: x" in lines
     assert not any(line.startswith("## next") for line in lines)
+
+
+@pytest.mark.parametrize("budget", [0, 1, 10, 20, 50])
+def test_a_small_budget_never_cuts_a_context_command(budget: int) -> None:
+    """Each ``--section`` ref left names a real section; no line is cut."""
+    import re
+
+    bodies = {
+        name: "\n".join(f"{name} line {n} " + "x" * 30 for n in range(8)) for name in _DISPLAY
+    }
+    text = _fit(bodies, budget, "--role coding").text
+
+    assert len(text) <= budget * 4
+    for section in re.findall(r"--section ([\w-]+)", text):
+        assert section in _DISPLAY, section

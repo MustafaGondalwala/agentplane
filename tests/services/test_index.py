@@ -292,7 +292,7 @@ def test_keyword_search_without_fts5(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
-    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
     monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
 
     second = sync_index(repo, state_dir=state, provider=get_provider("none"))

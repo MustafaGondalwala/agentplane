@@ -720,6 +720,39 @@ def _head_lines(lines: Sequence[str], chars: int) -> int:
     return len(lines)
 
 
+def _fit_whole_lines(
+    parts: Mapping[str, Sequence[str]], kept: Mapping[str, int], selector: str, limit: int
+) -> str:
+    """The longest text that fits ``limit`` and cuts no line: whole ``context --section`` refs only.
+
+    Drops the last refs first, then trailing sections, so a command is never printed half
+    written and never names a section that is not shown.
+    """
+    chunks: list[str] = []
+    refs: list[str] = []
+    for name in _DISPLAY:
+        if name not in parts:
+            continue
+        if kept[name]:
+            body = "\n".join(parts[name][: kept[name]]).strip()
+            chunks.append(f"## {name}\n\n{body}\n")
+        missing = len(parts[name]) - kept[name]
+        if missing:
+            count = f" ({missing} more {_TRIMMABLE[name]})" if name in _TRIMMABLE else ""
+            refs.append(f"context {selector} --section {name}{count}")
+    for shown in range(len(refs), -1, -1):
+        line = [f"Omitted: {', '.join(refs[:shown])}\n"] if shown else []
+        text = "\n".join([*chunks, *line])
+        if len(text) <= limit:
+            return text
+    while chunks:
+        chunks.pop()
+        text = "\n".join(chunks)
+        if len(text) <= limit:
+            return text
+    return ""
+
+
 def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
     parts = {
         name: bodies[name].strip().splitlines() for name in _DISPLAY if bodies.get(name, "").strip()
@@ -753,6 +786,8 @@ def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
             else:
                 high = middle - 1
         kept[name] = low
-    text = _render(parts, kept, selector)[:limit]
+    text = _render(parts, kept, selector)
+    if len(text) > limit:
+        text = _fit_whole_lines(parts, kept, selector, limit)
     omitted = tuple(name for name, lines in parts.items() if kept[name] < len(lines))
     return Pack(text=text, tokens=est_tokens(text), omitted=omitted)
