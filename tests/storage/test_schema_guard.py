@@ -206,3 +206,32 @@ def test_the_refusal_says_how_to_restore_a_copy(tmp_path: Path) -> None:
     assert "stop the daemon" in str(error)
     assert "plane.db-wal" in str(error) and "plane.db-shm" in str(error)
     assert "backups/plane-before-upgrade.db" in str(error)
+
+
+def test_a_link_at_the_temporary_name_cannot_write_outside(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.db"
+    outside.write_bytes(b"outside, untouched")
+    state = tmp_path / "state"
+    _old_database(state)
+    (state / "backups").mkdir()
+    (state / "backups" / "plane-before-upgrade.db.tmp").symlink_to(outside)
+
+    with write_connection(state) as conn:
+        assert schema_version(conn) == LATEST_VERSION
+
+    assert outside.read_bytes() == b"outside, untouched"
+    assert (state / BACKUP_BEFORE_UPGRADE).is_file()
+
+
+def test_a_link_to_a_missing_file_creates_nothing_outside(tmp_path: Path) -> None:
+    outside = tmp_path / "made-by-link.db"
+    state = tmp_path / "state"
+    _old_database(state)
+    (state / "backups").mkdir()
+    (state / "backups" / "plane-before-upgrade.db.tmp").symlink_to(outside)
+
+    with write_connection(state):
+        pass
+
+    assert not outside.exists()
+    assert (state / BACKUP_BEFORE_UPGRADE).is_file()

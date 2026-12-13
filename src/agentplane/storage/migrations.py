@@ -229,6 +229,9 @@ def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
             raise PermissionError(
                 errno.EACCES, "backups folder is not writable", str(target.parent)
             )
+        # Whatever sits at the temporary name goes first: a link there would make SQLite write
+        # its target, possibly outside the state folder. unlink removes the link, not the target.
+        tmp.unlink(missing_ok=True)
         source = sqlite3.connect(source_path)
         try:
             dest = sqlite3.connect(str(tmp))
