@@ -21,6 +21,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
 
 ### Added
+- feat(skills): six team skills (start-task, ask-master, check-others, raise-ticket, test-and-submit, hand-over-knowledge) ship in the wheel; `agentplane skill list` and `agentplane skill show <name>` print them; `agentplane join` lists them for workers
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
 - feat(domain): talk, ticket, bus, agent and knowledge rules (PR-1b) (#9)
 - feat(domain): monitor vocabulary and inbox filter (PR-1c) (#10)
