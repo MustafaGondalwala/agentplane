@@ -178,6 +178,22 @@ def _prefix(folder: Path) -> str:
         return ""
 
 
+def _refuse_unreadable(repo_root: Path, folder: Path) -> None:
+    """Refuse when the agent's folder holds files that git can no longer compare.
+
+    Skipping it would check another checkout and accept what lies in this one.
+    """
+    if not folder.is_dir() or (folder / ".git").exists():
+        return
+    left_behind = folder.parent == repo_root / ".worktrees" and any(folder.iterdir())
+    if left_behind or folder.resolve() in worktrees(repo_root):
+        raise ValueError(
+            f"cannot check the changed files: {folder} has no .git file, so git cannot read "
+            f"it. Nothing was submitted. next: run 'git worktree repair {folder}', or ask "
+            "the master before moving the folder."
+        )
+
+
 def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
     """The agent's worktree of this repository, else the repository.
 
@@ -189,6 +205,8 @@ def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
         candidates.append(repo_root / registered.strip())
     if Path(agent_id).name == agent_id:
         candidates.append(repo_root / ".worktrees" / agent_id)
+    for path in candidates:
+        _refuse_unreadable(repo_root, path)
     candidates = [path for path in candidates if (path / ".git").exists()]
     if not candidates:
         return repo_root

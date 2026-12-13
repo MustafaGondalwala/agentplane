@@ -602,3 +602,24 @@ def test_work_in_a_second_worktree_does_not_hide_the_agents_own(
         _from(flow, tid, second, ["src/a.py"])
 
     assert "(work)" in str(caught.value)
+
+
+@pytest.mark.parametrize("pruned", [False, True])
+def test_an_agents_folder_git_cannot_read_is_refused_not_skipped(
+    tmp_path: Path, pruned: bool
+) -> None:
+    repo = _project(tmp_path)
+    own = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(own))
+    flow, tid = _task(repo)
+    _write(own, "src/a.py")
+    _write(own, "src/b.py")
+    (own / ".git").unlink()
+    if pruned:
+        _git(repo, "worktree", "prune")
+    second = repo / ".worktrees" / "dev-second"
+    _git(repo, "worktree", "add", "-q", "-b", "second", str(second))
+    _write(second, "src/a.py")
+
+    with pytest.raises(ValueError, match=r"has no \.git file"):
+        _from(flow, tid, second, ["src/a.py"])
