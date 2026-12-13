@@ -17,6 +17,7 @@ from typing import Any
 
 from agentplane.services import talk
 from agentplane.services.roles import is_moderator, qa_agent, registered_master
+from agentplane.services.task_next import actor_for
 from agentplane.services.workflow import latest_verdicts, pending_reviews
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -290,11 +291,16 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         assign = f"task assign --id {task_id} --assignee <agent> --reviewer {shlex.quote(master)}"
         if qa_agent(conn) is None:
             assign += f" --qa {shlex.quote(master)}"
-        return [(master, f"give {task_id} to a worker: {_cmd(master, assign)}")]
+        return [
+            (
+                actor_for(state, worker=worker, master=master),
+                f"give {task_id} to a worker: {_cmd(master, assign)}",
+            )
+        ]
     if state in ("assigned", "planning") and worker:
         return [
             (
-                worker,
+                actor_for(state, worker=worker, master=master),
                 f"read the task: {show} then send your plan (write no code yet): "
                 f"{plan_command(worker, task_id)}",
             )
@@ -313,7 +319,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         lesson = _lesson_request(conn, task_id, worker, master, start)
         return [
             (
-                worker,
+                actor_for(state, worker=worker, master=master),
                 f"{start} {_goal(conn, task)} Read the plan and any findings: {show} Do each step "
                 f"and run its check, then: {work_command(worker, task_id)}{lesson}",
             )
@@ -323,7 +329,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     if state == "final_gate":
         return [
             (
-                master,
+                actor_for(state, worker=worker, master=master),
                 f"tell the human: approve Gate 2 for {task_id} in the dashboard. "
                 "You cannot approve it.",
             )
