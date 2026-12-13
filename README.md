@@ -144,8 +144,12 @@ without it, uv may pick a newer one:
 uv tool install --reinstall --python 3.12 git+https://github.com/MustafaGondalwala/agentplane
 ```
 
-If you work from a clone, pull it first, then install from the clone itself, not from GitHub. Run this inside the
-clone:
+If you work from a clone, pull it and install from the clone itself, not from GitHub. The URL form above would
+install from GitHub instead. Run these inside the clone:
+
+```sh
+git pull
+```
 
 ```sh
 uv tool install --reinstall --python 3.12 .
