@@ -47,7 +47,7 @@ from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import knowledge as repo
 from agentplane.storage.repositories import settings as settings_repo
 
-__all__ = ["KnowledgeStore"]
+__all__ = ["KnowledgeStore", "read_bank"]
 
 _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
@@ -72,6 +72,111 @@ def _thread_lock(key: str) -> threading.Lock:
             lock = threading.Lock()
             _thread_locks[key] = lock
         return lock
+
+
+def read_bank(root: Path, *, limit: int = 50) -> dict[str, Any]:
+    """Entries with their status and the waiting candidates, newest first.
+
+    Reads the two files under ``root/.agentplane/knowledge`` and writes nothing. A
+    missing file is an empty list. A file or line that cannot be read is named in
+    ``warnings``, not raised.
+    """
+    root = _require_path(root, "root")
+    directory = root / ".agentplane" / "knowledge"
+    warnings: list[str] = []
+    entries = _bank_entries(_bank_text(root, directory / _ENTRIES, warnings), warnings)
+    candidates = _bank_candidates(_bank_text(root, directory / _CANDIDATES, warnings), warnings)
+    return {
+        "entries": entries[:limit],
+        "candidates": candidates[:limit],
+        "total_entries": len(entries),
+        "total_candidates": len(candidates),
+        "warnings": warnings,
+    }
+
+
+def _bank_text(root: Path, path: Path, warnings: list[str]) -> str:
+    if not path.is_file():
+        return ""
+    if not is_inside(root, path):
+        warnings.append(f"{path.name} leads outside the repository and was not read")
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        _log.warning("knowledge file unreadable at %s: %s", path, exc)
+        warnings.append(f"{path.name} could not be read")
+        return ""
+
+
+def _bank_entries(text: str, warnings: list[str]) -> list[dict[str, Any]]:
+    try:
+        records = fold_jsonl(text)
+    except KnowledgeError as exc:
+        _log.warning("knowledge entries could not be folded: %s", exc)
+        # A later line may have withdrawn an entry, so none is shown.
+        warnings.append(f"{_ENTRIES} could not be read: fix the broken line in that file")
+        return []
+    lines = text.splitlines()
+    rows = []
+    for record in records:
+        raw = json.loads(lines[record.line_no - 1])
+        rows.append(_bank_row(raw, record.record_id, record.status))
+    return sorted(rows, key=lambda row: row["at"], reverse=True)
+
+
+def _bank_candidates(text: str, warnings: list[str]) -> list[dict[str, Any]]:
+    rows, bad = [], 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            raw = None
+        if not isinstance(raw, dict):
+            bad += 1
+            continue
+        rows.append(_bank_row(raw, str(raw.get("id") or ""), "proposed"))
+    if bad:
+        warnings.append(f"{_CANDIDATES}: {bad} line(s) could not be read")
+    return sorted(rows, key=lambda row: row["at"], reverse=True)
+
+
+def _bank_row(raw: Mapping[str, Any], entry_id: str, status: str) -> dict[str, Any]:
+    scopes = raw.get("scopes") or raw.get("scope")
+    return {
+        "id": entry_id,
+        "kind": str(raw.get("kind") or ""),
+        "scopes": [str(item) for item in scopes] if isinstance(scopes, list) else [],
+        "title": str(raw.get("title") or ""),
+        "summary": str(raw.get("summary") or ""),
+        "evidence": _bank_evidence(raw.get("evidence")),
+        "author": str(raw.get("author") or ""),
+        "status": status,
+        "at": str(raw.get("verified_at") or raw.get("updated_at") or raw.get("at") or ""),
+    }
+
+
+def _bank_evidence(evidence: object) -> list[dict[str, Any]]:
+    """Every stored evidence shape as ``{path, start_line, end_line}``."""
+    if not isinstance(evidence, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for item in evidence:
+        if isinstance(item, str):
+            rows.append({"path": item, "start_line": None, "end_line": None})
+        elif isinstance(item, Mapping):
+            path = item.get("path") or item.get("ref")
+            if isinstance(path, str):
+                rows.append(
+                    {
+                        "path": path,
+                        "start_line": item.get("start_line"),
+                        "end_line": item.get("end_line"),
+                    }
+                )
+    return rows
 
 
 class KnowledgeStore:

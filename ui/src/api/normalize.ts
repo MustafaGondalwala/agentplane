@@ -967,5 +967,8 @@ export function normalizeKnowledge(body: unknown): KnowledgeModel {
     candidates: asRows(nested.candidates ?? row.candidates)
       .map(mapKnowledgeCandidate)
       .filter((item): item is KnowledgeCandidate => item !== null),
+    total_entries: numOrNull(row.total_entries) ?? undefined,
+    total_candidates: numOrNull(row.total_candidates) ?? undefined,
+    warnings: Array.isArray(row.warnings) ? row.warnings.map((value) => str(value)) : [],
   };
 }

@@ -442,6 +442,9 @@ export interface KnowledgeCandidate {
 export interface KnowledgeModel extends ReadMeta {
   entries: KnowledgeEntry[];
   candidates: KnowledgeCandidate[];
+  total_entries?: number | undefined;
+  total_candidates?: number | undefined;
+  warnings?: string[] | undefined;
 }
 
 export type LoadPhase = "loading" | "error" | "ready";

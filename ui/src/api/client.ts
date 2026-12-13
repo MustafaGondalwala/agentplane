@@ -239,10 +239,10 @@ export async function loadKnowledge(projectId: string): Promise<KnowledgeModel> 
       await requestJson(projectPath(projectId, "knowledge"), { projectId }),
     );
   } catch (err) {
-    // The daemon has no knowledge route yet. Say so; never fill the page with sample entries.
+    // A daemon older than this page. Say so; never fill the page with sample entries.
     if (err instanceof ApiClientError && err.status === 404) {
       throw new ApiClientError(
-        "The dashboard cannot list knowledge yet. Entries are in .agentplane/knowledge/ in the repository.",
+        "The running daemon cannot list knowledge. Restart it to get the current version.",
         err.code,
         err.status,
         false,
