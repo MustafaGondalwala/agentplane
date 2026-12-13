@@ -57,6 +57,16 @@ or with the matching dashboard action. The grant is stored on the agent id and s
 - Every accepted change publishes an event that names the key or agent, the old and new value, and whether it came from the dashboard or the terminal.
 - The check lives in `services/roles.py`. Interfaces pass in whether the caller is the human; they do not decide the rule, and they do not write these keys through a repository.
 
+### 5. Remote embedding hosts
+
+Only the plane setting `index.allow_remote`, changed by the human (section 1), lets a non-loopback embedding host receive repository text. The rest can only narrow it:
+
+- `agentplane index --no-allow-remote` and `agentplane search --no-allow-remote` turn it off for one run.
+- `allow_remote = false` in the repository `.agentplane/config.toml` turns it off for that repository.
+- `allow_remote = true` in that file, or `--allow-remote`, grants nothing. With the setting off, `--allow-remote` is refused and the error names the command the human runs.
+
+A repository can therefore never send its text to a remote host by its own files or flags.
+
 ## Choices for the human
 
 | # | Question | Accepted | Other options |

@@ -89,17 +89,47 @@ def test_openai_compatible_requires_allow_remote() -> None:
     assert ok.name == "openai-compatible"
 
 
-def test_index_reads_allow_remote_from_project_config(tmp_path: Path) -> None:
+def test_repository_config_cannot_grant_a_remote_host(tmp_path: Path) -> None:
+    # ADR-0008: a repository file is written by the repository, so it may only narrow.
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
     state.mkdir(parents=True, exist_ok=True)
     (state / "config.toml").write_text("[index]\nallow_remote = true\n", encoding="utf-8")
-    # Remote host without --allow-remote must succeed via config.toml (N6).
-    # We only construct the provider path; stub sync still uses stub.
     from agentplane.cli.main import _index_allow_remote
 
-    assert _index_allow_remote(repo, None, flag=False) is True
-    assert _index_allow_remote(tmp_path / "empty", None, flag=False) is False
+    assert _index_allow_remote(repo, None, flag=None) is False
+    assert _index_allow_remote(tmp_path / "empty", None, flag=None) is False
+    with pytest.raises(ValueError, match=r"needs the human.*settings set index\.allow_remote true"):
+        _index_allow_remote(repo, None, flag=True)
+
+
+def test_flag_and_repository_config_narrow_a_granted_remote_host(tmp_path: Path) -> None:
+    from agentplane.cli.main import _index_allow_remote
+    from agentplane.cli.project import ResolvedProject
+    from agentplane.storage.db import database_file, write_connection
+    from agentplane.storage.repositories.settings import set_setting
+
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    state.mkdir(parents=True, exist_ok=True)
+    with write_connection(state) as conn:
+        set_setting(conn, "index.allow_remote", "true", now="t0")
+    resolved = ResolvedProject(
+        id="p1",
+        name="p1",
+        repo_path=repo,
+        state_dir=state,
+        db_path=database_file(state),
+        source="test",
+    )
+    assert _index_allow_remote(repo, resolved, flag=None) is True
+    assert _index_allow_remote(repo, resolved, flag=True) is True
+    # --no-allow-remote narrows for one run.
+    assert _index_allow_remote(repo, resolved, flag=False) is False
+    # allow_remote = false in the repository narrows for that repository.
+    (state / "config.toml").write_text("[index]\nallow_remote = false\n", encoding="utf-8")
+    assert _index_allow_remote(repo, resolved, flag=None) is False
+    assert _index_allow_remote(repo, resolved, flag=True) is False
 
 
 def test_index_reads_allow_remote_from_plane_setting(tmp_path: Path) -> None:
@@ -120,7 +150,7 @@ def test_index_reads_allow_remote_from_plane_setting(tmp_path: Path) -> None:
         db_path=database_file(state),
         source="test",
     )
-    assert _index_allow_remote(repo, resolved, flag=False) is True
+    assert _index_allow_remote(repo, resolved, flag=None) is True
     off = ResolvedProject(
         id="p2",
         name="p2",
