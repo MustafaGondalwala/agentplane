@@ -5,6 +5,9 @@ import { useRead } from "../api/useRead";
 import { ErrorState, LoadingState } from "../components/states";
 import { useProject } from "../project-context";
 
+// Wrap long lines so the page never grows past the screen.
+const WRAP = { whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxWidth: "100%", overflowX: "auto" } as const;
+
 export const JOIN_ROLES = ["master", "worker", "qa", "research"] as const;
 
 /** One loaded text: the prompt with a copy button, and the context pack under it. */
@@ -23,11 +26,11 @@ export function JoinText({ view }: { view: JoinView }) {
             Copy prompt
           </button>
         </p>
-        <pre class="mono join-text">{view.prompt}</pre>
+        <pre class="mono join-text" style={WRAP}>{view.prompt}</pre>
       </section>
       <section aria-labelledby="pack-heading">
         <h2 id="pack-heading">Context pack ({view.context.tokens} tokens)</h2>
-        <pre class="mono join-text">{view.context.text}</pre>
+        <pre class="mono join-text" style={WRAP}>{view.context.text}</pre>
       </section>
     </>
   );
