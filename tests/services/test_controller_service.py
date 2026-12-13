@@ -485,7 +485,7 @@ def test_repeated_master_nudges_escalate_to_the_human(tmp_path: Path) -> None:
     # ap-qa's repeated nudges go to the master; the master's own go to the human.
     assert {"from_agent": "controller", "to_agent": "human"} in rows
     assert all(r["from_agent"] != r["to_agent"] for r in rows)
-    assert len(_nudges_to(tmp_path, "master-1")) == 2
+    assert len(_nudges_to(tmp_path, "master-1")) == 3
     assert task_id
 
 
