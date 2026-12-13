@@ -27,11 +27,16 @@ from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import tickets as repo
+from agentplane.storage.repositories import workflow as workflow_repo
 from agentplane.storage.repositories.settings import get_setting
 
-__all__ = ["TicketDesk", "inbox_items", "waiting_items"]
+__all__ = ["TicketDesk", "follow_task", "inbox_items", "waiting_items"]
 
 _OPEN_STATES: tuple[str, ...] = tuple(s for s in TICKET_STATES if s not in TERMINAL_STATES)
+_ENDED_TASK_STATES: tuple[str, ...] = ("done", "cancelled")
+_WORKING_TASK_STATES: tuple[str, ...] = ("in_progress", "in_review", "final_gate")
+_PLANNING_TASK_STATES: tuple[str, ...] = ("assigned", "planning", "plan_review")
+_LINK_NOTE = "promoted to task {}"
 
 
 def _norm_list(items: Sequence[Any] | None) -> list[str]:
@@ -104,6 +109,17 @@ class TicketDesk:
         if row is None:
             raise KeyError(f"unknown concern: {concern_id}")
         return row
+
+    @staticmethod
+    def _refuse_while_task_open(conn: sqlite3.Connection, tk: dict[str, Any], what: str) -> None:
+        """A linked ticket moves with its task, so no verb may step around the task's gates."""
+        task_id = tk.get("task_id")
+        task = workflow_repo.get_task(conn, task_id) if task_id else None
+        if task is not None and task["state"] not in _ENDED_TASK_STATES:
+            raise ValueError(
+                f"cannot {what} {tk['ticket_id']}: it follows task {task_id}, which is "
+                f"{task['state']}. Work on the task instead"
+            )
 
     def _eta_iso(self, eta_minutes: float | None) -> str:
         if eta_minutes is None or str(eta_minutes).strip() == "" or float(eta_minutes) <= 0:
@@ -265,6 +281,7 @@ class TicketDesk:
         owner = owner.strip()
         if not owner:
             raise ValueError("owner is required")
+        self._refuse_while_task_open(conn, tk, "assign")
         self._move(
             conn,
             tk,
@@ -519,6 +536,7 @@ class TicketDesk:
             tk = self._ticket(conn, ticket_id)
             if actor != tk["owner"]:
                 raise PermissionError(f"only the owner ({tk['owner']}) can start {ticket_id}")
+            self._refuse_while_task_open(conn, tk, "start")
             self._move(
                 conn,
                 tk,
@@ -546,6 +564,7 @@ class TicketDesk:
                 raise PermissionError(
                     f"only the owner ({tk['owner']}) can update the ETA of {ticket_id}"
                 )
+            self._refuse_while_task_open(conn, tk, "set an ETA on")
             if tk["state"] not in ("assigned", "fixing"):
                 raise ValueError(
                     f"{ticket_id} is {tk['state']!r}; ETAs apply while assigned (queued) or fixing"
@@ -584,6 +603,7 @@ class TicketDesk:
             tk = self._ticket(conn, ticket_id)
             if actor != tk["owner"]:
                 raise PermissionError(f"only the owner ({tk['owner']}) can mark {ticket_id} fixed")
+            self._refuse_while_task_open(conn, tk, "mark fixed")
             mode = get_setting(conn, "knowledge.require_report")
             report, warn = closing_report(knowledge, require=mode)
             if warn:
@@ -764,9 +784,10 @@ class TicketDesk:
                 actor=actor,
                 from_state=tk["state"],
                 to_state=tk["state"],
-                note=f"promoted to task {task_id}",
+                note=_LINK_NOTE.format(task_id),
                 created_at=now,
             )
+            follow_task(conn, task_id, now=now)
             return self._ticket(conn, ticket_id)
 
     def sweep_nudges(self) -> dict[str, list[str]]:
@@ -776,6 +797,9 @@ class TicketDesk:
             return out
         now = self._clock()
         with write_connection(self.state_dir) as conn:
+            # Catches up links made before tickets followed their task.
+            for task_id in sorted({tk["task_id"] for tk in repo.following(conn)}):
+                follow_task(conn, task_id, now=iso(now))
             ack_minutes = float(get_setting(conn, "ack_minutes") or 10)
             master = master_address(conn)
             for tk in repo.assigned_without_ack(conn):
@@ -867,6 +891,113 @@ class TicketDesk:
         out = dict(by_state)
         out["open_concerns"] = open_concerns
         return out
+
+
+def follow_task(conn: sqlite3.Connection, task_id: str, *, now: str) -> None:
+    """Bring every ticket linked to a task in line with it. Safe to repeat.
+
+    The task's assignee owns the ticket; planning is ``assigned`` and work up to Gate 2 is
+    ``fixing``. A done task hands the ticket to QA as ``fixed``, once; a cancelled task
+    returns it to ``triaged`` and drops the link. QA still verifies and the master closes.
+    """
+    task = workflow_repo.get_task(conn, task_id)
+    if task is None:
+        return
+    for tk in repo.following(conn, task_id):
+        state, assignee = task["state"], task["assignee"]
+        if state == "blocked":
+            state = task["prev_state"] or "planning"
+        if state == "cancelled":
+            _cancel_link(conn, tk, task_id, now)
+        elif state == "done":
+            _hand_to_qa(conn, tk, task_id, assignee, now)
+        elif assignee and state in (*_PLANNING_TASK_STATES, *_WORKING_TASK_STATES):
+            target = "fixing" if state in _WORKING_TASK_STATES else "assigned"
+            # A wider plan sends a task back to Gate 1; the work on the ticket goes on.
+            if tk["state"] == "fixing" and tk["owner"] == assignee:
+                target = "fixing"
+            if (tk["state"], tk["owner"]) != (target, assignee):
+                _follow(
+                    conn,
+                    tk,
+                    target,
+                    f"follows task {task_id} ({task['state']})",
+                    now,
+                    owner=assignee,
+                    eta_at=None,
+                )
+
+
+def _follow(
+    conn: sqlite3.Connection,
+    tk: dict[str, Any],
+    to_state: str,
+    note: str,
+    now: str,
+    **fields: Any,
+) -> None:
+    repo.update_ticket_fields(
+        conn, tk["ticket_id"], {"state": to_state, "updated_at": now, **fields}
+    )
+    repo.insert_ticket_event(
+        conn,
+        ticket_id=tk["ticket_id"],
+        actor="agent_plane",
+        from_state=tk["state"],
+        to_state=to_state,
+        note=note,
+        created_at=now,
+    )
+
+
+def _cancel_link(conn: sqlite3.Connection, tk: dict[str, Any], task_id: str, now: str) -> None:
+    _follow(
+        conn,
+        tk,
+        "reported" if tk["state"] == "reported" else "triaged",
+        f"task {task_id} was cancelled",
+        now,
+        task_id=None,
+        owner=None,
+        assigned_at=None,
+        eta_at=None,
+    )
+
+
+def _hand_to_qa(
+    conn: sqlite3.Connection,
+    tk: dict[str, Any],
+    task_id: str,
+    assignee: str | None,
+    now: str,
+) -> None:
+    events = repo.ticket_events(conn, tk["ticket_id"])
+    link = _LINK_NOTE.format(task_id)
+    since = next((i for i, e in enumerate(events) if e["note"] == link), 0)
+    if any(e["to_state"] == "fixed" for e in events[since:]):
+        return  # QA sent it back: the owner fixes it on the ticket from here.
+    _follow(
+        conn,
+        tk,
+        "fixed",
+        f"task {task_id} passed Gate 2",
+        now,
+        owner=assignee or tk["owner"],
+        eta_at=None,
+    )
+    to_agent = qa_agent(conn) or master_address(conn)
+    if to_agent:
+        text = f"verify fix on main: {tk['title']} (task {task_id} passed Gate 2)"
+        bus.publish(
+            conn,
+            channel="ticket",
+            from_agent="agent_plane",
+            to_agent=to_agent,
+            kind="ticket.fixed",
+            summary=f"[{tk['ticket_id']}|{tk['severity']}] {clip(text)}",
+            payload={"ticket_id": tk["ticket_id"], "state": "fixed", "module": tk.get("module")},
+            now=now,
+        )
 
 
 def _needs_owner(conn: sqlite3.Connection, row: dict[str, Any], agent_id: str, now: str) -> bool:
