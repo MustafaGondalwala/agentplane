@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, json_object
+from agentplane.cli.verbs import AddParser, json_object, minutes_value
 from agentplane.domain.tickets import CONCERN_STATUSES, SEVERITIES
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -61,7 +61,9 @@ def add_parsers(add: AddParser, sub: Any) -> None:
 
     for name, help_text in (("start", "Owner: start fixing"), ("eta", "Owner: post a new ETA")):
         sp = verb(name, help_text)
-        sp.add_argument("--eta", type=float, required=True, help="Minutes until fixed")
+        sp.add_argument(
+            "--eta", type=minutes_value, required=True, help="Minutes until fixed (5 or 5m)"
+        )
         sp.add_argument("--note", default="")
 
     sp = verb("fixed", "Owner: hand the fix to QA")
