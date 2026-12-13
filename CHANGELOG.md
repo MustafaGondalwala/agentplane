@@ -23,6 +23,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - An assignee can widen a plan in progress with a new `submit-plan` and Gate 1. `task submit-work` no longer counts files that were already changed at approval, or files in the plan of a task worked on at the same time.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
 - A context pack no longer spends half its size on agents that are not there: it lists only agents that are listening or working, plus a live master, and counts the rest. With more than five matching knowledge entries it shows titles and the command that prints them in full.
+- A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
 
 ### Added
 - feat(skills): six team skills (start-task, ask-master, check-others, raise-ticket, test-and-submit, hand-over-knowledge) ship in the wheel; `agentplane skill list` and `agentplane skill show <name>` print them; `agentplane join` lists them for workers
