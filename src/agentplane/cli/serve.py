@@ -43,6 +43,9 @@ _NEXT_DETACH = "agentplane serve --detach"
 _WAIT_S = 45.0
 # Extra time after the pidfile appears while build_daemon finishes.
 _PORT_GRACE_S = 30.0
+# When the port is open but daemon.log cannot be read or is gone, the banner can never
+# appear in it: report success after this short wait instead of the whole start timeout.
+_LOG_UNREADABLE_WAIT_S = 1.5
 
 
 def daemon_runtime_dir(config_path: Path | None) -> Path:
@@ -227,6 +230,7 @@ def start_detached(
     spawned = _spawn_detached(cmd, log_path, _daemon_child_env(), stdin_text=code)
     deadline = time.monotonic() + wait_s
     saw_pid = False
+    port_seen_at: float | None = None
     while time.monotonic() < deadline:
         pid = read_daemon_pid(config_path)
         if pid is not None:
@@ -234,17 +238,23 @@ def start_detached(
                 saw_pid = True
                 # Pid is written before build_daemon; give the bind more time.
                 deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
-            if port_open(port) and _log_ready(log_path, log_offset):
-                if code and link_to is not None:
-                    link_to.write(f"Open dashboard: http://127.0.0.1:{port}/pair#{code}\n")
-                    link_to.flush()
-                return {
-                    "ok": True,
-                    "already": False,
-                    "pid": pid,
-                    "detail": f"daemon started (pid {pid})",
-                    "next": None,
-                }
+            if port_open(port):
+                port_seen_at = time.monotonic() if port_seen_at is None else port_seen_at
+                log_gone = (
+                    not _log_readable(log_path)
+                    and time.monotonic() - port_seen_at >= _LOG_UNREADABLE_WAIT_S
+                )
+                if _log_ready(log_path, log_offset) or log_gone:
+                    if code and link_to is not None:
+                        link_to.write(f"Open dashboard: http://127.0.0.1:{port}/pair#{code}\n")
+                        link_to.flush()
+                    return {
+                        "ok": True,
+                        "already": False,
+                        "pid": pid,
+                        "detail": f"daemon started (pid {pid})",
+                        "next": None,
+                    }
         time.sleep(0.05)
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
     notes = [_child_status(spawned), _log_excerpt(log_path)]
@@ -412,6 +422,15 @@ def _log_ready(path: Path, offset: int) -> bool:
     except OSError:
         return False
     return "Dashboard link not written:" in chunk or "Open dashboard:" in chunk
+
+
+def _log_readable(path: Path) -> bool:
+    """True when daemon.log exists and this process may read it."""
+    try:
+        with path.open("rb"):
+            return True
+    except OSError:
+        return False
 
 
 def _log_excerpt(path: Path, *, limit: int = 300) -> str:

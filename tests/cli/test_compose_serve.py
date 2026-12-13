@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -172,6 +173,37 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
         assert "agentplane serve --detach" in blocked["detail"]
     finally:
         held.close()
+
+
+def test_a_deleted_log_does_not_stall_a_start_that_is_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # daemon.log is removed while the daemon starts: the port opens, the banner can never
+    # be read, and the start must report success after the short wait, not the full one.
+    from agentplane.cli import serve
+
+    real_spawn = serve._spawn_detached
+
+    def spawn_then_delete_log(
+        cmd: list[str], log_path: Path, env: dict[str, str], **kwargs: Any
+    ) -> Any:
+        spawned = real_spawn(cmd, log_path, env, **kwargs)
+        log_path.unlink(missing_ok=True)
+        return spawned
+
+    monkeypatch.setattr(serve, "_spawn_detached", spawn_then_delete_log)
+    started_at = time.monotonic()
+    started = start_detached(
+        port=_free_port(),
+        config_path=tmp_path / "cfg" / "config.toml",
+        interval_s=60.0,
+        wait_s=60.0,
+    )
+    try:
+        assert started["ok"] is True, started
+        assert time.monotonic() - started_at < 30
+    finally:
+        _stop(started.get("pid"))
 
 
 def test_detached_daemon_does_not_import_from_the_working_directory(
