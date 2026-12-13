@@ -61,10 +61,11 @@ def registered_master(
     """The master agent to address, from the registry.
 
     ``me`` when it is a master. Else ``created_by`` (the master that made the task) when
-    it is a master that is not offline or quarantined. Else the master active most
-    recently that is not offline, stale or quarantined. Else the first master. None when
-    no master is registered; callers pick their own fallback (the ``master_address``
-    alias is not a registered agent and may not review).
+    it is live: not offline, stale or quarantined. Else the live master active most
+    recently. With none live, the one active most recently that is not offline or
+    quarantined. Else, when no activity tells them apart, the first master. None when no
+    master is registered; callers pick their own fallback (the ``master_address`` alias
+    is not a registered agent and may not review).
     """
     if me and me != HUMAN and is_moderator(conn, me):
         return me
@@ -90,11 +91,10 @@ def registered_master(
         present.append((activity, agent_id))
         if row["status"] != "stale" and current - activity < stale_after:
             live.append((activity, agent_id))
-    if any(agent_id == created_by for _, agent_id in present):
+    if any(agent_id == created_by for _, agent_id in live):
         return created_by
-    if live:
-        return max(live, key=lambda item: item[0])[1]
-    return str(masters[0]["agent_id"])
+    best = live or present
+    return max(best, key=lambda item: item[0])[1] if best else str(masters[0]["agent_id"])
 
 
 def qa_agent(conn: sqlite3.Connection) -> str | None:

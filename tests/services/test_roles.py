@@ -82,7 +82,7 @@ def _master_agent(
 
 @pytest.mark.parametrize(
     ("creator_status", "expected"),
-    [("idle", "old"), ("stale", "old"), ("offline", "new"), ("quarantined", "new")],
+    [("idle", "old"), ("stale", "new"), ("offline", "new"), ("quarantined", "new")],
 )
 def test_the_master_that_made_the_task_comes_first(
     tmp_path: Path, creator_status: str, expected: str
@@ -103,9 +103,30 @@ def test_without_the_creator_the_latest_active_master_is_chosen(tmp_path: Path) 
         assert registered_master(conn, "quiet", now=NOW) == "quiet"
 
 
-def test_with_no_active_master_the_first_one_is_chosen(tmp_path: Path) -> None:
+def test_with_nobody_live_the_most_recent_master_is_chosen(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         assert registered_master(conn, now=NOW) is None
         _master_agent(conn, "first", minutes_ago=90, status="idle")
         _master_agent(conn, "second", minutes_ago=80, status="stale")
+        assert registered_master(conn, now=NOW) == "second"
+
+
+def test_an_old_creator_does_not_beat_a_live_master(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "silent", minutes_ago=6 * 24 * 60, status="idle")
+        _master_agent(conn, "live", minutes_ago=5, status="idle")
+        assert registered_master(conn, created_by="silent", now=NOW) == "live"
+
+
+def test_with_everyone_quiet_the_creator_that_is_older_does_not_win(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "old", minutes_ago=6 * 24 * 60, status="idle")
+        _master_agent(conn, "recent", minutes_ago=120, status="idle")
+        assert registered_master(conn, created_by="old", now=NOW) == "recent"
+
+
+def test_with_no_activity_known_the_first_master_is_chosen(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "first", minutes_ago=30, status="offline")
+        _master_agent(conn, "second", minutes_ago=5, status="quarantined")
         assert registered_master(conn, now=NOW) == "first"

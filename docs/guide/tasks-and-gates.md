@@ -89,8 +89,9 @@ The daemon sweeps every project every 10 seconds (`agentplane serve --interval`)
 A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
 
 The wait for QA starts again when the code review passes. The master is a registered master-tier agent (for example `master-1`), not the `master_address` alias. With
-more than one, it is the master that created the task unless that one is offline or quarantined, else the
-one active most recently that is not offline, stale or quarantined, else the first. A verdict of the other
+more than one, it is the master that created the task when that one is live (not offline, stale or
+quarantined), else the live master active most recently. With none live, it is the one active most recently
+that is not offline or quarantined, and the first registered one only when no activity is known. A verdict of the other
 kind starts a new cycle for a still-pending item, so its nudge and escalation counts restart.
 
 An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.
