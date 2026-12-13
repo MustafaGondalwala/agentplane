@@ -883,6 +883,25 @@ class WorkflowEngine:
                 raise KeyError(f"missing task for gate {gate_id}: {task_id}")
             gate_type = gate["gate_type"]
             payload = gate["payload"] if isinstance(gate["payload"], dict) else {}
+            task_state = str(task["state"])
+            if gate_type == "final_go_ahead":
+                if task_state != "final_gate":
+                    raise ValueError(
+                        f"cannot decide Gate 2 for {task_id}: task is {task_state!r}, "
+                        "expected 'final_gate'"
+                    )
+            elif gate_type == "plan_approval":
+                widening = any(
+                    p["status"] == "approved" and p["plan_id"] != payload.get("plan_id")
+                    for p in repo.plans_for_task(conn, task_id)
+                )
+                allowed_states = (
+                    ("plan_review", "in_progress", "in_review", "in_qa", "final_gate")
+                    if widening
+                    else ("plan_review",)
+                )
+                if task_state not in allowed_states:
+                    raise ValueError(f"cannot decide Gate 1 for {task_id}: task is {task_state!r}")
             assignee = task["assignee"] or gate["requested_by"]
 
             repo.decide_gate_row(
@@ -1448,6 +1467,14 @@ class WorkflowEngine:
                 raise ValueError(f"cannot cancel {task_id}: it is {task['state']!r}")
             repo.set_task_state_and_lease(
                 conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
+            )
+            repo.close_pending_gates(
+                conn,
+                task_id,
+                status="cancelled",
+                decided_by=actor,
+                decision_note=f"task cancelled: {reason}",
+                decided_at=now,
             )
             self._recompute_goal_in_tx(conn, task["goal_id"], actor, now=now)
             tickets.follow_task(conn, task_id, now=now)

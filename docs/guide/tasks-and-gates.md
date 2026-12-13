@@ -6,7 +6,8 @@ A task moves through these states:
 (**Gate 2**) → `done`
 
 You, the human, decide both gates. Gate 1 approves the plan before any code is written. Gate 2 approves
-the finished work after a code review and a QA test have both passed.
+the finished work after a code review and a QA test have both passed. Cancelling a task closes any
+pending gates on it, and a gate decision is refused when the task is no longer in that gate's state.
 
 ## Commands
 
