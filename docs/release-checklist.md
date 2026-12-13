@@ -39,14 +39,14 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 |---|---|---|
 | Build backend is `hatchling`, with a `src/` layout and an `agentplane` console script | Repo proves it | `pyproject.toml`: `build-backend = "hatchling.build"`, `packages = ["src/agentplane"]`, `[project.scripts] agentplane`. |
 | Runtime dependencies are empty | Repo proves it | `pyproject.toml`: `dependencies = []`. |
-| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Unverified | `pyproject.toml` lists `artifacts = ["src/agentplane/web/**"]`. CI builds the UI with pnpm in `.github/workflows/ci.yml`. No wheel build has been checked against this item. |
+| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Repo proves it | `ui/vite.config.ts` sets `outDir: "../src/agentplane/web"`. `pyproject.toml` lists `artifacts = ["src/agentplane/web/**"]`, and the sdist carries the built dashboard, so the wheel built from it does too (#159). No wheel build run is recorded. |
 | `src/agentplane/web/` is gitignored | Repo proves it | `.gitignore` contains `src/agentplane/web/`. |
 
 ## D. Release verification (releasing standard §2)
 
 | Item | Status | Evidence |
 |---|---|---|
-| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Unverified | `.github/workflows/ci.yml` job `check`, steps "Typecheck, test, and build UI" and "Build wheel and check contents". The standard names this job "ui build, test, and wheel content", which does not match the CI job name. |
+| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Repo proves it (the check covers `index.html` only, not static assets) | `.github/workflows/ci.yml` job `check`, steps "Typecheck, test, and build UI" and "Build wheel and check contents", which greps the wheel for `agentplane/web/index.html` (#33; single job per PR in #123; sdist fix in #159). The standard names this job "ui build, test, and wheel content", which does not match the CI job name. |
 | `ruff`, `mypy`, and `pytest` pass on the release commit | Unverified | CI runs `ruff check .`, `ruff format --check .`, `mypy`, and `pytest --cov`. The standard names `ruff check src tests` and `mypy src`. Reconcile the two before tagging. |
 | Coverage is at least 85% | Unverified | `pyproject.toml` sets `fail_under = 85`. No coverage run is recorded. |
 | Platform target is macOS only | Unverified | The standard says "v0.1 platform target", and roadmap P0 is macOS. Update the standard's wording for 1.0.0. |
