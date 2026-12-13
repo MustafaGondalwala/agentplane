@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12:39 UTC), including those that reached `main` through a stacked branch.
 
 ### Changed
+- PR titles, bodies, branch names and commit messages must not name an agent or model, or carry AI co-author or Generated-with lines (ADR-0010). A `pr-text` CI check enforces it. Commit attribution (K12) is amended.
 - MCP is HTTP only (owner decision 2026-12-13, ADR-0009). `agentplane init` writes only the `agentplane` HTTP entry and removes the old `agentplane-stdio` entry it wrote earlier; `agentplane mcp` and `mcp/stdio.py` are removed and the command exits 2 with a message; `agentplane mcp-headers` names `agentplane serve --detach` when the daemon is down. The direct-database CLI fallback is unchanged.
 
 ### Fixed
