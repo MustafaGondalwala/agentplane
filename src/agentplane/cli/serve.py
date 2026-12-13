@@ -196,9 +196,15 @@ def start_detached(
         detail = port_busy_detail(port, config_path)
         return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
     directory = daemon_runtime_dir(config_path)
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
     log_path = daemon_log_path(config_path)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        with log_path.open("a"):
+            pass
+    except PermissionError as exc:
+        # Readable but not writable, as an app's sandbox may leave it.
+        raise config_blocked("write", directory / log_path.name) from exc
     cmd = [
         sys.executable,
         "-u",

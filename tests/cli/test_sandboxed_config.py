@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -92,6 +93,24 @@ def test_an_unreadable_pidfile_starts_no_second_daemon(
     assert pidfile.read_text(encoding="utf-8") == f"{os.getpid()}\n"
 
 
+def test_a_folder_that_may_not_be_written_starts_no_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(*_args: object) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("agentplane.cli.serve.os.chmod", refuse)
+    monkeypatch.setattr("agentplane.cli.serve._spawn_detached", refuse)
+    config = tmp_path / "config.toml"
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    assert serve_main(["--detach", "--port", str(port), "--config", str(config)]) == 1
+    err = capsys.readouterr().err
+    assert "config_unreadable" in err and f"write {tmp_path}" in err and "Errno" not in err
+    assert not daemon_pid_path(config).exists()
+
+
 @pytest.mark.skipif(shutil.which("sandbox-exec") is None, reason="macOS only")
 def test_under_a_real_sandbox(tmp_path: Path) -> None:
     repo = tmp_path.resolve() / "repo"
@@ -116,3 +135,26 @@ def test_under_a_real_sandbox(tmp_path: Path) -> None:
         pytest.skip("sandbox-exec cannot run here")
     assert done.returncode == 1
     assert "config_unreadable" in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.skipif(shutil.which("sandbox-exec") is None, reason="macOS only")
+def test_serve_detach_under_a_sandbox_that_forbids_writing(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "home"
+    home.mkdir()
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    profile = f'(version 1)(allow default)(deny file-write* (subpath "{home}"))'
+    run = "import sys; from agentplane.cli.serve import main; sys.exit(main())"
+    command = [sys.executable, "-c", run, "--detach", "--port", str(port)]
+    done = subprocess.run(  # noqa: S603
+        ["sandbox-exec", "-p", profile, *command, "--config", str(home / "config.toml")],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if "sandbox-exec: " in done.stderr:
+        pytest.skip("sandbox-exec cannot run here")
+    assert done.returncode == 1
+    assert "config_unreadable" in done.stderr and "Errno" not in done.stderr
