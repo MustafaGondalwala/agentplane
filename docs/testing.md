@@ -204,6 +204,9 @@ counts when any expected file is among the first ten hits.
 | Query set | Provider | Keyword recall@10 | Hybrid recall@10 |
 |---|---|---|---|
 | fixture, 50 questions, 54 chunks | `none` | 0.94 | not measured |
+| fixture, 50 questions, 54 chunks | `ollama` (`nomic-embed-text`) | 0.94 | 0.98 |
+| this repository at `f331c8e`, 50 questions, 2484 chunks | `none` | 0.48 | not measured |
+| this repository at `f331c8e`, 50 questions, 2484 chunks | `ollama` | 0.48 | **failed** (see below) |
 
 `tests/services/test_search_eval.py` fails when keyword recall on the fixture drops below the
 baseline. With 54 chunks, ten hits are a large share of the index, so this number guards against
@@ -213,6 +216,36 @@ no meaning, so its hybrid number only checks the plumbing.
 A real hybrid measurement uses `--provider auto` with Ollama ready, one local model job at a time.
 For a repository that must not be written, add `--state-dir` outside it. Query sets about a private
 repository stay outside this one.
+
+### Status of the 0.8 target
+
+The target of ADR-0006 section 6 (recall@10 of at least 0.8) **has not been shown** with a real
+embedding model on a real repository. The fixture passes it, but says little for the reason above.
+The origin repository named in the ADR is private and was not measured.
+
+The questions about this repository are in `tests/fixtures/eval/agentplane_queries.jsonl`, written
+before the first run. Measure a copy of the tree without that file (for example `git archive` of the
+commit above, which predates it), so the questions are not in the index:
+
+```bash
+uv run agentplane --json search-eval tests/fixtures/eval/agentplane_queries.jsonl <snapshot> \
+  --provider auto --state-dir <dir outside the snapshot>
+```
+
+What has to happen before 0.8 can be judged:
+
+1. **Indexing must finish.** `nomic-embed-text` in Ollama rejects input longer than its context
+   with HTTP 500 (`the input length exceeds the context length`). Chunks are not limited by size:
+   of 132 chunks over 3000 characters, 25 were rejected (shortest 4121 characters, 10 files, longest
+   chunk 24535 characters). One rejected chunk ends the whole run. Chunks need a size limit, or the
+   provider has to truncate.
+2. **Then measure hybrid search.** Keyword search alone finds 24 of 50 questions, so vector search
+   has to recover at least 16 of the other 26. No number exists yet for whether it does.
+3. **If it falls short**, candidates to try, none of them measured: the `search_query:` and
+   `search_document:` prefixes of `nomic-embed-text`, the path and symbol name in the embedded text,
+   and at most one hit per file among the ten.
+4. Memory pressure above normal pauses indexing, and `search-eval` then reports nothing. On a busy
+   24 GB Mac, run it when pressure is normal.
 
 ## 12. Flaky-test policy
 
