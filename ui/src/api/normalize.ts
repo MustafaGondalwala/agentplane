@@ -40,6 +40,8 @@ import type {
   TaskCard,
   TaskDetail,
   TaskUsage,
+  UsageReport,
+  AgentUsageRow,
   TaskPlan,
   TaskState,
   ThreadDetail,
@@ -794,6 +796,41 @@ function mapPlan(row: Record<string, unknown>): TaskPlan | null {
     steps: arr(row.steps).map(stepText).filter(Boolean),
     test_plan: testPlan,
     validation: mapValidation(row.validation),
+  };
+}
+
+const USAGE_COUNTS = ["input", "cache_write", "cache_read", "output"] as const;
+
+/** Sums the report's per-day, per-model rows into one row for each agent and app. */
+export function normalizeUsage(body: unknown): UsageReport {
+  const usage = isRecord(body) && isRecord(body.usage) ? body.usage : null;
+  if (!usage) throw new Error("Usage response has no usage.");
+  const sums = new Map<string, AgentUsageRow>();
+  for (const row of asRows(usage.rows)) {
+    const agent_id = str(row.agent_id);
+    const client = str(row.client, "unknown");
+    const key = `${agent_id}\n${client}`;
+    let sum = sums.get(key);
+    if (!sum) {
+      sum = { agent_id, client, input: 0, cache_write: 0, cache_read: 0, output: 0 };
+      sums.set(key, sum);
+    }
+    for (const name of USAGE_COUNTS) {
+      const count = numOrNull(row[name]);
+      const total = sum[name];
+      sum[name] = count === null || total === null ? null : total + count;
+    }
+  }
+  const reasons = isRecord(usage.not_measured_reasons) ? usage.not_measured_reasons : {};
+  return {
+    claude_on: usage.enabled === true,
+    antigravity_on: usage.enabled_antigravity === true,
+    days: numOrNull(usage.days) ?? 7,
+    agents: [...sums.values()].sort((a, b) => a.agent_id.localeCompare(b.agent_id)),
+    not_measured: arr(usage.not_measured)
+      .map((item) => str(item))
+      .filter(Boolean)
+      .map((agent_id) => ({ agent_id, reason: str(reasons[agent_id], "no reason given") })),
   };
 }
 

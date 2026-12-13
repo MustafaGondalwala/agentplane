@@ -84,6 +84,7 @@ def test_openai_compatible_requires_allow_remote() -> None:
     # The refusal names only the human's settings command, never a flag (ADR-0008).
     assert "agentplane settings set index.allow_remote true" in str(refused.value)
     assert "--allow-remote" not in str(refused.value)
+    assert "N6" not in str(refused.value)
     ok = get_provider(
         "openai-compatible",
         openai_base_url="https://api.openai.com/v1",
@@ -292,10 +293,17 @@ def test_keyword_search_without_fts5(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _mini_repo(tmp_path)
     state = repo / ".agentplane"
-    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
     monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
 
     second = sync_index(repo, state_dir=state, provider=get_provider("none"))
 
-    assert second["embedded"] == first["chunks_total"]
+    assert second["embedded"] == 0
     assert search(state, "add integers", limit=10)
+
+
+def test_keyword_only_index_reports_no_embedded_chunks(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    report = sync_index(repo, state_dir=repo / ".agentplane", provider=get_provider("none"))
+    assert report["chunks_total"] > 0
+    assert report["embedded"] == 0

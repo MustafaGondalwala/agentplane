@@ -32,7 +32,7 @@ A second tab in the same browser can act too.
 | Talk | Threads; ask and close as the human, and reply on threads you are part of |
 | Tickets | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
 | Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
-| Health | Live project health |
+| Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
 | Knowledge | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 | Search | Placeholder |
 
