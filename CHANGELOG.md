@@ -30,6 +30,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `sync`, `task board`, `agent list` and `thread show` print short text with the `next:` lines first; `--json` prints what they printed before.
 - `agentplane join` prints the right text for each role: master, worker, QA and research each get their own rules after a shared head. QA and research chats are no longer told to send a plan and wait for Gate 1.
 - A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
+- `agent register` binds the Claude Code chat to the agent, so its activity counts without a separate `bind`; other clients get the command to run.
 
 ### Added
 - feat(skills): six team skills (start-task, ask-master, check-others, raise-ticket, test-and-submit, hand-over-knowledge) ship in the wheel; `agentplane skill list` and `agentplane skill show <name>` print them; `agentplane join` lists them for workers

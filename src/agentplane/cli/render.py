@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["agent_list", "sync", "task_board", "thread_show"]
+__all__ = ["agent_list", "hints", "sync", "task_board", "thread_show"]
 
 # Room for the next: lines that are printed above the list.
 _BOARD_CHARS = 3400
@@ -25,9 +27,30 @@ def _clip(text: object, limit: int) -> str:
     return one if len(one) <= limit else one[: limit - 3] + "..."
 
 
+_PREFIX = re.compile(r"^next: \[[^\]]*\] ")
+_NEXT = re.compile(r"(?i)next:")
+
+
+def _visible(text: str) -> str:
+    """``text`` without control and format characters, which can rewrite a terminal."""
+    return "".join(
+        ch for ch in text if ch == "\t" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs"}
+    )
+
+
 def _line(text: str, indent: str = "") -> str:
-    """``text`` as one line: nothing in a printed field can start another."""
-    return indent + " ".join(text.split())
+    """``text`` as one line in which nothing an agent wrote reads as a next: line."""
+    return indent + _NEXT.sub("next -", _visible(" ".join(text.split())))
+
+
+def hints(lines: Sequence[str]) -> list[str]:
+    """The ``next:`` lines with only their own prefix left as an instruction."""
+    out: list[str] = []
+    for line in lines:
+        prefix = _PREFIX.match(line)
+        start = prefix.group() if prefix else ""
+        out.append(start + _line(line[len(start) :]))
+    return out
 
 
 def _paths(row: Mapping[str, Any], limit: int) -> str:
@@ -175,8 +198,8 @@ def thread_show(result: Mapping[str, Any]) -> str:
     ]
     for last in messages[-1:]:
         out.append(_line(f"{last['author']} {last['status_line']}:"))
-        out += [f"{_QUOTE}{line}" for line in str(last["body"]).splitlines()]
+        out += [f"{_QUOTE}{_visible(line)}" for line in str(last["body"]).splitlines()]
     decision = str(result.get("decision") or "")
     if result["status"] == "closed" and decision:
-        out.append(f"closed: {_clip(decision, 200)}")
+        out.append(_line(f"closed: {_clip(decision, 200)}"))
     return "\n".join(out)

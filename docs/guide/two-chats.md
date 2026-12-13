@@ -11,6 +11,8 @@ agentplane agent list
 ```
 
 `agent list` names the agents that work or listen; add `--json` for every agent and every field.
+In Claude Code, `agent register` also binds the chat to the agent, from `CLAUDE_CODE_SESSION_ID`, so hook
+activity counts for it. Other clients set no id that agentplane knows; the output shows the `bind` command.
 
 A new agent does not read the history: it starts at the latest event, or just before the first one about an
 open task of its own. Asks, orders, tickets and tasks that wait for it still show.

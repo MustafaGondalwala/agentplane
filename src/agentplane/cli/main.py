@@ -117,6 +117,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
+from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -1254,6 +1255,14 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                session = bind_on_register(
+                    conn,
+                    agent_id=args.id,
+                    actor=actor.strip(),
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                    now=now,
+                )
             reg_pack = for_registration(
                 args.id,
                 role=args.role,
@@ -1264,6 +1273,7 @@ def _run_command(
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
+            out["session"] = session
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
@@ -2136,7 +2146,7 @@ def main(
             if short is not None and resolved is not None:
                 # The next: lines come first: they are what an agent acts on.
                 banner = format_project_banner(resolved)
-                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
+                sys.stdout.write("\n".join([*render.hints(hints), banner, short]) + "\n")
                 return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
