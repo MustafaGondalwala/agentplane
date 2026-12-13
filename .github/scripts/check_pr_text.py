@@ -40,37 +40,55 @@ ROLE_WORDS = (
 _ROLE = "|".join(ROLE_WORDS)
 _MODEL = "opus|sonnet|haiku|fable"
 _AI_VENDOR = "claude|anthropic|openai|gpt|gemini|copilot|cursor|codex"
+_VENDOR_VERSION = "claude|anthropic|chatgpt|gpt|gemini|openai"
 
 # (kind, pattern). Claude Code and Cursor on their own are product words and pass.
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("agent id", re.compile(rf"\bap-(?:{_ROLE})(?:-[a-z0-9]+)*\b", re.IGNORECASE)),
+    (
+        "agent id",
+        re.compile(rf"(?<![A-Za-z0-9])ap-(?:{_ROLE})(?:-[a-z0-9]+)*(?![A-Za-z0-9])", re.IGNORECASE),
+    ),
     # join makes <role>-<number> ids by default, so every such role is refused.
     (
         "agent id",
-        re.compile(r"\b(?:worker|qa|knowledge|research|coding|master)-\d+\b", re.IGNORECASE),
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:worker|qa|knowledge|research|coding|master)-\d+(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        ),
     ),
-    ("agent id", re.compile(r"\bagy-[a-z0-9]+(?:-[a-z0-9]+)*\b", re.IGNORECASE)),
-    ("agent id", re.compile(r"\bdev-mcp-agent-\d+\b", re.IGNORECASE)),
-    # vendor and family, or vendor, version and family: Claude Sonnet, Claude 5.5 Sonnet.
+    (
+        "agent id",
+        re.compile(r"(?<![A-Za-z0-9])agy-[a-z0-9]+(?:-[a-z0-9]+)*(?![A-Za-z0-9])", re.IGNORECASE),
+    ),
+    ("agent id", re.compile(r"(?<![A-Za-z0-9])dev-mcp-agent-\d+(?![A-Za-z0-9])", re.IGNORECASE)),
+    # Vendor and family, or vendor, version and family: Claude Sonnet, Claude 5.5 Sonnet.
     (
         "model name",
         re.compile(
-            rf"\b(?:claude|anthropic)[ -]?(?:\d+(?:[.-]\d+)*[ -]?)?(?:{_MODEL})\b", re.IGNORECASE
+            rf"(?<![A-Za-z0-9])(?:claude|anthropic)[ -]?"
+            rf"(?:\d+(?:[.-]\d+)*[ -]?)?(?:{_MODEL})(?![A-Za-z0-9])",
+            re.IGNORECASE,
         ),
     ),
-    ("model name", re.compile(rf"\b(?:{_MODEL})[ -]\d", re.IGNORECASE)),
-    ("model name", re.compile(r"\b(?:gpt|gemini)-\d", re.IGNORECASE)),
+    # Family and version, with a space, a hyphen or no separator: Sonnet 5.5, sonnet5.
+    ("model name", re.compile(rf"(?<![A-Za-z0-9])(?:{_MODEL})[ _-]?\d", re.IGNORECASE)),
+    # Vendor and version, with a space, a hyphen or no separator: Claude 5, GPT 4, gpt4.
+    ("model name", re.compile(rf"(?<![A-Za-z0-9])(?:{_VENDOR_VERSION})[ _-]?v?\d", re.IGNORECASE)),
     (
         "AI co-author trailer",
-        re.compile(rf"^\s*co-authored-by:.*\b(?:{_AI_VENDOR})\b", re.IGNORECASE | re.MULTILINE),
+        re.compile(
+            rf"^[ \t]*co-authored-by:.*(?<![A-Za-z0-9])(?:{_AI_VENDOR})(?![A-Za-z0-9])",
+            re.IGNORECASE | re.MULTILINE,
+        ),
     ),
     (
         "Generated-with line",
-        # At the start of a line, after an optional symbol such as the robot emoji. A sentence
-        # about a tool, mid-line, is not a trailer.
+        # At the start of a line, after any run of symbols or emphasis marks such as the robot
+        # emoji, ** or _. A sentence about a tool, mid-line, is not a trailer. Spaces and tabs
+        # only, so a long run of blank lines cannot make the match slow.
         re.compile(
-            r"^\s*(?:\W\s*)?generated (?:with|by)\s+"
-            r"\[?(?:claude|anthropic|chatgpt|gpt|copilot|cursor)\b",
+            r"^[ \t]*(?:(?:[^\w\s]|_)[ \t]*)*generated (?:with|by)[ \t]+"
+            r"\[?(?:claude|anthropic|chatgpt|gpt|copilot|cursor)(?![A-Za-z0-9])",
             re.IGNORECASE | re.MULTILINE,
         ),
     ),
