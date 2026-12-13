@@ -11,6 +11,7 @@ agentplane agent register --id qa-1 --role qa
 agentplane settings set qa_agent qa-1
 ```
 
+Only the human can set `qa_agent`: run that command at an interactive terminal, or use a dashboard session.
 Only the QA agent or a human can report or verify. Only a `master` or a human can triage and assign.
 
 ## Concerns

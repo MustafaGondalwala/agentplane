@@ -68,7 +68,11 @@ agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary 
 agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --summary "Ran the tests"
 ```
 
-**Gate 2:** approval from the dashboard is not available yet.
+**Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
+approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
+ready (not draft) pull request with no failing CI and a QA PASS on its current head (CI that is still pending
+does not block), and it blocks approval when every linked pull request is closed; the reasons are listed next
+to the approve button.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
