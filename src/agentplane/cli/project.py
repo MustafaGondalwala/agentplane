@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import secrets
+import subprocess
 import tempfile
 import tomllib
 from collections.abc import Mapping
@@ -511,7 +512,32 @@ _STATE_IGNORES = (
     "scan.md",
     "overview.json",
     "knowledge/.lock",
+    # Copied message text can land here; it is machine-local, never shared (ADR-0005).
+    "knowledge/candidates.jsonl",
 )
+
+
+_CANDIDATES_REL = ".agentplane/knowledge/candidates.jsonl"
+
+
+def candidates_git_notice(repo: Path) -> str | None:
+    """The one command for the human when git already tracks candidates.jsonl, else ``None``.
+
+    Read-only: it asks git whether the file is tracked and never changes the index.
+    The human decides whether to untrack it.
+    """
+    try:
+        done = subprocess.run(  # noqa: S603
+            ["git", "-C", str(repo), "ls-files", "--error-unmatch", "--", _CANDIDATES_REL],  # noqa: S607
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return f"git rm --cached {_CANDIDATES_REL}"
 
 
 def ensure_state_gitignore(state_dir: Path) -> Path:

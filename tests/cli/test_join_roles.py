@@ -85,6 +85,8 @@ def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) 
 
     for role, agent in (("worker", "alice"), ("master", "alice"), ("qa", "bob")):
         for command in commands(role):
+            # The second task takes a new branch name in the same folder.
+            command = command.replace("switch -c task", "switch -c second-task")
             if role == "qa":
                 command = command.replace("alice", agent)
             git(*shlex.split(command)[1:])

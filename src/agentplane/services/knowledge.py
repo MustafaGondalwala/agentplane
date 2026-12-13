@@ -25,6 +25,7 @@ from typing import Any
 
 from agentplane.domain.knowledge import (
     CHANNEL,
+    KINDS,
     KnowledgeEntry,
     KnowledgeError,
     automatic_candidate,
@@ -40,6 +41,7 @@ from agentplane.domain.knowledge import (
 from agentplane.domain.modules import parse_modules
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
+from agentplane.services.ports import SuggestionOutcome
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import knowledge as repo
@@ -50,6 +52,8 @@ __all__ = ["KnowledgeStore"]
 _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
+# Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
+_USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
@@ -264,9 +268,39 @@ class KnowledgeStore:
     ) -> None:
         """Append an unverified candidate for something the plane recorded.
 
-        One per ``source`` and ``ref_id``, and none when an entry or candidate
-        already has the title. A failure is logged and never fails the caller's
-        close, verify or gate decision.
+        The outcome is not reported here; use :meth:`suggest` for that. A failure is logged
+        and never fails the caller's close, verify or gate decision.
+        """
+        self.suggest(
+            conn,
+            source=source,
+            ref_id=ref_id,
+            author=author,
+            title=title,
+            summary=summary,
+            kind_hint=kind_hint,
+            evidence=evidence,
+            now=now,
+        )
+
+    def suggest(
+        self,
+        conn: object,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: object,
+        now: str,
+    ) -> SuggestionOutcome:
+        """Append an unverified candidate and say what happened.
+
+        One per ``source`` and ``ref_id``, and none when an entry or candidate already has
+        the title. Returns ``saved``, ``known`` (already recorded) or ``not_saved`` (nothing
+        to save, or the write failed). A failure is logged and never fails the caller.
         """
         try:
             refs = evidence if isinstance(evidence, (list, tuple)) else []
@@ -274,7 +308,7 @@ class KnowledgeStore:
                 kind_hint=kind_hint, title=title, summary=summary, evidence=refs
             )
             if body is None:
-                return
+                return "not_saved"
             line = {
                 **body,
                 "scopes": self._module_scopes([item["path"] for item in body["evidence"]]),
@@ -284,7 +318,9 @@ class KnowledgeStore:
                 "at": now,
                 "auto": True,
             }
-            if self._append_new_candidate(line) and isinstance(conn, sqlite3.Connection):
+            if not self._append_new_candidate(line):
+                return "known"
+            if isinstance(conn, sqlite3.Connection):
                 curator = settings_repo.get_setting(conn, "knowledge_agent")
                 if curator:
                     bus.publish(
@@ -297,8 +333,10 @@ class KnowledgeStore:
                         payload={"source": source, "ref_id": ref_id},
                         now=now,
                     )
+            return "saved"
         except (OSError, ValueError, sqlite3.Error) as exc:
             _log.warning("no knowledge candidate for %s %s: %s", source, ref_id, exc)
+            return "not_saved"
 
     def _append_new_candidate(self, line: Mapping[str, Any]) -> bool:
         """Append unless this event or this title is already recorded."""
@@ -360,6 +398,9 @@ class KnowledgeStore:
                 line["parent_agent"] = parent_agent
             self._append_candidate_once(line)
         for used in body.used:
+            self._record_use(
+                used.id, verdict=used.verdict, actor=actor, source=source, ref_id=ref_id, now=now
+            )
             if used.verdict not in _REVIEW_VERDICTS:
                 continue
             self._mark_needs_review(
@@ -369,6 +410,36 @@ class KnowledgeStore:
                 at=now,
                 conn=conn,
             )
+
+    def _record_use(
+        self, used_id: str, *, verdict: str, actor: str, source: str, ref_id: str, now: str
+    ) -> None:
+        """Append one verdict to local/knowledge-use.jsonl, once per (entry, verdict, source).
+
+        The log never blocks the caller: when it cannot be written, a warning is logged and
+        the work still closes.
+        """
+        try:
+            folder = require_inside(self.state_dir, self.state_dir / "local")
+            folder.mkdir(parents=True, exist_ok=True)
+            path = require_inside(folder, folder / _USE_LOG)
+            key = (used_id, verdict, source, ref_id)
+            if any(
+                (row.get("id"), row.get("verdict"), row.get("source"), row.get("ref_id")) == key
+                for row in _objects(path)
+            ):
+                return
+            line = {
+                "id": used_id,
+                "verdict": verdict,
+                "by": actor,
+                "source": source,
+                "ref_id": ref_id,
+                "at": now,
+            }
+            _append_line(path, _dumps(line))
+        except OSError as exc:
+            _log.warning("no knowledge use record for %s (%s): %s", used_id, verdict, exc)
 
     def _mark_needs_review(
         self, entry_id: str, *, by: str, reason: str, at: str, conn: object = None
@@ -465,6 +536,33 @@ class KnowledgeStore:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
                 os.close(fd)
+
+
+def suggestion_error(args: Mapping[str, Any]) -> str | None:
+    """Name the first field a suggestion lacks, or ``None`` when it can be saved.
+
+    A suggestion needs a title, a summary and evidence: at least one repository file
+    (``src/x.py`` or ``src/x.py:10-12``). ``kind`` is optional; when it is given it must
+    be one of the five kinds. The check uses the same rule as a saved candidate, so a
+    suggestion that passes here is never silently dropped.
+    """
+    for field in ("title", "summary"):
+        if not str(args.get(field) or "").strip():
+            return f"{field} is required: a suggestion needs a title, a summary and evidence"
+    kind = args.get("kind")
+    if kind is not None and kind not in KINDS:
+        return f"kind must be one of {', '.join(KINDS)}"
+    evidence = args.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        return "evidence is required: a list of repository files, such as src/x.py:10-12"
+    kept = automatic_candidate(
+        kind_hint="gotcha", title="check", summary="check", evidence=evidence
+    )
+    if kept is None or not kept["evidence"]:
+        return (
+            "evidence is required: none of it looks like a repository file path, such as src/x.py"
+        )
+    return None
 
 
 def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
