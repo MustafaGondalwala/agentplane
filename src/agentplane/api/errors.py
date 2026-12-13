@@ -115,6 +115,22 @@ class RateLimitedError(ApiError):
     http_status = 429
 
 
+class UpgradeFailedError(ApiError):
+    """A migration did not start: the copy before it failed. Nothing was migrated or changed."""
+
+    code = "upgrade_failed"
+    http_status = 503
+    cli_exit = 1
+
+
+class SchemaNewerError(ApiError):
+    """The project database was written by a newer agentplane; nothing was changed."""
+
+    code = "schema_newer"
+    http_status = 409
+    cli_exit = 1
+
+
 class InternalError(ApiError):
     code = "internal"
     http_status = 500

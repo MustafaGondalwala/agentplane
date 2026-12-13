@@ -42,6 +42,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
@@ -127,7 +128,13 @@ class McpHttpHandler:
             return 200, _jsonrpc_ok(req_id, {"tools": list(MCP_TOOLS)})
 
         if method == "tools/call":
-            return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
+            try:
+                return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
+            except NewerDatabaseError as exc:
+                # Refused before the tool writes anything.
+                return 200, _jsonrpc_err(req_id, -32602, str(exc))
+            except MigrationCopyError as exc:
+                return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
 
         return 200, _jsonrpc_err(req_id, -32601, f"method not found: {method}")
 
@@ -171,6 +178,11 @@ class McpHttpHandler:
             result = self._dispatch_tool(name, args_map, resolved, actor)
         except ApiError:
             raise
+        except NewerDatabaseError as exc:
+            return 200, _jsonrpc_err(req_id, -32602, str(exc))
+        except MigrationCopyError as exc:
+            # Same JSON-RPC error as the CLI and REST: the upgrade did not start, nothing changed.
+            return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
         except (KeyError, PermissionError, ValueError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
         record_activity(resolved.state_dir, actor, clock=self._clock)

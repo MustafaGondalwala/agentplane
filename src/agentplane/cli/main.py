@@ -122,7 +122,12 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import LATEST_VERSION, schema_version
+from agentplane.storage.migrations import (
+    LATEST_VERSION,
+    MigrationCopyError,
+    NewerDatabaseError,
+    schema_version,
+)
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions as sessions_repo
@@ -1014,7 +1019,25 @@ def _run_command(
         )
 
     if cmd == "doctor":
-        report = _doctor_report(resolved, config_path=cfg)
+        try:
+            report = _doctor_report(resolved, config_path=cfg)
+        except NewerDatabaseError as err:
+            # Another check read the database first: still say ahead, not behind.
+            report = {
+                "ok": False,
+                "message": (
+                    f"schema version {err.found} is ahead of this agentplane ({err.program})"
+                ),
+                "checks": [
+                    _check(
+                        "schema",
+                        False,
+                        f"schema version {err.found} is ahead of this agentplane ({err.program}). "
+                        "Nothing was changed. next: upgrade agentplane",
+                        "upgrade agentplane",
+                    )
+                ],
+            }
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
@@ -1082,6 +1105,10 @@ def _run_command(
 
     if cmd == "checkpoint":
         actor = _identity(args, env)
+        # A newer database is refused before anything is written, the checkpoint file included.
+        if database_file(resolved.state_dir).exists():
+            with read_connection(resolved.state_dir):
+                pass
         cp = write_checkpoint(
             root=resolved.repo_path,
             agent=actor,
@@ -1651,8 +1678,17 @@ def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
             f"project database is missing. next: {_CLIENT_NEXT}",
             _CLIENT_NEXT,
         )
-    with read_connection(resolved.state_dir) as conn:
-        version = schema_version(conn)
+    try:
+        with read_connection(resolved.state_dir) as conn:
+            version = schema_version(conn)
+    except NewerDatabaseError as err:
+        return _check(
+            "schema",
+            False,
+            f"schema version {err.found} is ahead of this agentplane ({err.program}). "
+            "Nothing was changed. next: upgrade agentplane",
+            "upgrade agentplane",
+        )
     if version != LATEST_VERSION:
         return _check(
             "schema",
@@ -2238,6 +2274,19 @@ def main(
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
         return err.cli_exit
+    except MigrationCopyError as err:
+        # The copy before a migration failed: nothing was migrated and nothing was changed.
+        _emit_err("upgrade_failed", str(err), resolved=None, as_json=as_json)
+        return 1
+    except NewerDatabaseError as err:
+        message = str(err)
+        if args.cmd == "hook":
+            # The runtime is not blocked, and nothing is written.
+            sys.stderr.write(f"agentplane: {message}\n")
+            return 0
+        refused: dict[str, Any] = {"found": err.found, "program": err.program}
+        _emit_err("schema_newer", message, details=refused, resolved=None, as_json=as_json)
+        return 1
     except ConfigUnreadableError as err:
         if args.cmd == "doctor":
             details = {"checks": [_check("config", False, err.message, err.details["next"])]}
