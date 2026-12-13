@@ -766,7 +766,9 @@ class ApiRouter:
                     )
                 }
         if len(tail) == 2 and method == "GET":
-            return {"task": svc.get_task(tail[1])}
+            task = svc.get_task(tail[1])
+            task["usage"] = usage.for_task(svc.state_dir, tail[1], clock=self._clock)
+            return {"task": task}
         if len(tail) >= 3 and tail[2] == "pulls":
             return self._handle_pulls(
                 PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
