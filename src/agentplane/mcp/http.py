@@ -27,6 +27,7 @@ from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.talk import HUMAN
 from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
+from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
 from agentplane.services.knowledge import suggestion_error
@@ -168,6 +169,7 @@ class McpHttpHandler:
             raise
         except (KeyError, PermissionError, ValueError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
+        record_activity(resolved.state_dir, actor, clock=self._clock)
 
         delta = WorkflowEngine(
             resolved.state_dir, clock=self._clock, knowledge=self._sink(resolved)
