@@ -9,7 +9,10 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
+
+# What happened to a suggestion: saved, known (already recorded) or not_saved.
+SuggestionOutcome = Literal["saved", "known", "not_saved"]
 
 __all__ = [
     "BackgroundJobs",
@@ -102,3 +105,27 @@ class KnowledgeSink(Protocol):
         now: str,
     ) -> None:
         """Record a closing knowledge report (candidates + used verdicts)."""
+
+
+@runtime_checkable
+class SuggestionSink(Protocol):
+    """A knowledge sink that reports what happened to a suggestion.
+
+    Separate from KnowledgeSink so that the ticket, task and talk services keep their
+    ``propose`` contract. Only the MCP caller needs the outcome.
+    """
+
+    def suggest(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        source: str,
+        ref_id: str,
+        author: str,
+        title: str,
+        summary: str,
+        kind_hint: str,
+        evidence: Sequence[str],
+        now: str,
+    ) -> SuggestionOutcome:
+        """Save a candidate and return ``saved``, ``known`` or ``not_saved``."""

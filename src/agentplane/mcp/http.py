@@ -29,11 +29,13 @@ from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
+from agentplane.services.knowledge import suggestion_error
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
     ListenerHealth,
     ListenerHealthFactory,
+    SuggestionSink,
 )
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -304,9 +306,14 @@ class McpHttpHandler:
             )
 
         if name == "plane_knowledge" and action == "propose":
+            # Refuse a suggestion that cannot be saved, and say which field is missing.
+            missing = suggestion_error(args)
+            if missing is not None:
+                raise ValueError(missing)
             now = iso(self._clock())
+            outcome: str = "not_saved"
             with write_connection(sdir) as conn:
-                return bus.publish(
+                event = bus.publish(
                     conn,
                     channel="knowledge",
                     from_agent=actor,
@@ -316,6 +323,23 @@ class McpHttpHandler:
                     now=now,
                     payload={"summary": str(args.get("summary") or "")},
                 )
+                sink = self._sink(resolved)
+                if isinstance(sink, SuggestionSink):
+                    outcome = sink.suggest(
+                        conn,
+                        source="mcp",
+                        ref_id=f"event-{event['seq']}",
+                        author=actor,
+                        title=str(args["title"]),
+                        summary=str(args["summary"]),
+                        kind_hint=str(args.get("kind") or "gotcha"),
+                        evidence=[str(item) for item in args["evidence"]],
+                        now=now,
+                    )
+            if outcome == "not_saved":
+                # The bus event above is kept; the caller hears that the candidate was not.
+                raise ValueError("candidate not_saved: the suggestion could not be written")
+            return {**event, "candidate": outcome}
 
         if name == "plane_context":
             budget_raw = args.get("budget", 4000)

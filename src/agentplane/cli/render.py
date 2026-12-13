@@ -11,6 +11,10 @@ __all__ = ["agent_list", "sync", "task_board", "thread_show"]
 # Room for the next: lines that are printed above the list.
 _BOARD_CHARS = 3400
 _AGENTS_CHARS = 1700
+_EVENTS_CHARS = 3000
+_SECTION_ROWS = 20
+# In front of every line of a message body, so that none can read as a next: line or a header.
+_QUOTE = "  | "
 # Work that holds its paths comes first.
 _STATE_ORDER = ("in_progress", "in_review", "plan_review", "final_gate", "blocked", "planning")
 _IN_USE = ("in_progress", "in_review")
@@ -19,6 +23,11 @@ _IN_USE = ("in_progress", "in_review")
 def _clip(text: object, limit: int) -> str:
     one = " ".join(str(text or "").split())
     return one if len(one) <= limit else one[: limit - 3] + "..."
+
+
+def _line(text: str, indent: str = "") -> str:
+    """``text`` as one line: nothing in a printed field can start another."""
+    return indent + " ".join(text.split())
 
 
 def _paths(row: Mapping[str, Any], limit: int) -> str:
@@ -35,17 +44,30 @@ def _fitting(lines: Sequence[str], budget: int) -> int:
     return len(lines)
 
 
+def _events(result: Mapping[str, Any]) -> list[str]:
+    """The unread events, shortened to fit; when they cannot, the newest ones."""
+    events = result.get("events") or []
+    if not events:
+        return []
+    width = max(60, min(160, _EVENTS_CHARS // len(events) - 40))
+    lines = [
+        _line(f"{e['seq']} {e['from_agent']} {e['kind']}: {_clip(e['summary'], width)}", "  ")
+        for e in events
+    ]
+    kept = _fitting(lines[::-1], _EVENTS_CHARS)
+    left_out = len(lines) - kept
+    out = [f"events ({len(events)} of {result.get('unread_count') or len(events)} unread):"]
+    if left_out:
+        out.append(
+            f"  {left_out} older events left out. All: sync --json --limit {len(events)}, "
+            "without --advance"
+        )
+    return out + lines[left_out:]
+
+
 def sync(result: Mapping[str, Any]) -> str:
     """One line per unread event, task, gate, inbox item and awaited reply."""
-    out: list[str] = []
-    events = result.get("events") or []
-    unread = int(result.get("unread_count") or len(events))
-    if events:
-        out.append(f"events ({len(events)} of {unread} unread):")
-        out += [
-            f"  {e['seq']} {e['from_agent']} {e['kind']}: {_clip(e['summary'], 160)}"
-            for e in events
-        ]
+    out = _events(result)
     sections: list[tuple[str, list[str]]] = [
         (
             "tasks",
@@ -76,7 +98,9 @@ def sync(result: Mapping[str, Any]) -> str:
     for title, rows in sections:
         if rows:
             out.append(f"{title}:")
-            out += [f"  {row}" for row in rows]
+            out += [_line(row, "  ") for row in rows[:_SECTION_ROWS]]
+        if len(rows) > _SECTION_ROWS:
+            out.append(f"  {len(rows) - _SECTION_ROWS} more not shown. All: sync --json")
     return "\n".join(out) or "nothing new"
 
 
@@ -91,8 +115,10 @@ def task_board(result: Mapping[str, Any]) -> str:
         ),
     )
     lines = [
-        f"{t['task_id']} {t['state']} {t.get('assignee') or '-'} "
-        f"{_clip(t['title'], 44)} [{_paths(t, 70)}]"
+        _line(
+            f"{t['task_id']} {t['state']} {t.get('assignee') or '-'} "
+            f"{_clip(t['title'], 44)} [{_paths(t, 70)}]"
+        )
         for t in open_tasks
     ]
     kept = _fitting(lines, _BOARD_CHARS)
@@ -113,8 +139,14 @@ def agent_list(result: Sequence[Mapping[str, Any]], live: set[str]) -> str:
     rows = sorted(
         (r for r in result if r["agent_id"] in live), key=lambda r: r.get("tier") != "master"
     )
+    # A row of the daemon answer has no role and no paths.
     lines = [
-        f"{r['agent_id']} {r['role']} {r['tier']} {r['status']}: {_paths(r, 60)}" for r in rows
+        _line(
+            f"{r['agent_id']} {r.get('role') or ''} {r.get('tier') or '-'} "
+            f"{r.get('status') or r.get('declared_status') or '-'}"
+            + (f": {_paths(r, 60)}" if "owned_paths" in r else "")
+        )
+        for r in rows
     ]
     kept = _fitting(lines, _AGENTS_CHARS)
     out = lines[:kept] or ["no agent is listening or working"]
@@ -125,15 +157,21 @@ def agent_list(result: Sequence[Mapping[str, Any]], live: set[str]) -> str:
 
 
 def thread_show(result: Mapping[str, Any]) -> str:
-    """Earlier messages on one line each, the last one in full."""
+    """Earlier messages on one line each, the last one in full and quoted."""
     out = [
-        f"{result['thread_id']} {result['kind']} {result['from_agent']} -> "
-        f"{result['to_agent']} [{result['status']}]"
+        _line(
+            f"{result['thread_id']} {result['kind']} {result['from_agent']} -> "
+            f"{result['to_agent']} [{result['status']}]"
+        )
     ]
     messages = result.get("messages") or []
-    out += [f"  {m['author']} {m['status_line']}: {_clip(m['body'], 120)}" for m in messages[:-1]]
+    out += [
+        _line(f"{m['author']} {m['status_line']}: {_clip(m['body'], 120)}", "  ")
+        for m in messages[:-1]
+    ]
     for last in messages[-1:]:
-        out += [f"{last['author']} {last['status_line']}:", str(last["body"])]
+        out.append(_line(f"{last['author']} {last['status_line']}:"))
+        out += [f"{_QUOTE}{line}" for line in str(last["body"]).splitlines()]
     decision = str(result.get("decision") or "")
     if result["status"] == "closed" and decision:
         out.append(f"closed: {_clip(decision, 200)}")

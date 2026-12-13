@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import platform
 import shutil
+import sqlite3
 import sys
 import tempfile
 import tomllib
@@ -44,6 +46,7 @@ from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
     ResolvedProject,
     add_project,
+    candidates_git_notice,
     configured_port,
     default_config_path,
     ensure_bearer_token,
@@ -117,7 +120,12 @@ from agentplane.services.roles import (
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.db import (
+    DatabaseNotFoundError,
+    database_file,
+    read_connection,
+    write_connection,
+)
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
 from agentplane.storage.repo_paths import is_inside
 from agentplane.storage.repositories import agents as agents_repo
@@ -256,6 +264,32 @@ def _emit_ok(
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
 
 
+log = logging.getLogger(__name__)
+
+
+def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
+    """The registry with the context pack's rule, else what the answer itself says.
+
+    ``--no-fallback`` promises not to open the database, and a sandbox may refuse it
+    after the daemon has answered.
+    """
+    if not args.no_fallback:
+        try:
+            with read_connection(sdir) as conn:
+                rows = agents_repo.list_agents(conn)
+            return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+        except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
+            log.debug("agent list from the answer, the database could not be read: %s", exc)
+    live = {
+        str(row["agent_id"])
+        for row in result
+        if row.get("listener") == "up"
+        or row.get("observed_activity") == "active"
+        or (row.get("tier") == "master" and row.get("observed_activity") == "quiet")
+    }
+    return render.agent_list(result, live)
+
+
 def _short_text(
     args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
 ) -> str | None:
@@ -269,13 +303,7 @@ def _short_text(
     if args.cmd == "thread" and args.th_cmd == "show":
         return render.thread_show(result)
     if args.cmd == "agent" and args.ag_cmd == "list":
-        # The registry itself: the daemon answers this command with monitor rows.
-        sdir = resolved.state_dir
-        rows: list[dict[str, Any]] = []
-        if database_file(sdir).exists():
-            with read_connection(sdir) as conn:
-                rows = agents_repo.list_agents(conn)
-        return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+        return _short_agent_list(args, result, resolved.state_dir)
     return None
 
 
@@ -796,6 +824,10 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
+        notice = candidates_git_notice(repo)
+        if notice is not None:
+            # git already tracks candidates.jsonl: init does not touch git; the human runs this.
+            summary["knowledge_git"] = f"candidates.jsonl is tracked by git; you run: {notice}"
         scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
