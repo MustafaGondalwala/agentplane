@@ -42,7 +42,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
@@ -130,8 +130,8 @@ class McpHttpHandler:
         if method == "tools/call":
             try:
                 return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
-            except NewerDatabaseError as exc:
-                # Raised before the tool runs, from the registered-agent read: nothing is written.
+            except (NewerDatabaseError, MigrationCopyError) as exc:
+                # Refused before the tool writes anything; a failed copy says why it failed.
                 return 200, _jsonrpc_err(req_id, -32602, str(exc))
 
         return 200, _jsonrpc_err(req_id, -32601, f"method not found: {method}")
@@ -176,7 +176,7 @@ class McpHttpHandler:
             result = self._dispatch_tool(name, args_map, resolved, actor)
         except ApiError:
             raise
-        except NewerDatabaseError as exc:
+        except (NewerDatabaseError, MigrationCopyError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
         except (KeyError, PermissionError, ValueError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))

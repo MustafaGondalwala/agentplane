@@ -239,3 +239,66 @@ def test_the_daemon_answers_a_failed_copy_with_upgrade_failed() -> None:
     assert isinstance(error, UpgradeFailedError)
     assert error.code == "upgrade_failed"
     assert error.http_status == 503
+
+
+def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> None:
+    from agentplane.mcp.http import McpHttpHandler
+    from agentplane.storage.repositories import agents as agents_repo
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    state = repo / ".agentplane"
+    state.mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(state) as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="demo", config_path=cfg)
+    _set_schema(state, 6)
+    (state / "backups").write_text("in the way", encoding="utf-8")
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    _, body = handler.handle_http(
+        "demo",
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "plane_knowledge",
+                "arguments": {
+                    "action": "propose",
+                    "title": "A lesson",
+                    "summary": "The copy fails first.",
+                    "evidence": ["mod.py:1-2"],
+                },
+            },
+        },
+        agent_id="ap-core",
+    )
+
+    assert "error" in body
+    assert body["error"]["code"] == -32602
+    assert "backups is a file" in body["error"]["message"]
+    assert "Nothing was migrated" in body["error"]["message"]
+
+
+def _set_schema(state: Path, version: int) -> None:
+    conn = sqlite3.connect(str(database_file(state)))
+    try:
+        conn.execute(f"PRAGMA user_version = {int(version)}")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()

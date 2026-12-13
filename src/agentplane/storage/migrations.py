@@ -207,7 +207,7 @@ def _copy_advice(exc: BaseException) -> tuple[str, str]:
         isinstance(exc, sqlite3.Error) and "full" in str(exc).lower()
     ):
         return ("the disk is full", "free some disk space, then run upgrade again")
-    return ("the copy failed", "read the cause above, fix it, then run upgrade again")
+    return ("the copy failed", "fix the cause named in the message, then run upgrade again")
 
 
 def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
@@ -244,8 +244,8 @@ def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
             tmp.unlink(missing_ok=True)
         cause, fix = _copy_advice(exc)
         raise MigrationCopyError(
-            f"could not copy the database before the upgrade: {cause}. Nothing was migrated and "
-            f"nothing was changed. next: {fix}"
+            f"could not copy the database before the upgrade: {cause} ({exc}). Nothing was "
+            f"migrated and nothing was changed. next: {fix}"
         ) from exc
 
 
