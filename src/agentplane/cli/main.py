@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import logging
 import os
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,7 @@ from agentplane.cli import (
     goal_verbs,
     handover_verbs,
     next_step,
+    render,
     skill_verbs,
     talk_verbs,
     task_verbs,
@@ -104,7 +107,13 @@ from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.context import Pack, for_registration, for_session_start, pack
+from agentplane.services.context import (
+    Pack,
+    for_registration,
+    for_session_start,
+    live_agent_ids,
+    pack,
+)
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.ports import EmbeddingProvider
@@ -121,7 +130,12 @@ from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.db import (
+    DatabaseNotFoundError,
+    database_file,
+    read_connection,
+    write_connection,
+)
 from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
@@ -263,6 +277,49 @@ def _emit_ok(
         sys.stdout.write(result + "\n")
     else:
         sys.stdout.write(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+
+
+log = logging.getLogger(__name__)
+
+
+def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
+    """The registry with the context pack's rule, else what the answer itself says.
+
+    ``--no-fallback`` promises not to open the database, and a sandbox may refuse it
+    after the daemon has answered.
+    """
+    if not args.no_fallback:
+        try:
+            with read_connection(sdir) as conn:
+                rows = agents_repo.list_agents(conn)
+            return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+        except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
+            log.debug("agent list from the answer, the database could not be read: %s", exc)
+    live = {
+        str(row["agent_id"])
+        for row in result
+        if row.get("listener") == "up"
+        or row.get("observed_activity") == "active"
+        or (row.get("tier") == "master" and row.get("observed_activity") == "quiet")
+    }
+    return render.agent_list(result, live)
+
+
+def _short_text(
+    args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
+) -> str | None:
+    """The short form of a command an agent reads often, or None for every other command."""
+    if resolved is None:
+        return None
+    if args.cmd == "sync":
+        return render.sync(result, advanced=bool(args.advance))
+    if args.cmd == "task" and args.ts_cmd == "board":
+        return render.task_board(result)
+    if args.cmd == "thread" and args.th_cmd == "show":
+        return render.thread_show(result)
+    if args.cmd == "agent" and args.ag_cmd == "list":
+        return _short_agent_list(args, result, resolved.state_dir)
+    return None
 
 
 def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
@@ -2258,12 +2315,21 @@ def main(
                 hints = next_step.for_result(
                     args, result, me=me.strip(), state_dir=resolved.state_dir
                 )
+            if not as_json:
+                # One place for every command: an agent chose the names inside the lines.
+                hints = render.hints(hints)
             if hints and as_json and isinstance(result, dict):
                 result = {**result, "next": hints}
             elif hints and as_json:
                 result = "\n".join([str(result), *hints])
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
+            short = None if as_json or rc != 0 else _short_text(args, result, resolved)
+            if short is not None and resolved is not None:
+                # The next: lines come first: they are what an agent acts on.
+                banner = format_project_banner(resolved)
+                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
+                return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
                 sys.stdout.write("\n".join(hints) + "\n")
