@@ -34,6 +34,7 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
+from agentplane.services.home import home_overview
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
@@ -166,8 +167,29 @@ class ApiRouter:
             return self._health()
         if parts == ["v1", "projects"]:
             if upper == "GET":
-                projects = [p.to_summary() for p in list_projects(self._config_path)]
-                return RouteResponse(200, {"projects": projects, "project": None})
+                records = list_projects(self._config_path)
+                overview = home_overview(
+                    [(rec.id, rec.name, rec.state_dir) for rec in records],
+                    listener_health_for=self._listener_health,
+                    background_jobs=self._background_jobs,
+                    clock=self._clock,
+                )
+                # Each project keeps its summary and its counts; the lists are top-level.
+                projects = [
+                    {**rec.to_summary(), **row}
+                    for rec, row in zip(records, overview["projects"], strict=True)
+                ]
+                return RouteResponse(
+                    200,
+                    {
+                        "projects": projects,
+                        "project": None,
+                        "attention": overview["attention"],
+                        "in_progress": overview["in_progress"],
+                        "coordination": overview["coordination"],
+                        "as_of": overview["as_of"],
+                    },
+                )
             if upper == "POST":
                 return self._register_project(payload)
 
