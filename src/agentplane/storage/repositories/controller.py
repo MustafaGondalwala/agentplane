@@ -177,6 +177,16 @@ def open_tasks_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def review_wait_since(conn: sqlite3.Connection, task_id: str) -> str | None:
+    """When the task last waited on a reviewer: the latest submit-work or review event."""
+    row = conn.execute(
+        "SELECT MAX(ts) AS ts FROM events "
+        "WHERE task_id = ? AND kind IN ('task.ready_for_review', 'review.recorded')",
+        (task_id,),
+    ).fetchone()
+    return str(row["ts"]) if row and row["ts"] else None
+
+
 def open_tickets_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Return non-terminal tickets for controller inspection."""
     rows = conn.execute(

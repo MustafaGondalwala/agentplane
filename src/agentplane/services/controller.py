@@ -20,6 +20,7 @@ from agentplane.services import bus, monitor
 from agentplane.services.clock import Clock, parse_iso, utc_now
 from agentplane.services.ports import BackgroundJobs, ListenerHealth
 from agentplane.services.roles import is_moderator, master_address, qa_agent
+from agentplane.services.workflow import latest_verdicts, may_review, required_reviewer
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import controller as repo
@@ -40,6 +41,8 @@ __all__ = [
 ]
 
 _NUDGE_MINUTES = 10
+_CONTROLLER = "controller"
+_REVIEW_KINDS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
 
 
 def _setting_float(conn: sqlite3.Connection, key: str, default: float) -> float:
@@ -298,6 +301,78 @@ def _collect_policy_items(
     return items
 
 
+def _review_waits(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    master: str,
+    mon_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Tasks in review, and who must record the verdict each one still lacks.
+
+    Mirrors ``next_step._review_lines``: QA by the code reviewer waits for the review.
+    Only an agent that ``may_review`` is ever nudged; a verdict nobody may record is
+    for the human, who is never nudged. After the wait, a down listener is raised to
+    the human instead, because a nudge to a deaf agent wakes nobody.
+    """
+    wait_min = _setting_float(conn, "controller_review_wait_min", 5.0)
+    items: list[dict[str, Any]] = []
+    for task in repo.open_tasks_for_reconcile(conn):
+        if task["state"] != "in_review":
+            continue
+        task_id = str(task["task_id"])
+        passed = latest_verdicts(conn, task_id)
+        reviewer = required_reviewer(conn, task, "code_review") or master
+        since = parse_iso(repo.review_wait_since(conn, task_id))
+        waited = since is None or (now - since).total_seconds() / 60.0 >= wait_min
+        for kind, verb in _REVIEW_KINDS:
+            if kind in passed:
+                continue
+            named = reviewer if kind == "code_review" else required_reviewer(conn, task, kind)
+            who = named if named and may_review(conn, task, named, kind) else None
+            if kind == "qa_test" and "code_review" not in passed and who in (None, reviewer):
+                continue
+            details: dict[str, Any] = {"task_id": task_id, "review_kind": kind, "verb": verb}
+            if since is not None:
+                details["waiting_since"] = since.isoformat()
+            if who is None:
+                items.append(
+                    _item(
+                        f"{task_id}:{kind}",
+                        "task",
+                        task.get("assignee"),
+                        "in_review",
+                        "waiting_human",
+                        priority=1,
+                        next_step=f"no agent may record {verb} for {task_id}; the human does",
+                        next_actor="human",
+                        details=details,
+                    )
+                )
+                continue
+            listener = str(mon_by_id.get(who, {}).get("listener") or "up")
+            action = None
+            if waited:
+                action = "nudge" if listener == "up" else "alert_human"
+            details["listener"] = listener
+            details["from_controller"] = True
+            items.append(
+                _item(
+                    f"{task_id}:{kind}",
+                    "task",
+                    task.get("assignee"),
+                    "in_review",
+                    "waiting_review" if listener == "up" else "reviewer_deaf",
+                    priority=1,
+                    next_step=f"{who} must record {verb} for {task_id}",
+                    next_actor=who,
+                    auto_action=action,
+                    details=details,
+                )
+            )
+    return items
+
+
 def _collect_items(
     conn: sqlite3.Connection,
     *,
@@ -441,6 +516,8 @@ def _collect_items(
             )
         )
 
+    items.extend(_review_waits(conn, now=now, master=master, mon_by_id=mon_by_id))
+
     if repo_root is not None:
         items.extend(
             _collect_policy_items(conn, project_id=project_id, repo_root=repo_root, master=master)
@@ -462,10 +539,17 @@ def _dispatch_nudges(
     dispatched: list[dict[str, Any]] = []
 
     for it in items:
-        if it.get("auto_action") != "nudge":
+        action = it.get("auto_action")
+        if action not in ("nudge", "alert_human"):
             continue
+        details = it.get("details") or {}
+        from_controller = bool(details.get("from_controller"))
         target = str(it.get("next_actor") or "")
-        if not target or target in ("human", actor):
+        if not target or target == HUMAN or (target == actor and not from_controller):
+            continue
+        sender = _CONTROLLER if target == actor else actor
+        if action == "alert_human":
+            _alert_human(conn, it, sender=sender, now=now, cooldown_min=cooldown_min)
             continue
         nudge_key = f"{it['item_id']}:{target}"
         prev = repo.get_nudge(conn, nudge_key)
@@ -484,32 +568,62 @@ def _dispatch_nudges(
         bus.publish(
             conn,
             channel="alert",
-            from_agent=actor,
+            from_agent=sender,
             to_agent=target,
             kind="controller.nudge",
             summary=f"Controller nudge ({it['health']}): {it['next_step']}",
             now=now_iso,
+            task_id=details.get("task_id"),
             payload={"item_id": it["item_id"], "health": it["health"], "count": rec["count"]},
         )
         dispatched.append({"item_id": it["item_id"], "target": target, "count": rec["count"]})
 
-        if (
-            int(rec["count"]) >= max_nudges
-            and not int(rec["candidate_emitted"])
-            and target != master
-        ):
+        if int(rec["count"]) >= max_nudges and not int(rec["candidate_emitted"]):
             repo.mark_candidate_emitted(conn, nudge_key)
+            # The master cannot escalate to itself: its repeated nudges go to the human.
             bus.publish(
                 conn,
                 channel="alert",
-                from_agent=actor,
-                to_agent=master,
+                from_agent=sender,
+                to_agent=HUMAN if target == master else master,
                 kind="controller.escalated",
                 summary=f"{target} repeated nudge ({rec['count']}x) on {it['item_id']}",
                 now=now_iso,
                 payload={"item_id": it["item_id"], "target": target, "count": rec["count"]},
             )
     return dispatched
+
+
+def _alert_human(
+    conn: sqlite3.Connection,
+    it: dict[str, Any],
+    *,
+    sender: str,
+    now: datetime,
+    cooldown_min: float,
+) -> None:
+    """Tell the human that the agent who must act has no listener, once per cooldown."""
+    target = str(it["next_actor"])
+    key = f"{it['item_id']}:{HUMAN}"
+    prev = repo.get_nudge(conn, key)
+    if prev is not None:
+        last = parse_iso(prev["last_nudged_at"])
+        if last is not None and (now - last).total_seconds() / 60.0 < cooldown_min:
+            return
+    repo.record_nudge(
+        conn, nudge_key=key, item_id=str(it["item_id"]), target_agent=HUMAN, now_iso=now.isoformat()
+    )
+    bus.publish(
+        conn,
+        channel="alert",
+        from_agent=sender if sender != HUMAN else _CONTROLLER,
+        to_agent=HUMAN,
+        kind="alert.raised",
+        summary=f"{target} has no listener and must act: {it['next_step']}",
+        now=now.isoformat(),
+        task_id=it["details"].get("task_id"),
+        payload={"agent_id": target, "item_id": it["item_id"], "note": it["next_step"]},
+    )
 
 
 def reconcile(

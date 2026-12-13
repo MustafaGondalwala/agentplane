@@ -347,3 +347,106 @@ def test_reconcile_ignores_non_list_changed_files_metadata(
     res = controller.reconcile(tmp_path, clock=clock, apply=False, repo_path=tmp_path)
 
     assert not [item for item in res["items"] if item["health"] == "unowned_paths"]
+
+
+def _in_review_task(tmp_path: Path, clock: Clock, *, reviewer: str | None = None) -> str:
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task_id = str(wf_svc.create_task("Waiting", "Waiting")["task_id"])
+    wf_svc.assign_task(task_id, "ap-core", reviewer=reviewer, assigned_by="human")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
+    wf_svc.submit_work(
+        task_id,
+        "ap-core",
+        summary="done",
+        changed_files=[],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )
+    return task_id
+
+
+def _nudges_to(tmp_path: Path, agent: str) -> list[dict[str, Any]]:
+    with write_connection(tmp_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM events WHERE to_agent = ? AND kind = 'controller.nudge'", (agent,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def test_in_review_task_is_tracked_and_reviewer_nudged_after_wait(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock, reviewer="ap-rev")
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="ap-rev", role="review", tier="lead", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=START.isoformat(),
+        )  # fmt: skip
+
+    def run() -> dict[str, Any]:
+        return controller.reconcile(
+            tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+            background_jobs=_StubBackgroundJobs(), apply=True,
+        )  # fmt: skip
+
+    early = run()
+    (item,) = [i for i in early["items"] if i["item_id"] == f"{task_id}:code_review"]
+    assert item["next_actor"] == "ap-rev"
+    assert _nudges_to(tmp_path, "ap-rev") == []
+
+    clock.advance(6)
+    run()
+    (sent,) = _nudges_to(tmp_path, "ap-rev")
+    assert sent["task_id"] == task_id
+    clock.advance(1)
+    run()
+    assert len(_nudges_to(tmp_path, "ap-rev")) == 1  # cooldown dedupe
+
+
+def test_in_review_waits_on_master_when_no_reviewer_named(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    clock.advance(6)
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    (sent,) = _nudges_to(tmp_path, "master")
+    assert sent["task_id"] == task_id and sent["from_agent"] != "master"
+
+
+def test_in_review_human_only_review_is_not_nudged(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    with write_connection(tmp_path) as conn:
+        settings_repo.set_setting(conn, "qa_agent", "", now=START.isoformat())
+    clock = Clock()
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task_id = _in_review_task(tmp_path, clock, reviewer="ap-qa")
+    wf_svc.submit_review(task_id, "ap-qa", kind="code_review", verdict="pass", summary="ok")
+    clock.advance(6)
+    res = controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    (item,) = [i for i in res["items"] if i["item_id"] == f"{task_id}:qa_test"]
+    assert item["next_actor"] == "human" and item["auto_action"] is None
+    assert res["dispatched"] == []
+
+
+def test_in_review_down_listener_alerts_the_human(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    clock.advance(6)
+    down = _StubListenerHealth({"master": {"health": "down", "down_since": START.isoformat()}})
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=down,
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    with write_connection(tmp_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM events WHERE to_agent = 'human' AND kind = 'alert.raised'"
+        ).fetchall()
+    assert len(rows) == 1
