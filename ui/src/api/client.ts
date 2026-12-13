@@ -69,24 +69,15 @@ export function projectPath(project: string, ...parts: string[]): string {
   return `/v1/projects/${encoded.join("/")}`;
 }
 
-/** The pair page stores the session CSRF token under this key (api/server.py, ADR-0002). */
+/**
+ * The session CSRF token the pair page stored (api/server.py, ADR-0002).
+ *
+ * localStorage is shared by the tabs of this origin only, port included. The cookie is not,
+ * so the daemon never hands the token out again for a cookie.
+ */
 function csrfToken(): string | null {
-  if (typeof sessionStorage === "undefined") return null;
-  return sessionStorage.getItem("ap_csrf") || null;
-}
-
-/** A tab that did not pair has the session cookie but no token, so ask the daemon for it. */
-async function fetchCsrfToken(): Promise<string | null> {
-  try {
-    const response = await fetch("/v1/auth/session", { credentials: "same-origin" });
-    if (!response.ok) return null;
-    const body = await parseBody(response);
-    const token = isRecord(body) && typeof body.csrf_token === "string" ? body.csrf_token : "";
-    if (token && typeof sessionStorage !== "undefined") sessionStorage.setItem("ap_csrf", token);
-    return token || null;
-  } catch {
-    return null;
-  }
+  if (typeof localStorage === "undefined") return null;
+  return localStorage.getItem("ap_csrf") || null;
 }
 
 async function parseBody(response: Response): Promise<unknown> {
@@ -118,29 +109,19 @@ export async function requestJson(
   const headers: Record<string, string> = { Accept: "application/json" };
   if (init.body) headers["Content-Type"] = "application/json";
   const writes = Boolean(init.method) && init.method !== "GET";
-  const csrf = writes ? (csrfToken() ?? (await fetchCsrfToken())) : null;
+  const csrf = writes ? csrfToken() : null;
   if (csrf) headers["X-AgentPlane-CSRF"] = csrf;
-  const send = async (): Promise<Response> => {
-    try {
-      return await fetch(path, {
-        method: init.method ?? "GET",
-        credentials: "same-origin",
-        headers,
-        body: init.body ? JSON.stringify(init.body) : null,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Daemon not reachable";
-      throw new ApiClientError(message, "daemon_unavailable", 0, true);
-    }
-  };
-  let response = await send();
-  if (writes && response.status === 403) {
-    // Another tab may have paired again, which replaces the cookie. Nothing was done, so retry once.
-    const fresh = await fetchCsrfToken();
-    if (fresh && fresh !== csrf) {
-      headers["X-AgentPlane-CSRF"] = fresh;
-      response = await send();
-    }
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: init.method ?? "GET",
+      credentials: "same-origin",
+      headers,
+      body: init.body ? JSON.stringify(init.body) : null,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Daemon not reachable";
+    throw new ApiClientError(message, "daemon_unavailable", 0, true);
   }
   const body = await parseBody(response);
   if (!response.ok) throw errorFrom(body, response);
