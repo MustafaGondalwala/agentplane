@@ -19,7 +19,7 @@ PR titles, PR bodies, branch names and commit messages must not contain:
 
 Product words stay allowed: the Claude Code integration, Cursor as a supported runtime, and similar sentences.
 
-A CI job, `pr-text`, checks the PR title, body, branch name and the commit messages of the PR (base..head). It runs on `opened`, `synchronize`, `reopened` and `edited`, so fixing a title turns it green. The `check` job skips `edited`, so an edit reruns only this job. The job reads PR text only through environment variables and never puts it in a shell line, because the repository is public.
+A CI workflow, `.github/workflows/pr-text.yml`, job `pr-text`, checks the PR title, body, branch name and the commit messages of the PR (base..head). It runs on `opened`, `synchronize`, `reopened` and `edited`, so fixing a title turns it green. It has its own concurrency group and a 5-minute timeout, and the main CI workflow (`ci.yml`) stays exactly as it is on `main`: an edit to a title reruns only this workflow. The job reads PR text only through environment variables and never puts it in a shell line, because the repository is public.
 
 Existing history is not rewritten. Commits that were already on `main` are not checked.
 
@@ -30,7 +30,7 @@ K12 is amended: a commit no longer needs a co-author line, and it must not carry
 - A PR that breaks the rule fails `pr-text` with the text found, what kind it is, and the fix. The check is a required status for `main`.
 - The list of agent id families is ours and will not catch every name. A new family needs a new pattern in `.github/scripts/check_pr_text.py` and a test.
 - The check reads the PR's own commits only. An open PR whose commits carry an old trailer fails on its next push; its author must not rewrite a shared branch to pass, and the master decides how to handle it.
-- The check script comes from the PR itself. A PR can change it. Protect `.github/` with a code owner and keep `pr-text` a required status.
+- The check script and the workflow come from the PR itself. A PR can change them. Protect `.github/` with a code owner and keep `pr-text` a required status.
 
 ## Tests that prove it
 

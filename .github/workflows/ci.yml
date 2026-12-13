@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -17,8 +16,6 @@ jobs:
   # One quick job for every PR and push. The OS and Python matrix is in full.yml.
   check:
     name: check
-    # An edited title or body reruns only pr-text, not this long job.
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -58,26 +55,3 @@ jobs:
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/py.typed'
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/index.html'
           python3 -m zipfile -l dist/*.whl | grep -q 'agentplane/web/assets/'
-
-  # PR title, body, branch and commit messages (ADR-0010). Text from the PR reaches the
-  # script only through env, never through a shell line: the repository is public.
-  pr-text:
-    name: pr text
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Read the commit messages of this PR
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: git log --format=%B "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/commits.txt"
-      - name: Check the PR title, body, branch and commits
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          COMMITS_FILE: ${{ runner.temp }}/commits.txt
-        run: python3 .github/scripts/check_pr_text.py

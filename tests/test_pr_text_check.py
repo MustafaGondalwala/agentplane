@@ -167,24 +167,37 @@ def test_main_fails_closed_without_the_commit_file(capsys: pytest.CaptureFixture
     assert "COMMITS_FILE" in capsys.readouterr().err
 
 
-def test_the_workflow_reads_pr_text_only_through_env() -> None:
-    ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+_WORKFLOW = _ROOT / ".github" / "workflows" / "pr-text.yml"
 
-    for line in ci.splitlines():
+
+def test_the_workflow_reads_pr_text_only_through_env() -> None:
+    text = _WORKFLOW.read_text(encoding="utf-8")
+
+    for line in text.splitlines():
         if "${{" in line and "run:" in line:
             assert "github.event" not in line, line
     env_line = re.compile(r"^\s+[A-Z_]+: \$\{\{ (github\.event|runner\.temp)")
-    for line in ci.splitlines():
+    for line in text.splitlines():
         if "github.event.pull_request." in line:
             assert env_line.match(line), line
 
 
-def test_edited_events_rerun_only_the_pr_text_job() -> None:
+def test_an_edited_title_reruns_only_the_pr_text_workflow() -> None:
+    text = _WORKFLOW.read_text(encoding="utf-8")
+
+    assert "types: [opened, synchronize, reopened, edited]" in text
+    assert "group: pr-text-${{ github.ref }}" in text
+    assert "cancel-in-progress: true" in text
+    assert "timeout-minutes: 5" in text
+    assert "contents: read" in text
+    assert "fetch-depth: 0" in text
+
+
+def test_the_main_ci_workflow_is_unchanged_by_pr_text() -> None:
     ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert "types: [opened, synchronize, reopened, edited]" in ci
-    assert "if: github.event.action != 'edited'" in ci
-    assert "pr-text:" in ci
+    assert "edited" not in ci
+    assert "pr-text" not in ci
 
 
 def test_no_product_text_asks_for_attribution_lines() -> None:
