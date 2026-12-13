@@ -21,33 +21,21 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "max_rounds": "20",
     # Minutes a receiver has to acknowledge (first reply / ticket start) before it is nudged.
     "ack_minutes": "10",
-    # Comma-separated model slugs (prefix match) Cursor Task subagents may use; empty = any.
-    "cursor_subagent_models": "",
-    # Comma-separated model names (prefix match) Antigravity invoke_subagent may use; empty = any.
-    "agy_subagent_models": "",
     # Agent that receives proposed knowledge entries (knowledge.* events). No default id.
     "knowledge_agent": "",
     # Comma-separated repo-relative globs of contract files; changing one makes a publish item.
     "contract_paths": "",
-    # Activity monitoring: alert kinds that may wake the master.
-    "wake_alerts": "agent.stuck.deaf,agent.stuck.bg_crashed",
     # Stuck-rule thresholds in minutes.
     "stuck_silent_minutes": "10",
     "stuck_tool_minutes": "15",
     "stuck_deaf_minutes": "2",
     "stuck_waiting_minutes": "10",
     "stuck_stale_minutes": "60",
-    # External signal: JSON file of background jobs for the bg_crashed rule. Empty = disabled.
-    "monitor_bg_jobs_file": "",
-    # Master controller settings (assist | observe | off).
-    "controller_mode": "assist",
-    "controller_cooldown_m": "10",
-    "controller_bg_idle_s": "180",
+    # Controller nudges: minutes between two nudges, and how many nudges a task gets.
+    "controller_nudge_cooldown_min": "15",
+    "controller_max_nudges": "2",
     # Minutes a task waits in review before the controller nudges whoever must act.
     "controller_review_wait_min": "5",
-    # External signals: locks file and knowledge directory. Empty = disabled.
-    "controller_locks_file": "",
-    "controller_knowledge_dir": "",
     # N6: allow openai-compatible embedding hosts that are not loopback (ADR-0006).
     "index.allow_remote": "false",
     # ADR-0005: refuse (on), alert (warn), or skip (off) closing work without a knowledge report.
