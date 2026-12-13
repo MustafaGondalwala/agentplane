@@ -297,5 +297,12 @@ def test_changed_keyword_backend_rebuilds(tmp_path: Path, monkeypatch: pytest.Mo
 
     second = sync_index(repo, state_dir=state, provider=get_provider("none"))
 
-    assert second["embedded"] == first["chunks_total"]
+    assert second["embedded"] == 0
     assert search(state, "add integers", limit=10)
+
+
+def test_keyword_only_index_reports_no_embedded_chunks(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    report = sync_index(repo, state_dir=repo / ".agentplane", provider=get_provider("none"))
+    assert report["chunks_total"] > 0
+    assert report["embedded"] == 0
