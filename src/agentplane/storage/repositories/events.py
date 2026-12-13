@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 __all__ = [
+    "event_stats",
     "get_cursor",
     "insert_event",
     "latest_seq",
@@ -82,6 +83,21 @@ def latest_seq(conn: sqlite3.Connection) -> int:
     """Return the highest sequence number in the log, or 0 when it is empty."""
     row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM events").fetchone()
     return int(row["m"]) if row else 0
+
+
+def event_stats(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Return the event count, latest sequence, count per channel and number of cursors."""
+    channels = conn.execute(
+        "SELECT channel, COUNT(*) AS c FROM events GROUP BY channel ORDER BY channel"
+    ).fetchall()
+    total = sum(int(row["c"]) for row in channels)
+    cursors = conn.execute("SELECT COUNT(*) AS c FROM cursors").fetchone()
+    return {
+        "total_events": total,
+        "latest_seq": latest_seq(conn),
+        "channels": {str(row["channel"]): int(row["c"]) for row in channels},
+        "cursors": int(cursors["c"]),
+    }
 
 
 def poll_events(
