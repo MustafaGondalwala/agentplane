@@ -8,6 +8,7 @@ from typing import Any
 __all__ = [
     "AckRequiredError",
     "ApiError",
+    "ConfigUnreadableError",
     "ConflictError",
     "DaemonUnreachableError",
     "ForbiddenError",
@@ -54,6 +55,12 @@ class ApiError(Exception):
 class UnauthorizedError(ApiError):
     code = "unauthorized"
     http_status = 401
+
+
+class ConfigUnreadableError(ApiError):
+    """The user config is there but this process may not use it, as in an app's sandbox."""
+
+    code = "config_unreadable"
 
 
 class ForbiddenError(ApiError):
@@ -106,6 +113,22 @@ class ConflictError(ApiError):
 class RateLimitedError(ApiError):
     code = "rate_limited"
     http_status = 429
+
+
+class UpgradeFailedError(ApiError):
+    """A migration did not start: the copy before it failed. Nothing was migrated or changed."""
+
+    code = "upgrade_failed"
+    http_status = 503
+    cli_exit = 1
+
+
+class SchemaNewerError(ApiError):
+    """The project database was written by a newer agentplane; nothing was changed."""
+
+    code = "schema_newer"
+    http_status = 409
+    cli_exit = 1
 
 
 class InternalError(ApiError):

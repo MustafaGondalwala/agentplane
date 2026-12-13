@@ -17,9 +17,12 @@ from agentplane.api.errors import (
     InvalidTransitionError,
     NotFoundError,
     RateLimitedError,
+    SchemaNewerError,
+    UpgradeFailedError,
 )
 from agentplane.api.goal_body import goal_arguments, goal_status
 from agentplane.api.plan_body import plan_arguments
+from agentplane.cli.join import join_payload
 from agentplane.cli.project import (
     ProjectIdInUseError,
     ResolvedProject,
@@ -31,9 +34,12 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, monitor
+from agentplane.services import bus, controller, monitor, usage
+from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.context import pack as context_pack
 from agentplane.services.dispatch import DispatchService
+from agentplane.services.home import home_overview
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
@@ -51,6 +57,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -75,6 +82,10 @@ class RouteResponse:
 def _translate_service_error(exc: Exception) -> ApiError:
     if isinstance(exc, ApiError):
         return exc
+    if isinstance(exc, NewerDatabaseError):
+        return SchemaNewerError(str(exc), details={"found": exc.found, "program": exc.program})
+    if isinstance(exc, MigrationCopyError):
+        return UpgradeFailedError(str(exc))
     if isinstance(exc, KeyError):
         return NotFoundError(str(exc.args[0] if exc.args else exc))
     if isinstance(exc, PermissionError):
@@ -166,8 +177,29 @@ class ApiRouter:
             return self._health()
         if parts == ["v1", "projects"]:
             if upper == "GET":
-                projects = [p.to_summary() for p in list_projects(self._config_path)]
-                return RouteResponse(200, {"projects": projects, "project": None})
+                records = list_projects(self._config_path)
+                overview = home_overview(
+                    [(rec.id, rec.name, rec.state_dir) for rec in records],
+                    listener_health_for=self._listener_health,
+                    background_jobs=self._background_jobs,
+                    clock=self._clock,
+                )
+                # Each project keeps its summary and its counts; the lists are top-level.
+                projects = [
+                    {**rec.to_summary(), **row}
+                    for rec, row in zip(records, overview["projects"], strict=True)
+                ]
+                return RouteResponse(
+                    200,
+                    {
+                        "projects": projects,
+                        "project": None,
+                        "attention": overview["attention"],
+                        "in_progress": overview["in_progress"],
+                        "coordination": overview["coordination"],
+                        "as_of": overview["as_of"],
+                    },
+                )
             if upper == "POST":
                 return self._register_project(payload)
 
@@ -182,6 +214,9 @@ class ApiRouter:
                 )
             try:
                 result = self._dispatch_project(resolved, upper, tail, qs, payload, auth)
+                if auth != "session":
+                    for caller in _callers(tail, payload):
+                        record_activity(resolved.state_dir, caller, clock=self._clock)
                 return RouteResponse(200, {"project": resolved.to_meta(), **result})
             except Exception as exc:
                 err = _translate_service_error(exc)
@@ -269,6 +304,8 @@ class ApiRouter:
         routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
         del routes
 
+        if tail == ["join"] and method == "GET":
+            return self._join(resolved, qs)
         if tail == ["agents"]:
             return self._handle_agents(resolved, method, body, auth)
         if (
@@ -373,6 +410,10 @@ class ApiRouter:
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
             return self._handle_settings(sdir, method, body, auth)
+        if tail == ["usage"] and method == "GET":
+            raw = _first_qs(qs, "days") or "7"
+            days = int(raw) if raw.isdigit() else 7
+            return {"usage": usage.report(sdir, days=days, clock=self._clock)}
         if tail == ["health"] and method == "GET":
             return {
                 "health": controller.status(
@@ -408,6 +449,38 @@ class ApiRouter:
             }
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
+
+    def _join(self, resolved: ResolvedProject, qs: Mapping[str, list[str]]) -> dict[str, Any]:
+        """The text ``agentplane join`` prints for a role, plus that role's context pack.
+
+        The page and a running chat both read this route, so they get the same text as the CLI.
+        """
+        role = (_first_qs(qs, "role") or "worker").strip()
+        module = _first_qs(qs, "module") or None
+        payload = join_payload(
+            project_id=resolved.id,
+            role=role,
+            agent_id=_first_qs(qs, "agent") or None,
+            module=module,
+        )
+        # The pack takes exactly one of module or role: the module when one is given.
+        built = context_pack(
+            str(payload["agent_id"]),
+            module=module,
+            role=None if module else role,
+            budget=4000,
+            root=resolved.repo_path,
+            state_dir=resolved.state_dir,
+            listener_health=self._listener_health(resolved.state_dir),
+        )
+        return {
+            **payload,
+            "context": {
+                "text": built.text,
+                "tokens": built.tokens,
+                "omitted": list(built.omitted),
+            },
+        }
 
     def _handle_agent_action(
         self, sdir: Path, action: str, body: dict[str, Any], auth: str | None
@@ -857,6 +930,19 @@ def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
         claimed.append(parts[4])
     if any(str(value or "").strip() == HUMAN for value in claimed):
         raise ForbiddenError("only a dashboard session may act as 'human'")
+
+
+def _callers(tail: list[str], body: Mapping[str, Any]) -> set[str]:
+    """The agent ids by which a request says who is calling.
+
+    ``agent_id``, the path and the query usually name the target of a call, not its
+    caller, so only a heartbeat, which an agent sends about itself, counts the path.
+    """
+    keys = [key for key in _CALLER_KEYS if key != "reviewer" or tail[-2:] != ["actions", "assign"]]
+    named = [body.get(key) for key in keys]
+    if tail[:1] == ["agents"] and tail[2:] == ["actions", "heartbeat"]:
+        named.append(tail[1])
+    return {str(value).strip() for value in named if str(value or "").strip()}
 
 
 def _caller(body: Mapping[str, Any], key: str, auth: str | None) -> str:

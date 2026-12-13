@@ -27,6 +27,7 @@ from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.talk import HUMAN
 from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
+from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
 from agentplane.services.knowledge import suggestion_error
@@ -41,6 +42,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
@@ -93,8 +95,8 @@ class McpHttpHandler:
         payload: Mapping[str, Any],
         *,
         agent_id: str | None = None,
-    ) -> tuple[int, dict[str, Any]]:
-        """Process one JSON-RPC 2.0 request for ``/mcp/{project_id}``."""
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Process one JSON-RPC 2.0 request or notification for ``/mcp/{project_id}``."""
         if not project_id:
             raise ProjectRequiredError(
                 "project is required in the MCP path: use /mcp/{project}",
@@ -103,8 +105,12 @@ class McpHttpHandler:
         rec = get_project(project_id, self._config_path)
         resolved = resolve_project(project_arg=rec.id, env={}, config_path=self._config_path)
 
+        raw_method = payload.get("method")
+        if "id" not in payload and isinstance(raw_method, str) and raw_method:
+            return 202, None
+
         req_id = payload.get("id")
-        method = str(payload.get("method") or "")
+        method = str(raw_method or "")
         params = payload.get("params")
         params_map = params if isinstance(params, Mapping) else {}
 
@@ -122,7 +128,13 @@ class McpHttpHandler:
             return 200, _jsonrpc_ok(req_id, {"tools": list(MCP_TOOLS)})
 
         if method == "tools/call":
-            return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
+            try:
+                return self._handle_tool_call(req_id, resolved, params_map, header_agent=agent_id)
+            except NewerDatabaseError as exc:
+                # Refused before the tool writes anything.
+                return 200, _jsonrpc_err(req_id, -32602, str(exc))
+            except MigrationCopyError as exc:
+                return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
 
         return 200, _jsonrpc_err(req_id, -32601, f"method not found: {method}")
 
@@ -166,8 +178,14 @@ class McpHttpHandler:
             result = self._dispatch_tool(name, args_map, resolved, actor)
         except ApiError:
             raise
+        except NewerDatabaseError as exc:
+            return 200, _jsonrpc_err(req_id, -32602, str(exc))
+        except MigrationCopyError as exc:
+            # Same JSON-RPC error as the CLI and REST: the upgrade did not start, nothing changed.
+            return 200, _jsonrpc_err(req_id, -32602, f"upgrade_failed: {exc}")
         except (KeyError, PermissionError, ValueError) as exc:
             return 200, _jsonrpc_err(req_id, -32602, str(exc))
+        record_activity(resolved.state_dir, actor, clock=self._clock)
 
         delta = WorkflowEngine(
             resolved.state_dir, clock=self._clock, knowledge=self._sink(resolved)

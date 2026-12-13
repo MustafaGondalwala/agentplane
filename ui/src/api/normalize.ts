@@ -1,7 +1,9 @@
 import { ageBetween } from "../format";
 import type {
   AgentListItem,
+  JoinView,
   AttentionItem,
+  InProgressItem,
   AttentionKind,
   CiStatus,
   Concern,
@@ -203,6 +205,7 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     listeners_up: numOrNull(row.listeners_up),
     listeners_total: numOrNull(row.listeners_total),
     last_activity_at: strOrNull(row.last_activity_at),
+    readable: row.readable !== false,
   };
 }
 
@@ -237,6 +240,35 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     severity,
     title: str(row.title, id),
     since: str(row.since),
+    link: str(row.link),
+  };
+}
+
+export function normalizeJoin(body: unknown): JoinView {
+  const row = isRecord(body) ? body : {};
+  const context = isRecord(row.context) ? row.context : {};
+  return {
+    role: str(row.role),
+    agent_id: str(row.agent_id),
+    module: strOrNull(row.module),
+    prompt: str(row.prompt),
+    context: {
+      text: str(context.text),
+      tokens: numOrNull(context.tokens) ?? 0,
+      omitted: Array.isArray(context.omitted)
+        ? context.omitted.filter((item): item is string => typeof item === "string")
+        : [],
+    },
+  };
+}
+
+function mapInProgress(row: Record<string, unknown>): InProgressItem | null {
+  const id = str(row.id);
+  if (!id) return null;
+  return {
+    id,
+    project: str(row.project),
+    title: str(row.title, id),
     link: str(row.link),
   };
 }
@@ -279,8 +311,12 @@ export function normalizeHome(projectsBody: unknown, healthBody: unknown | null)
         threads_open: numOrNull(projectsRow.coordination.threads_open),
       } satisfies CoordinationSummary)
     : null;
+  const inProgress = asRows(projectsRow.in_progress)
+    .map(mapInProgress)
+    .filter((item): item is InProgressItem => item !== null);
   return {
     attention,
+    in_progress: inProgress,
     projects: normalizeProjectList(projectsBody),
     coordination,
     daemon: healthBody === null ? null : normalizeHealth(healthBody),

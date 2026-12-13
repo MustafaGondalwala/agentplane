@@ -10,6 +10,14 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
+`agent list` names the agents that work or listen; add `--json` for every agent and every field.
+
+Every command and call of a registered agent counts as activity, recorded at most once a minute, so an
+agent without client hooks does not look dead while it works.
+
+In Claude Code, `agent register` also binds the chat to the agent, from `CLAUDE_CODE_SESSION_ID`, so hook
+activity counts for it. Other clients set no id that agentplane knows; the output shows the `bind` command.
+
 A new agent does not read the history: it starts at the latest event, or just before the first one about an
 open task of its own. Asks, orders, tickets and tasks that wait for it still show.
 

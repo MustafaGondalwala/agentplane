@@ -1,0 +1,37 @@
+name: PR text
+
+# PR title, body, branch and commit messages (ADR-0010). Its own workflow, so an edit to the
+# title or body reruns only this check, and the main CI workflow stays as it is on main.
+# PR text reaches the script only through env, never through a shell line: the repository is public.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-text-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-text:
+    name: pr text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Read the commit messages of this PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git log --format=%B "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/commits.txt"
+      - name: Check the PR title, body, branch and commits
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          COMMITS_FILE: ${{ runner.temp }}/commits.txt
+        run: python3 .github/scripts/check_pr_text.py

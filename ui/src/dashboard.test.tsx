@@ -2,7 +2,14 @@ import { render, type VNode } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, requestJson } from "./api/client";
-import { normalizeController, normalizeKnowledge, normalizeProjectHealth, normalizeThreads } from "./api/normalize";
+import {
+  normalizeController,
+  normalizeHome,
+  normalizeJoin,
+  normalizeKnowledge,
+  normalizeProjectHealth,
+  normalizeThreads,
+} from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
 import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
@@ -12,6 +19,8 @@ import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
+import { JoinText } from "./pages/JoinPage";
+import { PAGE_TITLES } from "./App";
 import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
@@ -208,6 +217,7 @@ describe("dashboard pages", () => {
     expect(home.textContent).toContain("Could not load projects.");
     const emptyHome: HomeModel = {
       attention: [],
+      in_progress: [],
       projects: [],
       coordination: { agents_active: 0, tickets_open: 0, threads_open: 0 },
       daemon: { state: "ok", version: "0.1.0", port: null, schema_version: null, doctor: [] },
@@ -910,5 +920,176 @@ describe("ApiClientError", () => {
     const error = new ApiClientError("no", "not_found", 404, false);
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe("not_found");
+  });
+});
+
+// The body the API sends from GET /v1/projects (src/agentplane/api/routes.py).
+const apiBody = {
+  projects: [
+    {
+      id: "demo",
+      name: "Demo",
+      repo_path: "/work/demo",
+      state_dir: "/work/demo/.agentplane",
+      db_path: "/work/demo/.agentplane/plane.db",
+      open_tasks: 2,
+      pending_gates: 1,
+      agents_active: 1,
+      agents_total: 2,
+      listeners_up: 1,
+      listeners_total: 2,
+      last_activity_at: "2026-12-06T10:00:00Z",
+    },
+  ],
+  project: null,
+  attention: [
+    {
+      id: "gate_plan",
+      project: "demo",
+      kind: "gate",
+      severity: "warn",
+      title: "plan_approval waits for you: Plan the next thing",
+      since: "2026-12-06T10:00:00Z",
+      link: "/p/demo/gates",
+    },
+  ],
+  in_progress: [
+    {
+      id: "task_build",
+      project: "demo",
+      title: "Build the thing",
+      link: "/p/demo/tasks/task_build",
+    },
+  ],
+  coordination: { agents_active: 1, tickets_open: 0, threads_open: 0 },
+  as_of: "2026-12-06T10:00:00Z",
+};
+
+describe("Home with the API's overview", () => {
+  it("shows the waiting gate and the task in progress, each with a link", () => {
+    const model = normalizeHome(apiBody, null);
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    const links = [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(links).toContain("/p/demo/gates");
+    expect(links).toContain("/p/demo/tasks/task_build");
+    expect(el.textContent).toContain("In progress (1)");
+    expect(el.textContent).toContain("Build the thing");
+  });
+
+  it("shows the counts as numbers, not dashes, when the data exists", () => {
+    const model = normalizeHome(apiBody, null);
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    const cell = (label: string) =>
+      el.querySelector(`td[data-label="${label}"]`)?.textContent ?? "";
+    expect(cell("Open tasks")).toBe("2");
+    expect(cell("Gates")).toBe("1");
+    expect(cell("Agents")).toBe("1/2");
+    expect(cell("Listeners")).toBe("1 up / 2");
+  });
+
+  it("uses plain words, not the developer texts the ticket names", () => {
+    const model = normalizeHome(apiBody, null);
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).not.toContain("No attention list was returned");
+    expect(el.textContent).not.toContain("were not included");
+    expect(el.textContent).toContain("Coordination");
+    expect(el.textContent).toContain("Agents active 1");
+  });
+
+  it("says plainly when nothing is in progress", () => {
+    const model = normalizeHome({ ...apiBody, in_progress: [] }, null);
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("No task is in progress.");
+  });
+});
+
+describe("Home with a project that could not be read", () => {
+  it("says the project could not be read, not that it has no database", () => {
+    const model = normalizeHome(
+      {
+        projects: [
+          { id: "broken", name: "Broken", repo_path: "/x", state_dir: "/x/.agentplane", db_path: "/x/db", readable: false },
+        ],
+        attention: [],
+        in_progress: [],
+        coordination: { agents_active: 0, tickets_open: 0, threads_open: 0 },
+        as_of: "2026-12-06T10:00:00Z",
+      },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("could not be read");
+    expect(model.projects[0]?.readable).toBe(false);
+  });
+});
+
+describe("Home attention wording", () => {
+  it("says the decisions could not be loaded when the list is missing", () => {
+    const model = normalizeHome(
+      { projects: [], attention: null, in_progress: [], coordination: null, as_of: "" },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("The waiting decisions could not be loaded.");
+    expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+
+  it("names a project that could not be read under Attention", () => {
+    const model = normalizeHome(
+      {
+        projects: [
+          { id: "broken", name: "Broken", repo_path: "/x", state_dir: "/x/.agentplane", db_path: "/x/db", readable: false },
+        ],
+        attention: [],
+        in_progress: [],
+        coordination: null,
+        as_of: "",
+      },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
+    expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+});
+
+describe("Join text", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("maps the route response and shows the prompt, the copy button and the pack", () => {
+    const view = normalizeJoin({
+      project_id: "demo",
+      role: "qa",
+      agent_id: "qa-1",
+      module: null,
+      prompt: "You are joining agentplane project demo as agent qa-1 (role qa).",
+      context: { text: "module map: none", tokens: 12, omitted: [] },
+    });
+    const el = document.body.appendChild(document.createElement("div"));
+    render(<JoinText view={view} />, el);
+
+    expect(view.agent_id).toBe("qa-1");
+    expect(el.textContent).toContain("You are joining agentplane project demo as agent qa-1");
+    expect(el.textContent).toContain("Context pack (12 tokens)");
+    expect(el.textContent).toContain("module map: none");
+    // The text wraps: a long line must not push the page past the screen.
+    expect(el.querySelectorAll("pre.join-text").length).toBe(2);
+    const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
+    expect(copy).toBeDefined();
+  });
+});
+
+describe("Join page title", () => {
+  it("is a known page, so it is not shown as Not found", () => {
+    expect(PAGE_TITLES.join).toBe("Join");
   });
 });

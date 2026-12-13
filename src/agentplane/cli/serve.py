@@ -16,8 +16,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from agentplane.api.errors import ConfigUnreadableError
 from agentplane.cli.project import (
     DEFAULT_PORT,
+    config_blocked,
     configured_port,
     default_config_path,
     ensure_bearer_token,
@@ -110,13 +112,16 @@ def _pid_alive(pid: int) -> bool:
 
 
 def read_daemon_pid(config_path: Path | None) -> int | None:
-    """Return the pid recorded in the daemon pidfile, or None when it is missing or dead."""
+    """Return the pid recorded in the daemon pidfile, or None when it is missing or dead.
+
+    A pidfile that may not be read is not "no daemon": that would start a second one.
+    """
     path = daemon_pid_path(config_path)
-    if not path.is_file():
-        return None
     try:
         raw = path.read_text(encoding="utf-8").strip()
         pid = int(raw.splitlines()[0]) if raw else 0
+    except PermissionError as exc:
+        raise config_blocked("read", path) from exc
     except (OSError, ValueError):
         return None
     if not _pid_alive(pid):
@@ -191,9 +196,15 @@ def start_detached(
         detail = port_busy_detail(port, config_path)
         return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
     directory = daemon_runtime_dir(config_path)
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
     log_path = daemon_log_path(config_path)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        with log_path.open("a"):
+            pass
+    except PermissionError as exc:
+        # Readable but not writable, as an app's sandbox may leave it.
+        raise config_blocked("write", directory / log_path.name) from exc
     cmd = [
         sys.executable,
         "-u",
@@ -244,7 +255,9 @@ def start_detached(
     return {"ok": False, "already": False, "pid": None, "detail": detail, "next": _NEXT_DETACH}
 
 
-def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
+def _serve_foreground(
+    args: argparse.Namespace, *, pair_code: str = "", record_pid: bool = False
+) -> int:
     if os.environ.get("AGENTPLANE_DETACH_TRACE") == "1":
         os.write(1, b"daemon: import compose\n")
     from agentplane.cli.compose import build_daemon
@@ -281,7 +294,23 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
     sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
 
-    runtime.serve_forever()
+    # A foreground daemon is recorded too, so that init and doctor see it. Only on the
+    # configured port, which is where they look for it.
+    pid_path = daemon_pid_path(args.config)
+    record_pid = (
+        record_pid
+        and args.port == configured_port(args.config)
+        and read_daemon_pid(args.config) is None
+    )
+    if record_pid:
+        pid_path.parent.mkdir(parents=True, exist_ok=True)
+        pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        os.chmod(pid_path, 0o600)
+    try:
+        runtime.serve_forever()
+    finally:
+        if record_pid and read_daemon_pid(args.config) == os.getpid():
+            pid_path.unlink(missing_ok=True)
     return 0
 
 
@@ -412,6 +441,14 @@ def _serve_child(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for ``agentplane serve``."""
     args = build_parser().parse_args(list(argv) if argv is not None else None)
+    try:
+        return _run(args)
+    except ConfigUnreadableError as exc:
+        sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
+        return exc.cli_exit
+
+
+def _run(args: argparse.Namespace) -> int:
     if args.port is None:
         args.port = configured_port(args.config)
     if args.detach_child:
@@ -438,7 +475,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if port_open(args.port):
         sys.stderr.write(port_busy_detail(args.port, args.config) + "\n")
         return 1
-    return _serve_foreground(args)
+    return _serve_foreground(args, record_pid=True)
 
 
 if __name__ == "__main__":
