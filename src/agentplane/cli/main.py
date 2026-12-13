@@ -864,6 +864,7 @@ def _run_command(
     if cmd == "search-eval":
         eval_resolved: ResolvedProject | None
         if args.path:
+            refuse_symlinked_state_dir(Path(args.path).expanduser())
             repo = Path(args.path).expanduser().resolve()
             eval_resolved = None
         else:
