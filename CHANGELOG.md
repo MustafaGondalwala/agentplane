@@ -28,6 +28,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - After a failed review or QA the worker's `next:` line says who sent the work back and why, instead of `Gate 1 is approved`. The line also names the task and the check that proves it is done.
 - A context pack no longer spends half its size on agents that are not there: it lists only agents that are listening or working, plus a live master, and counts the rest. With more than five matching knowledge entries it shows titles and the command that prints them in full.
 - A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
+- An agent that runs commands or makes REST or MCP calls no longer looks stale an hour after it registered: that activity updates its `last_seen`, at most once a minute.
 
 ### Added
 - feat(skills): six team skills (start-task, ask-master, check-others, raise-ticket, test-and-submit, hand-over-knowledge) ship in the wheel; `agentplane skill list` and `agentplane skill show <name>` print them; `agentplane join` lists them for workers

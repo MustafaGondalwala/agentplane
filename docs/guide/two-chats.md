@@ -10,6 +10,9 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
+Every command and call of a registered agent counts as activity, recorded at most once a minute, so an
+agent without client hooks does not look dead while it works.
+
 A new agent does not read the history: it starts at the latest event, or just before the first one about an
 open task of its own. Asks, orders, tickets and tasks that wait for it still show.
 

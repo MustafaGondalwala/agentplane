@@ -32,6 +32,7 @@ from agentplane.cli.project import (
 )
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
+from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.ports import (
@@ -182,6 +183,9 @@ class ApiRouter:
                 )
             try:
                 result = self._dispatch_project(resolved, upper, tail, qs, payload, auth)
+                if auth != "session":
+                    for caller in _callers(tail, qs, payload):
+                        record_activity(resolved.state_dir, caller, clock=self._clock)
                 return RouteResponse(200, {"project": resolved.to_meta(), **result})
             except Exception as exc:
                 err = _translate_service_error(exc)
@@ -857,6 +861,16 @@ def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
         claimed.append(parts[4])
     if any(str(value or "").strip() == HUMAN for value in claimed):
         raise ForbiddenError("only a dashboard session may act as 'human'")
+
+
+def _callers(tail: list[str], qs: Mapping[str, list[str]], body: Mapping[str, Any]) -> set[str]:
+    """The agent ids by which a request says who is calling."""
+    keys = [key for key in _CALLER_KEYS if key != "reviewer" or tail[-2:] != ["actions", "assign"]]
+    named = [body.get(key) for key in (*keys, "agent_id")]
+    named += [value for key in ("agent", "agent_id") for value in qs.get(key, [])[:1]]
+    if tail[:1] == ["agents"] and len(tail) > 1:
+        named.append(tail[1])
+    return {str(value).strip() for value in named if str(value or "").strip()}
 
 
 def _caller(body: Mapping[str, Any], key: str, auth: str | None) -> str:

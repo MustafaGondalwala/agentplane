@@ -86,6 +86,7 @@ from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import bus, controller, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
+from agentplane.services.activity import record_activity
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
@@ -2009,6 +2010,9 @@ def main(
         return _mcp_headers(args.config, environ)
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
+        if resolved is not None:
+            caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
+            record_activity(resolved.state_dir, caller, clock=clk)
         if (
             args.cmd == "init"
             and isinstance(result, dict)
