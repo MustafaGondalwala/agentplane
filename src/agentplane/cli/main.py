@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -270,6 +271,25 @@ def _session_id(payload: Mapping[str, Any]) -> str:
     return str(raw).strip()
 
 
+def _bind_hint(runtime: str, session_id: str, state_dir: Path) -> str | None:
+    """How to bind a chat that has no session id variable, so that nothing else can.
+
+    The id goes into the model's context, so only one that looks like an id is repeated.
+    """
+    if runtime not in ("cursor", "antigravity") or not _PLAIN_ID.fullmatch(session_id):
+        return None
+    try:
+        with read_connection(state_dir) as conn:
+            if sessions_repo.resolve_session(conn, session_id) is not None:
+                return None
+    except (DatabaseNotFoundError, sqlite3.OperationalError):
+        return None
+    return (
+        "This chat is not bound to an agentplane agent. Once registered, bind it: agentplane "
+        f"bind --agent <your-agent-id> --session {session_id} --runtime {runtime}"
+    )
+
+
 def _identity(args: argparse.Namespace, env: Mapping[str, str]) -> str:
     actor = getattr(args, "as_agent", None) or env.get("AGENT_PLANE_AGENT_ID") or ""
     actor = actor.strip()
@@ -301,6 +321,7 @@ def _emit_ok(
 
 
 log = logging.getLogger(__name__)
+_PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 
 
 def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
@@ -1157,6 +1178,8 @@ def _run_command(
                 hook_out["pack"] = _pack_dict(start_pack)
                 # Cursor (and clients that honor it) inject this into the first turn.
                 hook_out["additional_context"] = start_pack.text
+            elif hint := _bind_hint(args.runtime, _session_id(payload), sdir):
+                hook_out["additional_context"] = hint
         if mapped == "stop":
             hook_out["reminder"] = _STOP_REMINDER
             if args.runtime == "cursor":

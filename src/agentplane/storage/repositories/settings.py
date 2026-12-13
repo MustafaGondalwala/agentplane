@@ -42,6 +42,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "knowledge.require_report": "on",
     # Human only: let the daemon read the token counts in this machine's chat transcripts.
     "usage.read_transcripts": "false",
+    # Human only: the same for the transcripts Antigravity keeps.
+    "usage.read_antigravity": "false",
 }
 
 
