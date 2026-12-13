@@ -31,6 +31,8 @@ export interface ProjectSummary {
   listeners_up: number | null;
   listeners_total: number | null;
   last_activity_at: string | null;
+  // false when the project's database could not be read (not when it has none yet).
+  readable?: boolean;
 }
 
 export interface CoordinationSummary {

@@ -108,7 +108,9 @@ export function HomeView({
                             : `${project.agents_active}/${project.agents_total}`}
                         </td>
                         <td data-label="Listeners">{listenerCell(project)}</td>
-                        <td data-label="Last activity">{formatTime(project.last_activity_at)}</td>
+                        <td data-label="Last activity">
+                          {project.readable === false ? "could not be read" : formatTime(project.last_activity_at)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

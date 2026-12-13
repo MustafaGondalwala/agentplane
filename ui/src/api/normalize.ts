@@ -204,6 +204,7 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     listeners_up: numOrNull(row.listeners_up),
     listeners_total: numOrNull(row.listeners_total),
     last_activity_at: strOrNull(row.last_activity_at),
+    readable: row.readable !== false,
   };
 }
 

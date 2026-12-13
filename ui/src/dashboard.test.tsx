@@ -1003,3 +1003,24 @@ describe("Home with the API's overview", () => {
     expect(el.textContent).toContain("No task is in progress.");
   });
 });
+
+describe("Home with a project that could not be read", () => {
+  it("says the project could not be read, not that it has no database", () => {
+    const model = normalizeHome(
+      {
+        projects: [
+          { id: "broken", name: "Broken", repo_path: "/x", state_dir: "/x/.agentplane", db_path: "/x/db", readable: false },
+        ],
+        attention: [],
+        in_progress: [],
+        coordination: { agents_active: 0, tickets_open: 0, threads_open: 0 },
+        as_of: "2026-12-06T10:00:00Z",
+      },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("could not be read");
+    expect(model.projects[0]?.readable).toBe(false);
+  });
+});
