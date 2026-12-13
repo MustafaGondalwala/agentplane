@@ -9,6 +9,15 @@ function count(value: number | null): string {
   return value === null ? "—" : String(value);
 }
 
+// The daemon's checks, or, when it reports none, one database check per project. Say which.
+function checksSummary(checks: { check: string; ok: boolean }[]): string {
+  const databases = checks.length > 0 && checks.every((check) => check.check.startsWith("database of "));
+  const ok = checks.filter((check) => check.ok).length;
+  return databases
+    ? ` · ${ok} of ${checks.length} project databases ok`
+    : ` · ${ok} of ${checks.length} checks ok`;
+}
+
 function listenerCell(project: ProjectSummary): string {
   if (project.listeners_up === null || project.listeners_total === null) return "—";
   if (project.listeners_total === 0) return "— none";
@@ -145,9 +154,7 @@ export function HomeView({
                 {model.daemon.state} · {model.daemon.version}
                 {model.daemon.port === null ? "" : ` · port ${model.daemon.port}`}
                 {model.daemon.schema_version === null ? "" : ` · schema ${model.daemon.schema_version}`}
-                {model.daemon.doctor.length === 0
-                  ? ""
-                  : ` · ${model.daemon.doctor.filter((check) => check.ok).length} of ${model.daemon.doctor.length} checks ok`}
+                {model.daemon.doctor.length === 0 ? "" : checksSummary(model.daemon.doctor)}
               </p>
             ) : (
               <p>Daemon status was not returned.</p>

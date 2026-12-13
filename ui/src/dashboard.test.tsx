@@ -910,7 +910,9 @@ describe("dashboard pages", () => {
       container,
     );
     expect(container.textContent).toContain("Could not load this task.");
-    expect(container.textContent).toContain("Could not load review records");
+    // One error for an unknown task: the pull request box shows only for a loaded task.
+    expect(container.textContent).not.toContain("Could not load review records");
+    expect(container.querySelector("#pr-heading")).toBeNull();
     expect(container.querySelectorAll("[style]").length).toBe(0);
   });
 });

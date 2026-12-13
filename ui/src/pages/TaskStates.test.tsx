@@ -167,3 +167,39 @@ describe("TaskView cancelled task with linked pull requests", () => {
     expect(view.textContent).toContain("A linked pull request");
   });
 });
+
+describe("TaskView unknown task", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows one error and no pull request box for a task that does not exist", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const message = "unknown task: task_9";
+    const noop = () => Promise.resolve();
+    render(
+      <LocationProvider>
+        <TaskView
+          projectId="core"
+          projectName="Core"
+          phase="error"
+          detail={null}
+          error={message}
+          asOf={null}
+          onRetry={() => {}}
+          pullsPhase="error"
+          pulls={null}
+          pullsError={message}
+          pullsAsOf={null}
+          onRetryPulls={() => {}}
+          onDecide={noop}
+          onLink={noop}
+        />
+      </LocationProvider>,
+      container,
+    );
+    const occurrences = container.textContent?.split(message).length ?? 1;
+    expect(occurrences - 1).toBe(1);
+    expect(container.querySelector("#pr-heading")).toBeNull();
+  });
+});
