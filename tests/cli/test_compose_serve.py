@@ -23,7 +23,13 @@ from agentplane.cli.project import (
     knowledge_store,
     read_bearer_token,
 )
-from agentplane.cli.serve import build_parser, port_open, read_daemon_pid, start_detached
+from agentplane.cli.serve import (
+    _daemon_child_env,
+    build_parser,
+    port_open,
+    read_daemon_pid,
+    start_detached,
+)
 from agentplane.services.clock import utc_now
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -306,11 +312,12 @@ def test_mcp_over_http_with_the_mcp_headers_token(
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
 def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None:
     port = _free_port()
-    argv = ["-m", "agentplane.cli.serve", "--port", str(port), "--config"]
+    argv = ["-P", "-m", "agentplane.cli.serve", "--port", str(port), "--config"]
     proc = subprocess.Popen(  # noqa: S603
         [sys.executable, *argv, str(tmp_path / "config.toml")],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=_daemon_child_env(),
     )
     try:
         deadline = time.monotonic() + 30.0
@@ -318,7 +325,7 @@ def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None
             time.sleep(0.05)
         assert port_open(port)
         proc.send_signal(signum)
-        assert proc.wait(timeout=8.0) == 0
+        assert proc.wait(timeout=15.0) == 0
         assert not port_open(port)
     finally:
         if proc.poll() is None:

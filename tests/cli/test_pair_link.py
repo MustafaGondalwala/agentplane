@@ -91,6 +91,24 @@ def test_a_running_daemon_says_how_to_get_a_new_link(tmp_path: Path) -> None:
         _stop(started["pid"])
 
 
+def test_start_detached_ignores_an_earlier_daemon_log_banner(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    log = tmp_path / "daemon.log"
+    log.write_text("Dashboard link not written: stdout is not a terminal.\n", encoding="utf-8")
+    port = _free_port()
+
+    started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
+    try:
+        assert started["ok"] is True, started
+        steps = f"kill {started['pid']}, then run in a terminal: agentplane serve --detach"
+        again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
+        assert again["already"] is True
+        assert f"{steps} --port {port} --config {cfg}" in again["detail"]
+        assert steps in log.read_text(encoding="utf-8")
+    finally:
+        _stop(started["pid"])
+
+
 def test_a_redirected_foreground_daemon_writes_no_link(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     port = _free_port()

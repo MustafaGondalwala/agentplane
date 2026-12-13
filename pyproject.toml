@@ -111,6 +111,9 @@ testpaths = ["tests"]
 # Fixture trees under tests/fixtures/** are sample repos, not pytest suites (PR #45 QA).
 norecursedirs = [".*", "build", "dist", "fixtures"]
 addopts = ["--strict-markers", "--strict-config"]
+markers = [
+    "quarantine(issue, until): temporarily quarantined flaky test (issue='#<n>', until='YYYY-MM-DD', max 14 days).",
+]
 
 [tool.coverage.run]
 source = ["src/agentplane"]

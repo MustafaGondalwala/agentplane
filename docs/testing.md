@@ -247,8 +247,10 @@ Mac, run it when pressure is normal.
 - A flaky test is one that fails and passes on the same commit. It is a defect, not a fact of life.
 - No automatic retries in CI. Retries hide the cause.
 - When a flaky test is found, the PR author either fixes it in the same PR or moves it to quarantine.
-- Quarantine: `@pytest.mark.quarantine(issue="#<number>", until="YYYY-MM-DD")`. Quarantined tests run in a separate,
-  non-blocking CI job. An entry without an issue number or an expiry date fails the architecture check.
+- Quarantine: `@pytest.mark.quarantine(issue="#<number>", until="YYYY-MM-DD")`, registered in `pyproject.toml`.
+  `tests/test_quarantine.py` fails on any entry without a `#<number>` issue, a valid `YYYY-MM-DD` date, or an
+  expiry within 14 days. No test is quarantined today, so CI runs the full suite; when a test is quarantined,
+  the main job excludes `-m "not quarantine"` and a separate non-blocking job runs `-m quarantine`.
 - Quarantine lasts at most 14 days. After that the test is fixed or deleted.
 - Any ap-qa verdict that relies on a quarantined test names the test and its issue.
 

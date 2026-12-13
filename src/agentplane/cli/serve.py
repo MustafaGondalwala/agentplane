@@ -212,6 +212,7 @@ def start_detached(
     if config_path is not None:
         cmd.extend(["--config", str(config_path)])
     code = secrets.token_urlsafe(32) if link_to is not None and link_to.isatty() else ""
+    log_offset = log_path.stat().st_size if log_path.is_file() else 0
     spawned = _spawn_detached(cmd, log_path, _daemon_child_env(), stdin_text=code)
     deadline = time.monotonic() + wait_s
     saw_pid = False
@@ -222,7 +223,7 @@ def start_detached(
                 saw_pid = True
                 # Pid is written before build_daemon; give the bind more time.
                 deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
-            if port_open(port):
+            if port_open(port) and _log_ready(log_path, log_offset):
                 if code and link_to is not None:
                     link_to.write(f"Open dashboard: http://127.0.0.1:{port}/pair#{code}\n")
                     link_to.flush()
@@ -269,15 +270,15 @@ def _serve_foreground(args: argparse.Namespace, *, pair_code: str = "") -> int:
     # left the macOS CI child running with the port closed.
     with contextlib.suppress(OSError):
         os.setsid()
-    sys.stdout.write(f"agentplane daemon listening on http://127.0.0.1:{runtime.port}\n")
     runtime.auth.register_pair_code(pair_code)
+    lines = [f"agentplane daemon listening on http://127.0.0.1:{runtime.port}"]
     if sys.stdout.isatty():
-        sys.stdout.write(f"Open dashboard: {runtime.pair_url}\n")
+        lines.append(f"Open dashboard: {runtime.pair_url}")
     else:
-        sys.stdout.write("Dashboard link not written: stdout is not a terminal.\n")
+        lines.append("Dashboard link not written: stdout is not a terminal.")
         if not pair_code:
-            hint = _new_link_hint(os.getpid(), runtime.port, args.config)
-            sys.stdout.write(f"{hint}\n")
+            lines.append(_new_link_hint(os.getpid(), runtime.port, args.config))
+    sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
 
     runtime.serve_forever()
@@ -367,6 +368,21 @@ def _child_status(pid: int) -> str:
     if os.WIFEXITED(status):
         return f"child exit {os.WEXITSTATUS(status)}"
     return f"child status {status}"
+
+
+def _log_ready(path: Path, offset: int) -> bool:
+    """True when the current daemon launch has flushed its listening and link banner."""
+    if not path.is_file():
+        return False
+    try:
+        size = path.stat().st_size
+        start = offset if size >= offset else 0
+        with path.open("rb") as handle:
+            handle.seek(start)
+            chunk = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return False
+    return "Dashboard link not written:" in chunk or "Open dashboard:" in chunk
 
 
 def _log_excerpt(path: Path, *, limit: int = 300) -> str:
