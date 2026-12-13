@@ -66,6 +66,7 @@ Every error uses one shape:
 | `invalid_transition` | 409 | Action not allowed from the current state |
 | `gate_required` | 409 | Action needs a decided gate |
 | `conflict` | 409 | Stale write; the response carries the current version |
+| `rate_limited` | 429 | A second controller nudge of the same agent within 10 minutes |
 | `internal` | 500 | Unexpected error; logged with a correlation id, no details leaked |
 
 Each code maps to one typed domain exception (`docs/standards/errors-and-logging.md`). A new code is a breaking change for clients that switch on codes, so it needs a version note.
@@ -91,7 +92,9 @@ Resume rule: the client keeps the last `seq` it applied. After a reconnect it as
 
 ## 5. Pagination
 
-List endpoints accept `limit` (default 50, maximum 200) and `after` (the last `seq` or id seen). The response has `next` (the cursor for the next page, or `null`). Lists are sorted by `seq` or by creation time, and the sort is part of the contract.
+`GET` on threads, tickets, concerns and tasks accepts `limit` (default 50, clamped to 1–200). The goals and `work/ready` lists take no `limit`.
+
+Paging is not implemented. No route reads `after`, and a list response that has `next` always sets it to `null`. A client cannot page past the limit, and `next: null` does not mean that there are no more rows. The order of each list is set by its repository query.
 
 ## 6. Versioning and compatibility
 
@@ -175,7 +178,7 @@ Lane D returns hits from hybrid search. The same shape is what a context pack ci
 
 `source` is `vector`, `keyword`, or `both`. `start_line` is at least 1. `end_line` is at least `start_line`. `score` is a finite number; a higher score ranks first. `symbol` and `module` are strings or null.
 
-## 9. Plan submission
+## 10. Plan submission
 
 `POST /v1/projects/{p}/tasks/{id}/actions/submit-plan` takes `author`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The two flags default to `false` and must be JSON booleans.
 

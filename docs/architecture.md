@@ -65,8 +65,8 @@ The package `src/agentplane` is layered (K3). Dependencies point inward only:
 
 Two rules keep the layers honest:
 
-- **Ports.** When a service needs something from outside (worker dispatch, transcript locations, external signals such as the background-job file), the port is an interface in `services/ports.py`. The interface layer implements it and passes it in. Services never import `runtimes`.
-- **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services, and the two differ today: the CLI passes a `KnowledgeStore` as the knowledge sink, while the daemon and the stdio shim use a sink that discards what it is given. One shared composition root is the target.
+- **Ports.** When a service needs something from outside (listener health, background jobs, an embedding provider, a knowledge sink), the port is an interface in `services/ports.py`. The caller passes an implementation in; `BackgroundJobs` has none yet. Services never import `runtimes`.
+- **Composition.** `cli/compose.py` builds the daemon's object graph. The CLI fallback in `cli/main.py` builds its own services. The CLI, the daemon and the stdio shim all use a `KnowledgeStore` as the knowledge sink. One shared composition root is the target.
 - **Adapters.** `embeddings/` holds the embedding provider adapters (ADR-0006). `cli` builds a provider and passes it to `services/index.py` through the port in `services/ports.py`.
 
 `tests/test_layers.py` enforces the `domain` rows of this table with an AST scan: `domain` imports no other layer and no I/O module. The rules for the other layers have no automated test yet and are checked in review.
@@ -118,7 +118,7 @@ Agent A                 Daemon / CLI (services.talk)            Agent B (listene
 
 - **Declared status** (what an agent says it is doing) and **observed activity** (what the monitor sees) are separate. The vocabulary is in [ADR-0004](adr/0004-agent-status-vocabulary.md).
 - **Thread status** (`working`, `answered`, `done`, `declined`, `blocked`) describes a message, not an agent.
-- **Task state** follows the nine-stage SDLC (F9): intake, assigned, planning, plan_review, in_progress, in_review, final_gate, done.
+- **Task state** follows the SDLC of F9: intake, assigned, planning, plan_review, in_progress, in_review, final_gate, done. A task can also be `blocked` or `cancelled`.
 
 ## 8. Quality attributes
 

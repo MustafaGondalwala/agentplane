@@ -60,7 +60,7 @@ This table is the design. The parser does not yet implement all of it: `task gat
 
 **Human-only rules.** `task gate-decide` is not in the CLI yet: `--as` is self-declared, so the CLI cannot prove that the human is deciding. Gates are decided on the dashboard. Every command accepts the `human` identity only at an interactive terminal; this is a guard against accidents, not authentication. `task submit-qa` records a `qa_test` verdict and `submit-review` a `code_review` verdict. `submit-qa` needs the task's QA agent (or the `qa_agent` setting); `submit-review` needs the task's reviewer when it has one. Both need a registered agent, or the human. The ticket service decides who may do each `ticket` step, and `ticket verify` takes `--passed` or `--failed`.
 
-**Plan submission.** `task submit-plan --id ID --summary TEXT` takes `--steps-json`, `--inputs-json`, `--outputs-json`, `--test-plan-json`, `--risks-json` (JSON arrays), `--files`, `--no-code-changes` and `--require-spec`. With `--require-spec` the steps must be work steps whose anchors exist in the repository (`docs/design/api.md` §9). A refused plan is stored as `validation_failed`, and the command exits 1 with `plan_refused` and the errors. It goes through the daemon when the daemon is up.
+**Plan submission.** `task submit-plan --id ID --summary TEXT` takes `--steps-json`, `--inputs-json`, `--outputs-json`, `--test-plan-json`, `--risks-json` (JSON arrays), `--files`, `--no-code-changes` and `--require-spec`. With `--require-spec` the steps must be work steps whose anchors exist in the repository (`docs/design/api.md` §10). A refused plan is stored as `validation_failed`, and the command exits 1 with `plan_refused` and the errors. It goes through the daemon when the daemon is up.
 
 **Settings that grant rights (ADR-0008).** `settings set` changes `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` only at an interactive terminal with no agent identity (none, or `--as human`). `master_address` is a delivery address and grants nothing. `doctor` lists these values and who holds tier `master`.
 
@@ -126,7 +126,7 @@ When no project resolves, `project` is `null` and the error code is `project_req
 From highest to lowest:
 
 1. Command-line flags
-2. Environment variables (`AGENT_PLANE_DIR`, `AGENT_PLANE_AGENT_ID`, `AGENT_PLANE_PORT`). Each one used is printed in the output (K14d)
+2. Environment variables (`AGENT_PLANE_DIR`, `AGENT_PLANE_AGENT_ID`). A project taken from `AGENT_PLANE_DIR` is shown as the project source in the output (K14d)
 3. Project config: `<repo>/.agentplane/config.toml`
 4. User config: `~/.config/agentplane/config.toml` (registry, token file location)
 5. Built-in defaults
