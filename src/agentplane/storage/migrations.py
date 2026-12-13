@@ -11,6 +11,7 @@ taken, so a writer that waited simply finds nothing left to do.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from agentplane.storage.repo_paths import OutsideRepositoryError, require_inside
 from agentplane.storage.schema import ENSURE_COLUMNS_V1, KNOWLEDGE_INDEX_SQL, SCHEMA_V1_SQL
 
 __all__ = [
@@ -40,7 +42,9 @@ class NewerDatabaseError(RuntimeError):
         super().__init__(
             f"this database is schema version {found}, newer than this agentplane "
             f"(schema {program}). Nothing was changed. next: upgrade agentplane to a version "
-            f"that knows schema {found}, or restore the copy in backups/ made before that upgrade"
+            f"that knows schema {found}, or restore the copy made before that upgrade: stop the "
+            f"daemon, delete plane.db-wal and plane.db-shm, then copy "
+            f"backups/plane-before-upgrade.db over plane.db"
         )
 
 
@@ -182,19 +186,49 @@ def check_not_newer(conn: sqlite3.Connection) -> None:
         raise NewerDatabaseError(found, LATEST_VERSION)
 
 
+def _copy_advice(exc: BaseException) -> tuple[str, str]:
+    """The cause of a failed copy, and the step that fits it."""
+    if isinstance(exc, OutsideRepositoryError):
+        return (
+            "the backups folder is a link that leads outside .agentplane",
+            "replace the link with a folder inside .agentplane, then run upgrade again",
+        )
+    if isinstance(exc, (FileExistsError, NotADirectoryError)):
+        return (
+            "backups is a file, not a folder",
+            "move that file aside so agentplane can make the folder, then run upgrade again",
+        )
+    if isinstance(exc, PermissionError):
+        return (
+            "the backups folder cannot be written",
+            "make .agentplane/backups writable, then run upgrade again",
+        )
+    if (isinstance(exc, OSError) and exc.errno == errno.ENOSPC) or (
+        isinstance(exc, sqlite3.Error) and "full" in str(exc).lower()
+    ):
+        return ("the disk is full", "free some disk space, then run upgrade again")
+    return ("the copy failed", "read the cause above, fix it, then run upgrade again")
+
+
 def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
     """Copy the database with the SQLite backup function, so a write-ahead log is included.
 
     The copy goes to a temporary file and is moved into place only when it is complete, so
-    an earlier good copy is never replaced by a partial one.
+    an earlier good copy is never replaced by a partial one. The backups folder is checked
+    here, and only when a copy is really made.
     """
     row = conn.execute("PRAGMA database_list").fetchone()
     source_path = str(row[2])
-    if not source_path:
-        raise MigrationCopyError("the database has no file to copy")
-    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     try:
+        if not source_path:
+            raise OSError("the database has no file to copy")
+        require_inside(target.parent.parent, target.parent)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not os.access(target.parent, os.W_OK):
+            raise PermissionError(
+                errno.EACCES, "backups folder is not writable", str(target.parent)
+            )
         source = sqlite3.connect(source_path)
         try:
             dest = sqlite3.connect(str(tmp))
@@ -208,9 +242,10 @@ def _copy_before_upgrade(conn: sqlite3.Connection, target: Path) -> None:
     except (OSError, sqlite3.Error) as exc:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
+        cause, fix = _copy_advice(exc)
         raise MigrationCopyError(
-            f"could not copy the database before the upgrade, so nothing was migrated: {exc}. "
-            f"Nothing was changed. next: free some disk space and run upgrade again"
+            f"could not copy the database before the upgrade: {cause}. Nothing was migrated and "
+            f"nothing was changed. next: {fix}"
         ) from exc
 
 

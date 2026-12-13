@@ -89,8 +89,10 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
         _enable_wal(conn)
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        backup = require_inside(state_dir, state_dir / BACKUP_BEFORE_UPGRADE)
-        migrate(conn, backup_to=backup)  # its own write transaction, under the same lock
+        # The backups path is checked only if a copy is really made (inside migrate).
+        migrate(
+            conn, backup_to=state_dir / BACKUP_BEFORE_UPGRADE
+        )  # its own write transaction, under the same lock
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn

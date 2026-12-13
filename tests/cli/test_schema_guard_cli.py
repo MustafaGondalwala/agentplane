@@ -185,3 +185,57 @@ def test_the_api_names_the_newer_database_with_a_clear_error(tmp_path: Path) -> 
     assert refused.value.http_status == 409
     assert refused.value.cli_exit == 1
     assert "99" in refused.value.message
+
+
+def test_checkpoint_writes_no_file_on_a_newer_database(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _project(tmp_path, "demo", newer=True)
+    checkpoints = repo / ".agentplane" / "knowledge" / "checkpoints"
+
+    rc = cli_main.main(
+        ["--config", str(cfg), "--as", "dev", "checkpoint", "--module", "general", "--done", "x"],
+        env={},
+        cwd=repo,
+    )
+    captured = capsys.readouterr()
+
+    assert rc != 0
+    assert "99" in _text(captured.out, captured.err)
+    assert not checkpoints.exists() or not any(checkpoints.iterdir())
+
+
+def test_a_backups_file_makes_upgrade_say_so_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _project(tmp_path, "demo")
+    state = repo / ".agentplane"
+    conn = sqlite3.connect(str(database_file(state)))
+    try:
+        conn.execute("PRAGMA user_version = 6")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    (state / "backups").write_text("in the way", encoding="utf-8")
+
+    rc = cli_main.main(["--config", str(cfg), "upgrade"], env={}, cwd=repo)
+    captured = capsys.readouterr()
+    text = _text(captured.out, captured.err)
+
+    assert rc != 0
+    assert "upgrade_failed" in text
+    assert "backups is a file" in text
+    assert "Traceback" not in text
+
+
+def test_the_daemon_answers_a_failed_copy_with_upgrade_failed() -> None:
+    from agentplane.api.errors import UpgradeFailedError
+    from agentplane.api.routes import _translate_service_error
+    from agentplane.storage.migrations import MigrationCopyError
+
+    error = _translate_service_error(MigrationCopyError("could not copy the database"))
+
+    assert isinstance(error, UpgradeFailedError)
+    assert error.code == "upgrade_failed"
+    assert error.http_status == 503
