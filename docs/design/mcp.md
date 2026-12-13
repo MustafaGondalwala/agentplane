@@ -34,7 +34,7 @@ The table is the design. The actions implemented today are: `plane_ask` `ask`, `
 | `plane_bus` | Publish, poll, ack, recent, sync, stats | `demon_plane_bus` |
 | `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
 | `plane_health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
-| `plane_knowledge` | Publish and propose entries; events only (F22) | `demon_plane_knowledge` |
+| `plane_knowledge` | Publish and propose entries. `propose` keeps the bus event and saves a knowledge candidate (source `mcp`). Required: `title`, `summary`, `evidence` (repository files such as `src/x.py:10-12`); `kind` is optional, default `gotcha` (F22) | `demon_plane_knowledge` |
 | `plane_context` | Context pack for one `module`, `role` or `task` inside a token `budget` ([ADR-0005](../adr/0005-context-and-knowledge-store.md)) | — |
 
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).

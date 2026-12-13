@@ -16,6 +16,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
+from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -478,3 +479,56 @@ def test_mcp_propose_saves_a_candidate_and_names_a_missing_field(tmp_path: Path)
     assert [row["title"] for row in rows] == ["Run the gate first"]
     assert rows[0]["source"] == "mcp"
     assert rows[0]["author"] == "ap-core"
+
+
+def test_mcp_propose_works_when_called_as_its_declaration_describes(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    [tool] = [item for item in MCP_TOOLS if item["name"] == "plane_knowledge"]
+    props = tool["inputSchema"]["properties"]
+    # Build the call from the declaration: the first action, the required fields,
+    # the evidence as an array of strings, and the last kind the schema allows.
+    arguments: dict[str, Any] = {
+        "action": props["action"]["enum"][0],
+        "title": "Round trip from the declaration",
+        "summary": "The declared schema is enough to save a candidate.",
+        "evidence": ["mod.py:1-2"],
+        "kind": props["kind"]["enum"][-1],
+    }
+    assert set(arguments) - {"agent_id"} <= set(props)
+    call = {"name": tool["name"], "arguments": arguments}
+    _, body = handler.handle_http(
+        "demo",
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+        agent_id="ap-core",
+    )
+
+    assert "error" not in body
+    rows = [
+        json.loads(line)
+        for line in (repo / ".agentplane" / "knowledge" / "candidates.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [(row["title"], row["kind"]) for row in rows] == [
+        ("Round trip from the declaration", "benchmark")
+    ]
