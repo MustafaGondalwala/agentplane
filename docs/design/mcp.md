@@ -61,7 +61,7 @@ Each tool result is JSON text with:
 
 ## 4. Identity and project binding
 
-- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7). `human` is refused on every MCP call (`forbidden`). An `agent_id` argument that differs from the `X-AgentPlane-Agent` header (or the stdio default) is refused.
+- **Identity** comes from the session binding, or from `AGENT_PLANE_AGENT_ID` when the session is not bound. The identity must be registered in the resolved project (ADR-0003 §7). `human` is refused on every MCP call (`forbidden`). An `agent_id` argument that differs from the `X-AgentPlane-Agent` header is refused. HTTP header names are case-insensitive, so `x-agentplane-agent` works too.
 - **Reserved events.** `plane_bus` `publish` and `agentplane bus publish` refuse the `gate` and `system` channels and `gate.*` and `task.*` kinds. Only the plane emits them.
 - **Binding.** One MCP session is bound to one project for its lifetime. A tool call that names a different project id gets `project_mismatch` and is not executed.
 - **No silent fallback.** An unbound session with no identity gets `unauthorized`, not a default agent. The F3 env fallback is kept only as an explicit, reported source.
@@ -80,6 +80,7 @@ These are enforced in the tool layer and tested there (`docs/testing.md` section
 - Tool names, input schemas and output envelopes are snapshotted in `tests/fixtures/contract/mcp_tools.json`.
 - A change to a snapshot is reviewed like an API change (`docs/design/api.md` §6): additive changes are allowed; a removed or renamed field is breaking and needs a version note.
 - JSON-RPC errors are JSON-RPC error objects. A traceback never goes to stdout.
+- A JSON-RPC notification (a request with a `method` and no `id`, such as `notifications/initialized`) gets HTTP `202` with an empty body (`Content-Length: 0`), not a JSON-RPC answer. A request with an `id`, even `id: null`, always gets a JSON-RPC response.
 
 ## 7. Server metadata
 
