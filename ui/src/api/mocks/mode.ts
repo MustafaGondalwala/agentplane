@@ -7,8 +7,5 @@
 /** Off since U1b: the Health page reads GET /v1/projects/{p}/health. */
 export const USE_HEALTH_MOCKS = false;
 
-/** Flip false when GET /v1/projects/{p}/knowledge ships. Independent of Health. */
-export const USE_KNOWLEDGE_MOCKS = true;
-
 /** Ticket stale/task/PR/knowledge overlay until those API fields ship. */
 export const USE_TICKET_MOCK_OVERLAY = true;

@@ -679,6 +679,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bp.add_argument("--kind", required=True)
     sp_bp.add_argument("--summary", required=True)
     sp_bp.add_argument("--channel", default="chat")
+    add(bus_sub, "stats", help="Event counts per channel and read cursors")
 
     # settings
     sp_set = add(sub, "settings", help="Project settings")
@@ -1302,6 +1303,12 @@ def _run_command(
             return 0, wf.board_snapshot(), resolved
         pulls = PullService(sdir, clock=clock)
         return 0, task_verbs.run(args, wf, pulls, actor=_identity(args, env)), resolved
+
+    if cmd == "bus" and args.bus_cmd == "stats":
+        if not database_file(sdir).exists():
+            return 0, bus.stats(None), resolved
+        with read_connection(sdir) as conn:
+            return 0, bus.stats(conn), resolved
 
     if cmd == "bus" and args.bus_cmd == "publish":
         actor = _identity(args, env)

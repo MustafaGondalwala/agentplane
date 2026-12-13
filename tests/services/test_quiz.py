@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.domain.modules import parse_modules
 from agentplane.services.quiz import (
     QuizError,
     load_answers,
@@ -125,3 +126,16 @@ def test_the_shipped_quiz_keys_name_things_their_files_still_say() -> None:
     repo = Path(__file__).resolve().parents[2]
     quiz = load_quiz(repo / "tests" / "fixtures" / "quiz" / "agentplane.toml")
     assert stale_keys(quiz, repo) == []
+
+
+def test_the_shipped_quiz_modules_have_a_brief_in_the_tracked_map(tmp_path: Path) -> None:
+    repo = Path(__file__).resolve().parents[2]
+    quiz = repo / "tests" / "fixtures" / "quiz" / "agentplane.toml"
+    mapped = parse_modules((repo / ".agentplane" / "modules.toml").read_text(encoding="utf-8"))
+
+    assert [name for name in load_quiz(quiz) if mapped.get(name) is None] == []
+    scores = run_quiz(quiz, root=repo, state_dir=tmp_path / "state")
+    # Floors, not the pass mark: `tests` answers 8 from tracked files and must not be padded.
+    floors = {"agentplane": 9, "tests": 8, "ui": 9}
+    assert [(m.module, m.missed) for m in scores if m.score < floors[m.module]] == []
+    assert [m.module for m in scores if m.tokens > m.budget] == []

@@ -2,6 +2,8 @@
 
 Status: proposed (owner: ap-architect). The human decides through the PR at Gate 1 for this task. · Date: 2026-12-07 · Plan: task_8d54f75715
 
+Revised 2026-12-13 (concern cnc_72f4bbe730): where the CSRF token is kept (decision 5) and the removal of `GET /v1/auth/session`.
+
 Related: K4 (localhost, bearer token), K6 and the frontend ADR (`docs/adr/frontend-stack.md`, revision 2), `docs/ux/wireframes.md` §0 (sign-in states), `docs/ux/design-system.md` §8 (CSP).
 
 ## Context
@@ -28,6 +30,8 @@ The dashboard therefore needs a way to get an authenticated session without expo
 3. **The pair page exchanges the code once** at the daemon's exchange endpoint, then removes the fragment with `history.replaceState` **before the first render** (frontend ADR, decision 7). If the exchange fails, the page shows the expired-link state (`wireframes.md` §0) and keeps no code.
 4. **The daemon answers the exchange with a session cookie**: `HttpOnly`, `SameSite=Strict`, `Path=/`, lifetime **12 hours** from the exchange, with an idle timeout of **2 hours** without a request. The cookie is not readable by page scripts.
 5. **Every API request from the browser carries the cookie.** Requests that change state also need a CSRF token issued with the session. `SameSite=Strict` is the first defence; the token is the second.
+   - The token is a second secret bound to the dashboard's origin. The daemon returns it **once**, in the answer to the pair exchange. No route returns it for a cookie, because the cookie is not bound to a port.
+   - The pair page keeps it in `localStorage`, which the browser scopes to scheme, host **and port**. A second tab of the dashboard reads it there.
 6. **The daemon sends `Referrer-Policy: no-referrer`** on every response, so the code cannot leak to another origin.
 7. **Host and origin checks.** The daemon accepts requests only when the `Host` header is `127.0.0.1:<port>` or `localhost:<port>`, and refuses cross-origin state changes. This blocks DNS rebinding.
 8. **Lifetime of codes and sessions.** Pair codes and sessions live in daemon memory. A daemon restart invalidates both. Only a daemon that is starting can give a link: to get a new one, the user stops the running daemon (`kill <pid>`) and runs `agentplane serve --detach` in a terminal, with the same `--port` and `--config`. `serve --detach` on a running daemon prints these two steps. The login item starts the daemon with no terminal, so it prints no link and the same two steps apply. There is deliberately no API route or command that asks a running daemon for a code: an agent that holds the bearer token could use it to sign in as the human. Nothing is written to disk: the link is printed only when the output is a terminal. `serve --detach` and `init` make the code themselves and hand it to the daemon over a pipe, so it never enters `daemon.log`.
@@ -46,11 +50,15 @@ Negative or accepted:
 - To open the dashboard after a login, an expired session or a closed link, the user restarts the daemon from a terminal. A restart also ends every session. This is the price of keeping sessions in memory and of having no route that mints codes.
 - A user with a second browser profile needs a new link. Each link works once.
 - The one-time link is a bearer credential for ten minutes. It is printed to the terminal of the user who started the daemon, so it inherits that user's local trust. The daemon does not try to protect it against other processes running as the same user.
-- Browsers do not scope cookies by port, so another local web server that the browser visits receives the session cookie and can read with it. It cannot change state without the CSRF token.
+- Browsers do not scope cookies by port, so another local web server that the browser visits receives the session cookie and can read with it. It cannot change state without the CSRF token, and it cannot get the token from the daemon.
+- The CSRF token stays in `localStorage` after the tab is closed. Alone it grants nothing: it works only with the session cookie, and only for that session. A page script on the dashboard origin can read it, as it could use the session.
+- A tab whose stored token was cleared can read but not write until the user pairs again.
+- A dashboard opened as `localhost` and as `127.0.0.1` are two origins. Use the printed link's address.
 
 ## Alternatives rejected
 
 - **Token in the URL:** long-lived and logged.
+- **A route that returns the CSRF token for the session cookie** (added for the second tab, then removed): any holder of the cookie could get the token.
 - **Login form with a password:** a second secret the user must manage, for a loopback-only tool.
 - **Unauthenticated dashboard:** exposes project data to any local process and to web pages via DNS rebinding.
 

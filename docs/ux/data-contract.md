@@ -13,7 +13,7 @@ This file says **what the UI reads and writes**. It does not fix endpoint names 
 - **Freshness.** Every read returns `as_of` (server time) and `seq` (last event sequence applied to the response). The UI uses `seq` to resume the stream.
 - **Pagination.** Lists take `limit` (default 50, max 200) and `cursor` (opaque). Responses return `next_cursor` or null.
 - **Errors.** Typed: `{code, message, project, retryable}`. Codes the UI branches on: `project_mismatch`, `not_found`, `forbidden_human_only`, `stale_head` (M13), `rate_limited` (nudge), `daemon_unavailable`, `session_expired`.
-- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and the per-session CSRF token in `X-AgentPlane-CSRF`. The pair page stores it in `sessionStorage` under `ap_csrf`. A tab without it gets it from `GET /v1/auth/session` before its first write.
+- **Auth (per ADR-0002 proposal).** Browser sends the session cookie (HttpOnly, SameSite=Strict). Write requests also need an `Origin` check and the per-session CSRF token in `X-AgentPlane-CSRF`. The pair page stores it in `localStorage` under `ap_csrf`, where every tab of the same origin (port included) reads it. No route returns it for a cookie.
 - **Idempotency.** Every write carries a client `request_id`; repeating it returns the first result. Needed so a double-click or a retry after a lost response does not send two nudges or two decisions.
 - **Times.** UTC ISO 8601 with offset. The UI formats them.
 
@@ -125,6 +125,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
 - Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (`details` is an object such as `{paths, rule}`; the UI prints every key except `rule`)
+- Sources: `pr_not_draft` comes from the task's linked pull requests (ready without a QA PASS on the current head); `unowned_paths` from the files named at submit-work. `wrong_worktree` and `wrong_project` fire only when a client reports `worktree` or `bound_project` metadata at register, and no agentplane client does in 1.0.0. A wrong project is refused at the MCP and CLI boundary
 
 **`health.alerts[]`:** open alerts only — `{id, agent_id, rule, detail, opened_at}`. Cleared alerts are not returned. **No alert-history field in E1.**
 

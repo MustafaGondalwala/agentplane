@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadConcerns, loadTasks, loadThreads, loadTickets } from "./client";
+import { loadConcerns, loadKnowledge, loadTasks, loadThreads, loadTickets } from "./client";
 
 describe("list reads", () => {
   afterEach(() => {
@@ -9,6 +9,11 @@ describe("list reads", () => {
   it("reports a missing concerns route instead of an empty list", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
     await expect(loadConcerns("core")).rejects.toThrow("cannot list concerns");
+  });
+
+  it("shows no sample knowledge when the daemon cannot list it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
+    await expect(loadKnowledge("core")).rejects.toThrow("cannot list knowledge");
   });
 
   it("asks for the largest page the daemon allows", async () => {
