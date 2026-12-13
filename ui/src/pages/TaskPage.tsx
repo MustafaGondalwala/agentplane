@@ -70,7 +70,9 @@ export function TaskView({
   // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
   const started = current >= 3;
   // With no task loaded there is no state to judge by, so the pull request box still shows its own error.
-  const showPulls = !task || started;
+  // A cancelled task keeps its box when it has linked pull requests: the records are shown whatever the stage.
+  const hasRecords = (pulls?.prs.length ?? 0) > 0;
+  const showPulls = !task || started || hasRecords;
   const actor = task ? nextActor(task) : null;
   return (
     <>

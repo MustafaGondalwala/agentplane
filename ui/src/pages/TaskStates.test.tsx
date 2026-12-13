@@ -138,3 +138,32 @@ describe("nextActor", () => {
     expect(nextActor(task("done", "worker-2"))).toBeNull();
   });
 });
+
+describe("TaskView cancelled task with linked pull requests", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("keeps the pull request box when there are records", () => {
+    const pulls: PullRequestRecords = {
+      prs: [
+        {
+          number: 9,
+          title: "A linked pull request",
+          state: "draft",
+          head_sha: "abc1234",
+          ci: { status: "pass", checks: [] },
+          reviews: [],
+          qa: null,
+          stale: false,
+        } as PullRequestRecords["prs"][number],
+      ],
+      gate2_ready: false,
+      gate2_blockers: [],
+    };
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "cancelled" } }), pulls);
+
+    expect(view.querySelector("#pr-heading")).not.toBeNull();
+    expect(view.textContent).toContain("A linked pull request");
+  });
+});
