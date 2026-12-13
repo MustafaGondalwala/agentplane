@@ -16,6 +16,8 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
+from agentplane.mcp.tools import MCP_TOOLS
+from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
@@ -426,3 +428,180 @@ def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> Non
         call(action="create_goal", title="t", parent_id={"a": 1})
     with pytest.raises(InvalidStatusError, match="goal status"):
         call(action="list_goals", status={"a": 1})
+
+
+def test_mcp_propose_saves_a_candidate_and_names_a_missing_field(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def propose(**arguments: Any) -> dict[str, Any]:
+        call = {"name": "plane_knowledge", "arguments": {"action": "propose", **arguments}}
+        _, body = handler.handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+        return body
+
+    refused = propose(summary="Run the gate first", evidence=["mod.py:1-2"])
+    assert refused["error"]["code"] == -32602
+    assert "title is required" in refused["error"]["message"]
+
+    saved = propose(
+        title="Run the gate first",
+        summary="The gate must pass before a worker hands in.",
+        evidence=["mod.py:1-2"],
+    )
+    assert "error" not in saved
+    rows = [
+        json.loads(line)
+        for line in (repo / ".agentplane" / "knowledge" / "candidates.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [row["title"] for row in rows] == ["Run the gate first"]
+    assert rows[0]["source"] == "mcp"
+    assert rows[0]["author"] == "ap-core"
+
+
+def test_mcp_propose_works_when_called_as_its_declaration_describes(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    [tool] = [item for item in MCP_TOOLS if item["name"] == "plane_knowledge"]
+    props = tool["inputSchema"]["properties"]
+    # Build the call from the declaration: the first action, the required fields,
+    # the evidence as an array of strings, and the last kind the schema allows.
+    arguments: dict[str, Any] = {
+        "action": props["action"]["enum"][0],
+        "title": "Round trip from the declaration",
+        "summary": "The declared schema is enough to save a candidate.",
+        "evidence": ["mod.py:1-2"],
+        "kind": props["kind"]["enum"][-1],
+    }
+    assert set(arguments) - {"agent_id"} <= set(props)
+    call = {"name": tool["name"], "arguments": arguments}
+    _, body = handler.handle_http(
+        "demo",
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+        agent_id="ap-core",
+    )
+
+    assert "error" not in body
+    result = json.loads(body["result"]["content"][0]["text"])["result"]
+    assert result["candidate"] == "saved"
+    rows = [
+        json.loads(line)
+        for line in (repo / ".agentplane" / "knowledge" / "candidates.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [(row["title"], row["kind"]) for row in rows] == [
+        ("Round trip from the declaration", "benchmark")
+    ]
+
+
+def _propose_setup(tmp_path: Path) -> tuple[Path, McpHttpHandler]:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    return repo, McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+
+def _propose_call(handler: McpHttpHandler, **arguments: Any) -> dict[str, Any]:
+    call = {"name": "plane_knowledge", "arguments": {"action": "propose", **arguments}}
+    _, body = handler.handle_http(
+        "demo",
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+        agent_id="ap-core",
+    )
+    return body
+
+
+def test_mcp_propose_says_known_for_a_repeat_and_errors_on_not_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, handler = _propose_setup(tmp_path)
+    args = {
+        "title": "Repeat me",
+        "summary": "Same suggestion twice.",
+        "evidence": ["mod.py:1-2"],
+    }
+
+    first = _propose_call(handler, **args)
+    again = _propose_call(handler, **args)
+
+    assert json.loads(first["result"]["content"][0]["text"])["result"]["candidate"] == "saved"
+    assert json.loads(again["result"]["content"][0]["text"])["result"]["candidate"] == "known"
+
+    monkeypatch.setattr(KnowledgeStore, "suggest", lambda *_a, **_k: "not_saved")
+    refused = _propose_call(handler, **{**args, "title": "Cannot be written"})
+    assert refused["error"]["code"] == -32602
+    assert "not_saved" in refused["error"]["message"]
+
+
+def test_mcp_propose_refuses_evidence_that_is_not_a_path(tmp_path: Path) -> None:
+    _, handler = _propose_setup(tmp_path)
+
+    body = _propose_call(
+        handler,
+        title="A link is not a file",
+        summary="Only a URL was given.",
+        evidence=["https://example.com/doc"],
+    )
+
+    assert body["error"]["code"] == -32602
+    assert "evidence is required" in body["error"]["message"]
+    assert "looks like a repository file path" in body["error"]["message"]
