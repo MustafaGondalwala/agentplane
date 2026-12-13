@@ -293,6 +293,7 @@ def _conditions(
     finished = repo.finished_agent_ids(conn)
     presence = {aid: row for aid, row in repo.all_presence(conn).items() if aid not in finished}
     agents = repo.active_agents(conn)
+    has_work = repo.agents_with_open_work(conn)
 
     for aid in sorted(set(presence) | set(agents)):
         p = presence.get(aid)
@@ -341,7 +342,13 @@ def _conditions(
                     )
 
         last = p["last_event_at"] if p else agents[aid]["last_seen"]
-        if listener != "up" and state in ("stale", "unknown") and _age_min(last, now) >= stale_m:
+        # An agent with no open work that went quiet has simply finished; do not flag it.
+        if (
+            listener != "up"
+            and aid in has_work
+            and state in ("stale", "unknown")
+            and _age_min(last, now) >= stale_m
+        ):
             hits[(aid, "stale")] = (
                 f"no activity for {int(_age_min(last, now))} min, listener {listener}"
             )

@@ -28,9 +28,23 @@ agentplane init --no-autostart
 
    The preview shows `***` for every value `init` does not write itself, so a token of another MCP server
    is not printed. The files are written with your values unchanged.
-4. Starts the daemon on `127.0.0.1:8766`.
+4. Scans the repository (at most 20,000 files; a file over 1 MiB is listed by size and not read) and
+   shows the module map it proposes. If the project has no `.agentplane/modules.toml`, the same answer
+   that applies the client files writes the map there. **`init --yes` now also writes `modules.toml`**:
+   it is your consent to the map that was printed. An existing `modules.toml` is never overwritten. A scan
+   that fails or finds nothing does not fail `init`. `--no-scan` skips this step. A folder or file whose name
+   holds a control or format character is left out of the map, with a warning that shows the name escaped. So is a
+   folder whose name starts with `next:` or `#`, which would read as an order or a header in a context pack.
+5. Starts the daemon on `127.0.0.1:8766`.
 
-In a script or any other non-interactive shell, client files are written only with `--yes`.
+In a script or any other non-interactive shell, client files and the module map are written only with
+`--yes`. Without it, `init` names the command that does it later: `agentplane scan --accept` writes
+`modules.toml` from the proposal when there is none. Only a person at an interactive terminal can run it;
+a chat is told to ask the human.
+
+Without a module map, a new chat's context pack carries a short project overview from the scan (what it
+is, languages, main folders, how to run and test) and the active knowledge entries, newest first. Entries
+of scope `general` reach every chat. When something is missing, the pack names the command that fixes it.
 
 ## Keep local state out of git
 

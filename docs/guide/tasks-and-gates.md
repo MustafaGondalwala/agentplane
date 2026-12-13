@@ -57,6 +57,34 @@ agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done
   --knowledge-json '{"candidates":[],"none_reason":"routine change","used":[]}'
 ```
 
+`submit-work` checks the checkout of the assignee with git: its registered worktree, else
+`.worktrees/<agent>`, when that is the top of a git worktree of the repository; else the repository itself.
+When the worktree has no changes and the repository has changes to files of the plan or of `--files`, the
+work was done in the repository, and that is checked. It looks at what was committed since the branch left main,
+and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
+file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
+a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
+a repository without a commit, is not checked. Where no `origin/HEAD`, `main` or `master` branch
+shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
+commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
+`.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived
+branch, such as `develop`, is compared with `main`. Submit the work before its branch is merged; afterwards the repository root may be checked
+instead. Undo only changes you made yourself; if you did not make one,
+do not touch it, ask the master.
+A project in a subfolder of a repository is checked within that folder only.
+
+Some changes are not counted against the worker:
+
+- A file that was already changed when Gate 1 was first approved, while its content stays the same. The
+  approval records those files and the commit the checkout was at.
+- A file outside the plan that the approved plan of another task covers, when that task was still being
+  worked on after this task's first Gate 1 approval. A cancelled task never counts.
+
+For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
+
+To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
+Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
 registered agent. The QA test comes from the task's `--qa` agent, or from the `qa_agent` setting when the
@@ -76,3 +104,22 @@ to the approve button.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
+
+## When a task waits for a reviewer
+
+The daemon sweeps every project every 10 seconds (`agentplane serve --interval`). When a task is in `in_review` and still lacks a code review or a QA test, the controller adds an item `<task>:code_review` or `<task>:qa_test` to its plan. It names the agent that may record that verdict, using the same rules as `task submit-review` and `task submit-qa`. QA by the code reviewer waits until the review has passed.
+
+- After 5 minutes the controller wakes that agent. The wake message names the task, so the agent's `next:` line prints the exact command. Change the wait with the setting `controller_review_wait_min`.
+- Repeats follow the usual cooldown (`controller_nudge_cooldown_min`) and escalation (`controller_max_nudges`). A master that is nudged this many times without acting is escalated to the human.
+- A verdict that no agent may record is shown as `waiting_human` and nobody is nudged: the human runs the command in their own terminal.
+- If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
+
+A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
+
+The wait for QA starts again when the code review passes. The master is a registered master-tier agent (for example `master-1`), not the `master_address` alias. With
+more than one, it is the master that created the task when that one is live (not offline, stale or
+quarantined), else the live master active most recently. With none live, it is the one active most recently
+that is not offline or quarantined, and the first registered one only when no activity is known. A verdict of the other
+kind starts a new cycle for a still-pending item, so its nudge and escalation counts restart.
+
+An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.

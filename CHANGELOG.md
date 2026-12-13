@@ -11,6 +11,15 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 
 ### Fixed
 - The `init` preview no longer prints values it did not write, such as tokens of other MCP servers in `.mcp.json`; it shows `***`.
+- `agentplane listen` no longer returns at once, over and over, for a ticket the owner has already acknowledged: it wakes again when the ETA passes or someone else acts on the ticket. The same holds for a thread where the asker adds a `working` note after the receiver answered.
+- The controller tracks tasks that wait in `in_review` for a code review or a QA test, and wakes the agent that may record the missing verdict after 5 minutes (setting `controller_review_wait_min`). Before, such a task had no controller item at all, so nobody was reminded; only the stale-worker alert fired. A verdict only the human can record is never nudged, and a down listener is raised to the human at most `controller_max_nudges` times per wait, and a new submit starts the wait and the nudge count over. The old overdue-ETA nudge repeat is unchanged. The master can now receive controller nudges.
+- An agent with no open work is no longer flagged stale when its listener is down.
+- The default scheduler sweep is 10 seconds instead of 15 (`serve --interval`). The unread settings `controller_interval_s` and `controller_nudge_after_m` are removed; a project that stored them keeps working.
+- A folder or file name with a control or format character or a folder name starting with `next:` or `#`, no longer reaches `modules.toml`, a context pack or the terminal through the scan, and a linked `modules.toml` no longer makes `init` exit half done.
+- `agentplane init` runs the scan, shows the proposed module map and, on the same yes as the client files (or `--yes`), writes `.agentplane/modules.toml` when there is none; it never overwrites one, and a failed scan does not fail `init`. `agentplane scan --accept` does the same later and needs an interactive terminal (a chat is told to ask the human). `init` caps its scan (20,000 files, 1 MiB per file) and has `--no-scan`; the pack reads a small `overview.json` written at scan time.
+- A new chat's context pack no longer shrinks to the rules in a fresh project: without a module map, or for a role with no module, it carries a project overview from the scan and the active knowledge entries newest first; entries of scope `general` reach every chat; each gap names the command that fixes it.
+- `task submit-work` refuses work that changed files outside the approved plan, or that `--files` leaves out, when the project uses git.
+- An assignee can widen a plan in progress with a new `submit-plan` and Gate 1. `task submit-work` no longer counts files that were already changed at approval, or files in the plan of a task worked on at the same time.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
 
 ### Added
