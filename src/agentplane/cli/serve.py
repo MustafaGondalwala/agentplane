@@ -141,8 +141,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--interval",
         type=float,
-        default=15.0,
-        help="Scheduler sweep interval in seconds (default 15).",
+        default=10.0,
+        help="Scheduler sweep interval in seconds (default 10).",
     )
     parser.add_argument(
         "--config",
@@ -163,7 +163,7 @@ def start_detached(
     *,
     port: int,
     config_path: Path | None = None,
-    interval_s: float = 15.0,
+    interval_s: float = 10.0,
     rotate: bool = False,
     wait_s: float = _WAIT_S,
     link_to: TextIO | None = None,

@@ -41,10 +41,10 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "monitor_bg_jobs_file": "",
     # Master controller settings (assist | observe | off).
     "controller_mode": "assist",
-    "controller_interval_s": "15",
     "controller_cooldown_m": "10",
     "controller_bg_idle_s": "180",
-    "controller_nudge_after_m": "15",
+    # Minutes a task waits in review before the controller nudges whoever must act.
+    "controller_review_wait_min": "5",
     # External signals: locks file and knowledge directory. Empty = disabled.
     "controller_locks_file": "",
     "controller_knowledge_dir": "",

@@ -6,6 +6,7 @@ import shlex
 from typing import Any
 
 from agentplane.cli.next_step import plan_command, work_command
+from agentplane.cli.skill_verbs import skill_lines
 
 __all__ = ["build_join_prompt", "join_payload"]
 
@@ -44,6 +45,7 @@ def build_join_prompt(
         "RULE: write no code until the human has approved your plan (Gate 1).\n"
     )
     playbook = _master_steps(plane) if master else _worker_steps(plane, quoted)
+    skills = "" if master else _skills_block()
     return (
         f"You are joining agentplane project `{project_id}` as agent `{aid}` "
         f"(role `{role}`).\n"
@@ -60,6 +62,7 @@ def build_join_prompt(
         "Replace every <word> in a command. Use no apostrophes inside '...'.\n"
         "\n"
         f"{playbook}"
+        f"{skills}"
         "\n"
         "Each time `listen` exits:\n"
         f"- Exit 0, something arrived: first run `{plane} sync --advance` (without it the same "
@@ -133,6 +136,15 @@ def _worker_steps(plane: str, aid: str) -> str:
         "7. Report back: answer the order (Messages, below), then `listen`.\n"
         "Stuck or unsure? Ask the master; do not guess. Asked to review? Follow the `next:` "
         "line.\n"
+    )
+
+
+def _skills_block() -> str:
+    """Workers only: the team skills, one line each, taken from the skill headers."""
+    lines = "".join(f"- {name}: {when}\n" for name, when in skill_lines())
+    return (
+        "\nTeam skills: short guides for common jobs. Before you do one of these, run "
+        "agentplane skill show NAME, using the skill name below.\n" + lines
     )
 
 

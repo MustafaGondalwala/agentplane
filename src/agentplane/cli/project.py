@@ -510,6 +510,7 @@ _STATE_IGNORES = (
     "client.json",
     "scan.json",
     "scan.md",
+    "overview.json",
     "knowledge/.lock",
     # Copied message text can land here; it is machine-local, never shared (ADR-0005).
     "knowledge/candidates.jsonl",

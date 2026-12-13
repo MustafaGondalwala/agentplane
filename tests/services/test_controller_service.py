@@ -347,3 +347,276 @@ def test_reconcile_ignores_non_list_changed_files_metadata(
     res = controller.reconcile(tmp_path, clock=clock, apply=False, repo_path=tmp_path)
 
     assert not [item for item in res["items"] if item["health"] == "unowned_paths"]
+
+
+def _setup_master1(state: Path) -> None:
+    """Like ``_setup`` but the master is registered as ``master-1`` and no alias is set."""
+    _setup(state)
+    with write_connection(state) as conn:
+        conn.execute("DELETE FROM agents WHERE agent_id = 'master'")
+        conn.execute("DELETE FROM settings WHERE key = 'master_address'")
+        agents_repo.upsert_agent(
+            conn, agent_id="master-1", role="coordination", tier="master", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=START.isoformat(),
+        )  # fmt: skip
+
+
+def _in_review_task(tmp_path: Path, clock: Clock, *, reviewer: str | None = None) -> str:
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task_id = str(wf_svc.create_task("Waiting", "Waiting")["task_id"])
+    wf_svc.assign_task(task_id, "ap-core", reviewer=reviewer, assigned_by="human")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
+    wf_svc.submit_work(
+        task_id,
+        "ap-core",
+        summary="done",
+        changed_files=[],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )
+    return task_id
+
+
+def _nudges_to(tmp_path: Path, agent: str) -> list[dict[str, Any]]:
+    with write_connection(tmp_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM events WHERE to_agent = ? AND kind = 'controller.nudge'", (agent,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def test_in_review_task_is_tracked_and_reviewer_nudged_after_wait(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock, reviewer="ap-rev")
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="ap-rev", role="review", tier="lead", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=START.isoformat(),
+        )  # fmt: skip
+
+    def run() -> dict[str, Any]:
+        return controller.reconcile(
+            tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+            background_jobs=_StubBackgroundJobs(), apply=True,
+        )  # fmt: skip
+
+    early = run()
+    (item,) = [i for i in early["items"] if i["item_id"] == f"{task_id}:code_review"]
+    assert item["next_actor"] == "ap-rev"
+    assert _nudges_to(tmp_path, "ap-rev") == []
+
+    clock.advance(6)
+    run()
+    (sent,) = _nudges_to(tmp_path, "ap-rev")
+    assert sent["task_id"] == task_id
+    clock.advance(1)
+    run()
+    assert len(_nudges_to(tmp_path, "ap-rev")) == 1  # cooldown dedupe
+
+
+def test_in_review_waits_on_master_when_no_reviewer_named_registered_master(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    clock.advance(6)
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    (sent,) = _nudges_to(tmp_path, "master-1")
+    assert sent["task_id"] == task_id and sent["from_agent"] == "controller"
+
+
+def test_in_review_human_only_review_is_not_nudged(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    with write_connection(tmp_path) as conn:
+        settings_repo.set_setting(conn, "qa_agent", "", now=START.isoformat())
+    clock = Clock()
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task_id = _in_review_task(tmp_path, clock, reviewer="ap-qa")
+    wf_svc.submit_review(task_id, "ap-qa", kind="code_review", verdict="pass", summary="ok")
+    clock.advance(6)
+    res = controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    (item,) = [i for i in res["items"] if i["item_id"] == f"{task_id}:qa_test"]
+    assert item["next_actor"] == "human" and item["auto_action"] is None
+    assert res["dispatched"] == []
+
+
+def test_in_review_down_listener_alerts_the_human(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    clock.advance(6)
+    down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=down,
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    with write_connection(tmp_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM events WHERE to_agent = 'human' AND kind = 'alert.raised'"
+        ).fetchall()
+    assert len(rows) == 1
+
+
+def test_repeated_master_nudges_escalate_to_the_human(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    for _ in range(3):
+        clock.advance(11)
+        controller.reconcile(
+            tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+            background_jobs=_StubBackgroundJobs(), apply=True,
+        )  # fmt: skip
+    with write_connection(tmp_path) as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT from_agent, to_agent FROM events WHERE kind = 'controller.escalated'"
+            ).fetchall()
+        ]
+    # ap-qa's repeated nudges go to the master; the master's own go to the human.
+    assert {"from_agent": "controller", "to_agent": "human"} in rows
+    assert all(r["from_agent"] != r["to_agent"] for r in rows)
+    assert len(_nudges_to(tmp_path, "master-1")) == 3
+    assert task_id
+
+
+def test_controller_nudge_reaches_master1_next_line(tmp_path: Path) -> None:
+    from agentplane.cli import next_step
+
+    _setup_master1(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    with write_connection(tmp_path) as conn:
+        task = dict(conn.execute("SELECT * FROM tasks").fetchone())
+        pending = workflow.pending_reviews(conn, task, "master-1")
+        assert next_step._master_id(conn, "ap-core") == "master-1"
+    assert pending[0] == ("code_review", "submit-review", "master-1")
+    assert task_id
+
+
+def test_stored_removed_settings_do_not_break(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    with write_connection(tmp_path) as conn:
+        settings_repo.set_setting(conn, "controller_interval_s", "30", now=START.isoformat())
+        settings_repo.set_setting(conn, "controller_nudge_after_m", "7", now=START.isoformat())
+        assert settings_repo.all_settings(conn)["controller_interval_s"] == "30"
+    assert controller.reconcile(tmp_path, clock=Clock())["items"] == []
+
+
+def _round(tmp_path: Path, clock: Clock, health: _StubListenerHealth | None = None) -> None:
+    clock.advance(11)
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=health or _StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+
+
+def _human_alerts(tmp_path: Path) -> int:
+    with write_connection(tmp_path) as conn:
+        return len(
+            conn.execute(
+                "SELECT 1 FROM events WHERE to_agent = 'human' AND kind = 'alert.raised'"
+            ).fetchall()
+        )
+
+
+def test_dead_listener_alert_stops_until_something_changes(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
+    for _ in range(5):
+        _round(tmp_path, clock, down)
+    assert _human_alerts(tmp_path) == 2  # controller_max_nudges
+    _round(tmp_path, clock)  # listener back up: a nudge, and the alert count starts over
+    assert len(_nudges_to(tmp_path, "master-1")) == 1
+    _round(tmp_path, clock, down)
+    assert _human_alerts(tmp_path) == 3
+
+
+def test_rework_resets_wait_and_nudge_count(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    task_id = _in_review_task(tmp_path, clock)
+    for _ in range(2):
+        _round(tmp_path, clock)
+
+    def escalations() -> int:
+        with write_connection(tmp_path) as conn:
+            return len(
+                conn.execute(
+                    "SELECT 1 FROM events WHERE kind = 'controller.escalated' "
+                    "AND to_agent = 'human'"
+                ).fetchall()
+            )
+
+    assert escalations() == 1
+    wf = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    wf.submit_review(task_id, "master-1", kind="code_review", verdict="fail", summary="redo")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
+    wf.submit_work(
+        task_id, "ap-core", summary="again", changed_files=[],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )  # fmt: skip
+    before = len(_nudges_to(tmp_path, "master-1"))
+    controller.reconcile(
+        tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+        background_jobs=_StubBackgroundJobs(), apply=True,
+    )  # fmt: skip
+    assert len(_nudges_to(tmp_path, "master-1")) == before  # the wait restarted
+    for _ in range(2):
+        _round(tmp_path, clock)
+    assert len(_nudges_to(tmp_path, "master-1")) == before + 2
+    assert escalations() == 2
+
+
+def _add_live_master(tmp_path: Path, clock: Clock) -> None:
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="master-2", role="coordination", tier="master", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=clock().isoformat(),
+        )  # fmt: skip
+
+
+def test_the_live_master_is_nudged_when_the_old_one_is_gone(tmp_path: Path) -> None:
+    _setup_master1(tmp_path)
+    clock = Clock()
+    _in_review_task(tmp_path, clock)
+    clock.advance(90)
+    _add_live_master(tmp_path, clock)
+    down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
+    for _ in range(4):
+        _round(tmp_path, clock, down)
+    assert _nudges_to(tmp_path, "master-2")
+    assert not _nudges_to(tmp_path, "master-1")
+    assert _human_alerts(tmp_path) == 0
+
+
+def test_the_plan_line_names_the_live_master(tmp_path: Path) -> None:
+    from agentplane.cli import next_step
+
+    _setup_master1(tmp_path)
+    wf_svc = workflow.WorkflowEngine(tmp_path, knowledge=_NullKnowledge())
+    task_id = str(wf_svc.create_task("Plan", "Plan")["task_id"])
+    wf_svc.assign_task(task_id, "ap-core", assigned_by="human")
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE tasks SET state = 'plan_review' WHERE task_id = ?", (task_id,))
+    with write_connection(tmp_path) as conn:
+        agents_repo.upsert_agent(
+            conn, agent_id="master-2", role="coordination", tier="master", parent_agent=None,
+            runtime="claude", session_ref=None, status="idle", owned_paths=[],
+            metadata={}, now=datetime.now(UTC).isoformat(),
+        )  # fmt: skip
+        ((who, _line), _wait) = next_step._task_lines(conn, task_id, "ap-core")
+    assert who == "master-2"

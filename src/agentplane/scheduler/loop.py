@@ -34,7 +34,7 @@ class DaemonScheduler:
         self,
         *,
         config_path: Path | None = None,
-        interval_s: float = 15.0,
+        interval_s: float = 10.0,
         clock: Clock | None = None,
         knowledge: KnowledgeSink | None = None,
         listeners: ListenerHealthFactory | None = None,

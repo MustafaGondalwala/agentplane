@@ -1258,6 +1258,7 @@ def test_init_keeps_the_database_out_of_git_and_is_idempotent(
         "client.json",
         "scan.json",
         "scan.md",
+        "overview.json",
         "knowledge/.lock",
         "knowledge/candidates.jsonl",
     ]
