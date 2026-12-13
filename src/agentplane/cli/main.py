@@ -36,6 +36,7 @@ from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
     ResolvedProject,
     add_project,
+    candidates_git_notice,
     configured_port,
     default_config_path,
     ensure_bearer_token,
@@ -760,6 +761,10 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
+        notice = candidates_git_notice(repo)
+        if notice is not None:
+            # git already tracks candidates.jsonl: init does not touch git; the human runs this.
+            summary["knowledge_git"] = f"candidates.jsonl is tracked by git; you run: {notice}"
         scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
