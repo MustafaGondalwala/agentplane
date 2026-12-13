@@ -106,7 +106,7 @@ def _closing(master: bool, suffix: str) -> str:
             f"step 1). If not, reply with one line: ready{suffix}.\n"
         )
     return (
-        "When setup is done, tell the master you are ready with the Ask command above, "
+        "When setup is done, tell the master you are ready (Ask, --to master), "
         f"then reply with one line: ready{suffix}.\n"
     )
 

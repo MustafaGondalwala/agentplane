@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import shlex
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -55,3 +57,29 @@ def test_an_unknown_role_gets_the_worker_text() -> None:
     assert "You are a WORKER" in _prompt("coding")
     assert "Team skills" in _prompt("coding")
     assert "Team skills" not in _prompt("qa")
+
+
+def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) -> None:
+    def git(*argv: str) -> None:
+        subprocess.run(["git", *argv], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "trunk")
+    git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-qm", "x",
+        "--allow-empty")  # fmt: skip
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    fills = {"branch": "task", "worker": "alice", "main-branch": "trunk", "commit": head}
+
+    def commands(role: str) -> list[str]:
+        found = re.findall(r"`(git [^`]+)`", _prompt(role))
+        for name, value in fills.items():
+            found = [command.replace(f"<{name}>", value) for command in found]
+        assert found, role
+        return found
+
+    for role, agent in (("worker", "alice"), ("master", "alice"), ("qa", "bob")):
+        for command in commands(role):
+            if role == "qa":
+                command = command.replace("alice", agent)
+            git(*shlex.split(command)[1:])

@@ -7,7 +7,7 @@ For each goal:
 2. Run the `task assign` command its `next:` line prints, with a registered worker as <agent>. Tasks that depend on each other: one at a time.
 3. Run the order command its `next:` line prints. Then wait with `listen`.
 4. A plan arrives: `{plane} task show --id <task>`. Check it. Tell the human: "Approve Gate 1 for <task> in the dashboard." Only the human can.
-5. Work arrives: read `git status` and `git diff`, run the checks, then record:
+5. Work arrives: it is in the worker folder. Read `git -C .worktrees/<worker> status` (new files too) and `git -C .worktrees/<worker> diff <main-branch>`. No git? Read the files. Run the checks, then record:
 `{plane} task submit-review --id <task> --verdict pass --summary "<summary>"`
 Then run the submit-qa command if a `next:` line names you for it.
 Wrong? Use --verdict fail and say what to change. The worker fixes it, not you.
