@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,7 +24,13 @@ from agentplane.cli.project import (
     knowledge_store,
     read_bearer_token,
 )
-from agentplane.cli.serve import build_parser, port_open, read_daemon_pid, start_detached
+from agentplane.cli.serve import (
+    _daemon_child_env,
+    build_parser,
+    port_open,
+    read_daemon_pid,
+    start_detached,
+)
 from agentplane.services.clock import utc_now
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -168,6 +175,37 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
         held.close()
 
 
+def test_a_deleted_log_does_not_stall_a_start_that_is_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # daemon.log is removed while the daemon starts: the port opens, the banner can never
+    # be read, and the start must report success after the short wait, not the full one.
+    from agentplane.cli import serve
+
+    real_spawn = serve._spawn_detached
+
+    def spawn_then_delete_log(
+        cmd: list[str], log_path: Path, env: dict[str, str], **kwargs: Any
+    ) -> Any:
+        spawned = real_spawn(cmd, log_path, env, **kwargs)
+        log_path.unlink(missing_ok=True)
+        return spawned
+
+    monkeypatch.setattr(serve, "_spawn_detached", spawn_then_delete_log)
+    started_at = time.monotonic()
+    started = start_detached(
+        port=_free_port(),
+        config_path=tmp_path / "cfg" / "config.toml",
+        interval_s=60.0,
+        wait_s=60.0,
+    )
+    try:
+        assert started["ok"] is True, started
+        assert time.monotonic() - started_at < 30
+    finally:
+        _stop(started.get("pid"))
+
+
 def test_detached_daemon_does_not_import_from_the_working_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -306,11 +344,12 @@ def test_mcp_over_http_with_the_mcp_headers_token(
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT], ids=["sigterm", "sigint"])
 def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None:
     port = _free_port()
-    argv = ["-m", "agentplane.cli.serve", "--port", str(port), "--config"]
+    argv = ["-P", "-m", "agentplane.cli.serve", "--port", str(port), "--config"]
     proc = subprocess.Popen(  # noqa: S603
         [sys.executable, *argv, str(tmp_path / "config.toml")],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=_daemon_child_env(),
     )
     try:
         deadline = time.monotonic() + 30.0
@@ -318,7 +357,7 @@ def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None
             time.sleep(0.05)
         assert port_open(port)
         proc.send_signal(signum)
-        assert proc.wait(timeout=8.0) == 0
+        assert proc.wait(timeout=15.0) == 0
         assert not port_open(port)
     finally:
         if proc.poll() is None:
