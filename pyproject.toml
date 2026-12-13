@@ -34,11 +34,6 @@ dev = [
     "ruff>=0.6",
 ]
 
-[tool.hatch.build]
-# The built dashboard is git-ignored. Both targets need it: `uv build` makes the wheel from the
-# sdist.
-artifacts = ["src/agentplane/web/**"]
-
 [tool.hatch.build.targets.sdist]
 # An allowlist: hatchling reads .gitignore but not .git/info/exclude, so without it a build in the
 # shared checkout publishes .worktrees/ and any other untracked file.

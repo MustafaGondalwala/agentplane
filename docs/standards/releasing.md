@@ -5,13 +5,12 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 ## 1. Package and UI build
 - Build backend: `hatchling` (`pyproject.toml`), `src/` layout, `agentplane` console script.
 - Runtime dependencies: empty (`dependencies = []`, K2).
-- **Frontend bundle (K6):** UI source lives in `ui/` (Preact + TypeScript + Vite). During wheel and release builds, `ui/` is built into `src/agentplane/web/` and packaged as static files inside the wheel.
-- `src/agentplane/web/` is **gitignored** and never committed to git; end users never need Node.js at runtime.
-
-- **Build order:** run `pnpm build` in `ui/` before `uv build`. The build does not run it: without the bundle `uv build` still succeeds, and the wheel has no dashboard. The same is true of an install straight from the git URL.
+- **Frontend bundle (K6):** UI source lives in `ui/` (Preact + TypeScript + Vite). `pnpm build` writes static files to `src/agentplane/web/`, and they are packaged inside the wheel.
+- `src/agentplane/web/` is **committed**, so a wheel build, a release and an install straight from the git URL all have the dashboard without Node. Never edit it by hand.
+- **A PR that changes the UI build** runs `pnpm install --frozen-lockfile && pnpm build` in `ui/` and commits the result, added and deleted files included. The `check` job builds again on Linux and fails on any difference.
 - **Build from a clean clone**, never from a working checkout. The sdist takes only the paths listed in `pyproject.toml`, but an untracked file inside one of those directories would still be packaged.
 
 ## 2. Release verification
-- CI (`ui build, test, and wheel content`) builds `ui/`, builds the wheel, and verifies `src/agentplane/web/index.html` and static assets are present in the `.whl` archive.
+- CI (the `check` job) builds `ui/`, fails if the result differs from the committed bundle, builds the wheel, and verifies `src/agentplane/web/index.html` and static assets are present in the `.whl` archive.
 - `uv run ruff check src tests`, `uv run mypy src`, and `uv run pytest` (>= 85% coverage) must pass on the release commit.
 - **v0.1 platform target:** macOS only (Linux and Windows support deferred to v0.2).

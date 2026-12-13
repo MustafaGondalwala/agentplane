@@ -31,7 +31,7 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | `acting as 'human' needs an interactive terminal` | Run the command yourself in a terminal; agents use their own id |
 | `listen` returns at once, again and again | Run `agentplane --as <id> sync --advance` first |
 | MCP call fails with `agent identity is required` or `is not registered` | Register the agent and pass `agent_id` in the arguments |
-| Dashboard answers `not found` at `/` | The UI was not built. [Build and reinstall](install.md) |
+| Dashboard answers `not found` at `/` | The install has no built dashboard. [Reinstall](install.md) with `--reinstall` |
 | `Invalid or expired link` or `Expired or missing pairing code` | The link was used or is older than 10 minutes, or it has no code. [Get a new one](dashboard.md#pair-a-browser) |
 | `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
 
