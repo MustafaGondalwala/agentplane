@@ -571,6 +571,8 @@ class WorkflowEngine:
             new_assignee = assignee or task["assignee"]
             if (reviewer or task["reviewer"]) == new_assignee:
                 raise ValueError("reviewer must differ from the assignee")
+            if qa_agent and qa_agent == new_assignee:
+                raise ValueError("the tester must differ from the assignee")
             repo.reassign_task(
                 conn,
                 task_id,

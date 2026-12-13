@@ -119,3 +119,12 @@ def test_cancel_refuses_a_done_task(project: tuple[ApiRouter, WorkflowEngine, st
     with pytest.raises(ValueError, match="cannot cancel"):
         flow.cancel_task(tid, "late")
     assert flow.get_task(tid)["state"] == "done"
+
+
+def test_a_tester_equal_to_the_assignee_is_refused(
+    project: tuple[ApiRouter, WorkflowEngine, str],
+) -> None:
+    _router, flow, tid = project
+    with pytest.raises(ValueError, match="tester must differ"):
+        flow.reassign_task(tid, "master", qa_agent="dev")
+    assert flow.get_task(tid)["qa_agent"] == "qa1"
