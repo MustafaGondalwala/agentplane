@@ -147,7 +147,7 @@ Only the plane-related parts are in scope. The demon pipeline tools (`demon_stat
 | `_actor`, `_bound_identity` | `mcp/http.py` (`_handle_tool_call`) | the `agent_id` argument or the session agent; no environment variable is read |
 | `_maybe_attach_plane_delta` | `mcp/http.py` (`_plane_delta`) |  |
 | `handle_request`, `call_tool`, `read_resource`, `_SafeStringIO`, `SUPPORTED_PROTOCOLS`, `DEFAULT_PROTOCOL` | `mcp/http.py` (`McpHttpHandler`) | `read_resource`, `_SafeStringIO` and the protocol constants **not ported** |
-| `serve_stdio` | `mcp/stdio.py` | stdio shim for `agentplane mcp` (K4) |
+| `serve_stdio` | `mcp/stdio.py` | stdio shim for `agentplane mcp` (K4). **Removed 2026-12-13** (ADR-0009); this row is kept as provenance |
 | `_record_mcp_activity` | **not ported** | MCP calls record no activity |
 | `PLANE_TIERS` | `domain/agents.py` | registration tiers |
 | `TOOL_MAP`, `RESOURCES`, `read_resource` | **not ported** | no MCP resources |

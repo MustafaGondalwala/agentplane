@@ -22,7 +22,7 @@ agentplane init --no-autostart
    from the directory name.
 2. Creates the daemon's bearer token in that file, if there is none.
 3. If it finds Claude Code, shows a diff and asks before it writes:
-   - `.mcp.json`: the `agentplane` (HTTP) and `agentplane-stdio` MCP servers
+   - `.mcp.json`: the `agentplane` MCP server (HTTP only). An old `agentplane-stdio` entry that agentplane wrote is removed; other servers are left alone
    - `.claude/settings.json`: hooks that run `agentplane hook claude <Event>`
    - `AGENTS.md`: a short block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`
 4. Starts the daemon on `127.0.0.1:8766`.
@@ -33,7 +33,7 @@ In a script or any other non-interactive shell, client files are written only wi
 
 The daemon token is not written into the repository. `.mcp.json` names `agentplane mcp-headers` as its
 `headersHelper`, and Claude Code runs that command to get the token from your user config. So `agentplane`
-must be on the `PATH` of the program that runs the chat.
+must be on the `PATH` of the program that runs the chat. MCP needs the daemon: if the chat cannot connect, run `agentplane serve --detach` (`agentplane doctor` says the same).
 
 `.mcp.json` still names your daemon port and project id. Ignore it if your team does not share those:
 

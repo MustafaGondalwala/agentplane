@@ -41,7 +41,7 @@ Environment-selected projects are therefore visible in every output (K14d). A re
 ### 5. MCP sessions are bound to one project
 
 - The HTTP MCP endpoint is per project: `/mcp/{project_id}`. K4 names the endpoint `/mcp`; this ADR refines it to the per-project form that K14(b) asks for ("per-project MCP URL or an explicit project id"). **Amending K4 needs the master's and the human's agreement.** Until then the bare `/mcp` path answers only with an error that names the per-project form. A tool call that names a different project is refused.
-- The stdio shim is started as `agentplane mcp --project <path>`. Without `--project` and without a resolvable working directory, it refuses to start.
+- *(Amended by [ADR-0009](0009-mcp-http-only.md), 2026-12-13: the stdio shim was removed. The original text said: the stdio shim is started as `agentplane mcp --project <path>` and refuses to start without a resolvable project.)*
 - Each tool response includes the project name (K14c). A session that lists agents from another project is a bug covered by the contract tests.
 
 ### 6. Hooks carry the project
