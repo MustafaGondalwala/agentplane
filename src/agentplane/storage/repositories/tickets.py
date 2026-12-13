@@ -328,18 +328,39 @@ def ticket_counts(conn: sqlite3.Connection) -> tuple[dict[str, int], int]:
     return {str(r["state"]): int(r["c"]) for r in rows}, int(open_row["c"]) if open_row else 0
 
 
+# A ticket whose task is still open is driven by the task: no nudge and no inbox item of its own.
+# The text is a constant; nothing from a caller goes into it.
+_NO_OPEN_TASK = (
+    " AND (task_id IS NULL OR task_id NOT IN "
+    "(SELECT task_id FROM tasks WHERE state NOT IN ('done', 'cancelled')))"
+)
+
+
+def following(conn: sqlite3.Connection, task_id: str | None = None) -> list[dict[str, Any]]:
+    """Tickets that still mirror a task: linked, and not yet handed to QA or ended."""
+    sql = (
+        "SELECT * FROM tickets WHERE task_id IS NOT NULL "
+        "AND state IN ('reported', 'triaged', 'assigned', 'fixing')"
+    )
+    if task_id is None:
+        rows = conn.execute(sql).fetchall()
+    else:
+        rows = conn.execute(sql + " AND task_id = ?", (task_id,)).fetchall()
+    return [row_to_ticket(row) for row in rows]
+
+
 def assigned_without_ack(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM tickets "
-        "WHERE state = 'assigned' AND nudged_ack = 0 AND assigned_at IS NOT NULL"
+        "SELECT * FROM tickets "  # noqa: S608 - constants only
+        "WHERE state = 'assigned' AND nudged_ack = 0 AND assigned_at IS NOT NULL" + _NO_OPEN_TASK
     ).fetchall()
     return [row_to_ticket(row) for row in rows]
 
 
 def tickets_eta_pending(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT * FROM tickets WHERE state IN ('assigned', 'fixing') AND nudged_eta = 0 "
-        "AND eta_at IS NOT NULL"
+        "SELECT * FROM tickets WHERE state IN ('assigned', 'fixing') AND nudged_eta = 0 "  # noqa: S608 - constants only
+        "AND eta_at IS NOT NULL" + _NO_OPEN_TASK
     ).fetchall()
     return [row_to_ticket(row) for row in rows]
 
@@ -362,8 +383,9 @@ def unassigned_reports(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def inbox_tickets(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
     """Tickets an agent owns and is working on, most recently updated first."""
     rows = conn.execute(
-        "SELECT * FROM tickets WHERE owner = ? AND state IN ('assigned', 'fixing') "
-        "ORDER BY updated_at DESC LIMIT 10",
+        "SELECT * FROM tickets WHERE owner = ? AND state IN ('assigned', 'fixing')"  # noqa: S608
+        + _NO_OPEN_TASK
+        + " ORDER BY updated_at DESC LIMIT 10",
         (agent_id,),
     ).fetchall()
     return [row_to_ticket(row) for row in rows]
@@ -372,11 +394,10 @@ def inbox_tickets(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any
 def waiting_tickets(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
     """Tickets an agent reported, or that a master is waiting on, while someone else owns them."""
     rows = conn.execute(
-        """
-        SELECT * FROM tickets WHERE state IN ('assigned', 'fixing') AND owner != ?
-          AND (reporter = ? OR ? IN (SELECT agent_id FROM agents WHERE tier = 'master'))
-        ORDER BY updated_at DESC LIMIT 10
-        """,
+        "SELECT * FROM tickets WHERE state IN ('assigned', 'fixing') AND owner != ? "  # noqa: S608
+        "AND (reporter = ? OR ? IN (SELECT agent_id FROM agents WHERE tier = 'master'))"
+        + _NO_OPEN_TASK
+        + " ORDER BY updated_at DESC LIMIT 10",
         (agent_id, agent_id, agent_id),
     ).fetchall()
     return [row_to_ticket(row) for row in rows]
