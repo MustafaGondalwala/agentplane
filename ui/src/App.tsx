@@ -17,7 +17,7 @@ import { TalkPage, ThreadPage } from "./pages/TalkPage";
 import { TicketPage, TicketsPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
 
-const PAGE_TITLES: Record<string, string> = {
+export const PAGE_TITLES: Record<string, string> = {
   gates: "Gate centre",
   tasks: "Board",
   talk: "Talk",
@@ -26,6 +26,7 @@ const PAGE_TITLES: Record<string, string> = {
   search: "Search",
   health: "Health",
   listeners: "Listeners",
+  join: "Join",
 };
 
 function NotFound() {

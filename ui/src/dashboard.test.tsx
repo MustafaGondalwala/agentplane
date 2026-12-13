@@ -20,6 +20,7 @@ import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
 import { JoinText } from "./pages/JoinPage";
+import { PAGE_TITLES } from "./App";
 import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
@@ -1084,5 +1085,11 @@ describe("Join text", () => {
     expect(el.querySelectorAll("pre.join-text").length).toBe(2);
     const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
     expect(copy).toBeDefined();
+  });
+});
+
+describe("Join page title", () => {
+  it("is a known page, so it is not shown as Not found", () => {
+    expect(PAGE_TITLES.join).toBe("Join");
   });
 });
