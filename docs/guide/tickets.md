@@ -27,6 +27,8 @@ accept or decline a concern. The QA agent reports a ticket for it instead, and t
 
 ## The ticket lifecycle
 
+An owned ticket stays in `sync` until it is finished. It ends a `listen` only while the owner has not acted on it, after its ETA passes, or after someone else acts on it.
+
 Only listing and showing have commands:
 
 ```sh

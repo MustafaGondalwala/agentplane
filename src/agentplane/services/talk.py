@@ -589,6 +589,29 @@ def inbox_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     return items
 
 
+def _only_an_asker_note(conn: Any, thread_id: str, agent_id: str) -> bool:
+    """The asker posted ``working`` on its own thread after ``agent_id`` had answered."""
+    messages = repo.messages_after(conn, thread_id)
+    thread = repo.get_thread(conn, thread_id)
+    if thread is None or thread["to_agent"] != agent_id or not messages:
+        return False
+    last = messages[-1]
+    return (
+        last["author"] == thread["from_agent"]
+        and last["status_line"] == "working"
+        and any(message["author"] == agent_id for message in messages)
+    )
+
+
+def wake_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
+    """``inbox_items`` that should end a ``listen``."""
+    return [
+        item
+        for item in inbox_items(conn, agent_id)
+        if item["action"] != "reply" or not _only_an_asker_note(conn, item["id"], agent_id)
+    ]
+
+
 def waiting_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     """Open threads where ``agent_id`` waits on someone else, with their status and ETA."""
     out: list[dict[str, Any]] = []

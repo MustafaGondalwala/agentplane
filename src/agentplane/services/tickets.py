@@ -869,6 +869,32 @@ class TicketDesk:
         return out
 
 
+def _needs_owner(conn: sqlite3.Connection, row: dict[str, Any], agent_id: str, now: str) -> bool:
+    """True until the owner acts, when the ETA has passed, or after someone else's event."""
+    events = repo.ticket_events(conn, str(row["ticket_id"]))
+    if not any(event["actor"] == agent_id for event in events):
+        return True
+    if events[-1]["actor"] != agent_id:
+        return True
+    eta = row.get("eta_at")
+    due, current = parse_iso(str(eta or "")), parse_iso(now)
+    return due is not None and current is not None and due <= current
+
+
+def wake_items(conn: sqlite3.Connection, agent_id: str, now: str) -> list[dict[str, Any]]:
+    """``inbox_items`` that should end a ``listen``: not an owned ticket that is in hand."""
+    quiet = {
+        row["ticket_id"]
+        for row in repo.inbox_tickets(conn, agent_id)
+        if not _needs_owner(conn, row, agent_id, now)
+    }
+    return [
+        item
+        for item in inbox_items(conn, agent_id)
+        if item["action"] != "fix" or item["id"] not in quiet
+    ]
+
+
 def inbox_items(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
     """Ticket and concern items that need ``agent_id`` now, for sync banners and wake reports."""
     items: list[dict[str, Any]] = []
