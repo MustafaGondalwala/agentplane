@@ -75,12 +75,15 @@ def test_index_without_provider_never_uses_the_stub(
 
 
 def test_openai_compatible_requires_allow_remote() -> None:
-    with pytest.raises(ValueError, match=r"index\.allow_remote"):
+    with pytest.raises(ValueError, match=r"index\.allow_remote") as refused:
         get_provider(
             "openai-compatible",
             openai_base_url="https://api.openai.com/v1",
             allow_remote=False,
         )
+    # The refusal names only the human's settings command, never a flag (ADR-0008).
+    assert "agentplane settings set index.allow_remote true" in str(refused.value)
+    assert "--allow-remote" not in str(refused.value)
     ok = get_provider(
         "openai-compatible",
         openai_base_url="https://api.openai.com/v1",
