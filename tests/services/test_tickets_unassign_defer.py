@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.services.test_ticket_follows_task import Board
 from tests.services.test_tickets_service import (
     Clock,
     RecordingKnowledge,
@@ -13,7 +14,6 @@ from tests.services.test_tickets_service import (
     _file_and_triage,
     _setup,
 )
-from tests.services.test_ticket_follows_task import Board
 
 MASTER = "dev-mcp-agent-1"
 

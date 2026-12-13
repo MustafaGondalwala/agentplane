@@ -545,7 +545,7 @@ class TicketDesk:
             return self._ticket(conn, ticket_id)
 
     def unassign(self, ticket_id: str, actor: str, *, note: str = "") -> dict[str, Any]:
-        """Return an assigned or fixing ticket to triaged with no owner, for example when its owner has left."""
+        """Return an assigned or fixing ticket to triaged with no owner (its owner has left)."""
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "unassign a ticket")
             tk = self._ticket(conn, ticket_id)
@@ -562,7 +562,7 @@ class TicketDesk:
             return self._ticket(conn, ticket_id)
 
     def defer(self, ticket_id: str, actor: str, *, reason: str) -> dict[str, Any]:
-        """Park a ticket that waits until a later release, with no owner; the reason is kept in its history."""
+        """Park a ticket until a later release, with no owner; the reason stays in its history."""
         if not (reason or "").strip():
             raise ValueError("reason is required: say why the ticket waits")
         with write_connection(self.state_dir) as conn:

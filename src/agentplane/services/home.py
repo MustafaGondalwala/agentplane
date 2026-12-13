@@ -186,7 +186,9 @@ def _task_title(titles: Mapping[str, str], gate: Mapping[str, Any]) -> str:
 def _tickets_open(conn: sqlite3.Connection) -> int:
     """Open tickets: not closed, not parked. A deferred ticket is counted by _tickets_deferred."""
     counts, _concerns = ticket_repo.ticket_counts(conn)
-    return sum(n for state, n in counts.items() if state not in TERMINAL_STATES and state != "deferred")
+    return sum(
+        n for state, n in counts.items() if state not in TERMINAL_STATES and state != "deferred"
+    )
 
 
 def _tickets_deferred(conn: sqlite3.Connection) -> int:

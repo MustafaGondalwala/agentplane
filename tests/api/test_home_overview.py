@@ -197,8 +197,9 @@ def test_a_final_gate_reads_as_final_approval(tmp_path: Path) -> None:
 
 
 def test_deferred_tickets_are_counted_apart_from_open_ones(tmp_path: Path) -> None:
-    from agentplane.services.tickets import TicketDesk
     from tests.services.test_tickets_service import Clock, RecordingKnowledge, _setup
+
+    from agentplane.services.tickets import TicketDesk
 
     cfg = tmp_path / "config.toml"
     state = tmp_path / "demo" / ".agentplane"
@@ -215,4 +216,3 @@ def test_deferred_tickets_are_counted_apart_from_open_ones(tmp_path: Path) -> No
 
     assert demo["tickets_open"] == 1
     assert demo["tickets_deferred"] == 1
-

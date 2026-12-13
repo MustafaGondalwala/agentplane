@@ -393,4 +393,3 @@ def test_raise_concern_refuses_an_unknown_module_at_once(tmp_path: Path) -> None
         desk.raise_concern("dev", "unknown module", module="nosuchmod")
     kept = desk.raise_concern("dev", "known module", module="dispatch")
     assert kept["module"] == "dispatch"
-
