@@ -57,6 +57,34 @@ agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done
   --knowledge-json '{"candidates":[],"none_reason":"routine change","used":[]}'
 ```
 
+`submit-work` checks the checkout of the assignee with git: its registered worktree, else
+`.worktrees/<agent>`, when that is the top of a git worktree of the repository; else the repository itself.
+When the worktree has no changes and the repository has changes to files of the plan or of `--files`, the
+work was done in the repository, and that is checked. It looks at what was committed since the branch left main,
+and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
+file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
+a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
+a repository without a commit, is not checked. Where no `origin/HEAD`, `main` or `master` branch
+shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
+commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
+`.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived
+branch, such as `develop`, is compared with `main`. Submit the work before its branch is merged; afterwards the repository root may be checked
+instead. Undo only changes you made yourself; if you did not make one,
+do not touch it, ask the master.
+A project in a subfolder of a repository is checked within that folder only.
+
+Some changes are not counted against the worker:
+
+- A file that was already changed when Gate 1 was first approved, while its content stays the same. The
+  approval records those files and the commit the checkout was at.
+- A file outside the plan that the approved plan of another task covers, when that task was still being
+  worked on after this task's first Gate 1 approval. A cancelled task never counts.
+
+For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
+
+To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
+Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
 registered agent. The QA test comes from the task's `--qa` agent, or from the `qa_agent` setting when the
