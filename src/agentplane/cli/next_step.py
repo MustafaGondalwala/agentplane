@@ -47,6 +47,12 @@ def _clean(text: object) -> str:
     return _cut(" ".join(printable.split()).replace("`", ""), 200)
 
 
+def _quoted(text: str) -> str:
+    """Typed text in quotation marks, so no part of it reads as an instruction."""
+    inner = text.replace('"', "'")
+    return f'"{inner}"'
+
+
 def _sentence(text: str) -> str:
     """``text`` without its final period, so one can follow; three dots stay."""
     return text if text.endswith("...") else text.rstrip(".")
@@ -89,7 +95,12 @@ def work_command(agent: str, task_id: str) -> str:
 
 
 def _verdict_command(agent: str, verb: str, task_id: str) -> str:
-    return _cmd(agent, f'task {verb} --id {task_id} --verdict pass --summary "<summary>"')
+    # No verdict is filled in: a ready one gets copied without anything being checked.
+    return _cmd(
+        agent,
+        f"task {verb} --id {task_id} --verdict <pass|fail> "
+        '--summary "<commit, commands run and result>"',
+    )
 
 
 def _master_id(conn: sqlite3.Connection, me: str, created_by: str | None = None) -> str:
@@ -108,7 +119,7 @@ def _rejection(conn: sqlite3.Connection, task_id: str) -> str:
         return f"{task_id} was cancelled."
     number = 1 if gate["gate_type"] == "plan_approval" else 2
     note = _sentence(_clean(gate["decision_note"]))
-    return f"{task_id} was rejected at Gate {number}" + (f": {note}." if note else ".")
+    return f"{task_id} was rejected at Gate {number}" + (f": {_quoted(note)}." if note else ".")
 
 
 def _sent_back(conn: sqlite3.Connection, task_id: str) -> tuple[str, str]:
@@ -121,8 +132,8 @@ def _sent_back(conn: sqlite3.Connection, task_id: str) -> tuple[str, str]:
     for review in reversed(repo.reviews_for_task(conn, task_id)):
         if review["kind"] in failed and review["verdict"] != "pass":
             stage = "QA" if review["kind"] == "qa_test" else "review"
-            reason = _sentence(_clean(review["summary"]).replace('"', "'")) or "no reason given"
-            who = f'{_clean(review["reviewer"])} at {stage}: "{reason}"'
+            reason = _sentence(_clean(review["summary"])) or "no reason given"
+            who = f"{_clean(review['reviewer'])} at {stage}: {_quoted(reason)}"
             return str(review["created_at"]), who
     return "", ""
 
@@ -135,10 +146,10 @@ def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
     if gate and gate["status"] != "approved":
         note = _sentence(_clean(gate["decision_note"]))
         if gate["gate_type"] != "plan_approval":
-            human = f"The human asked for changes: {note}."
+            human = f"The human asked for changes: {_quoted(note)}."
         else:
             human = (
-                f"The human did not approve the wider plan: {note}. "
+                f"The human did not approve the wider plan: {_quoted(note)}. "
                 "The earlier approved plan stays in force."
             )
     if not review:
@@ -151,7 +162,7 @@ def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
 
 def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
     """The task title and the check of the approved plan that proves it is done."""
-    text = f"Goal: {_sentence(_cut(_clean(task['title']), 100))}."
+    text = f"Goal: {_quoted(_sentence(_cut(_clean(task['title']), 100)))}."
     approved = [
         p for p in repo.plans_for_task(conn, str(task["task_id"])) if p["status"] == "approved"
     ]
@@ -160,7 +171,7 @@ def _goal(conn: sqlite3.Connection, task: dict[str, Any]) -> str:
         if isinstance(checks, list):
             checks = "; ".join(str(item) for item in checks)
         if done := _sentence(_clean(checks)):
-            text += f" Done when: {done}."
+            text += f" Done when: {_quoted(done)}."
     return text
 
 
@@ -237,7 +248,7 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 who,
                 "read the work (in its worktree when there is one): git status, open every new "
                 "file it lists, then git diff (a diff does not show new files). Run the checks, "
-                "do not edit any file, then (--verdict fail if wrong): "
+                "do not edit any file, then record pass or fail: "
                 f"{_verdict_command(who, verb, task_id)}",
             )
         )

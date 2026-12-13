@@ -91,7 +91,8 @@ def _role_text(role: str, plane: str, aid: str, agent: str) -> str:
     fills = {
         "{plane}": plane,
         "{agent}": aid,
-        "{folder}": re.sub(r"[^A-Za-z0-9._-]+", "-", agent),
+        # An id of only dots would name the worktree folder itself or its parent.
+        "{folder}": re.sub(r"[^A-Za-z0-9._-]+|^\.+$", "-", agent),
         "{submit_plan}": plan_command(aid, "<task>"),
         "{submit_work}": work_command(aid, "<task>"),
     }

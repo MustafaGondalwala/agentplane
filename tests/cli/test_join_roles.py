@@ -26,7 +26,7 @@ def test_every_printed_command_is_one_the_cli_accepts(role: str) -> None:
     assert not re.search(r"\{(plane|agent|folder|submit_plan|submit_work)\}", prompt)
     for command in _SPAN.findall(prompt):
         filled = re.sub(r"<minutes>", "5", command).replace("<knowledge>", "{}")
-        filled = re.sub(r"<\w+>", "x", filled)
+        filled = re.sub(r"<\w+>", "x", filled.replace("<pass|fail>", "pass"))
         build_parser().parse_args(shlex.split(filled)[1:])
 
 
@@ -96,3 +96,16 @@ def test_an_agent_id_with_a_space_or_semicolon_gives_a_safe_folder_name() -> Non
     prompt = build_join_prompt(project_id="demo", role="worker", agent_id="a b;c")
     assert ".worktrees/a-b-c" in prompt
     assert ".worktrees/a b" not in prompt
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_no_role_text_holds_a_ready_verdict(role: str) -> None:
+    prompt = _prompt(role)
+    assert "--verdict pass" not in prompt and "--verdict fail" not in prompt
+
+
+@pytest.mark.parametrize("agent", [".", "..", "..."])
+def test_an_agent_id_of_only_dots_does_not_name_a_parent_folder(agent: str) -> None:
+    prompt = build_join_prompt(project_id="demo", role="worker", agent_id=agent)
+    assert ".worktrees/-" in prompt
+    assert f".worktrees/{agent}" not in prompt
