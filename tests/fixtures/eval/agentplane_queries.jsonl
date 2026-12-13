@@ -1,0 +1,50 @@
+{"q": "how does the server stop a web page on another site from calling it", "expect": ["src/agentplane/api/auth.py", "docs/adr/0002-browser-authentication.md"]}
+{"q": "how does a browser get logged in to the dashboard the first time", "expect": ["src/agentplane/api/auth.py", "docs/adr/0002-browser-authentication.md"]}
+{"q": "live updates pushed to the browser without polling", "expect": ["src/agentplane/api/events.py"]}
+{"q": "what does the response look like when a request fails", "expect": ["src/agentplane/api/errors.py"]}
+{"q": "which HTTP endpoint goes to which function", "expect": ["src/agentplane/api/routes.py", "src/agentplane/api/contract.py", "docs/design/api.md"]}
+{"q": "start the background service automatically after the computer reboots", "expect": ["src/agentplane/cli/autostart.py"]}
+{"q": "what the command line does when the daemon is not running", "expect": ["src/agentplane/cli/daemon_client.py"]}
+{"q": "text I can paste into a fresh chat so it becomes part of the team", "expect": ["src/agentplane/cli/join.py"]}
+{"q": "how does a command know which repository it applies to", "expect": ["src/agentplane/cli/project.py", "docs/adr/0003-project-resolution.md"]}
+{"q": "where are all the pieces of the daemon connected together at startup", "expect": ["src/agentplane/cli/compose.py"]}
+{"q": "block until there is a new message for me", "expect": ["src/agentplane/cli/listen.py"]}
+{"q": "deciding which agent should take the next piece of work", "expect": ["src/agentplane/domain/assignment.py"]}
+{"q": "what makes a submitted plan get rejected before a person sees it", "expect": ["src/agentplane/domain/gates.py"]}
+{"q": "find which module a file path belongs to", "expect": ["src/agentplane/domain/modules.py"]}
+{"q": "can a task be approved at the final gate if its pull request was not reviewed", "expect": ["src/agentplane/domain/pulls.py", "src/agentplane/services/pulls.py"]}
+{"q": "allowed states of a bug report and which ones are final", "expect": ["src/agentplane/domain/tickets.py"]}
+{"q": "rules for whose turn it is in a conversation between two agents", "expect": ["src/agentplane/domain/talk.py"]}
+{"q": "avoid running two local models at the same time", "expect": ["src/agentplane/embeddings/host.py"]}
+{"q": "stop indexing when the computer is running out of RAM", "expect": ["src/agentplane/embeddings/host.py", "src/agentplane/scheduler/indexing.py", "src/agentplane/services/index.py"]}
+{"q": "is source code ever sent to a server outside this machine", "expect": ["src/agentplane/embeddings/providers.py", "docs/adr/0006-semantic-repo-index.md"]}
+{"q": "configure the coding assistant so it can reach the plane", "expect": ["src/agentplane/runtimes/client_config.py"]}
+{"q": "record what an agent is doing each time its tool runs", "expect": ["src/agentplane/runtimes/hook_events.py", "src/agentplane/services/monitor.py"]}
+{"q": "keep the search index up to date in the background", "expect": ["src/agentplane/scheduler/indexing.py"]}
+{"q": "how often are overdue replies checked", "expect": ["src/agentplane/scheduler/loop.py"]}
+{"q": "an agent reads only the announcements it has not seen yet", "expect": ["src/agentplane/services/bus.py", "src/agentplane/storage/repositories/events.py"]}
+{"q": "leaving notes so the next session can continue where I stopped", "expect": ["src/agentplane/services/checkpoints.py"]}
+{"q": "cutting source files into pieces before embedding them", "expect": ["src/agentplane/services/chunk.py", "src/agentplane/domain/chunk.py"]}
+{"q": "what information is bundled for an agent before it starts a job", "expect": ["src/agentplane/services/context.py"]}
+{"q": "isolating an agent that stopped responding", "expect": ["src/agentplane/services/controller.py", "src/agentplane/storage/repositories/controller.py"]}
+{"q": "turn an approved plan into individual jobs that can be handed out", "expect": ["src/agentplane/services/dispatch.py", "src/agentplane/domain/work_items.py"]}
+{"q": "remembering lessons learned so other agents can look them up", "expect": ["src/agentplane/services/knowledge.py", "docs/adr/0005-context-and-knowledge-store.md"]}
+{"q": "notice that a saved fact is out of date after the code changed", "expect": ["src/agentplane/services/knowledge_freshness.py"]}
+{"q": "detect that an agent has been stuck for too long", "expect": ["src/agentplane/services/monitor.py", "src/agentplane/domain/monitor.py"]}
+{"q": "check that a new chat really understood a part of the code", "expect": ["src/agentplane/services/quiz.py"]}
+{"q": "who is allowed to change settings that give more permissions", "expect": ["src/agentplane/services/roles.py", "docs/adr/0008-role-grants-need-the-human.md"]}
+{"q": "list the classes and functions defined in every Python file", "expect": ["src/agentplane/services/scan.py", "src/agentplane/domain/scan.py"]}
+{"q": "how is keyword ranking combined with vector similarity", "expect": ["src/agentplane/services/index.py", "docs/adr/0006-semantic-repo-index.md"]}
+{"q": "filing a problem and following it until the fix is verified", "expect": ["src/agentplane/services/tickets.py", "docs/guide/tickets.md"]}
+{"q": "a person has to approve before work may begin", "expect": ["src/agentplane/services/workflow.py", "docs/guide/tasks-and-gates.md"]}
+{"q": "upgrading an old database file to the newest layout", "expect": ["src/agentplane/storage/migrations.py"]}
+{"q": "refuse a symbolic link that points outside the project folder", "expect": ["src/agentplane/storage/repo_paths.py"]}
+{"q": "where vectors are saved on disk", "expect": ["src/agentplane/storage/index_db.py"]}
+{"q": "remembering which agent a chat session belongs to", "expect": ["src/agentplane/storage/repositories/sessions.py", "src/agentplane/runtimes/hook_events.py"]}
+{"q": "how do I get this installed", "expect": ["README.md", "docs/guide/install.md"]}
+{"q": "something is broken and I want help diagnosing it", "expect": ["docs/guide/troubleshooting.md"]}
+{"q": "try it out with two assistants talking to each other", "expect": ["docs/guide/two-chats.md"]}
+{"q": "how are commits and pull requests supposed to be written", "expect": ["docs/standards/git-workflow.md", "AGENTS.md"]}
+{"q": "steps to publish a new version", "expect": ["docs/standards/releasing.md", "docs/release-checklist.md"]}
+{"q": "which layer is allowed to import which", "expect": ["docs/architecture.md", "docs/adr/0001-kickoff-decisions.md"]}
+{"q": "tools an agent can call over JSON-RPC", "expect": ["src/agentplane/mcp/tools.py", "src/agentplane/mcp/http.py", "docs/design/mcp.md"]}

@@ -596,23 +596,31 @@ def test_register_project_refuses_a_held_or_invalid_id(daemon: Any, tmp_path: Pa
         assert message in body["error"]["message"]
 
 
-def test_a_second_tab_can_get_the_csrf_token_with_its_session_cookie(daemon: Any) -> None:
+def test_the_session_cookie_alone_gets_no_csrf_token_and_changes_nothing(daemon: Any) -> None:
     srv, auth, _ = daemon
     _, hdrs, paired = _request(
         srv.port, "POST", "/v1/auth/pair", body={"code": auth.create_pair_code()}
     )
+    # Cookies are not bound to a port, so another origin may hold this one (ADR-0002).
     cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
 
     status, got_headers, body = _request(srv.port, "GET", "/v1/auth/session", headers=cookie)
-    assert (status, body["csrf_token"]) == (200, paired["csrf_token"])
-    assert "Access-Control-Allow-Origin" not in got_headers
-    for headers, expected in (
-        ({}, 401),
-        ({"Authorization": "Bearer test-bearer"}, 401),
-        ({**cookie, "Origin": "http://127.0.0.1:1"}, 403),
-        ({**cookie, "Host": "evil.example"}, 403),
-    ):
-        assert _request(srv.port, "GET", "/v1/auth/session", headers=headers)[0] == expected
+    assert status == 404
+    assert paired["csrf_token"] not in str(body)
+    assert paired["csrf_token"] not in str(got_headers)
+    assert _request(srv.port, "POST", "/v1/auth/session", headers=cookie, body={})[0] == 403
+
+
+def test_the_pair_page_keeps_the_csrf_token_in_origin_scoped_storage(daemon: Any) -> None:
+    srv, _, _ = daemon
+    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+    try:
+        conn.request("GET", "/pair")
+        page = conn.getresponse().read().decode()
+    finally:
+        conn.close()
+    assert 'localStorage.setItem("ap_csrf"' in page
+    assert "document.cookie" not in page
 
 
 def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:

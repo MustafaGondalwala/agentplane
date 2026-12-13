@@ -36,6 +36,7 @@ The daemon may call a **local embedding model** through the provider port. It st
 ### 3. Chunks follow the code's structure
 
 - Python: one chunk per top-level function or class (methods stay with their class unless the class is longer than about 120 lines), found with `ast`.
+- A chunk is at most 3,000 characters; a longer one is split at line breaks (a longer single line is cut). If Ollama still says the input is over its context length, the provider embeds the start of it. A chunk the provider rejects is logged and kept for keyword search only; it never ends the run.
 - Other languages: pattern rules for function and class starts first; tree-sitter can be added later as an optional extra.
 - Files with no structure (docs, config): windows of about 60 lines with 10 lines of overlap.
 - Each chunk records path, line range, symbol name, language, module (from `modules.toml`) and a content hash.
