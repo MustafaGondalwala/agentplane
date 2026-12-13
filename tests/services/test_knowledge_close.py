@@ -153,3 +153,66 @@ def test_a_merge_marker_does_not_block_the_close(tmp_path: Path, name: str) -> N
     # A broken entries file takes no status event; it stays as it was for a person to repair.
     flagged = store.entries_path.read_text(encoding="utf-8").count('"needs_review"')
     assert flagged == (0 if name == "entries.jsonl" else 1)
+
+
+def _use_rows(state: Path) -> list[dict[str, Any]]:
+    path = state / "local" / "knowledge-use.jsonl"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return [json.loads(line) for line in text.splitlines()]
+
+
+def test_a_held_verdict_is_logged_and_never_touches_entries(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+    entries = store.entries_path
+    before = entries.read_bytes() if entries.is_file() else b""
+    report = {
+        "candidates": [],
+        "none_reason": "Nothing new",
+        "used": [{"id": "gotcha-v1", "verdict": "held"}],
+    }
+
+    with write_connection(state) as conn:
+        store.accept_report(
+            conn,
+            actor="worker",
+            source="work",
+            ref_id="task_1",
+            report=report,
+            parent_agent=None,
+            now=_NOW,
+        )
+
+    assert _use_rows(state) == [
+        {
+            "id": "gotcha-v1",
+            "verdict": "held",
+            "by": "worker",
+            "source": "work",
+            "ref_id": "task_1",
+            "at": _NOW,
+        }
+    ]
+    after = entries.read_bytes() if entries.is_file() else b""
+    assert after == before
+
+
+def test_a_retry_writes_no_second_use_line(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+    report = {
+        "candidates": [],
+        "none_reason": "Nothing new",
+        "used": [{"id": "gotcha-v1", "verdict": "held"}],
+    }
+    for _ in range(2):
+        with write_connection(state) as conn:
+            store.accept_report(
+                conn,
+                actor="worker",
+                source="work",
+                ref_id="task_1",
+                report=report,
+                parent_agent=None,
+                now=_NOW,
+            )
+
+    assert len(_use_rows(state)) == 1

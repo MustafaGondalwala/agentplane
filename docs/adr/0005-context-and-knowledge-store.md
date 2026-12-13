@@ -54,6 +54,9 @@ Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a sub
 
 - `candidates` holds at most three entries; when it is empty, `none_reason` is required.
 - `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
+- Amendment (task_2dcc68f773): every verdict in `used` is written to `local/knowledge-use.jsonl`, which is git-ignored. `held` changes no entry; `entries.jsonl` stays tracked.
+- `candidates.jsonl` can hold text copied from messages, so `init` ignores `knowledge/candidates.jsonl`. `init` adds the line to older projects on rerun. If git already tracks the file, `init` prints the one `git rm --cached` command for the human and does not change git.
+- MCP `plane_knowledge` `propose` saves a candidate (source `mcp`) and keeps the bus event. It needs a title, a summary and at least one repository file as evidence; `kind` is optional.
 - The project setting `knowledge.require_report` is `on` (refuse the call), `warn` (accept and alert) or `off`. Default `on`.
 - Candidates go to `candidates.jsonl` with the reporting agent, its parent (for subagents) and the task or ticket id.
 - Context packs (`services/context.py`) read knowledge entries straight from `entries.jsonl` and modules from the module map. They do not go through the database index, which holds no title or summary, so a pack is never behind the file and building one never writes the database. They never read raw chat exports.

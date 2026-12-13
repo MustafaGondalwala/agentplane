@@ -25,6 +25,7 @@ from typing import Any
 
 from agentplane.domain.knowledge import (
     CHANNEL,
+    KINDS,
     KnowledgeEntry,
     KnowledgeError,
     automatic_candidate,
@@ -50,6 +51,8 @@ __all__ = ["KnowledgeStore"]
 _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
+# Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
+_USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
@@ -360,6 +363,9 @@ class KnowledgeStore:
                 line["parent_agent"] = parent_agent
             self._append_candidate_once(line)
         for used in body.used:
+            self._record_use(
+                used.id, verdict=used.verdict, actor=actor, source=source, ref_id=ref_id, now=now
+            )
             if used.verdict not in _REVIEW_VERDICTS:
                 continue
             self._mark_needs_review(
@@ -369,6 +375,29 @@ class KnowledgeStore:
                 at=now,
                 conn=conn,
             )
+
+    def _record_use(
+        self, used_id: str, *, verdict: str, actor: str, source: str, ref_id: str, now: str
+    ) -> None:
+        """Append one verdict to local/knowledge-use.jsonl, once per (entry, verdict, source)."""
+        folder = require_inside(self.state_dir, self.state_dir / "local")
+        folder.mkdir(parents=True, exist_ok=True)
+        path = require_inside(folder, folder / _USE_LOG)
+        key = (used_id, verdict, source, ref_id)
+        if any(
+            (row.get("id"), row.get("verdict"), row.get("source"), row.get("ref_id")) == key
+            for row in _objects(path)
+        ):
+            return
+        line = {
+            "id": used_id,
+            "verdict": verdict,
+            "by": actor,
+            "source": source,
+            "ref_id": ref_id,
+            "at": now,
+        }
+        _append_line(path, _dumps(line))
 
     def _mark_needs_review(
         self, entry_id: str, *, by: str, reason: str, at: str, conn: object = None
@@ -465,6 +494,31 @@ class KnowledgeStore:
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
                 os.close(fd)
+
+
+def suggestion_error(args: Mapping[str, Any]) -> str | None:
+    """Name the first field a suggestion lacks, or ``None`` when it can be saved.
+
+    A suggestion needs a title, a summary and evidence: at least one repository file
+    (``src/x.py`` or ``src/x.py:10-12``). ``kind`` is optional; when it is given it must
+    be one of the five kinds. The check uses the same rule as a saved candidate, so a
+    suggestion that passes here is never silently dropped.
+    """
+    for field in ("title", "summary"):
+        if not str(args.get(field) or "").strip():
+            return f"{field} is required: a suggestion needs a title, a summary and evidence"
+    kind = args.get("kind")
+    if kind is not None and kind not in KINDS:
+        return f"kind must be one of {', '.join(KINDS)}"
+    evidence = args.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        return "evidence is required: a list of repository files, such as src/x.py:10-12"
+    kept = automatic_candidate(
+        kind_hint="gotcha", title="check", summary="check", evidence=evidence
+    )
+    if kept is None or not kept["evidence"]:
+        return "evidence is required: none of it names a file in this repository"
+    return None
 
 
 def _working_tree_reader(root: Path) -> Callable[[str], str | None]:

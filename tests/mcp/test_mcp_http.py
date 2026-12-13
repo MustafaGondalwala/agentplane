@@ -426,3 +426,55 @@ def test_mcp_creates_and_lists_goals_as_the_session_agent(tmp_path: Path) -> Non
         call(action="create_goal", title="t", parent_id={"a": 1})
     with pytest.raises(InvalidStatusError, match="goal status"):
         call(action="list_goals", status={"a": 1})
+
+
+def test_mcp_propose_saves_a_candidate_and_names_a_missing_field(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ap-core",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", name="Demo", config_path=cfg)
+    handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
+
+    def propose(**arguments: Any) -> dict[str, Any]:
+        call = {"name": "plane_knowledge", "arguments": {"action": "propose", **arguments}}
+        _, body = handler.handle_http(
+            "demo",
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+            agent_id="ap-core",
+        )
+        return body
+
+    refused = propose(summary="Run the gate first", evidence=["mod.py:1-2"])
+    assert refused["error"]["code"] == -32602
+    assert "title is required" in refused["error"]["message"]
+
+    saved = propose(
+        title="Run the gate first",
+        summary="The gate must pass before a worker hands in.",
+        evidence=["mod.py:1-2"],
+    )
+    assert "error" not in saved
+    rows = [
+        json.loads(line)
+        for line in (repo / ".agentplane" / "knowledge" / "candidates.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [row["title"] for row in rows] == ["Run the gate first"]
+    assert rows[0]["source"] == "mcp"
+    assert rows[0]["author"] == "ap-core"
