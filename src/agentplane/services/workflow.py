@@ -1076,7 +1076,7 @@ class WorkflowEngine:
     ) -> dict[str, Any]:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
-        check_submission(self.state_dir, task_id, author, changed_files or [])
+        warning = check_submission(self.state_dir, task_id, author, changed_files or [])
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1145,7 +1145,10 @@ class WorkflowEngine:
                     parent_agent=None,
                     now=now,
                 )
-            return {"task": repo.get_task(conn, task_id), "event": ev_rev}
+            result: dict[str, Any] = {"task": repo.get_task(conn, task_id), "event": ev_rev}
+            if warning:
+                result["warnings"] = [warning]
+            return result
 
     def submit_review(
         self,

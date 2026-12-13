@@ -309,7 +309,8 @@ def test_the_baseline_is_not_returned_to_agents(tmp_path: Path) -> None:
     assert "notes.txt" not in str(seen)
     assert "'baseline'" not in str(seen)
     with read_connection(repo / ".agentplane") as conn:
-        assert "notes.txt" in workflow_repo.first_approval(conn, tid)[1]["files"]
+        checkout = workflow_repo.first_approval(conn, tid)[1]["checkouts"][str(repo)]
+        assert "notes.txt" in checkout["files"]
 
 
 def test_a_commit_made_directly_on_main_after_approval_is_counted(tmp_path: Path) -> None:
@@ -347,7 +348,7 @@ def test_a_project_in_a_subfolder_of_a_repository_is_checked(
     assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
 
 
-@pytest.mark.parametrize("folder", ["empty", "own repository", "registered"])
+@pytest.mark.parametrize("folder", ["empty", "own repository", "registered", "below a worktree"])
 def test_a_folder_the_agent_made_or_named_does_not_replace_the_repository(
     tmp_path: Path, folder: str
 ) -> None:
@@ -355,10 +356,13 @@ def test_a_folder_the_agent_made_or_named_does_not_replace_the_repository(
     flow, tid = _task(repo)
     _write(repo, "src/b.py")
     decoy = tmp_path / "decoy" if folder == "registered" else repo / ".worktrees" / "dev"
-    decoy.mkdir(parents=True)
+    if folder == "below a worktree":
+        _git(repo, "worktree", "add", "-q", "-b", "w", str(tmp_path / "tree"))
+        decoy = tmp_path / "tree" / "src"
+    decoy.mkdir(parents=True, exist_ok=True)
     if folder == "own repository":
         _git(decoy, "init", "-q")
-    if folder == "registered":
+    if folder in ("registered", "below a worktree"):
         with write_connection(repo / ".agentplane") as conn:
             roles.register_agent(
                 conn,
@@ -387,8 +391,9 @@ def test_a_main_branch_with_another_name_does_not_pass_silently(tmp_path: Path) 
     assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
     _git(repo, "checkout", "-q", "--orphan", "unrelated")
     _git(repo, "commit", "-q", "-m", "no shared history")
-    with pytest.raises(ValueError, match="no origin/HEAD, main or master"):
-        _submit(flow, tid, [])
+    done = _submit(flow, tid, [])
+    assert done["task"]["state"] == "in_review"
+    assert "commits were not checked" in done["warnings"][0]
 
 
 def test_a_plan_entry_may_end_in_two_stars(tmp_path: Path) -> None:
@@ -396,3 +401,63 @@ def test_a_plan_entry_may_end_in_two_stars(tmp_path: Path) -> None:
     flow, tid = _task(repo, ["src/**"])
     _write(repo, "src/b.py")
     assert _submit(flow, tid, ["src/b.py"])["task"]["state"] == "in_review"
+
+
+def test_a_registered_worktree_of_the_repository_is_checked(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    tree = tmp_path / "elsewhere"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    with write_connection(repo / ".agentplane") as conn:
+        roles.register_agent(
+            conn,
+            agent_id="dev",
+            role="coding",
+            tier=None,
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={"worktree": str(tree)},
+            human_via=None,
+            now="2026-12-13T00:00:00+00:00",
+        )
+    flow, tid = _task(repo)
+    _write(tree, "src/b.py")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+@pytest.mark.parametrize("listed", [["src/a.py"], []], ids=["planned", "not listed"])
+def test_work_done_in_the_repository_beside_an_unused_worktree_is_checked(
+    tmp_path: Path, listed: list[str]
+) -> None:
+    repo = _project(tmp_path)
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(repo / ".worktrees" / "dev"))
+    _write(repo, "notes.txt")
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py")
+    _write(repo, "src/b.py")
+    message = _refused(flow, tid, listed)
+    assert "not in the approved plan: src/b.py\n" in message
+    (repo / "src" / "b.py").unlink()
+    _git(repo, "checkout", "-q", "src/b.py")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_the_uncommitted_files_of_init_do_not_stop_a_task(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    for name in (".claude/settings.json", ".mcp.json", "AGENTS.md"):
+        _write(repo, name)
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py")
+    _write(repo, ".claude/settings.local.json")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_another_agent_is_not_shown_the_file_list(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    with pytest.raises(PermissionError) as caught:
+        flow.submit_work(tid, "other", summary="done", knowledge=REPORT)
+    assert "src/b.py" not in str(caught.value)

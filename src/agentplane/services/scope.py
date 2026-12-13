@@ -1,7 +1,7 @@
 """Refuse submitted work that changed files outside the approved plan.
 
-The checkout is found on the server, never taken from the caller. A project without git,
-or a repository without a commit, is not checked.
+This catches the honest mistakes of small models; it does not try to stop an attacker.
+A project without git, or a repository without a commit, is not checked.
 """
 
 from __future__ import annotations
@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.services.clock import parse_iso
-from agentplane.services.roles import master_address
+from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["approval_baseline", "changed_files", "check_submission"]
@@ -27,8 +28,9 @@ log = logging.getLogger(__name__)
 _GIT_TIMEOUT_S = 30
 _ACTIVE = ("in_progress", "plan_review")
 _BASES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
-# The plane's own state and the agents' worktrees are not part of anyone's work.
-_SKIP_UNTRACKED = (".agentplane/", ".worktrees/")
+# The plane's state, the agents' worktrees and the file the client writes whenever the
+# human allows a command are not part of anyone's work.
+_SKIP_UNTRACKED = (".agentplane/", ".worktrees/", ".claude/settings.local.json")
 
 
 def _git(root: Path, *args: str, allow: tuple[int, ...] = ()) -> str | None:
@@ -84,13 +86,14 @@ def _on_main(root: Path) -> bool:
     return (branch or "").strip() in ("main", "master")
 
 
-def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
+def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bool] | None:
     """Files under ``root`` that differ from where the branch left main.
 
     Committed, staged, unstaged and untracked files count; ignored ones do not. A rename
     counts as both paths. ``None`` means there is nothing to compare with. ``since`` is
     the commit to compare with for work committed directly on main, and where no main
-    branch can be found.
+    branch can be found. The flag is False when neither gave a base, so that only
+    uncommitted files were looked at.
     """
     try:
         inside = _git(root, "rev-parse", "--is-inside-work-tree", allow=(128,))
@@ -106,12 +109,8 @@ def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     base = _base(root, head)
     if _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
         base = since
-    if base is None:
-        # Comparing with HEAD instead would pass every committed file without a word.
-        raise ValueError(
-            "cannot check the changed files: no origin/HEAD, main or master branch shares "
-            "history with HEAD, so committed work cannot be found. Ask the master."
-        )
+    commits_checked = base is not None
+    base = base or head
     diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
     changed: set[str] = set()
     for staged in ((), ("--cached",)):
@@ -119,7 +118,7 @@ def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
     changed.update(p for p in untracked.split("\0") if not p.startswith(_SKIP_UNTRACKED))
     changed.discard("")
-    return changed
+    return changed, commits_checked
 
 
 def _normal(path: str, root: Path) -> str:
@@ -142,13 +141,19 @@ def _prefix(folder: Path) -> str:
         return ""
 
 
-def _checkout(repo_root: Path, agent_id: str) -> Path:
-    """``.worktrees/<agent>`` when it is a worktree of this repository, else the repository.
+def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
+    """The agent's worktree of this repository, else the repository.
 
-    Nothing the agent registers about itself is used.
+    The registered path, then ``.worktrees/<agent>``, counts only when it is the top of
+    a git worktree of this repository.
     """
-    tree = repo_root / ".worktrees" / agent_id
-    if Path(agent_id).name != agent_id or not (tree / ".git").is_file():
+    candidates: list[Path] = []
+    if isinstance(registered, str) and registered.strip():
+        candidates.append(repo_root / registered.strip())
+    if Path(agent_id).name == agent_id:
+        candidates.append(repo_root / ".worktrees" / agent_id)
+    candidates = [path for path in candidates if (path / ".git").exists()]
+    if not candidates:
         return repo_root
     try:
         listed = _git(repo_root, "worktree", "list", "--porcelain", allow=(128,)) or ""
@@ -159,11 +164,16 @@ def _checkout(repo_root: Path, agent_id: str) -> Path:
         for line in listed.splitlines()
         if line.startswith("worktree ")
     }
-    if tree.resolve() not in tops:
+    tree = next((path for path in candidates if path.resolve() in tops), None)
+    if tree is None:
         return repo_root
     # A project below the top of its repository is that far down in a worktree too.
     below = _prefix(repo_root)
     return tree / below if below and (tree / below).is_dir() else tree
+
+
+def _registered_worktree(agent: dict[str, Any] | None) -> object:
+    return agent["metadata"].get("worktree") if agent else None
 
 
 def _digest(path: Path) -> str | None:
@@ -182,7 +192,7 @@ def _digest(path: Path) -> str | None:
 
 
 def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
-    """The checkout as it is when the first Gate 1 of a task is approved.
+    """The checkouts as they are when the first Gate 1 of a task is approved.
 
     ``None`` for any other gate, so a wider plan never accepts the worker's own changes
     as old ones. A checkout git cannot read records nothing and does not stop the human.
@@ -197,19 +207,38 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
             if task is None or any(p["status"] == "approved" for p in plans):
                 return None
             agent_id = str(task["assignee"] or gate["requested_by"])
+            agent = agents_repo.get_agent(conn, agent_id)
     except DatabaseNotFoundError:
         return None
+    repo_root = state_dir.absolute().parent
+    checkouts: dict[str, Any] = {}
     try:
-        root = _checkout(state_dir.absolute().parent, agent_id)
-        # What is committed now is old: without a main branch, compare with HEAD.
-        changed = changed_files(root, since="HEAD")
-        if changed is None:
-            return None
-        head = _commit(root, "HEAD")
+        tree = _checkout(repo_root, agent_id, _registered_worktree(agent))
+        # The repository too: the work may turn out to be done there.
+        for root in dict.fromkeys((repo_root, tree)):
+            # What is committed now is old: without a main branch, compare with HEAD.
+            found = changed_files(root, since="HEAD")
+            if found is not None:
+                files = {p: _digest(root / p) for p in found[0]}
+                checkouts[str(root)] = {"head": _commit(root, "HEAD"), "files": files}
     except (OSError, ValueError) as exc:
         log.warning("no baseline for %s: %s", gate["task_id"], exc)
         return None
-    return {"root": str(root), "head": head, "files": {p: _digest(root / p) for p in changed}}
+    return {"checkouts": checkouts} if checkouts else None
+
+
+def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] | None:
+    """``changed_files`` without what was already there, unchanged, at approval."""
+    checkouts: dict[str, Any] = baseline.get("checkouts", {})
+    record = checkouts.get(str(root), {})
+    # A worktree made after approval still has the commit recorded for the repository.
+    since = record.get("head") or next((c["head"] for c in checkouts.values()), None)
+    found = changed_files(root, since=since)
+    if found is None:
+        return None
+    before = record.get("files", {})
+    new = {p for p in found[0] if before.get(p) is None or before[p] != _digest(root / p)}
+    return new, found[1]
 
 
 def _overlapped(other: dict[str, Any], since: str | None) -> bool:
@@ -249,32 +278,46 @@ def _refusal(
     return "\n".join(lines)
 
 
-def check_submission(state_dir: Path, task_id: str, author: str, reported: Sequence[str]) -> None:
+def check_submission(
+    state_dir: Path, task_id: str, author: str, reported: Sequence[str]
+) -> str | None:
     """Raise ``ValueError`` when the checkout changed more than was planned or listed.
 
-    A task that is not in progress, or has no approved plan, is left to the caller.
+    Returns a warning when commits could not be checked. A task that is not in progress,
+    or has no approved plan, is left to the caller.
     """
     try:
         with read_connection(state_dir) as conn:
             task = repo.get_task(conn, task_id)
             if task is None or task["state"] != "in_progress":
-                return
+                return None
             approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
             if not approved:
-                return
+                return None
             agent_id = str(task["assignee"] or author)
+            agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
+            may_see = author == agent_id or is_moderator(conn, author)
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
     except DatabaseNotFoundError:
-        return
-    root = _checkout(state_dir.absolute().parent, agent_id)
-    changed = changed_files(root, since=baseline.get("head"))
-    if changed is None:
-        return
-    before = baseline.get("files", {}) if baseline.get("root") == str(root) else {}
-    changed = {p for p in changed if before.get(p) is None or before[p] != _digest(root / p)}
-    plan = [_normal(str(p), root) for p in approved[-1]["files_to_touch"] if str(p).strip()]
+        return None
+    entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
+    names = [str(p) for p in reported if str(p).strip()]
+    repo_root = state_dir.absolute().parent
+    root = _checkout(repo_root, agent_id, _registered_worktree(agent))
+    found = _new_changes(root, baseline)
+    if root != repo_root and not (found and found[0]):
+        # An unused worktree beside work done in the repository: check the repository.
+        there = _new_changes(repo_root, baseline)
+        mine = [_normal(p, repo_root) for p in (*entries, *names)]
+        if there and any(_planned(p, mine) for p in there[0]):
+            root, found = repo_root, there
+    if found is None:
+        return None
+    changed, commits_checked = found
+    plan = [_normal(p, root) for p in entries]
+    listed = {_normal(p, root) for p in names}
     elsewhere = [
         _normal(str(p), root)
         for o in others
@@ -283,8 +326,15 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
         if str(p).strip()
     ]
     changed = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
-    listed = {_normal(str(p), root) for p in reported if str(p).strip()}
     outside = sorted(p for p in changed if not _planned(p, plan))
     unlisted = sorted(p for p in changed if p not in listed and p not in outside)
     if outside or unlisted:
+        if not may_see:
+            raise PermissionError("only the assignee, a master or the human may submit this work")
         raise ValueError(_refusal(task_id, outside, unlisted, author, master))
+    if commits_checked:
+        return None
+    return (
+        "commits were not checked: no origin/HEAD, main or master branch, and no commit "
+        "recorded at approval, to compare with. Only uncommitted files were checked."
+    )
