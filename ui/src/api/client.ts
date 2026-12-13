@@ -20,9 +20,8 @@ import {
   normalizeTickets,
   projectIdOf,
 } from "./normalize";
-import { USE_HEALTH_MOCKS, USE_KNOWLEDGE_MOCKS, USE_TICKET_MOCK_OVERLAY } from "./mocks/mode";
+import { USE_HEALTH_MOCKS, USE_TICKET_MOCK_OVERLAY } from "./mocks/mode";
 import { mockProjectHealth } from "./mocks/health";
-import { mockKnowledge } from "./mocks/knowledge";
 import { enrichTicketsWithMockFields } from "./mocks/tickets";
 import type {
   AgentListItem,
@@ -232,14 +231,23 @@ export async function loadProjectHealth(projectId: string, projectName?: string)
   );
 }
 
-export async function loadKnowledge(projectId: string, projectName?: string): Promise<KnowledgeModel> {
-  // No GET /v1/projects/{p}/knowledge yet (ap-context). Mock until that route ships.
-  if (USE_KNOWLEDGE_MOCKS) {
-    return mockKnowledge(projectId, projectName ?? projectId);
+export async function loadKnowledge(projectId: string): Promise<KnowledgeModel> {
+  try {
+    return normalizeKnowledge(
+      await requestJson(projectPath(projectId, "knowledge"), { projectId }),
+    );
+  } catch (err) {
+    // The daemon has no knowledge route yet. Say so; never fill the page with sample entries.
+    if (err instanceof ApiClientError && err.status === 404) {
+      throw new ApiClientError(
+        "The dashboard cannot list knowledge yet. Entries are in .agentplane/knowledge/ in the repository.",
+        err.code,
+        err.status,
+        false,
+      );
+    }
+    throw err;
   }
-  return normalizeKnowledge(
-    await requestJson(projectPath(projectId, "knowledge"), { projectId }),
-  );
 }
 
 export async function loadTicket(projectId: string, ticketId: string): Promise<TicketDetail> {
