@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agentplane.services.roles import is_moderator, master_address, qa_agent
+import pytest
+
+from agentplane.services.roles import is_moderator, master_address, qa_agent, registered_master
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, settings
 
@@ -53,3 +57,76 @@ def test_moderators_are_humans_and_master_tier_agents(tmp_path: Path) -> None:
         assert is_moderator(conn, "master") is False
         assert is_moderator(conn, "dev-mcp-agent-1") is True
         assert is_moderator(conn, "ap-core") is False
+
+
+NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
+
+
+def _master_agent(
+    conn: sqlite3.Connection, agent_id: str, *, minutes_ago: int, status: str
+) -> None:
+    agents.upsert_agent(
+        conn,
+        agent_id=agent_id,
+        role="coordination",
+        tier="master",
+        parent_agent=None,
+        runtime="cli",
+        session_ref=None,
+        status=status,
+        owned_paths=[],
+        metadata={},
+        now=(NOW - timedelta(minutes=minutes_ago)).isoformat(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("creator_status", "expected"),
+    [("idle", "old"), ("stale", "new"), ("offline", "new"), ("quarantined", "new")],
+)
+def test_the_master_that_made_the_task_comes_first(
+    tmp_path: Path, creator_status: str, expected: str
+) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "old", minutes_ago=30, status=creator_status)
+        _master_agent(conn, "new", minutes_ago=1, status="idle")
+        assert registered_master(conn, created_by="old", now=NOW) == expected
+
+
+def test_without_the_creator_the_latest_active_master_is_chosen(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "first", minutes_ago=30, status="idle")
+        _master_agent(conn, "quiet", minutes_ago=90, status="idle")
+        _master_agent(conn, "latest", minutes_ago=2, status="idle")
+        _master_agent(conn, "gone", minutes_ago=1, status="offline")
+        assert registered_master(conn, created_by="nobody", now=NOW) == "latest"
+        assert registered_master(conn, "quiet", now=NOW) == "quiet"
+
+
+def test_with_nobody_live_the_most_recent_master_is_chosen(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        assert registered_master(conn, now=NOW) is None
+        _master_agent(conn, "first", minutes_ago=90, status="idle")
+        _master_agent(conn, "second", minutes_ago=80, status="stale")
+        assert registered_master(conn, now=NOW) == "second"
+
+
+def test_an_old_creator_does_not_beat_a_live_master(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "silent", minutes_ago=6 * 24 * 60, status="idle")
+        _master_agent(conn, "live", minutes_ago=5, status="idle")
+        assert registered_master(conn, created_by="silent", now=NOW) == "live"
+
+
+def test_with_everyone_quiet_the_creator_that_is_older_does_not_win(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "old", minutes_ago=6 * 24 * 60, status="idle")
+        _master_agent(conn, "recent", minutes_ago=120, status="idle")
+        assert registered_master(conn, created_by="old", now=NOW) == "recent"
+
+
+def test_with_no_activity_known_the_first_master_is_chosen(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _master_agent(conn, "first", minutes_ago=30, status="offline")
+        _master_agent(conn, "second", minutes_ago=5, status="quarantined")
+        assert registered_master(conn, now=NOW) == "first"

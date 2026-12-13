@@ -173,7 +173,7 @@ Columns, in order:
 
 ```
 │ Violations (0) · No agent breaks its rules; notes may still show.             │
-│ Next controller check in 15 s.                                                │
+│ Next controller check in 10 s.                                                │
 ```
 
 ### 2.5 Empty (no agents registered)
@@ -197,7 +197,7 @@ Rows become cards: agent and listener on the first line, activity and tool on th
 
 ### 2.8 Realtime
 
-- Each row updates in place when its agent emits an event or when the controller reconciles (every 15 s). Rows do not reorder while the user has one expanded. Sort is by violation count, then agent id, and changes only on a manual refresh.
+- Each row updates in place when its agent emits an event or when the controller reconciles (every 10 s). Rows do not reorder while the user has one expanded. Sort is by violation count, then agent id, and changes only on a manual refresh.
 - Events that change a row (listener up or down, tool started, ask created, ticket moved) are listed in `data-contract.md` §3.
 
 ---

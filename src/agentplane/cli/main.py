@@ -23,7 +23,7 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import goal_verbs, next_step, talk_verbs, task_verbs, ticket_verbs
+from agentplane.cli import goal_verbs, next_step, skill_verbs, talk_verbs, task_verbs, ticket_verbs
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -382,7 +382,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--yes",
         action="store_true",
-        help="Write Claude Code client files without prompting",
+        help="Write Claude Code client files and the scanned module map without prompting",
+    )
+    sp.add_argument(
+        "--no-scan",
+        action="store_true",
+        help="Skip the repository scan and the module map (run agentplane scan --accept later)",
     )
     sp.add_argument(
         "--autostart",
@@ -406,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=None,
         help="Repository root (default: resolved project or cwd)",
+    )
+    sp_scan.add_argument(
+        "--accept",
+        action="store_true",
+        help="Also write modules.toml from the proposal when there is none (human terminal only)",
     )
 
     # index (lane D2-D4): local; stub/none by default for CI
@@ -496,10 +506,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Agent id (default: <role>-1)",
     )
 
+    sp_skill = add(sub, "skill", help="List or show the team skills (read-only)")
+    skill_sub = sp_skill.add_subparsers(dest="skill_cmd", required=True)
+    add(skill_sub, "list", help="One line per skill: name and when to use it")
+    sp_skill_show = add(skill_sub, "show", help="Print one skill")
+    sp_skill_show.add_argument("name")
+
     sp_serve = add(sub, "serve", help="Run the local daemon")
     sp_serve.add_argument("--port", type=int)
     sp_serve.add_argument("--rotate", action="store_true")
-    sp_serve.add_argument("--interval", type=float, default=15.0)
+    sp_serve.add_argument("--interval", type=float, default=10.0)
     sp_serve.add_argument(
         "--detach",
         action="store_true",
@@ -715,6 +731,10 @@ def _run_command(
     claimed = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
     require_human_terminal(claimed)
 
+    if cmd == "skill":
+        # Read-only and project-free: the skill files ship in the package.
+        return 0, skill_verbs.run(args), None
+
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
         # Refuse a port that cannot work before anything is written.
@@ -739,6 +759,7 @@ def _run_command(
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
+        scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
         try:
             summary["client"] = _init_claude(
                 repo,
@@ -747,10 +768,13 @@ def _run_command(
                 port=port,
                 yes=bool(args.yes),
                 clock=clock,
+                map_offered=bool(scan_info["offered"]),
             )
         except ClientConfigError as err:
             err.resolved = resolved
             raise
+        _init_accept_map(sdir, scan_info, summary["client"].pop("map_accepted"), bool(args.yes))
+        summary["modules"] = scan_info
         daemon = start_detached(port=port, config_path=cfg, link_to=sys.stderr)
         summary["daemon"] = daemon
         if not daemon["ok"]:
@@ -791,6 +815,10 @@ def _run_command(
             "tests": len(result.tests),
             "written": written,
         }
+        if args.accept:
+            if not sys.stdin.isatty():
+                raise ForbiddenError("accepting the module map needs an interactive terminal")
+            summary["accepted"] = scan_service.promote_modules(repo / ".agentplane")
         return 0, summary, scan_resolved
 
     if cmd == "index":
@@ -1677,12 +1705,23 @@ def _init_claude(
     port: int,
     yes: bool,
     clock: Clock,
+    map_offered: bool = False,
 ) -> dict[str, Any]:
-    """Show the Claude Code diff and write it only after a yes (or ``--yes``)."""
+    """Show the Claude Code diff and write it only after a yes (or ``--yes``).
+
+    ``map_offered`` means a module map was shown above; the same answer accepts it,
+    and the result says so in ``map_accepted``.
+    """
     detected = _CLAUDE.detect(repo)
     if not detected:
         sys.stderr.write("Claude Code was not detected. Client files were not written.\n")
-        return {"detected": False, "applied": [], "skipped": True, "next": None}
+        return {
+            "detected": False,
+            "applied": [],
+            "skipped": True,
+            "next": None,
+            "map_accepted": None,
+        }
     planned = _CLAUDE.plan(repo, project_id=project_id, port=port)
     diff = render_diff(planned)
     if diff:
@@ -1692,11 +1731,24 @@ def _init_claude(
     if not yes:
         if not sys.stdin.isatty():
             sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
-            return {"detected": True, "applied": [], "skipped": True, "next": _CLIENT_NEXT}
-        answer = input("Apply these client changes? [y/N] ").strip().lower()
+            return {
+                "detected": True,
+                "applied": [],
+                "skipped": True,
+                "next": _CLIENT_NEXT,
+                "map_accepted": False,
+            }
+        question = "Apply these client changes" + (" and write modules.toml" if map_offered else "")
+        answer = input(f"{question}? [y/N] ").strip().lower()
         if answer not in {"y", "yes"}:
             sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
-            return {"detected": True, "applied": [], "skipped": True, "next": _CLIENT_NEXT}
+            return {
+                "detected": True,
+                "applied": [],
+                "skipped": True,
+                "next": _CLIENT_NEXT,
+                "map_accepted": False,
+            }
     had_token = any(item.kind == "mcp" and has_static_token(item.before) for item in planned)
     applied = apply_planned(repo, planned, state_dir=state_dir, project_id=project_id, clock=clock)
     if had_token:
@@ -1706,7 +1758,56 @@ def _init_claude(
         "applied": applied,
         "skipped": False,
         "next": "agentplane serve --rotate" if had_token else None,
+        "map_accepted": True,
     }
+
+
+_INIT_SCAN_MAX_FILES = 20000
+
+
+def _init_scan(repo: Path, state_dir: Path, *, skip: bool = False) -> dict[str, Any]:
+    """Scan the repository for init. A failed or skipped scan never fails init."""
+    if skip:
+        return {"ok": False, "modules": [], "offered": False, "written": False, "skipped": True}
+    sys.stderr.write("scanning the repository (init --no-scan skips this)...\n")
+    try:
+        result = scan_service.run_scan(repo, max_files=_INIT_SCAN_MAX_FILES)
+        for warning in result.warnings:
+            sys.stderr.write(f"scan {warning}; agentplane scan covers the rest\n")
+        scan_service.write_scan_outputs(result, state_dir)
+    except Exception as exc:  # noqa: BLE001 - init must not fail because of the scan
+        sys.stderr.write(f"scan skipped ({exc}). next: agentplane scan --accept\n")
+        return {"ok": False, "modules": [], "offered": False, "written": False, "detail": str(exc)}
+    names = [m.name for m in result.modules]
+    offered = bool(names) and not (state_dir / "modules.toml").exists()
+    if offered:
+        sys.stderr.write("Module map proposed by the scan (.agentplane/modules.toml):\n")
+        for m in result.modules:
+            sys.stderr.write(f"  {m.name}: {', '.join(m.paths)}\n")
+    elif not names:
+        sys.stderr.write("scan found no modules; .agentplane/modules.toml can be written by hand\n")
+    return {"ok": True, "modules": names, "offered": offered, "written": False}
+
+
+def _init_accept_map(
+    state_dir: Path, scan: dict[str, Any], accepted: bool | None, yes: bool
+) -> None:
+    """Write the offered map when the user accepted it (the client prompt, or ``--yes``)."""
+    if not scan.get("offered"):
+        return
+    if accepted is None:
+        # No client prompt happened (Claude Code absent): ask for the map alone.
+        accepted = yes
+        if not yes and sys.stdin.isatty():
+            accepted = input("Write modules.toml from this map? [y/N] ").strip().lower() in {
+                "y",
+                "yes",
+            }
+    if accepted and scan_service.promote_modules(state_dir):
+        scan["written"] = True
+        return
+    scan["next"] = "agentplane scan --accept"
+    sys.stderr.write(f"modules.toml not written. next: {scan['next']}\n")
 
 
 def _init_autostart(
@@ -1760,6 +1861,7 @@ _PURGE_FILES = (
     "client.json",
     "scan.json",
     "scan.md",
+    "overview.json",
     "modules.proposed.toml",
 )
 _PURGE_DIRS = ("activity", "artifacts", "backups", "listeners")
@@ -1933,6 +2035,9 @@ def main(
         if args.cmd == "join" and not as_json and isinstance(result, dict):
             # Paste prompt only — no project banner (humans copy the whole stdout).
             sys.stdout.write(str(result.get("prompt") or ""))
+            return rc
+        if args.cmd == "skill" and not as_json and isinstance(result, dict):
+            sys.stdout.write(skill_verbs.as_text(result))
             return rc
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
             _emit_hook(args.runtime, result)

@@ -8,9 +8,10 @@ from typing import Any
 
 import pytest
 
-from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items
+from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items, wake_items
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents, events, settings
+from agentplane.storage.repositories import tickets as tickets_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -319,3 +320,45 @@ def test_raise_concern_says_who_was_told(
 
     assert concern["notified"] == notified
     assert notice in concern["notice"]
+
+
+def _woken(state: Path, clock: Clock) -> list[str]:
+    with read_connection(state) as conn:
+        items = wake_items(conn, "ap-core", clock().isoformat())
+    return [str(item["id"]) for item in items]
+
+
+def test_an_owned_ticket_wakes_until_acknowledged_and_again_after_the_eta(
+    tmp_path: Path,
+) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    assert _woken(tmp_path, clock) == [ticket_id]
+    clock.advance(1)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    assert _woken(tmp_path, clock) == []
+    with read_connection(tmp_path) as conn:
+        assert [item["id"] for item in inbox_items(conn, "ap-core")] == [ticket_id]
+    clock.advance(31)
+    assert _woken(tmp_path, clock) == [ticket_id]
+
+
+def test_another_agents_event_wakes_the_owner_again(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    with write_connection(tmp_path) as conn:
+        tickets_repo.insert_ticket_event(
+            conn,
+            ticket_id=ticket_id,
+            actor="dev-mcp-agent-1",
+            from_state="fixing",
+            to_state="fixing",
+            note="one more thing",
+            created_at=clock().isoformat(),
+        )
+    assert _woken(tmp_path, clock) == [ticket_id]
