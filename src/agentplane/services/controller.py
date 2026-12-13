@@ -19,8 +19,13 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, monitor
 from agentplane.services.clock import Clock, parse_iso, utc_now
 from agentplane.services.ports import BackgroundJobs, ListenerHealth
-from agentplane.services.roles import is_moderator, master_address, qa_agent
-from agentplane.services.workflow import latest_verdicts, may_review, required_reviewer
+from agentplane.services.roles import (
+    is_moderator,
+    master_address,
+    qa_agent,
+    registered_master,
+)
+from agentplane.services.workflow import pending_reviews
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import controller as repo
@@ -42,7 +47,11 @@ __all__ = [
 
 _NUDGE_MINUTES = 10
 _CONTROLLER = "controller"
-_REVIEW_KINDS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
+
+
+def _master(conn: sqlite3.Connection) -> str:
+    """The registered master agent; the ``master_address`` alias only when none is registered."""
+    return registered_master(conn) or master_address(conn)
 
 
 def _setting_float(conn: sqlite3.Connection, key: str, default: float) -> float:
@@ -321,17 +330,9 @@ def _review_waits(
         if task["state"] != "in_review":
             continue
         task_id = str(task["task_id"])
-        passed = latest_verdicts(conn, task_id)
-        reviewer = required_reviewer(conn, task, "code_review") or master
         since = parse_iso(repo.review_wait_since(conn, task_id))
         waited = since is None or (now - since).total_seconds() / 60.0 >= wait_min
-        for kind, verb in _REVIEW_KINDS:
-            if kind in passed:
-                continue
-            named = reviewer if kind == "code_review" else required_reviewer(conn, task, kind)
-            who = named if named and may_review(conn, task, named, kind) else None
-            if kind == "qa_test" and "code_review" not in passed and who in (None, reviewer):
-                continue
+        for kind, verb, who in pending_reviews(conn, task, master):
             details: dict[str, Any] = {"task_id": task_id, "review_kind": kind, "verb": verb}
             if since is not None:
                 details["waiting_since"] = since.isoformat()
@@ -382,7 +383,7 @@ def _collect_items(
     repo_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    master = master_address(conn)
+    master = _master(conn)
     qa = qa_agent(conn)
     mon_by_id = {str(a["agent_id"]): a for a in mon_status.get("agents", [])}
     active_eta = repo.active_eta_agents(conn, now_iso=now.isoformat())
@@ -532,7 +533,7 @@ def _dispatch_nudges(
     now: datetime,
     actor: str,
 ) -> list[dict[str, Any]]:
-    master = master_address(conn)
+    master = _master(conn)
     cooldown_min = _setting_float(conn, "controller_nudge_cooldown_min", 15.0)
     max_nudges = int(_setting_float(conn, "controller_max_nudges", 2.0))
     now_iso = now.isoformat()
@@ -580,12 +581,13 @@ def _dispatch_nudges(
 
         if int(rec["count"]) >= max_nudges and not int(rec["candidate_emitted"]):
             repo.mark_candidate_emitted(conn, nudge_key)
-            # The master cannot escalate to itself: its repeated nudges go to the human.
+            # A master cannot escalate to itself: its repeated nudges go to the human.
+            dest = HUMAN if is_moderator(conn, target) else master
             bus.publish(
                 conn,
                 channel="alert",
-                from_agent=sender,
-                to_agent=HUMAN if target == master else master,
+                from_agent=_CONTROLLER if dest == sender else sender,
+                to_agent=dest,
                 kind="controller.escalated",
                 summary=f"{target} repeated nudge ({rec['count']}x) on {it['item_id']}",
                 now=now_iso,
@@ -657,9 +659,7 @@ def reconcile(
         )
         repo.replace_plan(conn, items, now_iso=now_iso)
         dispatched = (
-            _dispatch_nudges(conn, items, now=now, actor=actor or master_address(conn))
-            if apply
-            else []
+            _dispatch_nudges(conn, items, now=now, actor=actor or _master(conn)) if apply else []
         )
     return {"items": items, "dispatched": dispatched, "generated_at": now_iso}
 

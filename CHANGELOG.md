@@ -9,7 +9,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 ### Fixed
 - The controller tracks tasks that wait in `in_review` for a code review or a QA test, and wakes the agent that may record the missing verdict after 5 minutes (setting `controller_review_wait_min`). Before, such a task had no controller item at all, so nobody was reminded; only the stale-worker alert fired. A verdict only the human can record is never nudged, and a down listener is raised to the human. The master can now receive controller nudges.
 - An agent with no open work is no longer flagged stale when its listener is down.
-- The default scheduler sweep is 10 seconds instead of 15 (`serve --interval`, `controller_interval_s`).
+- The default scheduler sweep is 10 seconds instead of 15 (`serve --interval`). The unread settings `controller_interval_s` and `controller_nudge_after_m` are removed; a project that stored them keeps working.
 - `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
 
 ### Added

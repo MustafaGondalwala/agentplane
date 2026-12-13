@@ -122,7 +122,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 **`health.items[]`** (work items feeding overdue ETA and policy findings):
 - `item_id`, `kind` (`agent` | `thread` | `ticket` | `task` | `gate`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
 - The page lists every item whose `health` is not `ok`, with `next_step` and `details`
-- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
+- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`, `waiting_review` (a task in review waits for the agent that may record the verdict), `reviewer_deaf` (that agent has no listener)
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
 - Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (`details` is an object such as `{paths, rule}`; the UI prints every key except `rule`)
 - Sources: `pr_not_draft` comes from the task's linked pull requests (ready without a QA PASS on the current head); `unowned_paths` from the files named at submit-work. `wrong_worktree` and `wrong_project` fire only when a client reports `worktree` or `bound_project` metadata at register, and no agentplane client does in 1.0.0. A wrong project is refused at the MCP and CLI boundary

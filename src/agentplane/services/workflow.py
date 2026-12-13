@@ -51,7 +51,7 @@ from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["WorkflowEngine"]
+__all__ = ["WorkflowEngine", "pending_reviews"]
 
 log = logging.getLogger(__name__)
 
@@ -232,6 +232,31 @@ def latest_verdicts(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
         if payload.get("kind") and payload.get("verdict"):
             latest[str(payload["kind"])] = str(payload["verdict"])
     return latest
+
+
+_REVIEW_VERBS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
+
+
+def pending_reviews(
+    conn: sqlite3.Connection, task: Mapping[str, Any], master: str
+) -> list[tuple[str, str, str | None]]:
+    """The verdicts a task in review still lacks: ``(kind, verb, who)``.
+
+    ``who`` is the agent that may record it, or None when only the human can. Without a
+    named code reviewer the master reviews. QA by the code reviewer waits for the review.
+    """
+    passed = latest_verdicts(conn, str(task["task_id"]))
+    reviewer = required_reviewer(conn, task, "code_review") or master
+    pending: list[tuple[str, str, str | None]] = []
+    for kind, verb in _REVIEW_VERBS:
+        if kind in passed:
+            continue
+        named = reviewer if kind == "code_review" else required_reviewer(conn, task, kind)
+        who = named if named and may_review(conn, task, named, kind) else None
+        if kind == "qa_test" and "code_review" not in passed and who in (None, reviewer):
+            continue
+        pending.append((kind, verb, who))
+    return pending
 
 
 class WorkflowEngine:

@@ -18,7 +18,7 @@ from typing import Any, Final, Literal
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
-from agentplane.storage.repositories.agents import get_agent, set_tier, upsert_agent
+from agentplane.storage.repositories.agents import get_agent, list_agents, set_tier, upsert_agent
 from agentplane.storage.repositories.settings import get_setting, set_setting
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "master_address",
     "qa_agent",
     "register_agent",
+    "registered_master",
 ]
 
 HumanVia = Literal["dashboard", "terminal"]
@@ -45,6 +46,20 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
 
 def master_address(conn: sqlite3.Connection) -> str:
     return get_setting(conn, "master_address") or "master"
+
+
+def registered_master(conn: sqlite3.Connection, me: str = "") -> str | None:
+    """The master agent in the registry: ``me`` when it is one, else the first master tier.
+
+    None when no master is registered; callers pick their own fallback (the
+    ``master_address`` alias is not a registered agent and may not review).
+    """
+    if me and me != HUMAN and is_moderator(conn, me):
+        return me
+    for row in list_agents(conn):
+        if row["tier"] == "master":
+            return str(row["agent_id"])
+    return None
 
 
 def qa_agent(conn: sqlite3.Connection) -> str | None:
