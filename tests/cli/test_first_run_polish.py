@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.cli.search_format import empty_hints, snippet, text
 from agentplane.cli.verbs import minutes_value
 
 
@@ -40,3 +41,72 @@ def test_search_before_index_says_so_and_creates_no_index(
     assert rc == 0
     assert "Nothing is indexed yet: run agentplane index." in out
     assert not (repo / ".agentplane" / "index.db").exists()
+
+
+def test_thread_and_reply_accept_the_id_and_thread_names(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentplane.cli.main import build_parser
+
+    parser = build_parser()
+    reply = parser.parse_args(["reply", "--id", "t1", "--status", "done", "--body", "x"])
+    assert reply.thread == "t1"
+    shown = parser.parse_args(["thread", "show", "--thread", "t1"])
+    assert shown.id == "t1"
+    closed = parser.parse_args(["thread", "close", "--id", "t1"])
+    assert closed.id == "t1"
+    extended = parser.parse_args(["thread", "extend", "--thread", "t1"])
+    assert extended.id == "t1"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["index", "--help"])
+    help_text = capsys.readouterr().out
+    assert "N6" not in help_text
+    assert "stub is for tests" not in help_text
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "tax.py").write_text("def tax(x):\n    return x * 0.2\n", encoding="utf-8")
+    return repo
+
+
+def test_a_hit_shows_its_location_and_a_barred_snippet(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    result = {
+        "query": "tax",
+        "hits": [
+            {
+                "path": "src/tax.py",
+                "start_line": 1,
+                "end_line": 2,
+                "symbol": "tax",
+                "module": "billing",
+                "score": 0.9,
+                "source": "keyword",
+            }
+        ],
+    }
+    out = text(result, repo)
+    assert "src/tax.py:1-2" in out
+    assert "symbol tax · module billing · keyword · score 0.90" in out
+    assert "│    1 def tax(x):" in out
+    assert "│    2     return x * 0.2" in out
+
+
+def test_a_snippet_never_leaves_the_repository(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (tmp_path / "secret.txt").write_text("token\n", encoding="utf-8")
+    assert snippet(repo, "../secret.txt", 1, 1) == []
+    assert snippet(repo, "src/missing.py", 1, 1) == []
+
+
+def test_an_empty_result_says_what_to_do(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    unindexed = text({"query": "zzz", "hits": [], "indexed": False, "provider": "none"}, repo)
+    assert "Nothing is indexed yet: run agentplane index." in unindexed
+    keyword = text({"query": "zzz", "hits": [], "indexed": True, "provider": "none"}, repo)
+    assert "nomic-embed-text" in keyword
+    assert empty_hints(True, "ollama") == [
+        "No match. Try broader terms, or run agentplane index to refresh it."
+    ]

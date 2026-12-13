@@ -541,7 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         default="auto",
         choices=("auto", "none", "ollama", "openai-compatible", "stub"),
-        help="Embedding provider (default auto: ollama when ready, else none; stub is for tests)",
+        help="Embedding provider (default auto: ollama when ready, else none)",
     )
     sp_index.add_argument(
         "--force",
@@ -553,7 +553,7 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Use a non-loopback openai-compatible endpoint; only if the human set "
-        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
+        "index.allow_remote. --no-allow-remote turns it off for this run",
     )
     sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
@@ -573,7 +573,7 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Use a non-loopback openai-compatible endpoint; only if the human set "
-        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
+        "index.allow_remote. --no-allow-remote turns it off for this run",
     )
     sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
@@ -730,7 +730,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ask.add_argument("--deadline", type=minutes_value, default=30.0)
 
     sp_rep = add(sub, "reply", help="Reply in a thread")
-    sp_rep.add_argument("--thread", required=True)
+    sp_rep.add_argument("--thread", "--id", dest="thread", required=True, help="The thread id")
     sp_rep.add_argument("--status", required=True)
     sp_rep.add_argument("--body", required=True)
     sp_rep.add_argument("--eta", type=minutes_value, default=None)
@@ -740,9 +740,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_th_list = add(th_sub, "list")
     sp_th_list.add_argument("--status", default=None)
     sp_th_show = add(th_sub, "show")
-    sp_th_show.add_argument("--id", required=True)
+    sp_th_show.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp_th_close = add(th_sub, "close")
-    sp_th_close.add_argument("--id", required=True)
+    sp_th_close.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp_th_close.add_argument("--note", default="")
 
     # ticket

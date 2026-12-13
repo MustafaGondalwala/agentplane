@@ -19,7 +19,7 @@ __all__ = ["add_parsers", "extend", "poll", "recent"]
 def add_parsers(add: AddParser, thread_sub: Any, bus_sub: Any) -> None:
     """Register ``thread extend``, ``bus poll`` and ``bus recent``."""
     sp = add(thread_sub, "extend", help="Master or human: resume a paused thread")
-    sp.add_argument("--id", required=True)
+    sp.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp.add_argument("--rounds", type=int, default=20, help="Extra rounds")
     sp.add_argument(
         "--minutes", type=minutes_value, default=30.0, help="New deadline if expired (5 or 5m)"
