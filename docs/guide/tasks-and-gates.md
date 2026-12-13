@@ -76,8 +76,9 @@ agentplane --as core-1 task submit-work --id <task_id> --summary "Export is done
 `.worktrees/<agent>`, when that is the top of a git worktree of the repository; else the repository itself.
 When the worktree has no changes and the repository has changes to files of the plan or of `--files`, the
 work was done in the repository, and that is checked. Run it inside another worktree of the repository and
-that one is checked, when it holds changes to files of the plan or of `--files`. A refusal names the folder
-and branch that were read. It looks at what was committed since the branch left main,
+that one is checked as well, when it holds changes to files of the plan or of `--files`: a file outside the
+plan is refused in either. What the assignee's checkout already held when the plan was approved does not
+count. A refusal names each folder and branch with a file it refused. It looks at what was committed since the branch left main,
 and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
 file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
 a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git

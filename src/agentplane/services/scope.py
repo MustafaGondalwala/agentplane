@@ -421,12 +421,13 @@ def check_submission(
     *,
     folder: Path | None = None,
 ) -> tuple[str | None, Path | None]:
-    """Raise ``ValueError`` when the checkout changed more than was planned or listed.
+    """Raise ``ValueError`` when a checkout changed more than was planned or listed.
 
-    ``folder`` is where the command was run. Its worktree is checked when it is one of
-    this repository and holds work of the task, so a clean or unrelated folder is never
-    chosen. Returns a warning when something could not be checked, and the folder that
-    was. A task that is not in progress, or has no approved plan, is left to the caller.
+    The agent's own checkout is always checked. ``folder`` is where the command was run:
+    its worktree is checked as well when it is one of this repository and holds work of
+    the task, so no folder to stand in leaves the agent's own unchecked. Returns a warning
+    when something could not be checked, and the folder of the work. A task that is not
+    in progress, or has no approved plan, is left to the caller.
     """
     try:
         with read_connection(state_dir) as conn:
@@ -452,47 +453,61 @@ def check_submission(
         mine = [_normal(p, tree) for p in (*entries, *names)]
         return changes is not None and any(_planned(p, mine) for p in changes[0])
 
+    own = _checkout(repo_root, agent_id, _registered_worktree(agent))
+    own_found = _new_changes(own, baseline)
+    if own != repo_root and not (own_found and own_found[0]):
+        # An unused worktree beside work done in the repository: check the repository.
+        there = _new_changes(repo_root, baseline)
+        if holds_work(repo_root, there):
+            own, own_found = repo_root, there
+    checked = {own: own_found}
+    root = own
     run = _run_tree(repo_root, folder)
-    found = _new_changes(run, baseline) if run else None
-    if run and holds_work(run, found):
-        root = run
-    else:
-        root = _checkout(repo_root, agent_id, _registered_worktree(agent))
-        found = _new_changes(root, baseline)
-        if root != repo_root and not (found and found[0]):
-            # An unused worktree beside work done in the repository: check the repository.
-            there = _new_changes(repo_root, baseline)
-            if holds_work(repo_root, there):
-                root, found = repo_root, there
-    if found is None:
+    if run and run != own:
+        found = _new_changes(run, baseline)
+        if holds_work(run, found):
+            root = run
+            # The repository is everyone's: without work of this task it is not the agent's.
+            if own == repo_root and not holds_work(own, own_found):
+                checked = {}
+            checked[run] = found
+    seen = {tree: found for tree, found in checked.items() if found is not None}
+    if not seen:
         if not _without_commit(root):
             return None, root
         return (
             "nothing was checked: the repository has no commit, and no file list was recorded "
             "at approval."
         ), root
-    changed, commits_checked = found
-    plan = [_normal(p, root) for p in entries]
-    listed = {_normal(p, root) for p in names}
-    elsewhere = [
-        _normal(str(p), root)
-        for o in others
-        if _overlapped(o, approved_at)
-        for p in o["files_to_touch"]
-        if str(p).strip()
-    ]
-    changed = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
-    outside = sorted(p for p in changed if not _planned(p, plan))
-    unlisted = sorted(p for p in changed if p not in listed and p not in outside)
-    if outside or unlisted:
+    outside: set[str] = set()
+    unlisted: set[str] = set()
+    refused: list[str] = []
+    for tree, (changed, _) in seen.items():
+        plan = [_normal(p, tree) for p in entries]
+        listed = {_normal(p, tree) for p in names}
+        elsewhere = [
+            _normal(str(p), tree)
+            for o in others
+            if _overlapped(o, approved_at)
+            for p in o["files_to_touch"]
+            if str(p).strip()
+        ]
+        mine = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
+        here_outside = {p for p in mine if not _planned(p, plan)}
+        here_unlisted = {p for p in mine if p not in listed and p not in here_outside}
+        if here_outside or here_unlisted:
+            refused.append(f"{tree} ({head_of(tree)[0] or 'no branch'})")
+        outside |= here_outside
+        unlisted |= here_unlisted
+    if refused:
         if not may_see:
             raise PermissionError("only the assignee, a master or the human may submit this work")
-        refusal = _refusal(task_id, outside, unlisted, author, master)
-        branch = head_of(root)[0] or "no branch"
+        refusal = _refusal(task_id, sorted(outside), sorted(unlisted), author, master)
         raise ValueError(
-            f"{refusal}\nChecked: {root} ({branch}). To check another folder of this "
+            f"{refusal}\nChecked: {', '.join(refused)}. To check another folder of this "
             "repository, run submit-work inside it."
         )
+    commits_checked = all(checked_commits for _, checked_commits in seen.values())
     if commits_checked:
         return None, root
     return (

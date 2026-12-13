@@ -544,11 +544,11 @@ def _from(flow: WorkflowEngine, tid: str, folder: Path, files: list[str]) -> dic
 
 def test_the_worktree_it_is_run_in_is_checked_when_it_holds_the_work(tmp_path: Path) -> None:
     repo = _project(tmp_path)
-    flow, tid = _task(repo)
     stale = repo / ".worktrees" / "dev"
     _git(repo, "worktree", "add", "-q", "-b", "old", str(stale))
     _write(stale, "src/b.py")
     _git(stale, "commit", "-q", "-a", "-m", "another task")
+    flow, tid = _task(repo)
     tree = repo / ".worktrees" / "dev-second"
     _git(repo, "worktree", "add", "-q", "-b", "second", str(tree))
     _write(tree, "src/a.py")
@@ -581,3 +581,24 @@ def test_standing_in_another_folder_avoids_nothing(tmp_path: Path, where: str) -
     message = str(caught.value)
     assert f"Checked: {tree.resolve()} (work)" in message.replace(str(tree), str(tree.resolve()))
     assert "run submit-work inside it" in message
+
+
+@pytest.mark.parametrize("extra_has_planned_work", [True, False])
+def test_work_in_a_second_worktree_does_not_hide_the_agents_own(
+    tmp_path: Path, extra_has_planned_work: bool
+) -> None:
+    repo = _project(tmp_path)
+    own = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(own))
+    flow, tid = _task(repo)
+    if extra_has_planned_work:
+        _write(own, "src/a.py")
+    _write(own, "src/b.py")
+    second = repo / ".worktrees" / "dev-second"
+    _git(repo, "worktree", "add", "-q", "-b", "second", str(second))
+    _write(second, "src/a.py")
+
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py") as caught:
+        _from(flow, tid, second, ["src/a.py"])
+
+    assert "(work)" in str(caught.value)
