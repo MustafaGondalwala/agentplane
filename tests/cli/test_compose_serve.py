@@ -157,6 +157,9 @@ def test_detach_starts_once_and_refuses_a_busy_port(tmp_path: Path) -> None:
         second = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=2.0)
         assert second["already"] is True
         assert second["pid"] == first["pid"]
+        # The running daemon's address is named, and no login link is handed out.
+        assert f"http://127.0.0.1:{port}/" in second["detail"]
+        assert "pair#" not in second["detail"]
     finally:
         _stop(first.get("pid"))
 

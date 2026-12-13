@@ -770,7 +770,9 @@ class ApiRouter:
                     )
                 }
         if len(tail) == 2 and method == "GET":
-            return {"task": svc.get_task(tail[1])}
+            task = svc.get_task(tail[1])
+            task["usage"] = usage.for_task(svc.state_dir, tail[1], clock=self._clock)
+            return {"task": task}
         if len(tail) >= 3 and tail[2] == "pulls":
             return self._handle_pulls(
                 PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
@@ -803,6 +805,8 @@ class ApiRouter:
                     changed_files=list(body.get("changed_files") or []),
                     test_summary=str(body.get("test_summary") or ""),
                     knowledge=knowledge if isinstance(knowledge, dict) else None,
+                    # Held to the same rules as the folder the command line is run in.
+                    folder=Path(str(body["checkout"])) if body.get("checkout") else None,
                 )
             if action == "submit-review":
                 return svc.submit_review(

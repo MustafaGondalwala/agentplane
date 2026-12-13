@@ -22,7 +22,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
 | Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
-| Usage | `/v1/projects/{p}/usage?days=` | Tokens per day, agent, client and model, under `usage`; numbers only |
+| Usage | `/v1/projects/{p}/usage?days=` | Tokens per day, agent, client and model, and per task, under `usage`; numbers only, with `not_measured_reasons` per agent. `GET …/tasks/{id}` carries the same per-task numbers as `task.usage` |
 | Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
 
 State changes are **actions** (`POST …/tickets/{id}/actions/start`), not generic PATCH, so each transition has one validation rule and one event.

@@ -39,6 +39,7 @@ import type {
   Severity,
   TaskCard,
   TaskDetail,
+  TaskUsage,
   TaskPlan,
   TaskState,
   ThreadDetail,
@@ -796,6 +797,20 @@ function mapPlan(row: Record<string, unknown>): TaskPlan | null {
   };
 }
 
+function mapUsage(value: unknown): TaskUsage | null {
+  if (!isRecord(value)) return null;
+  return {
+    known: value.known === true,
+    partial: value.partial === true,
+    agents: arr(value.agents).map((item) => str(item)).filter(Boolean),
+    answers: numOrNull(value.answers) ?? 0,
+    input: numOrNull(value.input),
+    cache_write: numOrNull(value.cache_write),
+    cache_read: numOrNull(value.cache_read),
+    output: numOrNull(value.output),
+  };
+}
+
 export function normalizeTaskDetail(body: unknown): TaskDetail {
   const row = isRecord(body) ? body : {};
   const taskRow = isRecord(row.task) ? row.task : row;
@@ -827,6 +842,7 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
   }
   return {
     ...meta(row),
+    usage: mapUsage(taskRow.usage),
     task,
     plans,
     decisions,

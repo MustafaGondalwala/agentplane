@@ -360,7 +360,20 @@ export interface PendingGate {
   gate_id: string;
 }
 
+/** The assignee's tokens on one task. `known` is false when no count can be tied to it. */
+export interface TaskUsage {
+  known: boolean;
+  partial: boolean;
+  agents: string[];
+  answers: number;
+  input: number | null;
+  cache_write: number | null;
+  cache_read: number | null;
+  output: number | null;
+}
+
 export interface TaskDetail extends ReadMeta {
+  usage: TaskUsage | null;
   task: TaskCard;
   plans: TaskPlan[];
   decisions: GateDecisionRecord[];

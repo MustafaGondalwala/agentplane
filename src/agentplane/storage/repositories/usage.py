@@ -6,12 +6,16 @@ import sqlite3
 from typing import Any
 
 __all__ = [
+    "answers_of",
+    "bound_runtimes",
     "bound_sessions",
     "delete_before",
     "has_before",
     "measured_agents",
     "offset",
     "set_offset",
+    "task_events",
+    "task_names",
     "totals",
     "upsert_answer",
 ]
@@ -24,6 +28,14 @@ def bound_sessions(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         "JOIN agents a ON a.agent_id = s.agent_id ORDER BY s.session_id"
     ).fetchall()
     return [(str(row["session_id"]), str(row["agent_id"])) for row in rows]
+
+
+def bound_runtimes(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The apps of each agent's bound chats, as the binding said."""
+    found: dict[str, set[str]] = {}
+    for row in conn.execute("SELECT agent_id, runtime FROM sessions").fetchall():
+        found.setdefault(str(row["agent_id"]), set()).add(str(row["runtime"]))
+    return found
 
 
 def offset(conn: sqlite3.Connection, session_id: str, file_name: str) -> int:
@@ -87,9 +99,29 @@ def totals(conn: sqlite3.Connection, since: str) -> list[dict[str, Any]]:
 
 
 def measured_agents(conn: sqlite3.Connection) -> set[str]:
-    """Agents with a bound chat whose transcript has been found."""
-    rows = conn.execute(
-        "SELECT DISTINCT s.agent_id FROM sessions s "
-        "JOIN usage_offsets o ON o.session_id = s.session_id"
-    ).fetchall()
+    """Agents with a stored count. A file that was read and held none does not make one."""
+    rows = conn.execute("SELECT DISTINCT agent_id FROM usage_messages").fetchall()
     return {str(row["agent_id"]) for row in rows}
+
+
+def task_events(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The events that start or stop work on a task, oldest first."""
+    return conn.execute(
+        "SELECT task_id, kind, ts, payload_json FROM events "
+        "WHERE task_id IS NOT NULL AND (kind LIKE 'task.%' OR kind LIKE 'gate.%' "
+        "OR kind IN ('plan.submitted', 'review.failed')) ORDER BY seq"
+    ).fetchall()
+
+
+def answers_of(conn: sqlite3.Connection, agent_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT at, client, input, cache_write, cache_read, output "
+        "FROM usage_messages WHERE agent_id = ?",
+        (agent_id,),
+    ).fetchall()
+
+
+def task_names(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """``task id -> (title, state)``."""
+    rows = conn.execute("SELECT task_id, title, state FROM tasks").fetchall()
+    return {str(r["task_id"]): (str(r["title"]), str(r["state"])) for r in rows}

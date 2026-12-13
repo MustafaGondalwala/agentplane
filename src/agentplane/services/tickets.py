@@ -325,7 +325,12 @@ class TicketDesk:
     # -- concerns -------------------------------------------------------------------------------
 
     def concerns(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        """Return concerns, newest first, optionally with one status."""
+        """Return concerns, newest first, optionally with one status.
+
+        A project with no database yet has no concerns, so this answers an empty list.
+        """
+        if not database_file(self.state_dir).is_file():
+            return []
         with read_connection(self.state_dir) as conn:
             return repo.concerns_by_status(conn, status=status, limit=limit)
 
