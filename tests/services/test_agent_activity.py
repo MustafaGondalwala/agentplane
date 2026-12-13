@@ -120,3 +120,40 @@ def test_a_quarantined_agent_stays_quarantined(tmp_path: Path) -> None:
     with read_connection(repo / ".agentplane") as conn:
         agent = agents.get_agent(conn, "w1")
     assert agent is not None and agent["status"] == "quarantined"
+
+
+@pytest.mark.parametrize("action", ["nudge", "alert", "quarantine"])
+def test_the_target_of_a_call_does_not_count_as_active(tmp_path: Path, action: str) -> None:
+    repo = _project(tmp_path)
+    with write_connection(repo / ".agentplane") as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="lead",
+            role="coordination",
+            tier="master",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=OLD,
+        )
+    config = tmp_path / "c.toml"
+    add_project(repo, project_id="demo", config_path=config)
+    router = ApiRouter(config_path=config, clock=lambda: NOW)
+    body = {"actor": "lead", "agent_id": "w1", "item_id": "i", "target": "w1", "reason": "r"}
+    router.handle(
+        "POST", f"/v1/projects/demo/controller/actions/{action}", body=body, auth="bearer"
+    )
+
+    with read_connection(repo / ".agentplane") as conn:
+        lead = agents.get_agent(conn, "lead")
+        target = agents.get_agent(conn, "w1")
+    assert lead is not None and lead["last_seen"] > OLD
+    assert target is not None
+    # Quarantine writes the target's row itself; it must not look like the target's work.
+    if action != "quarantine":
+        assert target["last_seen"] == OLD
+    else:
+        assert target["status"] == "quarantined"
