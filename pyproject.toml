@@ -39,6 +39,26 @@ dev = [
 # sdist.
 artifacts = ["src/agentplane/web/**"]
 
+[tool.hatch.build.targets.sdist]
+# An allowlist: hatchling reads .gitignore but not .git/info/exclude, so without it a build in the
+# shared checkout publishes .worktrees/ and any other untracked file.
+only-include = [
+    ".agentplane/modules.toml",
+    ".editorconfig",
+    ".github",
+    ".pre-commit-config.yaml",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "docs",
+    "pyproject.toml",
+    "src",
+    "tests",
+    "ui",
+    "uv.lock",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentplane"]
 

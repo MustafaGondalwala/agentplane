@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from agentplane.domain.chunk import Chunk, content_hash, file_hash
@@ -15,6 +16,8 @@ __all__ = ["chunk_from_scan"]
 _WINDOW = 60
 _OVERLAP = 10
 _CLASS_SPLIT = 120
+# Embedding models have a fixed context; nomic-embed-text in Ollama rejects about 4,000 characters.
+_MAX_CHARS = 3000
 
 
 def chunk_from_scan(
@@ -50,8 +53,40 @@ def chunk_from_scan(
             )
         else:
             chunks.extend(_window_chunks(path, lines, f_hash, module, rec.language))
+    chunks = [piece for chunk in chunks for piece in _bounded(chunk)]
     chunks.sort(key=lambda c: (c.path, c.start_line, c.symbol))
     return chunks
+
+
+def _bounded(chunk: Chunk) -> list[Chunk]:
+    """Split ``chunk`` into pieces of at most ``_MAX_CHARS`` characters.
+
+    Pieces end at line breaks; a single longer line is cut.
+    """
+    if len(chunk.text) <= _MAX_CHARS:
+        return [chunk]
+    pieces: list[tuple[int, int, str]] = []
+    for number, line in enumerate(chunk.text.split("\n"), start=chunk.start_line):
+        for at in range(0, len(line) or 1, _MAX_CHARS):
+            part = line[at : at + _MAX_CHARS]
+            if pieces and len(pieces[-1][2]) + 1 + len(part) <= _MAX_CHARS and not at:
+                start, _, body = pieces[-1]
+                pieces[-1] = (start, number, f"{body}\n{part}")
+            else:
+                pieces.append((number, number, part))
+    windowed = chunk.symbol.startswith("lines:")
+    return [
+        replace(
+            chunk,
+            start_line=start,
+            end_line=end,
+            symbol=f"lines:{start}-{end}" if windowed else chunk.symbol,
+            content_hash=content_hash(body),
+            text=body,
+        )
+        for start, end, body in pieces
+        if body.strip()
+    ]
 
 
 def _load_modules(repo: Path) -> ModuleMap | None:

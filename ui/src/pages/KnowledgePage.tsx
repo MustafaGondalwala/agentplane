@@ -51,7 +51,7 @@ export function KnowledgeView({
       <h1 class="page-title">{projectName} · Knowledge</h1>
       <p class="lede">
         Entries from the knowledge bank, grouped by module (first scope) then status. Candidates are the
-        curator queue. Mocked from domain/knowledge.py until a project /knowledge route exists.
+        curator queue.
       </p>
 
       {phase === "loading" && !model ? <LoadingState label="Loading knowledge…" /> : null}
@@ -160,7 +160,7 @@ export function KnowledgePage() {
   const { id, name } = useProject();
   const read = useRead(
     `knowledge:${id}`,
-    () => loadKnowledge(id, name),
+    () => loadKnowledge(id),
     (model) => model.as_of,
   );
   return (

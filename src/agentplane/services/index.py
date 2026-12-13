@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.chunk import Chunk
+from agentplane.domain.chunk import Chunk, EmbeddingRejectedError
 from agentplane.domain.search import SearchHit
 from agentplane.services.chunk import chunk_from_scan
 from agentplane.services.ports import EmbeddingProvider
@@ -54,8 +54,9 @@ def sync_index(
     ``pause_s`` between them. When ``should_pause`` returns True, the chunks left
     over are not embedded: new ones are stored for keyword search only and embedded
     by a later run, and unchanged ones keep the vector they have, even with ``force``.
+    A chunk the provider rejects is logged and treated the same way; the run goes on.
 
-    Returns counts of embedded, reused, deleted and pending chunks. Callers that
+    Returns counts of embedded, reused, deleted, pending and rejected chunks. Callers that
     use a real local model must hold the model lock.
     """
     repo = root.resolve()
@@ -88,27 +89,22 @@ def sync_index(
         store.commit()
         embedded = 0
         pending = 0
+        rejected = 0
         for offset in range(0, len(to_embed), batch_size):
             if should_pause is not None and should_pause():
                 rest = to_embed[offset:]
                 pending = len(rest)
-                new: list[tuple[str, Chunk]] = []
-                for cid, chunk in rest:
-                    if cid in existing:
-                        _move(store, cid, chunk)
-                    else:
-                        new.append((cid, chunk))
-                _store(store, new, [[] for _ in new], provider="none")
+                _keep_without_vectors(store, rest, existing)
                 break
             if offset and pause_s:
                 time.sleep(pause_s)
             batch = to_embed[offset : offset + batch_size]
-            vectors = provider.embed([c.text for _, c in batch])
-            if len(vectors) != len(batch):
-                raise RuntimeError("embedding provider returned wrong batch size")
-            _store(store, batch, vectors, provider=provider.name)
+            done, vectors, refused = _embed_batch(provider, batch)
+            _store(store, done, vectors, provider=provider.name)
+            _keep_without_vectors(store, refused, existing)
             store.commit()
-            embedded += len(batch)
+            embedded += len(done)
+            rejected += len(refused)
         stale = set(existing) - wanted_ids
         if stale:
             store.delete_ids(stale)
@@ -123,6 +119,7 @@ def sync_index(
         "deleted": len(stale),
         "paused": pending > 0,
         "pending": pending,
+        "rejected": rejected,
         "index_db": str(sdir / "index.db"),
     }
 
@@ -221,6 +218,50 @@ def _search_hit(span: Mapping[str, Any], score: float, source: str) -> SearchHit
         symbol=span["symbol"] or None,
         module=span["module"] or None,
     )
+
+
+def _embed_batch(
+    provider: EmbeddingProvider, batch: Sequence[tuple[str, Chunk]]
+) -> tuple[list[tuple[str, Chunk]], list[Sequence[float]], list[tuple[str, Chunk]]]:
+    """``(embedded, their vectors, rejected)``; a rejected batch is retried one by one."""
+    try:
+        vectors = provider.embed([c.text for _, c in batch])
+    except EmbeddingRejectedError as exc:
+        if len(batch) == 1:
+            chunk = batch[0][1]
+            log.warning(
+                "not embedded, keyword search only: %s:%d-%d: %s",
+                chunk.path,
+                chunk.start_line,
+                chunk.end_line,
+                exc,
+            )
+            return [], [], list(batch)
+        done: list[tuple[str, Chunk]] = []
+        found: list[Sequence[float]] = []
+        refused: list[tuple[str, Chunk]] = []
+        for item in batch:
+            one, vector, bad = _embed_batch(provider, [item])
+            done += one
+            found += vector
+            refused += bad
+        return done, found, refused
+    if len(vectors) != len(batch):
+        raise RuntimeError("embedding provider returned wrong batch size")
+    return list(batch), list(vectors), []
+
+
+def _keep_without_vectors(
+    store: IndexStore, chunks: Sequence[tuple[str, Chunk]], existing: Collection[str]
+) -> None:
+    """Store new chunks for keyword search; known ones keep the vector they have."""
+    new: list[tuple[str, Chunk]] = []
+    for cid, chunk in chunks:
+        if cid in existing:
+            _move(store, cid, chunk)
+        else:
+            new.append((cid, chunk))
+    _store(store, new, [[] for _ in new], provider="none")
 
 
 def _move(store: IndexStore, chunk_id: str, chunk: Chunk) -> None:

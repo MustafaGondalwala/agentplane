@@ -153,7 +153,7 @@ depends_on = ["architecture", "coordination"]
 title = "Dashboard"
 role = "coding"
 lead = "ap-ux"
-summary = "Static dashboard built into the wheel. Rules: class-only CSS with the design tokens; every page has empty, loading and error states and shows the project name. Test: cd ui && pnpm typecheck && pnpm test"
+summary = "Dashboard frontend in ui/: Preact and strict TypeScript, built by Vite with pnpm into src/agentplane/web, which is not committed. Rules: end users never need Node; style with classes and design tokens, no inline styles (CSP); the browser never receives the daemon bearer token; every page has empty, loading and error states and shows the project name. Test: cd ui && pnpm typecheck && pnpm test:coverage"
 paths = ["ui"]
 docs = ["docs/ux", "docs/adr/frontend-stack.md"]
 entry = ["ui/src/main.tsx", "ui/src/App.tsx"]
@@ -161,16 +161,16 @@ outputs = ["src/agentplane/web"]
 scopes = ["ui"]
 depends_on = ["interfaces"]
 
-[modules.quality]
+[modules.tests]
 title = "Tests, CI and releases"
 role = "qa"
 lead = "ap-qa"
-summary = "Test strategy, end-to-end journeys, CI and QA verdicts. Rules: only ap-qa files and verifies tickets; a PASS names the head commit and covers every changed file. Test: uv run pytest --cov"
+summary = "Test strategy, end-to-end journeys under tests/e2e, CI and QA verdicts. Rules: no test touches the network, the real home directory or another agent's state directory; time rules are tested by advancing an injected clock, not with time.sleep; line and branch coverage 85% or more, and the only exclusion is the built output in src/agentplane/web; only ap-qa files and verifies tickets; a PASS names the head commit and covers every changed file. Test: uv run pytest --cov"
 paths = ["tests", ".github", "pyproject.toml"]
 docs = ["docs/testing.md"]
 tests = ["tests/e2e"]
 entry = ["tests/e2e/test_five_minute_journey.py", ".github/workflows/ci.yml"]
-scopes = ["qa", "testing", "ci"]
+scopes = ["tests", "qa", "testing", "ci"]
 
 [modules.product]
 title = "Product and roadmap"
@@ -181,3 +181,14 @@ paths = ["README.md"]
 docs = ["docs/product"]
 entry = ["docs/product/prd.md", "docs/product/roadmap-v1.0.0.md"]
 scopes = ["product"]
+
+[modules.agentplane]
+title = "The agentplane package as a whole"
+role = "coding"
+lead = "ap-architect"
+summary = "The Python package in src/agentplane; start here when work crosses modules, which own their own files. Rules: standard library only at runtime; dependencies point inward (domain, storage, services, then the interfaces); SQL only in storage, queries in storage/repositories; log with logging, never print(); the daemon's REST API lives under /v1; coverage stays at 85% or more. Test: uv run pytest --cov"
+paths = ["src/agentplane"]
+docs = ["docs/architecture.md", "docs/standards"]
+tests = ["tests/test_layers.py"]
+entry = ["src/agentplane/cli/main.py:main"]
+scopes = ["agentplane"]

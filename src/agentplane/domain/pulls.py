@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["CI_STATUSES", "PR_STATES", "QA_VERDICTS", "gate2_blockers", "is_stale"]
+__all__ = ["CI_STATUSES", "PR_STATES", "QA_VERDICTS", "gate2_blockers", "head_moved", "is_stale"]
 
 PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
 CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
@@ -15,6 +15,18 @@ QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
 def is_stale(record: Mapping[str, Any]) -> bool:
     """Return True when the head moved after the QA verdict was given."""
     return bool(record.get("qa_verdict")) and record.get("qa_head_sha") != record.get("head_sha")
+
+
+def head_moved(records: Sequence[Mapping[str, Any]], shown: str) -> bool:
+    """Return True when the head an approver was shown is no longer the one to approve.
+
+    Every open pull request must still be on ``shown``. With none open (it was
+    merged or closed meanwhile), some pull request that is not closed must be on it.
+    """
+    heads = [record["head_sha"] for record in records if record["state"] in ("draft", "ready")]
+    if heads:
+        return any(head != shown for head in heads)
+    return all(record["head_sha"] != shown for record in records if record["state"] != "closed")
 
 
 def gate2_blockers(records: Sequence[Mapping[str, Any]]) -> list[str]:
