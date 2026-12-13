@@ -100,7 +100,7 @@ class DaemonScheduler:
                     )
                 try:
                     usage.collect(rec.state_dir, clock=self._clock)
-                except (OSError, sqlite3.Error) as exc:
+                except Exception as exc:  # noqa: BLE001 - counting must not end the sweep
                     # The type only: a message could quote a transcript path.
                     log.warning("token counting failed for %s: %s", rec.id, type(exc).__name__)
                 flagged: list[dict[str, Any]] = []

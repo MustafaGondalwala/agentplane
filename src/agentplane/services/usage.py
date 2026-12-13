@@ -2,14 +2,16 @@
 
 Off until the human sets ``usage.read_transcripts``. Only chats bound to an agent of the
 project are read, in bounded pieces. From each line it takes the message id, the time, the
-model and four counts. No prompt, answer, tool text, path or command line is stored or
-logged. The transcript format is not a published interface: a line that does not parse is
-skipped.
+model and four counts. No prompt, answer, tool text, path, file name or command line is
+stored or logged: an id or a model name that does not look like one is not kept. The
+transcript format is not a published interface: a line that does not parse is skipped.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -32,6 +34,11 @@ _MAX_LINE = 8 * 1024 * 1024
 _KEEP = timedelta(days=90)
 # Nothing but these may reach a glob pattern.
 _SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
+# The only text taken from a line: an id without spaces and a model name.
+_MESSAGE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_MODEL = re.compile(r"[a-z][a-z0-9.:-]{0,63}(?:\[[a-z0-9]{1,8}\])?|<synthetic>")
+# Far above any real answer, and sums of it stay inside SQLite's integers.
+_MAX_COUNT = 10**12
 # Claude Code's usage fields, in the order of the stored columns.
 _FIELDS = (
     "input_tokens",
@@ -42,22 +49,30 @@ _FIELDS = (
 
 Answer = tuple[str, str, str, tuple[int, int, int, int]]
 
+_log = logging.getLogger(__name__)
+
 
 def _projects_dir(home: Path | None) -> Path:
     return (home or Path.home()) / ".claude" / "projects"
 
 
-def _transcripts(root: Path, session_id: str) -> Iterator[tuple[str, Path]]:
-    """``(name, file)`` of one chat and its subagents, never outside ``root``."""
+def _transcripts(root: Path, session_id: str) -> Iterator[Path]:
+    """The files of one chat and its subagents, never outside ``root``."""
     base = root.resolve()
     for pattern in (f"*/{session_id}.jsonl", f"*/{session_id}/subagents/*.jsonl"):
         for path in sorted(root.glob(pattern)):
-            if path.is_file() and path.resolve().is_relative_to(base):
-                yield path.name, path
+            try:
+                inside = path.is_file() and path.resolve().is_relative_to(base)
+            except (OSError, RuntimeError) as exc:
+                # A link loop, or a folder that may not be read.
+                _log.warning("a transcript was skipped: %s", type(exc).__name__)
+                continue
+            if inside:
+                yield path
 
 
 def _count(value: Any) -> int:
-    return value if isinstance(value, int) and 0 <= value < 2**53 else 0
+    return value if isinstance(value, int) and 0 <= value <= _MAX_COUNT else 0
 
 
 def _answer(line: bytes) -> Answer | None:
@@ -68,13 +83,15 @@ def _answer(line: bytes) -> Answer | None:
         usage = message["usage"]
         message_id, model = message["id"], message["model"]
         at = parse_iso(data["timestamp"])
-        if not isinstance(message_id, str) or not isinstance(model, str) or at is None:
+        if at is None or not _MESSAGE_ID.fullmatch(message_id):
             return None
+        if not _MODEL.fullmatch(model):
+            model = "unknown"
         counts = tuple(_count(usage.get(field)) for field in _FIELDS)
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        stamp = iso(at.astimezone(UTC))
+    except Exception:  # noqa: BLE001 - the format is not ours: no line may stop the sweep
         return None
-    stamp = iso(at.astimezone(UTC))
-    return message_id[:200], stamp, model[:100], (counts[0], counts[1], counts[2], counts[3])
+    return message_id, stamp, model, (counts[0], counts[1], counts[2], counts[3])
 
 
 def _read(path: Path, start: int, budget: int) -> tuple[list[Answer], int]:
@@ -123,12 +140,18 @@ def collect(
     for session_id, agent_id in sessions:
         if not _SESSION_ID.fullmatch(session_id):
             continue
-        for name, path in _transcripts(root, session_id):
+        for path in _transcripts(root, session_id):
             if left <= 0:
                 break
+            # A file name can hold anything, so only its hash is kept.
+            name = hashlib.sha256(path.name.encode("utf-8", "surrogateescape")).hexdigest()
             with read_connection(state_dir) as conn:
                 start = repo.offset(conn, session_id, name)
-            answers, end = _read(path, start, left)
+            try:
+                answers, end = _read(path, start, left)
+            except OSError as exc:
+                _log.warning("a transcript could not be read: %s", type(exc).__name__)
+                continue
             left -= max(0, end - start)
             seen += len(answers)
             if end == start:
