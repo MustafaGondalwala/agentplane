@@ -20,6 +20,7 @@ from agentplane.api.errors import (
 )
 from agentplane.api.goal_body import goal_arguments, goal_status
 from agentplane.api.plan_body import plan_arguments
+from agentplane.cli.join import join_payload
 from agentplane.cli.project import (
     ProjectIdInUseError,
     ResolvedProject,
@@ -34,6 +35,7 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.context import pack as context_pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.home import home_overview
 from agentplane.services.ports import (
@@ -295,6 +297,8 @@ class ApiRouter:
         routes: list[tuple[str, int, Callable[[], dict[str, Any]]]] = []
         del routes
 
+        if tail == ["join"] and method == "GET":
+            return self._join(resolved, qs)
         if tail == ["agents"]:
             return self._handle_agents(resolved, method, body, auth)
         if (
@@ -434,6 +438,38 @@ class ApiRouter:
             }
 
         raise NotFoundError(f"unknown project route: {method} /{'/'.join(tail)}")
+
+    def _join(self, resolved: ResolvedProject, qs: Mapping[str, list[str]]) -> dict[str, Any]:
+        """The text ``agentplane join`` prints for a role, plus that role's context pack.
+
+        The page and a running chat both read this route, so they get the same text as the CLI.
+        """
+        role = (_first_qs(qs, "role") or "worker").strip()
+        module = _first_qs(qs, "module") or None
+        payload = join_payload(
+            project_id=resolved.id,
+            role=role,
+            agent_id=_first_qs(qs, "agent") or None,
+            module=module,
+        )
+        # The pack takes exactly one of module or role: the module when one is given.
+        built = context_pack(
+            str(payload["agent_id"]),
+            module=module,
+            role=None if module else role,
+            budget=4000,
+            root=resolved.repo_path,
+            state_dir=resolved.state_dir,
+            listener_health=self._listener_health(resolved.state_dir),
+        )
+        return {
+            **payload,
+            "context": {
+                "text": built.text,
+                "tokens": built.tokens,
+                "omitted": list(built.omitted),
+            },
+        }
 
     def _handle_agent_action(
         self, sdir: Path, action: str, body: dict[str, Any], auth: str | None

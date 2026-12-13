@@ -5,6 +5,7 @@ import { ApiClientError, requestJson } from "./api/client";
 import {
   normalizeController,
   normalizeHome,
+  normalizeJoin,
   normalizeKnowledge,
   normalizeProjectHealth,
   normalizeThreads,
@@ -18,6 +19,8 @@ import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
+import { JoinText } from "./pages/JoinPage";
+import { PAGE_TITLES } from "./App";
 import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
@@ -1054,5 +1057,39 @@ describe("Home attention wording", () => {
 
     expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
     expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+});
+
+describe("Join text", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("maps the route response and shows the prompt, the copy button and the pack", () => {
+    const view = normalizeJoin({
+      project_id: "demo",
+      role: "qa",
+      agent_id: "qa-1",
+      module: null,
+      prompt: "You are joining agentplane project demo as agent qa-1 (role qa).",
+      context: { text: "module map: none", tokens: 12, omitted: [] },
+    });
+    const el = document.body.appendChild(document.createElement("div"));
+    render(<JoinText view={view} />, el);
+
+    expect(view.agent_id).toBe("qa-1");
+    expect(el.textContent).toContain("You are joining agentplane project demo as agent qa-1");
+    expect(el.textContent).toContain("Context pack (12 tokens)");
+    expect(el.textContent).toContain("module map: none");
+    // The text wraps: a long line must not push the page past the screen.
+    expect(el.querySelectorAll("pre.join-text").length).toBe(2);
+    const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
+    expect(copy).toBeDefined();
+  });
+});
+
+describe("Join page title", () => {
+  it("is a known page, so it is not shown as Not found", () => {
+    expect(PAGE_TITLES.join).toBe("Join");
   });
 });
