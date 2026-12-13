@@ -179,3 +179,97 @@ def test_a_git_timeout_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(scope.subprocess, "run", slow)
     with pytest.raises(ValueError, match="timed out"):
         scope.changed_files(repo)
+
+
+def _plan(flow: WorkflowEngine, tid: str, files: list[str], **over: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "summary": "Make the wider change the task turned out to need",
+        "steps": ["Edit the files"],
+        "inputs": ["src/a.py"],
+        "outputs": ["src/a.py"],
+        "test_plan": ["pytest"],
+        "files_to_touch": files,
+    }
+    return flow.submit_plan(tid, "dev", **{**fields, **over})
+
+
+def test_an_approved_wider_plan_is_the_one_checked(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    assert f"submit-plan --id {tid}" in _refused(flow, tid, [])
+    wider = _plan(flow, tid, [*PLAN, "src/b.py"])
+    assert wider["task"]["state"] == "plan_review"
+    flow.decide_gate(wider["gate"]["gate_id"], decision="approved")
+    assert _submit(flow, tid, ["src/b.py"])["task"]["state"] == "in_review"
+
+
+@pytest.mark.parametrize("decision", ["rejected", "changes_requested"])
+def test_a_refused_wider_plan_keeps_the_earlier_one(tmp_path: Path, decision: str) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    wider = _plan(flow, tid, [*PLAN, "src/b.py"])
+    done = flow.decide_gate(wider["gate"]["gate_id"], decision=decision)["task"]
+    assert (done["state"], done["owned_paths"]) == ("in_progress", PLAN)
+    _write(repo, "src/b.py")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_an_invalid_wider_plan_leaves_the_task_in_progress(tmp_path: Path) -> None:
+    flow, tid = _task(_project(tmp_path))
+    result = _plan(flow, tid, PLAN, summary="")
+    assert result["gate"] is None
+    assert result["task"]["state"] == "in_progress"
+
+
+def test_only_the_assignee_widens_a_plan(tmp_path: Path) -> None:
+    flow, tid = _task(_project(tmp_path))
+    with pytest.raises(ValueError, match="cannot submit plan"):
+        flow.submit_plan(
+            tid,
+            "other",
+            summary="Make the wider change the task turned out to need",
+            steps=["Edit"],
+            inputs=["a"],
+            outputs=["a"],
+            test_plan=["pytest"],
+            files_to_touch=["src/b.py"],
+        )
+
+
+def test_files_already_changed_at_approval_are_not_counted(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    _write(repo, "src/b.py", "the human is editing\n")
+    _write(repo, "notes.txt")
+    (repo / "docs" / "x.md").unlink()
+    (repo / "link").symlink_to("src/a.py")
+    flow, tid = _task(repo, ["src/a.py"])
+    # A wider approval must not record the worker's own change as an old one.
+    _write(repo, "mine.py")
+    wider = _plan(flow, tid, ["src/a.py", "src/c.py"])
+    flow.decide_gate(wider["gate"]["gate_id"], decision="approved")
+    assert "not in the approved plan: mine.py\n" in _refused(flow, tid, [])
+    (repo / "mine.py").unlink()
+    _write(repo, "src/b.py", "the worker edited it too\n")
+    assert "not in the approved plan: src/b.py\n" in _refused(flow, tid, [])
+    _write(repo, "src/b.py", "the human is editing\n")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_files_of_another_unfinished_task_are_not_counted(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo, ["src/a.py"])
+    _, other = _task(repo, ["src/b.py"])
+    _write(repo, "src/b.py")
+    flow.cancel_task(other, "not needed")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+    _task(repo, ["src/b.py"])
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_a_commit_made_directly_on_main_after_approval_is_counted(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    _git(repo, "commit", "-q", "-a", "-m", "straight to main")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])

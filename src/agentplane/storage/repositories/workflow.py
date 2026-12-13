@@ -507,6 +507,30 @@ def plans_for_task(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any
     return [row_to_plan(row) for row in rows]
 
 
+def approved_plans_of_other_open_tasks(
+    conn: sqlite3.Connection, task_id: str
+) -> list[dict[str, Any]]:
+    """The latest approved plan of every other task that is not done or cancelled."""
+    rows = conn.execute(
+        """
+        SELECT p.* FROM plans p
+        JOIN tasks t ON t.task_id = p.task_id
+        WHERE p.status = 'approved'
+          AND p.task_id != ?
+          AND t.state NOT IN ('done', 'cancelled')
+          AND p.version = (
+              SELECT MAX(version) FROM plans WHERE task_id = p.task_id AND status = 'approved'
+          )
+        """,
+        (task_id,),
+    ).fetchall()
+    return [row_to_plan(row) for row in rows]
+
+
+def set_gate_payload(conn: sqlite3.Connection, gate_id: str, payload_json: str) -> None:
+    conn.execute("UPDATE gates SET payload_json = ? WHERE gate_id = ?", (payload_json, gate_id))
+
+
 def set_plan_status(conn: sqlite3.Connection, plan_id: str, status: str) -> None:
     conn.execute("UPDATE plans SET status = ? WHERE plan_id = ?", (status, plan_id))
 

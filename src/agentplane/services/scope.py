@@ -6,18 +6,23 @@ or a repository without a commit, is not checked.
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import os
 import shlex
 import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any
 
 from agentplane.services.roles import master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["changed_files", "check_submission"]
+__all__ = ["approval_baseline", "changed_files", "check_submission"]
+
+log = logging.getLogger(__name__)
 
 _GIT_TIMEOUT_S = 30
 _BASES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
@@ -66,11 +71,20 @@ def _base(root: Path, head: str) -> str:
     return min(found)[1] if found else head
 
 
-def changed_files(root: Path) -> set[str] | None:
+def _committed_on_main(root: Path, head: str, since: str) -> bool:
+    """True on main itself, where only ``since`` still shows the commits made after it."""
+    branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD", allow=(1,))
+    if (branch or "").strip() not in ("main", "master") or _commit(root, since) is None:
+        return False
+    return _git(root, "merge-base", "--is-ancestor", since, head, allow=(1,)) is not None
+
+
+def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     """Files under ``root`` that differ from where the branch left main.
 
     Committed, staged, unstaged and untracked files count; ignored ones do not. A rename
-    counts as both paths. ``None`` means there is nothing to compare with.
+    counts as both paths. ``None`` means there is nothing to compare with. For work
+    committed directly on main, ``since`` is the commit to compare with.
     """
     if not (root / ".git").exists():
         return None
@@ -81,6 +95,8 @@ def changed_files(root: Path) -> set[str] | None:
     if head is None:
         return None
     base = _base(root, head)
+    if since and base == head and _committed_on_main(root, head, since):
+        base = since
     diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
     changed: set[str] = set()
     for staged in ((), ("--cached",)):
@@ -113,7 +129,56 @@ def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
     return next((path for path in candidates if path.is_dir()), repo_root)
 
 
-def _refusal(outside: Sequence[str], unlisted: Sequence[str], author: str, master: str) -> str:
+def _digest(path: Path) -> str | None:
+    """What ``path`` holds now; ``None`` when it cannot be told, so it never matches."""
+    try:
+        if path.is_symlink():
+            return f"link:{os.readlink(path)}"
+        if not path.exists():
+            return "deleted"
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
+    """The checkout as it is when the first Gate 1 of a task is approved.
+
+    ``None`` for any other gate, so a wider plan never accepts the worker's own changes
+    as old ones. A checkout git cannot read records nothing and does not stop the human.
+    """
+    try:
+        with read_connection(state_dir) as conn:
+            gate = repo.get_gate(conn, gate_id)
+            if gate is None or gate["gate_type"] != "plan_approval" or gate["status"] != "pending":
+                return None
+            task = repo.get_task(conn, gate["task_id"])
+            plans = repo.plans_for_task(conn, gate["task_id"])
+            if task is None or any(p["status"] == "approved" for p in plans):
+                return None
+            agent_id = str(task["assignee"] or gate["requested_by"])
+            agent = agents_repo.get_agent(conn, agent_id)
+    except DatabaseNotFoundError:
+        return None
+    metadata = agent["metadata"] if agent else {}
+    root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
+    try:
+        changed = changed_files(root)
+        if changed is None:
+            return None
+        head = _commit(root, "HEAD")
+    except (OSError, ValueError) as exc:
+        log.warning("no baseline for %s: %s", gate["task_id"], exc)
+        return None
+    return {"root": str(root), "head": head, "files": {p: _digest(root / p) for p in changed}}
+
+
+def _refusal(
+    task_id: str, outside: Sequence[str], unlisted: Sequence[str], author: str, master: str
+) -> str:
     lines = ["work refused: the files changed do not match what was planned and listed."]
     if outside:
         lines.append(f"Changed but not in the approved plan: {', '.join(outside)}")
@@ -126,8 +191,14 @@ def _refusal(outside: Sequence[str], unlisted: Sequence[str], author: str, maste
     )
     lines.append(
         "Undo only changes you made yourself. If you did not make one, do not touch it: "
-        f"ask the master. To keep a change outside the plan, ask the master: {ask}"
+        f"ask the master: {ask}"
     )
+    if outside:
+        lines.append(
+            "To keep your own change outside the plan, send a wider plan for Gate 1, with "
+            f"every option of a first plan: agentplane --as {shlex.quote(author)} task "
+            f"submit-plan --id {shlex.quote(task_id)}"
+        )
     return "\n".join(lines)
 
 
@@ -147,16 +218,27 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
             agent_id = str(task["assignee"] or author)
             agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
+            gates = repo.gates_for_task(conn, task_id)
+            others = repo.approved_plans_of_other_open_tasks(conn, task_id)
     except DatabaseNotFoundError:
         return
     metadata = agent["metadata"] if agent else {}
     root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
-    changed = changed_files(root)
+    baseline: dict[str, Any] = next(
+        (g["payload"]["baseline"] for g in gates if "baseline" in g["payload"]), {}
+    )
+    changed = changed_files(root, since=baseline.get("head"))
     if changed is None:
         return
+    before = baseline.get("files", {}) if baseline.get("root") == str(root) else {}
+    changed = {p for p in changed if before.get(p) is None or before[p] != _digest(root / p)}
     plan = [_normal(str(p), root) for p in approved[-1]["files_to_touch"] if str(p).strip()]
+    elsewhere = [
+        _normal(str(p), root) for o in others for p in o["files_to_touch"] if str(p).strip()
+    ]
+    changed = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
     listed = {_normal(str(p), root) for p in reported if str(p).strip()}
     outside = sorted(p for p in changed if not _planned(p, plan))
     unlisted = sorted(p for p in changed if p not in listed and p not in outside)
     if outside or unlisted:
-        raise ValueError(_refusal(outside, unlisted, author, master))
+        raise ValueError(_refusal(task_id, outside, unlisted, author, master))

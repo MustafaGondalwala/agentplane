@@ -65,6 +65,17 @@ a directory. A deleted file counts as changed, and a rename counts as both paths
 a repository without a commit, is not checked. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
 
+Some changes are not counted against the worker:
+
+- A file that was already changed when Gate 1 was first approved, while its content stays the same. The
+  approval records those files and the commit the checkout was at.
+- A file outside the plan that the approved plan of another unfinished task covers.
+
+For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
+
+To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
+Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
 registered agent. The QA test comes from the task's `--qa` agent, or from the `qa_agent` setting when the

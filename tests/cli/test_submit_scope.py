@@ -12,8 +12,10 @@ import pytest
 from agentplane.api.errors import ApiError
 from agentplane.api.routes import ApiRouter
 from agentplane.cli.main import main
+from agentplane.cli.next_step import _task_lines
 from agentplane.cli.project import add_project
 from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection
 
 NOW = datetime(2026, 12, 13, tzinfo=UTC)
 
@@ -58,7 +60,23 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     assert rc == 1
     assert "extra.py" in err
     assert "ask --to" in err
+    assert "submit-plan --id" in err
     assert flow.get_task(tid)["state"] == "in_progress"
+
+    wider = flow.submit_plan(
+        tid,
+        "dev",
+        summary="Make the wider change the task turned out to need",
+        steps=["Edit"],
+        inputs=["a.py"],
+        outputs=["a.py"],
+        test_plan=["pytest"],
+        files_to_touch=["a.py", "extra.py"],
+    )["gate"]["gate_id"]
+    flow.decide_gate(wider, decision="rejected", note="keep it small")
+    with read_connection(repo / ".agentplane") as conn:
+        lines = _task_lines(conn, tid, "dev")
+    assert "did not approve the wider plan: keep it small" in lines[0][1]
 
 
 def test_the_rest_route_refuses_extra_changes(tmp_path: Path) -> None:
