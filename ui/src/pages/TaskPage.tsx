@@ -22,6 +22,17 @@ function stepIndex(task: TaskDetail["task"]): number {
   return 0;
 }
 
+/** Who acts next while the task has not started work; null once it has. */
+export function nextActor(task: TaskDetail["task"]): string | null {
+  if (task.state === "intake") return "Waiting for the master to assign this task.";
+  if (task.state === "assigned" || task.state === "planning") {
+    return task.assignee
+      ? `Waiting for ${task.assignee} to send a plan.`
+      : "Waiting for an assignee to send a plan.";
+  }
+  return null;
+}
+
 export function TaskView({
   projectId,
   projectName,
@@ -56,6 +67,11 @@ export function TaskView({
   const task = detail?.task ?? null;
   const current = task ? stepIndex(task) : 0;
   const gate = task?.state === "plan_review" ? 1 : task?.state === "final_gate" ? 2 : null;
+  // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
+  const started = current >= 3;
+  // With no task loaded there is no state to judge by, so the pull request box still shows its own error.
+  const showPulls = !task || started;
+  const actor = task ? nextActor(task) : null;
   return (
     <>
       <p>
@@ -84,6 +100,7 @@ export function TaskView({
             </p>
           ) : null}
           <p>Current stage: {stageName(task.state)}{task.state === "blocked" && task.blocked_reason ? ` — ${task.blocked_reason}` : ""}</p>
+          {actor ? <p>{actor}</p> : null}
           {task.state === "blocked" ? <StatusPill tone="warn">Blocked</StatusPill> : null}
           {gate ? (
             <GateDecision
@@ -94,7 +111,7 @@ export function TaskView({
               recordsPhase={gate === 2 ? pullsPhase : "unused"}
               onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
             />
-          ) : task.state !== "done" && task.state !== "cancelled" ? (
+          ) : started && task.state !== "done" && task.state !== "cancelled" ? (
             <p>Gate 2 opens after QA verdict.</p>
           ) : null}
           <section aria-labelledby="plans-heading">
@@ -137,6 +154,7 @@ export function TaskView({
           </section>
         </div>
       ) : null}
+      {showPulls ? (
       <PrTable
         phase={pullsPhase}
         records={pulls}
@@ -145,6 +163,7 @@ export function TaskView({
         onRetry={onRetryPulls}
         onLink={onLink}
       />
+      ) : null}
     </>
   );
 }

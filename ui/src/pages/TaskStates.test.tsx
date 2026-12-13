@@ -3,7 +3,7 @@ import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizeTaskDetail } from "../api/normalize";
 import type { PullRequestRecords, TaskDetail } from "../api/types";
-import { TaskView } from "./TaskPage";
+import { nextActor, TaskView } from "./TaskPage";
 
 const NO_PULLS: PullRequestRecords = { prs: [], gate2_ready: false, gate2_blockers: [] };
 
@@ -97,5 +97,44 @@ describe("TaskView Gate 2 approval", () => {
     expect(approve(view).disabled).toBe(true);
     expect(view.textContent).toContain("#20 has failing CI");
     expect(view.textContent).not.toContain("No pull request is linked to this task.");
+  });
+});
+
+describe("TaskView before Gate 1", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("names the assignee who must send a plan", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "planning", assignee: "worker-2" } }));
+    expect(view.textContent).toContain("Waiting for worker-2 to send a plan.");
+    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+    expect(view.querySelector("#pr-heading")).toBeNull();
+  });
+
+  it("names the master while the task waits for an assignment", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "intake" } }));
+    expect(view.textContent).toContain("Waiting for the master to assign this task.");
+  });
+
+  it("shows the Gate 2 text and the pull request box once work has started", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_progress", assignee: "worker-2" } }));
+    expect(view.textContent).toContain("Gate 2 opens after QA verdict.");
+    expect(view.querySelector("#pr-heading")).not.toBeNull();
+    expect(view.textContent).not.toContain("Waiting for worker-2 to send a plan.");
+  });
+});
+
+describe("nextActor", () => {
+  const task = (state: string, assignee = "") => normalizeTaskDetail({ task: { task_id: "t", state, assignee } }).task;
+
+  it("gives the actor for each state before Gate 1 and nothing after", () => {
+    expect(nextActor(task("intake"))).toBe("Waiting for the master to assign this task.");
+    expect(nextActor(task("assigned", "worker-2"))).toBe("Waiting for worker-2 to send a plan.");
+    expect(nextActor(task("planning", "worker-2"))).toBe("Waiting for worker-2 to send a plan.");
+    expect(nextActor(task("planning"))).toBe("Waiting for an assignee to send a plan.");
+    expect(nextActor(task("plan_review", "worker-2"))).toBeNull();
+    expect(nextActor(task("in_progress", "worker-2"))).toBeNull();
+    expect(nextActor(task("done", "worker-2"))).toBeNull();
   });
 });
