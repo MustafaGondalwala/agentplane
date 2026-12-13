@@ -504,7 +504,9 @@ class _Listening:
         return {"health": "up" if agent_id in self._up else "down", "down_since": None}
 
 
-def _agent(state: Path, agent_id: str, *, tier: str = "lead", status: str = "active") -> None:
+def _agent(
+    state: Path, agent_id: str, *, tier: str = "lead", status: str = "active", seen: str = _NOW
+) -> None:
     with write_connection(state) as conn:
         agents.upsert_agent(
             conn,
@@ -517,7 +519,7 @@ def _agent(state: Path, agent_id: str, *, tier: str = "lead", status: str = "act
             status=status,
             owned_paths=[],
             metadata={},
-            now=_NOW,
+            now=seen,
         )
 
 
@@ -558,7 +560,7 @@ def test_entries_keep_their_summary_up_to_five_then_show_titles(tmp_path: Path) 
     six = pack("worker-1", module="cards", root=root, state_dir=state).text
     assert "entry-5 [gotcha] Title entry-5" in six
     assert "A summary long enough" not in six
-    command = "agentplane context --module cards --section knowledge"
+    command = "agentplane --as worker-1 context --module cards --section knowledge"
     assert command in six
     whole = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
     assert whole.text.count("A summary long enough") == 6
@@ -749,6 +751,100 @@ def test_a_silent_assignee_is_kept_for_a_day_then_counted(tmp_path: Path) -> Non
         _sent(state, agent_id, timedelta(hours=hours))
     text = pack("newcomer", module="cards", root=root, state_dir=state).text
     active = text.split("## active")[1]
-    assert "thinking [coding] active: no owned paths (in progress: task_thinking)" in active
+    assert "thinking [coding] active: no owned paths (working on: task_thinking)" in active
     assert "gone [" not in active
     assert "1 more not listening or working." in active
+
+
+@pytest.mark.parametrize("work", ["assigned", "gate", "blocked", "order", "review", "ticket"])
+def test_unfinished_work_keeps_a_silent_agent_listed(tmp_path: Path, work: str) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _agent(state, "holder")
+    _sent(state, "holder", timedelta(hours=2))
+    now = utc_now().isoformat()
+    with write_connection(state) as conn:
+        if work == "order":
+            talk.insert_thread(
+                conn,
+                thread_id="order_1",
+                kind="order",
+                from_agent="boss",
+                to_agent="holder",
+                subject="do it",
+                options_json="[]",
+                max_rounds=20,
+                deadline_at=None,
+                ref_id=None,
+                now=now,
+            )
+            talk.insert_reply(
+                conn,
+                thread_id="order_1",
+                author="holder",
+                status_line="working",
+                body="on it",
+                choice=None,
+                eta_at=None,
+                created_at=now,
+            )
+        elif work == "ticket":
+            tickets.insert_ticket(
+                conn,
+                ticket_id="tkt_9",
+                title="t",
+                body="b",
+                severity="minor",
+                module="cards",
+                evidence_json="[]",
+                reporter="boss",
+                origin_concern_id=None,
+                now=now,
+            )
+            conn.execute("UPDATE tickets SET owner = 'holder', state = 'assigned'")
+    if work not in ("order", "ticket"):
+        states = {"assigned": "planning", "gate": "plan_review", "blocked": "blocked"}
+        _working(state, "task_x", "someone-else" if work == "review" else "holder")
+        with write_connection(state) as conn:
+            if work == "review":
+                conn.execute("UPDATE tasks SET state = 'in_review', reviewer = 'holder'")
+            else:
+                conn.execute("UPDATE tasks SET state = ?", (states[work],))
+    text = pack("newcomer", module="cards", root=root, state_dir=state).text
+    assert "holder [coding]" in text.split("## active")[1]
+
+
+def test_a_new_registration_and_a_long_event_log_keep_agents_listed(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _agent(state, "fresh", seen=utc_now().isoformat())
+    _agent(state, "builder")
+    _agent(state, "noisy")
+    _working(state, "task_x", "builder")
+    _sent(state, "builder", timedelta(hours=1))
+    with write_connection(state) as conn:
+        for _ in range(5100):
+            events.insert_event(
+                conn,
+                ts=utc_now().isoformat(),
+                channel="chat",
+                from_agent="noisy",
+                to_agent="all",
+                kind="chat.note",
+                summary="x",
+                task_id=None,
+                payload={},
+            )
+    active = pack("newcomer", module="cards", root=root, state_dir=state).text.split("## active")[1]
+    for name in ("fresh", "builder", "noisy"):
+        assert f"{name} [coding]" in active
+
+
+def test_the_full_text_command_names_the_agent(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(6)])
+    text = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state").text
+    assert "agentplane --as worker-1 context --module cards --section knowledge" in text

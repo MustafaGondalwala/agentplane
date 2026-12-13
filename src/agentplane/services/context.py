@@ -12,8 +12,9 @@ are dropped, so a small budget keeps the rules and the overview first.
 The pack stays short and nothing is lost: the active list holds only agents that
 are listening or working, plus a live master, and a long knowledge list is one
 line per entry. ``--section`` prints either one whole. Working is not listening,
-so a recent event counts, and so does a task in progress unless its assignee has
-been silent for a day.
+so a recent event or registration counts, and so does unfinished work (a task, a
+review, a ticket, an order in hand) unless both the work and its agent have been
+silent for a day.
 """
 
 from __future__ import annotations
@@ -77,10 +78,11 @@ _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 # Up to this many matching entries keep their summary in a pack.
 _FULL_ENTRIES = 5
-# How far back the event log is read, and how long a task in progress keeps its
-# silent assignee on the list.
-_EVENTS_READ = 5000
-_HELD_TASK = timedelta(hours=24)
+# How long unfinished work keeps a silent agent on the list. The event log is read
+# back that far, a page at a time.
+_HELD_WORK = timedelta(hours=24)
+_EVENT_PAGE = 5000
+_OWNED_STATES = ("assigned", "planning", "plan_review", "in_progress", "blocked")
 
 
 class ContextError(ValueError):
@@ -141,7 +143,11 @@ def pack(
         "rules": _rules(root),
         "overview": project_overview(root),
         "module": _module_body(loaded, modules, kind, value, tasks),
-        "knowledge": _knowledge(root, modules, None if section == "knowledge" else selector),
+        "knowledge": _knowledge(
+            root,
+            modules,
+            None if section == "knowledge" else f"--as {shlex.quote(agent)} context {selector}",
+        ),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
         "active": _active(agent, others)
@@ -339,12 +345,12 @@ def _module_body(
     return head
 
 
-def _knowledge(root: Path, modules: Sequence[Module], selector: str | None) -> str:
+def _knowledge(root: Path, modules: Sequence[Module], reread: str | None) -> str:
     """One line per active entry that shares a scope or cites a file of the modules.
 
-    With a ``selector`` and more than ``_FULL_ENTRIES`` matches, a line is the id,
+    With a ``reread`` command and more than ``_FULL_ENTRIES`` matches, a line is the id,
     kind and title, under a line naming the command that prints them whole.
-    ``selector`` None always prints them whole.
+    ``reread`` None always prints them whole.
 
     Entries of scope ``general`` reach every pack. With no module selected, every
     active entry is listed, newest first.
@@ -390,9 +396,9 @@ def _knowledge(root: Path, modules: Sequence[Module], selector: str | None) -> s
         short = f"- {record.record_id} [{record.kind}] {raw.get('title', '')}"
         found.append((when, " ".join(line.split()), " ".join(short.split())))
     found.sort(key=lambda item: item[0], reverse=True)
-    if selector is None or len(found) <= _FULL_ENTRIES:
+    if reread is None or len(found) <= _FULL_ENTRIES:
         return "\n".join(full for _, full, _ in found)
-    head = f"Titles only. Full text: agentplane context {selector} --section knowledge"
+    head = f"Titles only. Full text: agentplane {reread} --section knowledge"
     return "\n".join([head, *(short for _, _, short in found)])
 
 
@@ -439,55 +445,94 @@ def _live(
         str(row["agent_id"]): row
         for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
     }
-    with read_connection(state_dir) as conn:
-        held = _held_tasks(conn)
-        sent = _last_sent(conn)
-        stale = _stale_window(conn)
     now = utc_now()
+    with read_connection(state_dir) as conn:
+        work = _unfinished_work(conn)
+        sent = _last_sent(conn, now - _HELD_WORK)
+        stale = _stale_window(conn)
 
     def shown(row: Mapping[str, Any]) -> bool:
         name = str(row["agent_id"])
         observed = seen.get(name, {})
         activity = observed.get("observed_activity")
-        silent = now - sent[name] if name in sent else None
         if observed.get("listener") == "up" or activity == "active":
             return True
-        if silent is not None and (silent <= stale or (name in held and silent <= _HELD_TASK)):
+        if row.get("tier") == "master" and activity == "quiet":
             return True
-        return row.get("tier") == "master" and activity == "quiet"
+        times = (sent.get(name), parse_iso(row.get("last_seen")))
+        last = max((t for t in times if t), default=None)
+        if last is not None and now - last <= stale:
+            return True
+        # Work keeps its agent for a day after either of the two last moved.
+        return any(
+            now - max(t for t in (last, moved) if t) <= _HELD_WORK
+            for _, moved in work.get(name, [])
+            if last or moved
+        )
 
     listed = [row for row in declared if shown(row)]
     lines: list[str] = []
     for row in listed:
         line = _active(agent, [row])
-        tasks = held.get(str(row["agent_id"]))
-        lines.append(f"{line} (in progress: {', '.join(tasks)})" if tasks else line)
+        tasks = sorted({item for item, _ in work.get(str(row["agent_id"]), []) if item})
+        lines.append(f"{line} (working on: {', '.join(tasks)})" if tasks else line)
     hidden = len(declared) - len(listed)
     if hidden:
         lines.append(f"{hidden} more not listening or working. All agents: agentplane status")
     return "\n".join(lines)
 
 
-def _held_tasks(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    """Task ids in progress, by assignee."""
-    rows = workflow_repo.list_tasks(
-        conn, state="in_progress", assignee=None, goal_id=None, limit=1000
-    )
-    held: dict[str, list[str]] = {}
-    for row in rows:
-        if row["assignee"]:
-            held.setdefault(str(row["assignee"]), []).append(str(row["task_id"]))
-    return held
+def _unfinished_work(conn: sqlite3.Connection) -> dict[str, list[tuple[str, datetime | None]]]:
+    """``(task or ticket id, when it last moved)`` per agent that owes something on it.
+
+    An order in hand has no id to show, so its item is "".
+    """
+    work: dict[str, list[tuple[str, datetime | None]]] = {}
+
+    def add(agent_id: object, item: object, moved: object) -> None:
+        if agent_id:
+            when = parse_iso(str(moved)) if moved else None
+            work.setdefault(str(agent_id), []).append((str(item), when))
+
+    def tasks(state: str) -> list[dict[str, Any]]:
+        return workflow_repo.list_tasks(conn, state=state, assignee=None, goal_id=None, limit=1000)
+
+    for state in _OWNED_STATES:
+        for row in tasks(state):
+            add(row["assignee"], row["task_id"], row["updated_at"])
+    for row in tasks("in_review"):
+        for key in ("reviewer", "qa_agent"):
+            add(row.get(key), row["task_id"], row["updated_at"])
+    for ticket in ticket_repo.list_tickets(
+        conn, state=None, owner=None, module=None, include_closed=False, limit=1000
+    ):
+        if ticket["state"] in ("assigned", "fixing"):
+            add(ticket["owner"], ticket["ticket_id"], ticket["updated_at"])
+    for thread in talk_repo.list_threads(
+        conn, agent_id=None, status="open", kind="order", limit=1000
+    ):
+        receiver = str(thread["to_agent"])
+        if talk_repo.has_message_by(conn, str(thread["thread_id"]), receiver):
+            add(receiver, "", thread["updated_at"])
+    return work
 
 
-def _last_sent(conn: sqlite3.Connection) -> dict[str, datetime]:
-    """When each agent last published an event; a thread message publishes one."""
-    first = max(0, event_repo.latest_seq(conn) - _EVENTS_READ)
+def _last_sent(conn: sqlite3.Connection, since: datetime) -> dict[str, datetime]:
+    """When each agent last published an event after ``since``; a message publishes one."""
     last: dict[str, datetime] = {}
-    for event in event_repo.list_after_seq(conn, from_seq=first, limit=_EVENTS_READ):
-        at = parse_iso(str(event["ts"]))
-        if at is not None:
-            last[str(event["from_agent"])] = at
+    top = event_repo.latest_seq(conn)
+    while top > 0:
+        first = max(0, top - _EVENT_PAGE)
+        page = event_repo.list_after_seq(conn, from_seq=first, limit=top - first)
+        times = [parse_iso(str(event["ts"])) for event in page]
+        for event, at in zip(page, times, strict=True):
+            sender = str(event["from_agent"])
+            if at is not None and at >= since and (sender not in last or at > last[sender]):
+                last[sender] = at
+        # Events are appended as they happen: stop once a page starts before the horizon.
+        if times and times[0] is not None and times[0] < since:
+            break
+        top = first
     return last
 
 
