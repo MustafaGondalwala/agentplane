@@ -1,6 +1,6 @@
 # ADR-0009: MCP is HTTP only; the stdio shim is removed
 
-Status: accepted (owner decision, 2026-12-13) · Replaces: the stdio shim part of K4 ([ADR-0001](0001-kickoff-decisions.md)) and the stdio bullet of [ADR-0003](0003-project-resolution.md) §5 · Owner: ap-architect
+Status: accepted (owner decision) · Date: 2026-12-13 · Related: K4, ADR-0003 §5 · Replaces: the stdio shim part of K4 ([ADR-0001](0001-kickoff-decisions.md)) and the stdio bullet of [ADR-0003](0003-project-resolution.md) §5 · Owner: ap-architect
 
 ## Context
 
@@ -15,7 +15,7 @@ The repository owner decided on 2026-12-13 that all agentplane MCP goes through 
 - `agentplane mcp-headers` stays (HTTP auth needs it). With the daemon down it exits 1 and names `agentplane serve --detach`; `doctor` already does the same.
 - The CLI's direct-database fallback is not part of this decision and is unchanged.
 
-K1-K16 and ADR-0003 are not rewritten: K4 and ADR-0003 §5 carry a pointer to this ADR and keep their original wording where it is history.
+K4 and ADR-0003 are not rewritten: each keeps its original wording and carries a pointer to this ADR. `.agentplane/KICKOFF.md` is not in git; the master records the K4 change there.
 
 ## Consequences
 

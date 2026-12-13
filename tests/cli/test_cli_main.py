@@ -1726,13 +1726,36 @@ def test_old_mcp_command_fails_with_a_clear_message(
 def test_mcp_headers_names_detach_when_the_daemon_is_down(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
     cfg = tmp_path / "config.toml"
-    ensure_bearer_token(cfg, port=8766)
-    env = {"CLAUDE_CODE_MCP_SERVER_URL": "http://127.0.0.1:8766/mcp/demo"}
+    ensure_bearer_token(cfg, port=port)
+    env = {"CLAUDE_CODE_MCP_SERVER_URL": f"http://127.0.0.1:{port}/mcp/demo"}
     rc = main(["--config", str(cfg), "mcp-headers"], env=env, cwd=tmp_path)
     out = capsys.readouterr()
     assert (rc, out.out) == (1, "")
     assert "agentplane serve --detach" in out.err
+
+
+def test_mcp_headers_accepts_a_foreground_daemon_without_a_pidfile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import socket
+
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = int(srv.getsockname()[1])
+        cfg = tmp_path / "config.toml"
+        token = ensure_bearer_token(cfg, port=port)
+        env = {"CLAUDE_CODE_MCP_SERVER_URL": f"http://127.0.0.1:{port}/mcp/demo"}
+        rc = main(["--config", str(cfg), "mcp-headers"], env=env, cwd=tmp_path)
+        out = capsys.readouterr()
+    assert rc == 0
+    assert json.loads(out.out) == {"Authorization": f"Bearer {token}"}
 
 
 def _init_with_login_item(

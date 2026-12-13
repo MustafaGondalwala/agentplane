@@ -12,7 +12,7 @@ On 7 December two agents registered on the demon project's board through a same-
 
 ### 1. One resolver
 
-A single function, `cli/project.py: resolve_project`, is the only place a project is chosen. Every interface calls it: CLI commands, the MCP session, the stdio shim, hook entry points and the daemon's per-project routes. No other code reads the project path from the environment.
+A single function, `cli/project.py: resolve_project`, is the only place a project is chosen. Every interface calls it: CLI commands, the MCP session, the stdio shim (removed by ADR-0009), hook entry points and the daemon's per-project routes. No other code reads the project path from the environment.
 
 ### 2. Resolution order
 

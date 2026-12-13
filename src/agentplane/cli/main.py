@@ -1661,7 +1661,8 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
     if not token:
         sys.stderr.write(f"mcp-headers: no daemon token. next: {_CLIENT_NEXT}\n")
         return 1
-    if read_daemon_pid(config_path) is None:
+    # A foreground `serve` writes no pidfile, so a live pid or an answering port both count.
+    if read_daemon_pid(config_path) is None and not port_open(parts.port or 0):
         sys.stderr.write(f"mcp-headers: the daemon is not running. next: {_NEXT_DETACH}\n")
         return 1
     sys.stdout.write(json.dumps({"Authorization": f"Bearer {token}"}) + "\n")

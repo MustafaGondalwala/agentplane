@@ -9,7 +9,7 @@ This document describes the system as it is built for v0.1: the context it lives
 ```
   Human ──(browser, localhost)──▶ ┌───────────────────────────┐
   Human ──(terminal)────────────▶ │ agentplane (one per user) │
-                                  │  daemon, CLI       │
+                                  │  daemon, CLI              │
   Agent chats ──(MCP, CLI, hooks)▶│                           │
   (Claude Code, Cursor,           └──────────┬────────────────┘
    Antigravity)                               │ one SQLite file per project
