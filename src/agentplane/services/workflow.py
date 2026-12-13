@@ -674,9 +674,7 @@ class WorkflowEngine:
 
             gate_dict: dict[str, Any] | None = None
             if validation["valid"]:
-                repo.set_plan_review(
-                    conn, task_id, owned_paths_json=_dumps(files_to_touch), now=now
-                )
+                repo.set_plan_review(conn, task_id, now=now)
                 gid = new_id("gate")
                 gate_payload = {
                     "plan_id": pid,
@@ -844,6 +842,16 @@ class WorkflowEngine:
         if decision == "approved":
             if plan_id:
                 repo.set_plan_status(conn, plan_id, "approved")
+                # Only an approved plan narrows the assigned scope: a revised plan
+                # must still be checked against the paths the task was given.
+                plan = repo.get_plan(conn, plan_id)
+                if plan is not None:
+                    repo.set_owned_paths(
+                        conn,
+                        task_id,
+                        owned_paths_json=_dumps(plan["files_to_touch"]),
+                        now=now,
+                    )
             repo.set_task_state_and_lease(
                 conn,
                 task_id,

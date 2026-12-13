@@ -46,6 +46,7 @@ __all__ = [
     "set_goal_fields",
     "set_goal_status",
     "set_lease",
+    "set_owned_paths",
     "set_plan_review",
     "set_plan_status",
     "set_task_state",
@@ -379,18 +380,24 @@ def unblock_task(conn: sqlite3.Connection, task_id: str, state: str, *, now: str
     )
 
 
-def set_plan_review(
-    conn: sqlite3.Connection, task_id: str, *, owned_paths_json: str, now: str
-) -> None:
+def set_plan_review(conn: sqlite3.Connection, task_id: str, *, now: str) -> None:
     conn.execute(
         """
         UPDATE tasks
         SET prev_state = state,
             state = 'plan_review',
-            owned_paths_json = ?,
             updated_at = ?
         WHERE task_id = ?
         """,
+        (now, task_id),
+    )
+
+
+def set_owned_paths(
+    conn: sqlite3.Connection, task_id: str, *, owned_paths_json: str, now: str
+) -> None:
+    conn.execute(
+        "UPDATE tasks SET owned_paths_json = ?, updated_at = ? WHERE task_id = ?",
         (owned_paths_json, now, task_id),
     )
 
