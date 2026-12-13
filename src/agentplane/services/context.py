@@ -274,7 +274,7 @@ def _module_body(
     if kind == "role":
         head = (
             f"modules.toml has no module for role {value}. "
-            f"next: set role = \"{value}\" on a module in .agentplane/modules.toml"
+            f'next: set role = "{value}" on a module in .agentplane/modules.toml'
         )
     else:
         name = value if kind == "module" else _task_module(value, tasks)
@@ -317,8 +317,10 @@ def _knowledge(root: Path, modules: Sequence[Module]) -> str:
         raw = json.loads(lines[record.line_no - 1])
         cited = _cited(raw.get("evidence"))
         files = [rel_path(item.split(":", 1)[0]) for item in cited]
-        if modules and not scopes.intersection(record.scopes) and not any(
-            path_matches(file, pattern) for file in files for pattern in patterns
+        if (
+            modules
+            and not scopes.intersection(record.scopes)
+            and not any(path_matches(file, pattern) for file in files for pattern in patterns)
         ):
             continue
         when = str(raw.get("verified_at") or raw.get("updated_at") or "")

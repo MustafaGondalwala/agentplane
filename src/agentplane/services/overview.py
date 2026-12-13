@@ -65,7 +65,11 @@ def project_overview(root: Path) -> str:
 
 def _description(root: Path, data: dict[str, Any]) -> str:
     readme = next(
-        (name for name in ("README.md", "README.rst", "README.txt", "README") if (root / name).is_file()),
+        (
+            name
+            for name in ("README.md", "README.rst", "README.txt", "README")
+            if (root / name).is_file()
+        ),
         "",
     )
     if readme and is_inside(root, root / readme):
@@ -112,7 +116,11 @@ def _areas(files: list[dict[str, Any]]) -> str:
 
 
 def _commands(root: Path, data: dict[str, Any]) -> tuple[str, str]:
-    paths = {str(m.get("path")): str(m.get("kind")) for m in data.get("manifests") or [] if isinstance(m, dict)}
+    paths = {
+        str(m.get("path")): str(m.get("kind"))
+        for m in data.get("manifests") or []
+        if isinstance(m, dict)
+    }
     kinds = set(paths.values())
     entries = [str(e) for e in data.get("entry_points") or []]
     has_tests = bool(data.get("tests"))
@@ -123,7 +131,11 @@ def _commands(root: Path, data: dict[str, Any]) -> tuple[str, str]:
         pm = "pnpm" if (root / "pnpm-lock.yaml").is_file() else "npm run"
         run = next((f"{pm} {key}" for key in ("dev", "start") if key in scripts), "")
         test = f"{pm} test" if "test" in scripts else ""
-    if "python" in str(kinds) or "pyproject" in str(kinds) or any(p.endswith("pyproject.toml") for p in paths):
+    if (
+        "python" in str(kinds)
+        or "pyproject" in str(kinds)
+        or any(p.endswith("pyproject.toml") for p in paths)
+    ):
         test = test or ("pytest" if has_tests else "")
         run = run or (f"python {entries[0]}" if entries and entries[0].endswith(".py") else "")
     if any(p.endswith("go.mod") for p in paths):

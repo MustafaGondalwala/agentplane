@@ -30,10 +30,10 @@ from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
     "file_symbols",
+    "promote_modules",
     "render_modules_toml",
     "render_scan_json",
     "render_scan_md",
-    "promote_modules",
     "run_scan",
     "write_scan_outputs",
 ]
@@ -148,7 +148,13 @@ def promote_modules(state_dir: Path) -> bool:
     text = proposed.read_text(encoding="utf-8")
     if "[modules." not in text:
         return False
-    target.write_text(text.replace("# Proposed by agentplane scan. Review and copy to modules.toml when approved.", "# Accepted from agentplane scan. Edit freely; scan never overwrites this file."), encoding="utf-8")
+    target.write_text(
+        text.replace(
+            "# Proposed by agentplane scan. Review and copy to modules.toml when approved.",
+            "# Accepted from agentplane scan. Edit freely; scan never overwrites this file.",
+        ),
+        encoding="utf-8",
+    )
     return True
 
 
