@@ -86,6 +86,7 @@ from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import bus, controller, monitor, search_eval
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
+from agentplane.services.activity import record_activity
 from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import Pack, for_registration, for_session_start, pack
@@ -101,6 +102,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
+from agentplane.services.session_binding import bind_on_register
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -1190,6 +1192,14 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                session = bind_on_register(
+                    conn,
+                    agent_id=args.id,
+                    actor=actor.strip(),
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                    now=now,
+                )
             reg_pack = for_registration(
                 args.id,
                 role=args.role,
@@ -1200,6 +1210,7 @@ def _run_command(
             )
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
+            out["session"] = session
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
@@ -2009,6 +2020,9 @@ def main(
         return _mcp_headers(args.config, environ)
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
+        if resolved is not None:
+            caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
+            record_activity(resolved.state_dir, caller, clock=clk)
         if (
             args.cmd == "init"
             and isinstance(result, dict)

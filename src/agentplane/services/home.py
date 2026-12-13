@@ -1,0 +1,192 @@
+"""The Home page's project overview (docs/ux/data-contract.md section 3.1).
+
+Read only. Each project is read on its own: a project with no database gets nulls, and a
+project whose database cannot be read is reported as unreadable. Neither blanks the page.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from agentplane.domain.tickets import TERMINAL_STATES
+from agentplane.services import monitor
+from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.ports import ListenerHealth
+from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import talk as talk_repo
+from agentplane.storage.repositories import tickets as ticket_repo
+from agentplane.storage.repositories import workflow as workflow_repo
+
+__all__ = ["home_overview", "project_overview"]
+
+_log = logging.getLogger(__name__)
+# A task that is done or cancelled is no longer open.
+_CLOSED = frozenset({"done", "cancelled"})
+# The words the human reads for each gate. The link goes to the task page, where the buttons are.
+_GATE_WORDS = {"plan_approval": "Plan to approve", "final_go_ahead": "Final approval"}
+
+
+def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, Any]:
+    return {
+        "id": project_id,
+        "name": name,
+        "readable": readable,
+        "open_tasks": None,
+        "pending_gates": None,
+        "agents_active": None,
+        "agents_total": None,
+        "listeners_up": None,
+        "listeners_total": None,
+        "last_activity_at": None,
+        "attention": [],
+        "in_progress": [],
+        "tickets_open": None,
+        "threads_open": None,
+    }
+
+
+def project_overview(
+    project_id: str,
+    name: str,
+    state_dir: Path,
+    *,
+    listener_health: ListenerHealth | None,
+    background_jobs: Any,
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Counts, waiting gates and tasks in progress for one project.
+
+    A project whose database cannot be read is logged and reported as unreadable; it is not
+    raised, so the other projects still show on Home.
+    """
+    if not database_file(state_dir).exists():
+        return _empty(project_id, name)
+    now = (clock or utc_now)()
+    try:
+        mon = monitor.status(
+            state_dir=state_dir,
+            clock=clock,
+            listener_health=listener_health,
+            background_jobs=background_jobs,
+        )
+        agents: list[Mapping[str, Any]] = list(mon.get("agents", []))
+        with read_connection(state_dir) as conn:
+            tasks = workflow_repo.list_tasks(
+                conn, state=None, assignee=None, goal_id=None, limit=10_000
+            )
+            gates = workflow_repo.pending_gates(conn, gate_type=None)
+            threads = talk_repo.open_threads(conn)
+            tickets_open = _tickets_open(conn)
+            last_at = _last_event_at(conn)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        _log.warning("home: project %s could not be read: %s", project_id, exc)
+        return _empty(project_id, name, readable=False)
+
+    open_tasks = [t for t in tasks if t.get("state") not in _CLOSED]
+    in_progress = [
+        {
+            "id": str(t["task_id"]),
+            "project": project_id,
+            "title": str(t.get("title") or t["task_id"]),
+            "link": f"/p/{project_id}/tasks/{t['task_id']}",
+        }
+        for t in open_tasks
+        if t.get("state") == "in_progress"
+    ]
+    titles = {str(t["task_id"]): str(t.get("title") or t["task_id"]) for t in tasks}
+    attention = [
+        {
+            "id": str(g["gate_id"]),
+            "project": project_id,
+            "kind": "gate",
+            "severity": "warn",
+            "title": f"{_gate_words(g)}: {_task_title(titles, g)}",
+            "since": str(g.get("created_at") or iso(now)),
+            "link": f"/p/{project_id}/tasks/{g['task_id']}",
+        }
+        for g in gates
+    ]
+    return {
+        "id": project_id,
+        "name": name,
+        "readable": True,
+        "open_tasks": len(open_tasks),
+        "pending_gates": len(gates),
+        "agents_active": sum(1 for a in agents if a.get("observed_activity") == "active"),
+        "agents_total": len(agents),
+        "listeners_up": sum(1 for a in agents if a.get("listener") == "up"),
+        "listeners_total": len(agents),
+        "last_activity_at": last_at,
+        "attention": attention,
+        "in_progress": in_progress,
+        "tickets_open": tickets_open,
+        "threads_open": len(threads),
+    }
+
+
+def home_overview(
+    projects: Iterable[tuple[str, str, Path]],
+    *,
+    listener_health_for: Any,
+    background_jobs: Any,
+    clock: Clock | None = None,
+) -> dict[str, Any]:
+    """Every project's overview, plus the ranked attention list and the coordination totals."""
+    now = (clock or utc_now)()
+    rows: list[dict[str, Any]] = []
+    for project_id, name, state_dir in projects:
+        rows.append(
+            project_overview(
+                project_id,
+                name,
+                state_dir,
+                listener_health=listener_health_for(state_dir),
+                background_jobs=background_jobs,
+                clock=clock,
+            )
+        )
+    attention = sorted(
+        (item for row in rows for item in row.pop("attention")),
+        key=lambda item: str(item["since"]),
+    )
+    in_progress = [item for row in rows for item in row.pop("in_progress")]
+    coordination = {
+        "agents_active": sum(int(row["agents_active"] or 0) for row in rows),
+        "tickets_open": sum(int(row["tickets_open"] or 0) for row in rows),
+        "threads_open": sum(int(row["threads_open"] or 0) for row in rows),
+    }
+    return {
+        "projects": rows,
+        "attention": attention,
+        "in_progress": in_progress,
+        "coordination": coordination,
+        "as_of": iso(now),
+    }
+
+
+def _gate_words(gate: Mapping[str, Any]) -> str:
+    return _GATE_WORDS.get(str(gate.get("gate_type") or ""), "Decision needed")
+
+
+def _task_title(titles: Mapping[str, str], gate: Mapping[str, Any]) -> str:
+    task_id = str(gate["task_id"])
+    return titles.get(task_id, task_id)
+
+
+def _tickets_open(conn: sqlite3.Connection) -> int:
+    counts, _concerns = ticket_repo.ticket_counts(conn)
+    return sum(n for state, n in counts.items() if state not in TERMINAL_STATES)
+
+
+def _last_event_at(conn: sqlite3.Connection) -> str | None:
+    """The time of the newest event, read through the events repository (no SQL here)."""
+    latest = events_repo.latest_seq(conn)
+    if latest <= 0:
+        return None
+    [newest] = events_repo.list_after_seq(conn, from_seq=latest - 1, limit=1)
+    return str(newest["ts"])
