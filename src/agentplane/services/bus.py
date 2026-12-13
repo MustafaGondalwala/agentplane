@@ -7,12 +7,90 @@ inside the caller's transaction. Validation and channel defaults live here.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from agentplane.storage.repositories import events
 
-__all__ = ["poll", "publish", "stats"]
+__all__ = ["is_wake_event", "poll", "publish", "stats"]
+
+_WAKE_TALK_KINDS = frozenset(
+    {
+        "ask.new",
+        "order.new",
+        "ask.reply",
+        "order.reply",
+        "ask.escalated",
+        "order.escalated",
+    }
+)
+_WAKE_TALK_NUDGE_KINDS = frozenset(
+    {
+        "ask.ack_missed",
+        "order.ack_missed",
+        "ask.eta_missed",
+        "order.eta_missed",
+    }
+)
+_WAKE_WORKFLOW_KINDS = frozenset(
+    {
+        "task.created",
+        "task.assigned",
+        "task.reassigned",
+        "task.unblocked",
+        "task.cancelled",
+        "task.ready_for_review",
+        "task.ready_for_qa",
+        "plan.submitted",
+        "plan.validation_failed",
+        "gate.requested",
+        "gate.approved",
+        "gate.changes_requested",
+        "gate.rejected",
+        "review.recorded",
+        "review.failed",
+        "pr.linked",
+        "qa.verdict",
+    }
+)
+_WAKE_KNOWLEDGE_KINDS = frozenset(
+    {
+        "knowledge.publish_reminder",
+        "knowledge.candidate",
+        "knowledge.needs_review",
+    }
+)
+
+
+def is_wake_event(
+    event: Mapping[str, Any],
+    *,
+    moderator_senders: Collection[str] = (),
+) -> bool:
+    """Return True if ``event`` requires action from its recipient and should wake ``listen``."""
+    to_agent = str(event.get("to_agent") or "")
+    from_agent = str(event.get("from_agent") or "")
+    channel = str(event.get("channel") or "")
+    kind = str(event.get("kind") or "")
+    payload = event.get("payload")
+    wake_flag = isinstance(payload, Mapping) and payload.get("wake") is True
+
+    if to_agent == "all":
+        return wake_flag and (from_agent == "human" or from_agent in moderator_senders)
+
+    if kind in _WAKE_TALK_KINDS:
+        return True
+    if kind in _WAKE_TALK_NUDGE_KINDS:
+        return channel in ("ask", "order")
+    if kind in _WAKE_WORKFLOW_KINDS:
+        return True
+    if channel == "ticket":
+        return True
+    if channel == "alert":
+        return True
+    if kind in _WAKE_KNOWLEDGE_KINDS:
+        return True
+    return wake_flag
 
 
 def publish(

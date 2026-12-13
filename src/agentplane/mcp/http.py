@@ -38,6 +38,7 @@ from agentplane.services.ports import (
     ListenerHealthFactory,
     SuggestionSink,
 )
+from agentplane.services.roles import is_moderator
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -293,19 +294,31 @@ class McpHttpHandler:
                 now = iso(self._clock())
                 channel = str(args.get("channel") or "chat")
                 kind = str(args.get("kind") or "chat.note")
+                to_agent = str(args.get("to_agent") or "all")
+                wake = bool(args.get("wake", False))
                 if is_reserved_event(channel, kind):
                     raise ForbiddenError(
                         "gate, system and task events are emitted by the plane only"
                     )
                 with write_connection(sdir) as conn:
+                    if (
+                        wake
+                        and to_agent == "all"
+                        and actor != "human"
+                        and not is_moderator(conn, actor)
+                    ):
+                        raise ForbiddenError(
+                            "only a human or a master can mark a broadcast to wake"
+                        )
                     return bus.publish(
                         conn,
                         channel=channel,
                         from_agent=actor,
-                        to_agent=str(args.get("to_agent") or "all"),
+                        to_agent=to_agent,
                         kind=kind,
                         summary=str(args.get("summary") or ""),
                         now=now,
+                        payload={"wake": True} if wake else None,
                     )
 
         if name == "plane_health":

@@ -125,6 +125,7 @@ from agentplane.services.roles import (
     HUMAN_ONLY_SETTINGS,
     change_setting,
     grant_tier,
+    is_moderator,
     master_address,
     register_agent,
 )
@@ -826,6 +827,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bp.add_argument("--kind", required=True)
     sp_bp.add_argument("--summary", required=True)
     sp_bp.add_argument("--channel", default="chat")
+    sp_bp.add_argument(
+        "--wake",
+        action="store_true",
+        help="Wake waiting listeners (broadcasts require human or master)",
+    )
     add(bus_sub, "stats", help="Event counts per channel and read cursors")
 
     talk_verbs.add_parsers(add, th_sub, bus_sub)
@@ -1539,6 +1545,13 @@ def _run_command(
         if is_reserved_event(args.channel, args.kind):
             raise ForbiddenError("gate, system and task events are emitted by the plane only")
         with write_connection(sdir) as conn:
+            if (
+                args.wake
+                and args.to == "all"
+                and actor != "human"
+                and not is_moderator(conn, actor)
+            ):
+                raise ForbiddenError("only a human or a master can mark a broadcast to wake")
             res = bus.publish(
                 conn,
                 channel=args.channel,
@@ -1547,6 +1560,7 @@ def _run_command(
                 kind=args.kind,
                 summary=args.summary,
                 now=now,
+                payload={"wake": True} if args.wake else None,
             )
         return 0, res, resolved
 

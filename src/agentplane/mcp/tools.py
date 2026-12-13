@@ -143,6 +143,12 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "to_agent": _string("publish: recipient. Default: all."),
             "channel": _string("publish: default chat."),
             "kind": _string("publish: event kind. Default chat.note."),
+            "wake": {
+                "type": "boolean",
+                "description": (
+                    "publish: wake waiting listeners (broadcasts require human or master)."
+                ),
+            },
         },
     ),
     _tool("plane_master", "Monitor view of the agents. Action: status.", actions=("status",)),
