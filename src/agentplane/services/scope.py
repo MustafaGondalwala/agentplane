@@ -18,7 +18,6 @@ from typing import Any
 from agentplane.services.clock import parse_iso
 from agentplane.services.roles import master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
-from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["approval_baseline", "changed_files", "check_submission"]
@@ -59,7 +58,7 @@ def _commit(root: Path, ref: str) -> str | None:
     return out.strip() if out else None
 
 
-def _base(root: Path, head: str) -> str:
+def _base(root: Path, head: str) -> str | None:
     """Where the branch left the main branch: the candidate merge base nearest to HEAD."""
     found: list[tuple[int, str]] = []
     for ref in _BASES:
@@ -70,23 +69,28 @@ def _base(root: Path, head: str) -> str:
         if merge:
             count = _git(root, "rev-list", "--count", f"{merge.strip()}..{head}")
             found.append((int(count or 0), merge.strip()))
-    return min(found)[1] if found else head
+    return min(found)[1] if found else None
 
 
-def _committed_on_main(root: Path, head: str, since: str) -> bool:
-    """True on main itself, where only ``since`` still shows the commits made after it."""
-    branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD", allow=(1,))
-    if (branch or "").strip() not in ("main", "master") or _commit(root, since) is None:
+def _behind(root: Path, since: str | None, head: str) -> bool:
+    """True when ``since`` is a commit that ``head`` builds on."""
+    if not since or _commit(root, since) is None:
         return False
     return _git(root, "merge-base", "--is-ancestor", since, head, allow=(1,)) is not None
+
+
+def _on_main(root: Path) -> bool:
+    branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD", allow=(1,))
+    return (branch or "").strip() in ("main", "master")
 
 
 def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     """Files under ``root`` that differ from where the branch left main.
 
     Committed, staged, unstaged and untracked files count; ignored ones do not. A rename
-    counts as both paths. ``None`` means there is nothing to compare with. For work
-    committed directly on main, ``since`` is the commit to compare with.
+    counts as both paths. ``None`` means there is nothing to compare with. ``since`` is
+    the commit to compare with for work committed directly on main, and where no main
+    branch can be found.
     """
     try:
         inside = _git(root, "rev-parse", "--is-inside-work-tree", allow=(128,))
@@ -100,8 +104,14 @@ def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     if head is None:
         return None
     base = _base(root, head)
-    if since and base == head and _committed_on_main(root, head, since):
+    if _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
         base = since
+    if base is None:
+        # Comparing with HEAD instead would pass every committed file without a word.
+        raise ValueError(
+            "cannot check the changed files: no origin/HEAD, main or master branch shares "
+            "history with HEAD, so committed work cannot be found. Ask the master."
+        )
     diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
     changed: set[str] = set()
     for staged in ((), ("--cached",)):
@@ -113,7 +123,7 @@ def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
 
 
 def _normal(path: str, root: Path) -> str:
-    text = path.strip().replace("\\", "/")
+    text = path.strip().replace("\\", "/").removesuffix("/**")
     if os.path.isabs(text):
         text = os.path.relpath(os.path.realpath(text), os.path.realpath(root))
     return os.path.normpath(text).replace("\\", "/")
@@ -132,21 +142,28 @@ def _prefix(folder: Path) -> str:
         return ""
 
 
-def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
-    """The agent's registered worktree, else ``.worktrees/<agent>``, else the repository."""
-    candidates: list[Path] = []
-    if isinstance(registered, str) and registered.strip():
-        candidates.append(repo_root / registered.strip())
-    if Path(agent_id).name == agent_id:
-        candidates.append(repo_root / ".worktrees" / agent_id)
-    found = next((path for path in candidates if path.is_dir()), None)
-    if found is None:
+def _checkout(repo_root: Path, agent_id: str) -> Path:
+    """``.worktrees/<agent>`` when it is a worktree of this repository, else the repository.
+
+    Nothing the agent registers about itself is used.
+    """
+    tree = repo_root / ".worktrees" / agent_id
+    if Path(agent_id).name != agent_id or not (tree / ".git").is_file():
+        return repo_root
+    try:
+        listed = _git(repo_root, "worktree", "list", "--porcelain", allow=(128,)) or ""
+    except FileNotFoundError:
+        return repo_root
+    tops = {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    }
+    if tree.resolve() not in tops:
         return repo_root
     # A project below the top of its repository is that far down in a worktree too.
     below = _prefix(repo_root)
-    if below and not _prefix(found) and (found / below).is_dir():
-        return found / below
-    return found
+    return tree / below if below and (tree / below).is_dir() else tree
 
 
 def _digest(path: Path) -> str | None:
@@ -180,13 +197,12 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
             if task is None or any(p["status"] == "approved" for p in plans):
                 return None
             agent_id = str(task["assignee"] or gate["requested_by"])
-            agent = agents_repo.get_agent(conn, agent_id)
     except DatabaseNotFoundError:
         return None
-    metadata = agent["metadata"] if agent else {}
     try:
-        root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
-        changed = changed_files(root)
+        root = _checkout(state_dir.absolute().parent, agent_id)
+        # What is committed now is old: without a main branch, compare with HEAD.
+        changed = changed_files(root, since="HEAD")
         if changed is None:
             return None
         head = _commit(root, "HEAD")
@@ -247,14 +263,12 @@ def check_submission(state_dir: Path, task_id: str, author: str, reported: Seque
             if not approved:
                 return
             agent_id = str(task["assignee"] or author)
-            agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
     except DatabaseNotFoundError:
         return
-    metadata = agent["metadata"] if agent else {}
-    root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
+    root = _checkout(state_dir.absolute().parent, agent_id)
     changed = changed_files(root, since=baseline.get("head"))
     if changed is None:
         return
