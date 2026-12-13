@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 from importlib import resources
 from typing import Any
@@ -58,7 +59,7 @@ def build_join_prompt(
         "Talk to other agents only through agentplane. Ask and never guess. A command that "
         "fails twice: stop and tell the human.\n"
         "\n"
-        f"{_role_text(role, plane, quoted)}"
+        f"{_role_text(role, plane, quoted, aid)}"
         f"{skills}"
         "\n"
         "Each time `listen` exits:\n"
@@ -66,7 +67,7 @@ def build_join_prompt(
         "events wake you again), follow its `next:` lines, then start `listen` again.\n"
         "- Exit 2, timeout: start it again. Exit 3: a newer listener took over; start none.\n"
         "- If it returns at once with `0 new`, an item in your inbox still waits: reply to it or "
-        "close it. It stays? Ask the master; do not restart it over and over.\n"
+        "close it. It stays? Ask the master which command closes it; do not loop.\n"
         "\n"
         "Messages:\n"
         f"- Acknowledge: `{plane} reply --thread <id> --status working --eta <minutes> "
@@ -78,18 +79,20 @@ def build_join_prompt(
         "\n"
         "Lessons: something that would have saved you time goes to the master as one line: "
         "WHEN <what you meet> DO <what> BECAUSE <why>; PROOF <file:line or output>. "
-        "No lesson is fine; do not invent one.\n"
+        "None is fine. Earlier lessons: the context pack, or context --section knowledge.\n"
         "\n" + _closing(master, f" (module {module})" if module else "")
     )
 
 
-def _role_text(role: str, plane: str, aid: str) -> str:
+def _role_text(role: str, plane: str, aid: str, agent: str) -> str:
     """The text of ``role``; a role with no file of its own is a worker."""
     name = role if role in _ROLE_FILES else "worker"
     text = (resources.files("agentplane.roles") / f"{name}.md").read_text(encoding="utf-8")
     fills = {
         "{plane}": plane,
         "{agent}": aid,
+        # An id of only dots would name the worktree folder itself or its parent.
+        "{folder}": re.sub(r"[^A-Za-z0-9._-]+|^\.+$", "-", agent),
         "{submit_plan}": plan_command(aid, "<task>"),
         "{submit_work}": work_command(aid, "<task>"),
     }

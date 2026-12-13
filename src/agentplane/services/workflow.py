@@ -524,6 +524,7 @@ class WorkflowEngine:
                 state=new_state,
                 now=now,
             )
+            tickets.follow_task(conn, task_id, now=now)
             bus.publish(
                 conn,
                 channel="task",
@@ -579,6 +580,7 @@ class WorkflowEngine:
                 lease_owner=assignee,
                 now=now,
             )
+            tickets.follow_task(conn, task_id, now=now)
             changes = {
                 k: v
                 for k, v in (("assignee", assignee), ("reviewer", reviewer), ("qa_agent", qa_agent))
@@ -889,6 +891,7 @@ class WorkflowEngine:
                 )
             else:
                 raise ValueError(f"unsupported gate_type: {gate_type!r}")
+            tickets.follow_task(conn, task_id, now=now)
 
             return {
                 "gate": repo.get_gate(conn, gate_id),
@@ -1393,6 +1396,7 @@ class WorkflowEngine:
                 conn, task_id, state="cancelled", lease_owner=None, lease_expires_at=None, now=now
             )
             self._recompute_goal_in_tx(conn, task["goal_id"], actor, now=now)
+            tickets.follow_task(conn, task_id, now=now)
             bus.publish(
                 conn,
                 channel="task",
