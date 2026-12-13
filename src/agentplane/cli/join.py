@@ -57,7 +57,7 @@ def build_join_prompt(
         f"- Once you have the answer, `{plane} thread close --id <id>` (an answered thread stays "
         "in your inbox until you close it).\n"
         "\n"
-        "Prefer `agentplane sync` and the session-start context pack over reading the whole repo "
+        f"Prefer `{plane} sync` and the session-start context pack over reading the whole repo "
         "by hand.\n"
         "\n"
         "When you are ready, reply with one line: ready"
