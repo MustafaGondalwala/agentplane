@@ -18,6 +18,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
 )
+from agentplane.api.goal_body import goal_arguments, goal_status
 from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ProjectIdInUseError,
@@ -38,6 +39,13 @@ from agentplane.services.ports import (
     KnowledgeSink,
     ListenerHealth,
     ListenerHealthFactory,
+)
+from agentplane.services.pulls import PullService
+from agentplane.services.roles import (
+    HumanVia,
+    change_setting,
+    grant_tier,
+    register_agent,
 )
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
@@ -262,7 +270,7 @@ class ApiRouter:
         del routes
 
         if tail == ["agents"]:
-            return self._handle_agents(resolved, method, body)
+            return self._handle_agents(resolved, method, body, auth)
         if (
             len(tail) == 4
             and tail[0] == "agents"
@@ -278,6 +286,23 @@ class ApiRouter:
             return {
                 "agent": talk_svc.post_status(tail[1], status_val, note=str(body.get("note") or ""))
             }
+
+        if (
+            len(tail) == 4
+            and tail[0] == "agents"
+            and tail[2:] == ["actions", "grant"]
+            and method == "POST"
+        ):
+            with write_connection(sdir) as conn:
+                return {
+                    "agent": grant_tier(
+                        conn,
+                        tail[1],
+                        str(body.get("tier") or ""),
+                        human_via=_human_via(auth),
+                        now=iso(self._clock()),
+                    )
+                }
 
         if tail == ["threads"]:
             if method == "GET":
@@ -340,12 +365,14 @@ class ApiRouter:
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
             return self._handle_work(resolved, method, tail, qs, body)
+        if tail == ["goals"]:
+            return self._handle_goals(wf_svc, method, qs, body, auth)
         if tail[0] == "tasks":
             return self._handle_tasks(wf_svc, resolved.repo_path, method, tail, qs, body, auth)
         if tail[0] == "gates":
             return self._handle_gates(wf_svc, method, tail, qs, body, auth)
         if tail == ["settings"]:
-            return self._handle_settings(sdir, method, body)
+            return self._handle_settings(sdir, method, body, auth)
         if tail == ["health"] and method == "GET":
             return {
                 "health": controller.status(
@@ -408,7 +435,7 @@ class ApiRouter:
         raise NotFoundError(f"unknown controller action: {action}")
 
     def _handle_agents(
-        self, resolved: ResolvedProject, method: str, body: dict[str, Any]
+        self, resolved: ResolvedProject, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
         sdir = resolved.state_dir
         if method == "GET":
@@ -425,17 +452,18 @@ class ApiRouter:
                 raise InvalidTransitionError("agent_id is required")
             now = iso(self._clock())
             with write_connection(sdir) as conn:
-                agents_repo.upsert_agent(
+                register_agent(
                     conn,
                     agent_id=aid,
                     role=str(body.get("role") or "coding"),
-                    tier=str(body.get("tier") or "worker"),
-                    parent_agent=body.get("parent_agent"),
+                    tier=str(body.get("tier") or "") or None,
+                    parent_agent=body.get("parent_agent") or None,
                     runtime=str(body.get("runtime") or "cli"),
                     session_ref=body.get("session_ref"),
                     status=str(body.get("status") or "idle"),
                     owned_paths=list(body.get("owned_paths") or []),
                     metadata=dict(body.get("metadata") or {}),
+                    human_via=_human_via(auth),
                     now=now,
                 )
                 row = agents_repo.get_agent(conn, aid)
@@ -608,6 +636,23 @@ class ApiRouter:
                 return {"ticket": svc.reject(tid, actor, reason=str(body.get("reason") or ""))}
         raise NotFoundError(f"unknown tickets route: {method} /{'/'.join(tail)}")
 
+    def _handle_goals(
+        self,
+        svc: WorkflowEngine,
+        method: str,
+        qs: Mapping[str, list[str]],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        if method == "GET":
+            status = goal_status(_first_qs(qs, "status"))
+            return {"goals": svc.list_goals(status=status), "next": None}
+        if method == "POST":
+            fields = goal_arguments(body)
+            creator = _caller(body, "created_by", auth)
+            return {"goal": svc.create_goal(created_by=creator, **fields)}
+        raise NotFoundError(f"unknown goals route: {method} /goals")
+
     def _handle_tasks(
         self,
         svc: WorkflowEngine,
@@ -644,6 +689,10 @@ class ApiRouter:
                 }
         if len(tail) == 2 and method == "GET":
             return {"task": svc.get_task(tail[1])}
+        if len(tail) >= 3 and tail[2] == "pulls":
+            return self._handle_pulls(
+                PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
+            )
         if len(tail) == 4 and tail[2] == "actions" and method == "POST":
             tid, action = tail[1], tail[3]
             if action == "assign":
@@ -705,6 +754,43 @@ class ApiRouter:
                 }
         raise NotFoundError(f"unknown tasks route: {method} /{'/'.join(tail)}")
 
+    def _handle_pulls(
+        self,
+        svc: PullService,
+        method: str,
+        tail: list[str],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        tid = tail[1]
+        for key in ("actor", "title", "head_sha", "state", "ci", "verdict"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise ValueError(f"{key} must be a string")
+        if len(tail) == 3 and method == "GET":
+            return svc.records(tid)
+        if len(tail) == 3 and method == "POST":
+            number = body.get("number")
+            if type(number) is not int:
+                raise ValueError("number must be an integer")
+            return svc.link(
+                tid,
+                number,
+                by=_caller(body, "actor", auth),
+                title=body.get("title"),
+                head_sha=body.get("head_sha"),
+                state=body.get("state"),
+                ci=body.get("ci"),
+            )
+        if len(tail) == 6 and tail[4:] == ["actions", "verdict"] and method == "POST":
+            return svc.verdict(
+                tid,
+                int(tail[3]),
+                verdict=str(body.get("verdict") or ""),
+                head_sha=str(body.get("head_sha") or ""),
+                by=str(body.get("actor") or ""),
+            )
+        raise NotFoundError(f"unknown pulls route: {method} /{'/'.join(tail)}")
+
     def _handle_gates(
         self,
         svc: WorkflowEngine,
@@ -728,7 +814,7 @@ class ApiRouter:
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
 
     def _handle_settings(
-        self, state_dir: Path, method: str, body: dict[str, Any]
+        self, state_dir: Path, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
         if method == "GET":
             if not database_file(state_dir).exists():
@@ -747,9 +833,14 @@ class ApiRouter:
                 raise InvalidTransitionError("setting key is required")
             now = iso(self._clock())
             with write_connection(state_dir) as conn:
-                settings_repo.set_setting(conn, key, value, now=now)
+                change_setting(conn, key, value, human_via=_human_via(auth), now=now)
             return {"key": key, "value": value}
         raise NotFoundError(f"unknown settings method: {method}")
+
+
+def _human_via(auth: str | None) -> HumanVia | None:
+    """Only a dashboard session is the human over HTTP."""
+    return "dashboard" if auth == "session" else None
 
 
 def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:

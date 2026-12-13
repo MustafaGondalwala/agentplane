@@ -229,7 +229,7 @@ Board columns are a UI grouping of `TASK_STATES`, not states of their own:
 
 **`PullRequestRecords`** (M13; shown on Gate 2 and in task detail):
 - `prs[]`: `{number, title, state (draft | ready | merged | closed), head_sha, ci: {status (pending | pass | fail), checks[]}, reviews[]: {reviewer, verdict (approved | changes_requested), head_sha, at}, qa: {verdict (PASS | FAIL | none), head_sha, at} | null, stale: bool}`
-- `gate2_ready: bool`, `gate2_blockers[]` (text reasons: draft, no current PASS, CI failing, stale verdict). The UI shows the reasons, it does not compute them.
+- `gate2_ready: bool`, `gate2_blockers[]` (text reasons: draft, no current PASS, CI failing, stale verdict). The UI shows the reasons, it does not compute them. A task with no linked PR has `gate2_ready: true` and no blockers; when PRs are linked, at least one must not be closed.
 - Refresh: `review.recorded`, `qa.verdict`, `pr.*`.
 
 Writes: `link_pr(task, number)`, `decide_gate(gate, decision, note, expected_head_sha?)`. The server refuses a Gate 2 approval when `gate2_blockers` is non-empty, and the UI shows the refusal text.

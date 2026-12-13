@@ -18,6 +18,7 @@ __all__ = [
     "get_agent",
     "list_agents",
     "set_status_and_metadata",
+    "set_tier",
     "touch_agent",
     "upsert_agent",
 ]
@@ -188,3 +189,8 @@ def set_status_and_metadata(
         "metadata_json = ?, last_seen = ? WHERE agent_id = ?",
         (status, metadata_json, now, agent_id),
     )
+
+
+def set_tier(conn: sqlite3.Connection, agent_id: str, tier: str) -> None:
+    """Store a registered agent's tier. Who may do so is decided in ``services.roles``."""
+    conn.execute("UPDATE agents SET tier = ? WHERE agent_id = ?", (tier, agent_id))

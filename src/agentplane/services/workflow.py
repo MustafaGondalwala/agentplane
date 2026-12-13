@@ -24,6 +24,7 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
+from agentplane.domain.pulls import gate2_blockers
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
     GOAL_STATUSES,
@@ -45,6 +46,7 @@ from agentplane.storage.db import (
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import workflow as repo
 
@@ -873,6 +875,10 @@ class WorkflowEngine:
     ) -> None:
         task_id = task["task_id"]
         if decision == "approved":
+            # Linked pull requests must all be cleared; a task without one is allowed (M13).
+            blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
+            if blockers:
+                raise ValueError(f"Gate 2 cannot be approved: {'; '.join(blockers)}")
             repo.set_task_state_and_lease(
                 conn, task_id, state="done", lease_owner=None, lease_expires_at=None, now=now
             )

@@ -84,7 +84,7 @@ def test_goal_is_planned_dispatched_and_closed(
     plane.register(project, MASTER, tier="master")
     for agent in (LEAD, "ap-review", "ap-qa"):
         plane.register(project, agent, parent=MASTER)
-    plane.api("POST", project, "settings", {"key": "master_address", "value": MASTER})
+    plane.set_setting(project, "master_address", MASTER)
 
     # Only an agent with a live listener is proposed as an owner.
     listeners = repo / ".agentplane" / "listeners"

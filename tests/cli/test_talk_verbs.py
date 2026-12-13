@@ -54,7 +54,11 @@ def test_thread_extend_is_for_a_master_or_a_human_at_a_terminal(
 ) -> None:
     for agent in ("a", "b"):
         assert run("", "agent", "register", "--id", agent)[0] == 0
-    assert run("", "settings", "set", "master_address", "master")[0] == 0
+    # Only the human may grant rights: these run as at an interactive terminal.
+    with monkeypatch.context() as patch:
+        patch.setattr(sys.stdin, "isatty", lambda: True)
+        assert run("", "settings", "set", "master_address", "master")[0] == 0
+        assert run("", "agent", "register", "--id", "master", "--tier", "master")[0] == 0
     rc, thread = run("a", "ask", "--to", "b", "--question", "ready?")
     assert rc == 0, thread
     tid = thread["thread_id"]

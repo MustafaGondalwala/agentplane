@@ -41,7 +41,6 @@ export function GateDecision({
   let approveReason: string | null = null;
   if (unknown) approveReason = "Gate decision is disabled until the records load.";
   else if (blockers.length > 0) approveReason = blockers.join("; ");
-  else if (noPrs) approveReason = "Gate 2 needs at least one pull request.";
   else if (notReady) approveReason = "Gate 2 is not ready.";
   const head = expectedHead(records);
 
@@ -54,6 +53,7 @@ export function GateDecision({
         Project {projectName}. The approve button stays visible when it cannot be used.
         {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
       </p>
+      {noPrs ? <p class="muted">No pull request is linked to this task.</p> : null}
       {approveReason && gate === 2 ? <p class="banner banner--warn">▲ {approveReason}</p> : null}
       <div class="cluster">
         {CHOICES.map((item) => {
