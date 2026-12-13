@@ -88,7 +88,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `checks`: `{blueprint_approved (bool), last_test_gate: {status, duration_s, at} | null}`.
 - `resources`: `{memory_free_gb, load_1m, cpus, disk_free_gb}` (system, not project). Optional adapters later.
 - `recent[]`: last 10 events, `{ts, kind, summary}`.
-- Refresh: `task.*`, `gate.*`, `controller.reconciled`, `listener.*`, `system` events for resources (every 15 s, no event).
+- Refresh: `task.*`, `gate.*`, `controller.reconciled`, `listener.*`, `system` events for resources (every 10 s, no event).
 
 ### 3.3 Controller (M14)
 
@@ -96,7 +96,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status (idle | busy | blocked; set by the agent, proposed), observed_state (active | quiet | offline; derived by the monitor, proposed), mismatch_text (text or null), heavy_job: bool (local-ml lease; a badge, not a status), inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
 - Monitor-to-`observed_state` mapping (proposed): monitor `busy`, `in_tool` -> `active`; `idle`, `stale` -> `quiet` (`stale` also triggers the `stale` rule violation); `offline`, `unknown` -> `offline`.
 - `summary`: `{violations, quarantined, last_reconcile_at, stale: bool}`
-- Refresh: `listener.*`, `tool.*`, `agent.status_changed`, `ask.*`, `ticket.*`, `controller.reconciled` (every 15 s).
+- Refresh: `listener.*`, `tool.*`, `agent.status_changed`, `ask.*`, `ticket.*`, `controller.reconciled` (every 10 s).
 - Sort fixed by the server (violations, then agent id). The UI does not reorder rows while one is expanded.
 
 **Actions (writes)**: `nudge(agent)`, `alert(agent)`, `escalate(item, to: master | human, note)`, `quarantine(agent, note)`, `release(agent, note)`. Each returns the new row state.
@@ -122,7 +122,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 **`health.items[]`** (work items feeding overdue ETA and policy findings):
 - `item_id`, `kind` (`agent` | `thread` | `ticket` | `task` | `gate`), `owner`, `status`, `health`, `eta_at`, `priority`, `blocked_by`, `next_step`, `next_actor`, `auto_action`, `details`, `updated_at`
 - The page lists every item whose `health` is not `ok`, with `next_step` and `details`
-- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`
+- Other values: `deaf`, `quiet`, `mismatch`, `escalated`, `waiting_qa`, `waiting_human`, `waiting_review` (a task in review waits for the agent that may record the verdict), `reviewer_deaf` (that agent has no listener)
 - Overdue ETAs: `health === "overdue_eta"` with `eta_at` set
 - Policy findings: `health` in `unowned_paths` | `wrong_worktree` | `wrong_project` | `pr_not_draft` (`details` is an object such as `{paths, rule}`; the UI prints every key except `rule`)
 - Sources: `pr_not_draft` comes from the task's linked pull requests (ready without a QA PASS on the current head); `unowned_paths` from the files named at submit-work. `wrong_worktree` and `wrong_project` fire only when a client reports `worktree` or `bound_project` metadata at register, and no agentplane client does in 1.0.0. A wrong project is refused at the MCP and CLI boundary

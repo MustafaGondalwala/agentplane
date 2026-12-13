@@ -104,3 +104,22 @@ to the approve button.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
+
+## When a task waits for a reviewer
+
+The daemon sweeps every project every 10 seconds (`agentplane serve --interval`). When a task is in `in_review` and still lacks a code review or a QA test, the controller adds an item `<task>:code_review` or `<task>:qa_test` to its plan. It names the agent that may record that verdict, using the same rules as `task submit-review` and `task submit-qa`. QA by the code reviewer waits until the review has passed.
+
+- After 5 minutes the controller wakes that agent. The wake message names the task, so the agent's `next:` line prints the exact command. Change the wait with the setting `controller_review_wait_min`.
+- Repeats follow the usual cooldown (`controller_nudge_cooldown_min`) and escalation (`controller_max_nudges`). A master that is nudged this many times without acting is escalated to the human.
+- A verdict that no agent may record is shown as `waiting_human` and nobody is nudged: the human runs the command in their own terminal.
+- If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
+
+A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
+
+The wait for QA starts again when the code review passes. The master is a registered master-tier agent (for example `master-1`), not the `master_address` alias. With
+more than one, it is the master that created the task when that one is live (not offline, stale or
+quarantined), else the live master active most recently. With none live, it is the one active most recently
+that is not offline or quarantined, and the first registered one only when no activity is known. A verdict of the other
+kind starts a new cycle for a still-pending item, so its nudge and escalation counts restart.
+
+An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.

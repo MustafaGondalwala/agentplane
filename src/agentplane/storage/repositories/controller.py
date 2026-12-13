@@ -177,6 +177,25 @@ def open_tasks_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def review_wait_since(conn: sqlite3.Connection, task_id: str) -> tuple[str, int] | None:
+    """When the task last waited on a reviewer, as ``(ts, seq)`` of the latest wait event.
+
+    The latest submit-work or review event starts a new wait; its seq names the cycle.
+    """
+    row = conn.execute(
+        "SELECT ts, seq FROM events "
+        "WHERE task_id = ? AND kind IN ('task.ready_for_review', 'review.recorded') "
+        "ORDER BY seq DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return (str(row["ts"]), int(row["seq"])) if row else None
+
+
+def clear_nudge(conn: sqlite3.Connection, nudge_key: str) -> None:
+    """Forget a nudge record so the next nudge for that key starts counting again."""
+    conn.execute("DELETE FROM controller_nudges WHERE nudge_key = ?", (nudge_key,))
+
+
 def open_tickets_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Return non-terminal tickets for controller inspection."""
     rows = conn.execute(

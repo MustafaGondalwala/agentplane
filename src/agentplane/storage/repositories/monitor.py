@@ -8,6 +8,7 @@ from typing import Any
 
 __all__ = [
     "active_agents",
+    "agents_with_open_work",
     "all_agents",
     "all_presence",
     "clear_alert",
@@ -160,6 +161,17 @@ def finished_agent_ids(conn: sqlite3.Connection) -> set[str]:
         "SELECT agent_id FROM agents WHERE status IN ('quarantined', 'offline')"
     ).fetchall()
     return {str(r["agent_id"]) for r in rows}
+
+
+def agents_with_open_work(conn: sqlite3.Connection) -> set[str]:
+    """Agents that own an unfinished task or ticket, or must still review a task in review."""
+    rows = conn.execute(
+        "SELECT assignee AS a FROM tasks WHERE state NOT IN ('done', 'cancelled') "
+        "UNION SELECT reviewer FROM tasks WHERE state = 'in_review' "
+        "UNION SELECT qa_agent FROM tasks WHERE state = 'in_review' "
+        "UNION SELECT owner FROM tickets WHERE state NOT IN ('closed', 'rejected')"
+    ).fetchall()
+    return {str(r["a"]) for r in rows if r["a"]}
 
 
 def active_agents(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:

@@ -509,7 +509,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_serve = add(sub, "serve", help="Run the local daemon")
     sp_serve.add_argument("--port", type=int)
     sp_serve.add_argument("--rotate", action="store_true")
-    sp_serve.add_argument("--interval", type=float, default=15.0)
+    sp_serve.add_argument("--interval", type=float, default=10.0)
     sp_serve.add_argument(
         "--detach",
         action="store_true",

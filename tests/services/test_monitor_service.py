@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agentplane.services import monitor, talk
+from agentplane.services import monitor, talk, workflow
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, sessions, settings
 
@@ -272,3 +272,26 @@ def test_bg_crashed_host_and_adr0004_status_view(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         assert len(monitor.inbox_items(conn, "master")) == 1
         assert monitor.inbox_items(conn, "ap-core") == []
+
+
+def _stale_alerts(tmp_path: Path, clock: Clock) -> list[Any]:
+    down = StubListenerHealth({"ap-core": {"health": "down", "down_since": START.isoformat()}})
+    res = monitor.sweep(state_dir=tmp_path, clock=clock, listener_health=down)
+    return [a for a in res["opened"] if "stale" in str(a)]
+
+
+def test_idle_agent_with_no_open_work_is_not_flagged_stale(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    clock.advance(120)
+    assert _stale_alerts(tmp_path, clock) == []
+
+
+def test_idle_agent_with_open_task_is_flagged_stale(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = workflow.WorkflowEngine(tmp_path, clock=Clock(), knowledge=_NullKnowledge())
+    task = wf.create_task("Open", "Open")
+    wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
+    clock = Clock()
+    clock.advance(120)
+    assert _stale_alerts(tmp_path, clock) != []

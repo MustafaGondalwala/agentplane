@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.services import talk
-from agentplane.services.roles import is_moderator, qa_agent
-from agentplane.services.workflow import latest_verdicts, may_review, required_reviewer
+from agentplane.services.roles import is_moderator, qa_agent, registered_master
+from agentplane.services.workflow import pending_reviews
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events
@@ -70,13 +70,8 @@ def _verdict_command(agent: str, verb: str, task_id: str) -> str:
     return _cmd(agent, f'task {verb} --id {task_id} --verdict pass --summary "<summary>"')
 
 
-def _master_id(conn: sqlite3.Connection, me: str) -> str:
-    if is_moderator(conn, me) and me != "human":
-        return me
-    for row in agents_repo.list_agents(conn):
-        if row["tier"] == "master":
-            return str(row["agent_id"])
-    return "master-1"
+def _master_id(conn: sqlite3.Connection, me: str, created_by: str | None = None) -> str:
+    return registered_master(conn, me, created_by=created_by) or "master-1"
 
 
 def _last_gate(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
@@ -151,16 +146,8 @@ def _master_hears(
 def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
     """Who records each verdict still missing; QA by the reviewer waits for the review."""
     task_id = str(task["task_id"])
-    passed = latest_verdicts(conn, task_id)
-    reviewer = required_reviewer(conn, task, "code_review") or master
     lines: list[Line] = []
-    for kind, verb in (("code_review", "submit-review"), ("qa_test", "submit-qa")):
-        if kind in passed:
-            continue
-        named = reviewer if kind == "code_review" else required_reviewer(conn, task, kind)
-        who = named if named and may_review(conn, task, named, kind) else None
-        if kind == "qa_test" and "code_review" not in passed and who in (None, reviewer):
-            continue
+    for _kind, verb, who in pending_reviews(conn, task, master):
         if who is None:
             lines.append(
                 (
@@ -185,7 +172,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     task = repo.get_task(conn, task_id)
     if task is None:
         return []
-    master = _master_id(conn, me)
+    master = _master_id(conn, me, str(task["created_by"] or ""))
     worker = str(task["assignee"] or "")
     state = task["state"]
     show = _cmd(worker or master, f"task show --id {task_id}")
