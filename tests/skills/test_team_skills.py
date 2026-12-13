@@ -68,14 +68,38 @@ def test_every_command_in_steps_parses_with_the_real_parser(name: str) -> None:
         parser.parse_args(argv[1:])  # an unknown command or flag exits with an error
 
 
+# Sensible values for the placeholders a knowledge report uses.
+_KNOWLEDGE_VALUES = {
+    "module or general": "cli",
+    "module": "cli",
+    "file": "src/agentplane/cli/join.py",
+    "file2": "tests/cli/test_join_commands.py",
+    "first line": "1",
+    "last line": "2",
+    "short title": "Check the report with the validator",
+    "one line": "A short title",
+    "what to do and why": "Run the validator before you hand in",
+    "what the next agent should know": "Run the validator before you hand in",
+    "tests": "pytest passed",
+    "summary": "Review fixes",
+    "reason": "Nothing new to add",
+}
+
+
+def _fill(command: str) -> str:
+    def value(match: re.Match[str]) -> str:
+        return _KNOWLEDGE_VALUES.get(match.group(1), "text")
+
+    return re.sub(r"<([^>]+)>", value, command)
+
+
 def test_every_knowledge_report_in_a_skill_passes_the_real_validator() -> None:
     reports = []
     for name in SKILL_NAMES:
         for command in _steps_commands(skill_text(name)):
             if "--knowledge-json" not in command:
                 continue
-            filled = PLACEHOLDER.sub("1", command)
-            argv = shlex.split(filled)
+            argv = shlex.split(_fill(command))
             reports.append(argv[argv.index("--knowledge-json") + 1])
     assert len(reports) == 2  # test-and-submit and hand-over-knowledge
     for raw in reports:

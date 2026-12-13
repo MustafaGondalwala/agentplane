@@ -18,7 +18,7 @@ description: Use before you touch a file, to see who else is working and what is
 agentplane --as <your-id> agent list
 ```
 
-2. See each agent's declared status and what the plane has observed of it:
+2. See all agents: their declared status, and whether each one is listening:
 
 ```sh
 agentplane --as <your-id> status
