@@ -178,6 +178,22 @@ def _prefix(folder: Path) -> str:
         return ""
 
 
+def _refuse_unreadable(repo_root: Path, folder: Path) -> None:
+    """Refuse when the agent's folder holds files that git can no longer compare.
+
+    Skipping it would check another checkout and accept what lies in this one.
+    """
+    if not folder.is_dir() or (folder / ".git").exists():
+        return
+    left_behind = folder.parent == repo_root / ".worktrees" and any(folder.iterdir())
+    if left_behind or folder.resolve() in worktrees(repo_root):
+        raise ValueError(
+            f"cannot check the changed files: {folder} has no .git file, so git cannot read "
+            f"it. Nothing was submitted. next: run 'git worktree repair {folder}', or ask "
+            "the master before moving the folder."
+        )
+
+
 def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
     """The agent's worktree of this repository, else the repository.
 
@@ -189,6 +205,8 @@ def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
         candidates.append(repo_root / registered.strip())
     if Path(agent_id).name == agent_id:
         candidates.append(repo_root / ".worktrees" / agent_id)
+    for path in candidates:
+        _refuse_unreadable(repo_root, path)
     candidates = [path for path in candidates if (path / ".git").exists()]
     if not candidates:
         return repo_root
@@ -373,6 +391,20 @@ def _overlapped(other: dict[str, Any], since: str | None) -> bool:
     return start is not None and end is not None and end > start
 
 
+def _run_tree(repo_root: Path, folder: Path | None) -> Path | None:
+    """The top of the worktree of this repository that ``folder`` lies in, if it does."""
+    if folder is None or not folder.is_dir():
+        return None
+    top = _read(folder, "rev-parse", "--show-toplevel")
+    if not top or not top.strip():
+        return None
+    tree = Path(top.strip()).resolve()
+    if tree not in worktrees(repo_root):
+        return None
+    below = _prefix(repo_root)
+    return tree / below if below and (tree / below).is_dir() else tree
+
+
 def _refusal(
     task_id: str, outside: Sequence[str], unlisted: Sequence[str], author: str, master: str
 ) -> str:
@@ -400,21 +432,29 @@ def _refusal(
 
 
 def check_submission(
-    state_dir: Path, task_id: str, author: str, reported: Sequence[str]
-) -> str | None:
-    """Raise ``ValueError`` when the checkout changed more than was planned or listed.
+    state_dir: Path,
+    task_id: str,
+    author: str,
+    reported: Sequence[str],
+    *,
+    folder: Path | None = None,
+) -> tuple[str | None, Path | None]:
+    """Raise ``ValueError`` when a checkout changed more than was planned or listed.
 
-    Returns a warning when something could not be checked. A task that is not in progress,
-    or has no approved plan, is left to the caller.
+    The agent's own checkout is always checked. ``folder`` is where the command was run:
+    its worktree is checked as well when it is one of this repository and holds work of
+    the task, so no folder to stand in leaves the agent's own unchecked. Returns a warning
+    when something could not be checked, and the folder of the work. A task that is not
+    in progress, or has no approved plan, is left to the caller.
     """
     try:
         with read_connection(state_dir) as conn:
             task = repo.get_task(conn, task_id)
             if task is None or task["state"] != "in_progress":
-                return None
+                return None, None
             approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
             if not approved:
-                return None
+                return None, None
             agent_id = str(task["assignee"] or author)
             agent = agents_repo.get_agent(conn, agent_id)
             master = master_address(conn)
@@ -422,45 +462,73 @@ def check_submission(
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
     except DatabaseNotFoundError:
-        return None
+        return None, None
     entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
     names = [str(p) for p in reported if str(p).strip()]
     repo_root = state_dir.absolute().parent
-    root = _checkout(repo_root, agent_id, _registered_worktree(agent))
-    found = _new_changes(root, baseline)
-    if root != repo_root and not (found and found[0]):
+
+    def holds_work(tree: Path, changes: tuple[set[str], bool] | None) -> bool:
+        mine = [_normal(p, tree) for p in (*entries, *names)]
+        return changes is not None and any(_planned(p, mine) for p in changes[0])
+
+    own = _checkout(repo_root, agent_id, _registered_worktree(agent))
+    own_found = _new_changes(own, baseline)
+    if own != repo_root and not (own_found and own_found[0]):
         # An unused worktree beside work done in the repository: check the repository.
         there = _new_changes(repo_root, baseline)
-        mine = [_normal(p, repo_root) for p in (*entries, *names)]
-        if there and any(_planned(p, mine) for p in there[0]):
-            root, found = repo_root, there
-    if found is None:
+        if holds_work(repo_root, there):
+            own, own_found = repo_root, there
+    checked = {own: own_found}
+    root = own
+    run = _run_tree(repo_root, folder)
+    if run and run != own:
+        found = _new_changes(run, baseline)
+        if holds_work(run, found):
+            root = run
+            # The repository is everyone's: without work of this task it is not the agent's.
+            if own == repo_root and not holds_work(own, own_found):
+                checked = {}
+            checked[run] = found
+    seen = {tree: found for tree, found in checked.items() if found is not None}
+    if not seen:
         if not _without_commit(root):
-            return None
+            return None, root
         return (
             "nothing was checked: the repository has no commit, and no file list was recorded "
             "at approval."
-        )
-    changed, commits_checked = found
-    plan = [_normal(p, root) for p in entries]
-    listed = {_normal(p, root) for p in names}
-    elsewhere = [
-        _normal(str(p), root)
-        for o in others
-        if _overlapped(o, approved_at)
-        for p in o["files_to_touch"]
-        if str(p).strip()
-    ]
-    changed = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
-    outside = sorted(p for p in changed if not _planned(p, plan))
-    unlisted = sorted(p for p in changed if p not in listed and p not in outside)
-    if outside or unlisted:
+        ), root
+    outside: set[str] = set()
+    unlisted: set[str] = set()
+    refused: list[str] = []
+    for tree, (changed, _) in seen.items():
+        plan = [_normal(p, tree) for p in entries]
+        listed = {_normal(p, tree) for p in names}
+        elsewhere = [
+            _normal(str(p), tree)
+            for o in others
+            if _overlapped(o, approved_at)
+            for p in o["files_to_touch"]
+            if str(p).strip()
+        ]
+        mine = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
+        here_outside = {p for p in mine if not _planned(p, plan)}
+        here_unlisted = {p for p in mine if p not in listed and p not in here_outside}
+        if here_outside or here_unlisted:
+            refused.append(f"{tree} ({head_of(tree)[0] or 'no branch'})")
+        outside |= here_outside
+        unlisted |= here_unlisted
+    if refused:
         if not may_see:
             raise PermissionError("only the assignee, a master or the human may submit this work")
-        raise ValueError(_refusal(task_id, outside, unlisted, author, master))
+        refusal = _refusal(task_id, sorted(outside), sorted(unlisted), author, master)
+        raise ValueError(
+            f"{refusal}\nChecked: {', '.join(refused)}. To check another folder of this "
+            "repository, run submit-work inside it."
+        )
+    commits_checked = all(checked_commits for _, checked_commits in seen.values())
     if commits_checked:
-        return None
+        return None, root
     return (
         "commits were not checked: no origin/HEAD, main or master branch, and no commit "
         "recorded at approval, to compare with. Only uncommitted files were checked."
-    )
+    ), root

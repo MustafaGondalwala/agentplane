@@ -1496,7 +1496,8 @@ def _run_command(
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
         pulls = PullService(sdir, clock=clock)
-        return 0, task_verbs.run(args, wf, pulls, actor=_identity(args, env)), resolved
+        done = task_verbs.run(args, wf, pulls, actor=_identity(args, env), folder=cwd)
+        return 0, done, resolved
 
     if cmd == "usage":
         return 0, usage.report(sdir, days=args.days, clock=clock), resolved
