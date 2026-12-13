@@ -24,6 +24,15 @@ For each answer: its message id, time, agent, client, model and four counts (inp
 output). Nothing else: no prompt, answer, tool text, file path or command line. It stays in the project
 database on this machine and is deleted after 90 days.
 
+## On the dashboard
+
+The Health page has a Token use section: each agent's counts of the last 7 days, or "not measured" with the
+reason, and which readers are on. A count the app does not give reads "unknown".
+
+The Antigravity reader has only been run on made-up files: the shape of its real transcript, and that the id its
+hook reports is the name of the transcript folder, are not proven. To check, turn the setting on and see that
+one bound chat gets a count.
+
 ## Tokens per task
 
 `agentplane usage` also lists the tasks worked on in those days, and the task page of the dashboard shows the

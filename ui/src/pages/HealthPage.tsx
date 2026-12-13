@@ -1,6 +1,7 @@
 import { loadProjectHealth } from "../api/client";
 import type { HealthAgent, HealthAlert, HealthItem, LoadPhase, ProjectHealthModel } from "../api/types";
 import { useRead } from "../api/useRead";
+import { AgentUsage } from "../components/AgentUsage";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { ageBetween, formatTime } from "../format";
 import { useProject } from "../project-context";
@@ -243,13 +244,16 @@ export function HealthPage() {
     (model) => model.generated_at || model.as_of,
   );
   return (
-    <HealthView
-      projectName={name}
-      phase={read.phase}
-      model={read.data}
-      error={read.error}
-      asOf={read.asOf ? formatTime(read.asOf) : null}
-      onRetry={read.retry}
-    />
+    <div class="stack">
+      <HealthView
+        projectName={name}
+        phase={read.phase}
+        model={read.data}
+        error={read.error}
+        asOf={read.asOf ? formatTime(read.asOf) : null}
+        onRetry={read.retry}
+      />
+      <AgentUsage />
+    </div>
   );
 }

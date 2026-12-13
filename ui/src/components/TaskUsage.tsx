@@ -22,7 +22,7 @@ export function TaskUsagePanel({ usage }: { usage: TaskUsage }) {
             ))}
           </dl>
           {usage.partial ? (
-            <p>Partial: some of the time on this task has no count that can be tied to it.</p>
+            <p>Partial: some counts for this task are missing.</p>
           ) : null}
         </>
       ) : (
