@@ -67,14 +67,15 @@ from agentplane.cli.project import (
     resolve_project,
     set_daemon_autostart,
 )
-from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import (
+    _new_link_hint,
     port_blocked,
     port_busy_detail,
     port_open,
     read_daemon_pid,
     start_detached,
 )
+from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
@@ -903,7 +904,9 @@ def _run_command(
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
         )
-        summary[_FOOTER] = _init_next_steps(repo, daemon, link.getvalue())
+        summary[_FOOTER] = _init_next_steps(
+            repo, daemon, link.getvalue(), autostart=summary["autostart"]
+        )
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -1583,6 +1586,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
         _doctor_client(resolved),
         _doctor_hooks(resolved),
         _doctor_autostart(config_path),
+        _doctor_dashboard(config_path),
         _doctor_listeners(resolved),
         _doctor_schema(resolved),
         _doctor_roles(resolved),
@@ -1602,6 +1606,23 @@ def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
             _NEXT_DETACH,
         )
     return _check("daemon", True, f"daemon running (pid {pid})", None)
+
+
+def _doctor_dashboard(config_path: Path | None) -> dict[str, Any]:
+    """The dashboard address of a running daemon, and what a human does for a new link.
+
+    The address is the base page only. A login link is never printed here (ADR-0002 §8).
+    """
+    pid = read_daemon_pid(config_path)
+    if pid is None:
+        return _check("dashboard", True, "no daemon running, so no dashboard", None)
+    port = configured_port(config_path)
+    return _check(
+        "dashboard",
+        True,
+        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(pid, port, config_path)}",
+        None,
+    )
 
 
 def _doctor_port(config_path: Path | None) -> dict[str, Any]:
@@ -1966,7 +1987,13 @@ def _init_files(repo: Path) -> tuple[list[str], list[str]]:
     return safe, check
 
 
-def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
+def _init_next_steps(
+    repo: Path,
+    daemon: Mapping[str, Any],
+    link: str,
+    *,
+    autostart: Mapping[str, Any] | None = None,
+) -> str:
     """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
     lines = [""]
     safe, check = _init_files(repo)
@@ -1976,6 +2003,13 @@ def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
         lines.append(
             "Check these for secrets before you commit, they hold more than init wrote: "
             + " ".join(check)
+        )
+    if autostart is not None and autostart.get("ok") and not autostart.get("skipped"):
+        # Installed without a question when --yes was given, so say it: it runs at every login.
+        lines.append(
+            "A login item now starts the daemon at every login. agentplane uninstall removes this "
+            "project's hook and MCP config, and the login item only when no other registered "
+            "project needs it."
         )
     lines.append("Next, in the chat that leads the work: agentplane join --role master")
     lines.append("Then in each worker chat:            agentplane join --role worker")

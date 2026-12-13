@@ -192,7 +192,9 @@ def start_detached(
             "ok": True,
             "already": True,
             "pid": existing,
-            "detail": f"daemon already running (pid {existing}); {hint}",
+            "detail": (
+                f"daemon already running (pid {existing}) at http://127.0.0.1:{running}/; {hint}"
+            ),
             "next": None,
         }
     if port_open(port):
