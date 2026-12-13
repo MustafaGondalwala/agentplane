@@ -171,7 +171,9 @@ Demon fixtures that point at `work/_dev/plane` are rewritten to `tmp_path` fixtu
 
 ## 4. Golden parity
 
-Before any PR is merged, expected outputs of the demon plane are recorded once from the snapshot copy, not from a live demon database. The new package must reproduce them after normalising ids and timestamps. Scenario: register, ask and reply, ticket raise and accept, task plan and gate, sync.
+Only the database schema is compared with a recorded golden: `tests/storage/test_schema_parity.py` checks migration 1 against `tests/storage/golden_schema_v1.json`.
+
+The end-to-end output parity test planned here (register, ask and reply, ticket raise and accept, task plan and gate, sync, compared with demon outputs after normalising ids and timestamps) was not built. No demon outputs were recorded, so behavioural parity with the demon plane is not verified by comparison.
 
 ## 5. Demon-specific items and how they are generalised
 
