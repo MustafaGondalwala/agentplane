@@ -10,6 +10,9 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - MCP is HTTP only (owner decision 2026-12-13, ADR-0009). `agentplane init` writes only the `agentplane` HTTP entry and removes the old `agentplane-stdio` entry it wrote earlier; `agentplane mcp` and `mcp/stdio.py` are removed and the command exits 2 with a message; `agentplane mcp-headers` names `agentplane serve --detach` when the daemon is down. The direct-database CLI fallback is unchanged.
 
 ### Fixed
+- MCP `plane_knowledge` `propose` saves the suggestion as a knowledge candidate instead of only publishing a bus event; a suggestion without a title, a summary or an evidence path that looks like a repository file is refused and the error names the missing field. The result says whether it was `saved`, `known` or `not_saved`.
+- A `held` verdict in a work report is recorded in `local/knowledge-use.jsonl` instead of being dropped; `entries.jsonl` is unchanged.
+- `init` ignores `knowledge/candidates.jsonl`, also on older projects on rerun. When git already tracks it, `init` prints the `git rm --cached` command and leaves git alone.
 - `task submit-work` no longer refuses work for untracked build and cache output such as `__pycache__`, and it now checks a repository that has no commit yet.
 - The `init` preview no longer prints values it did not write, such as tokens of other MCP servers in `.mcp.json`; it shows `***`.
 - `agentplane listen` no longer returns at once, over and over, for a ticket the owner has already acknowledged: it wakes again when the ETA passes or someone else acts on the ticket. The same holds for a thread where the asker adds a `working` note after the receiver answered.

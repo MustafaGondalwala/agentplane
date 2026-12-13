@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agentplane.domain.knowledge import KINDS
 from agentplane.domain.talk import REPLY_STATUSES
 from agentplane.domain.tickets import TICKET_STATES
 from agentplane.domain.workflow import GOAL_STATUSES, TASK_STATES
@@ -148,11 +149,17 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     _tool("plane_health", "Project health: the same object as the controller status."),
     _tool(
         "plane_knowledge",
-        "Propose a knowledge entry. Action: propose (title; optional summary).",
+        "Propose a knowledge entry. Action: propose. title, summary and evidence are required; "
+        "kind is optional. The result says candidate: saved, known or not_saved.",
         actions=("propose",),
         properties={
-            "title": _string("propose: what was learned, one line."),
-            "summary": _string("propose: the detail."),
+            "title": _string("propose: what was learned, one line. Required."),
+            "summary": _string("propose: the detail. Required."),
+            "evidence": _strings(
+                "propose: required. Repository files that show it, such as src/x.py "
+                "or src/x.py:10-12."
+            ),
+            "kind": _string("propose: optional. Default gotcha.", enum=KINDS),
         },
     ),
     _tool(
