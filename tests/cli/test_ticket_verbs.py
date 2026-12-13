@@ -156,3 +156,16 @@ def test_workers_and_unattended_human_claims_are_refused(
     monkeypatch.setattr(sys, "stdin", io.StringIO())
     rc, err = run("human", "ticket", *argv)
     assert err["code"] == "forbidden"
+
+
+def test_unassign_and_defer_from_the_cli(run: Any) -> None:
+    tid = _ok(
+        run, "qa", "report", "--title", "parked", "--severity", "minor", "--evidence", "src/a.py:1"
+    )["ticket_id"]
+    _ok(run, "master", "triage", "--id", tid, "--root-cause", "rc", "--acceptance", "works")
+    _ok(run, "master", "assign", "--id", tid, "--owner", "dev")
+    freed = _ok(run, "master", "unassign", "--id", tid, "--note", "owner left")
+    assert freed["state"] == "triaged"
+    assert freed["owner"] is None
+    parked = _ok(run, "master", "defer", "--id", tid, "--reason", "after 1.1")
+    assert parked["state"] == "deferred"
