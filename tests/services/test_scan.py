@@ -159,3 +159,22 @@ def test_file_symbols_lists_definitions_and_assigned_names(tmp_path: Path) -> No
     }
     assert file_symbols(tmp_path, "bad.py") is None
     assert file_symbols(tmp_path, "gone.py") is None
+
+
+def test_a_large_file_is_listed_but_not_read_and_max_files_caps(tmp_path: Path) -> None:
+    import subprocess
+
+    from agentplane.services.scan import run_scan
+
+    (tmp_path / "big.py").write_text("x = 1\n" * 300000, encoding="utf-8")
+    for i in range(5):
+        (tmp_path / f"f{i}.py").write_text("y = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    full = run_scan(tmp_path)
+    big = next(f for f in full.files if f.path == "big.py")
+    assert big.size > 1024 * 1024 and big.lines == 0
+    assert not any(s.path == "big.py" for s in full.symbols)
+    capped = run_scan(tmp_path, max_files=3)
+    assert len(capped.files) == 3
+    assert "capped at 3 of 6" in capped.warnings[0]
