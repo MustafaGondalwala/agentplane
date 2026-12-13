@@ -40,6 +40,6 @@ same numbers. They are worked out when you ask, from the stored counts and the t
 
 - Cursor keeps no token counts, so its agents are not measured. Nothing of Cursor's database is read.
 - Antigravity gives no cache write count, so that column is empty for it.
-- An agent that is not measured is listed with the reason.
+- An agent with no stored count is listed as not measured, with the reason.
 - Neither transcript format is a published interface. A line that cannot be read is skipped.
 - Turning the setting off stops the reading. Counts already stored are still deleted when they are 90 days old.

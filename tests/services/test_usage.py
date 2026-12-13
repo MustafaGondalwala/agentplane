@@ -409,3 +409,26 @@ def test_an_unbound_chat_is_told_how_to_bind(
     assert f"--session new-1 --runtime {runtime}" in start("new-1")
     assert "not bound" not in start("chat-1")
     assert start("bad id; rm -rf") == ""
+
+
+@pytest.mark.parametrize(
+    "counts", [{"usage": {"inputTokens": 500}}, {"input_tokens": "500", "output_tokens": None}]
+)
+def test_a_chat_whose_file_holds_no_count_stays_not_measured(
+    tmp_path: Path, counts: dict[str, Any]
+) -> None:
+    repo, home = _project(tmp_path, enabled=False)
+    _bind(repo, "w1", "ag-1", "antigravity", on=True)
+    line = {"step_index": 1, "created_at": "2026-12-13T12:00:00Z", **counts}
+    _antigravity(home, "ag-1", line)
+    usage.collect(repo / ".agentplane", clock=_clock, home=home)
+    report = usage.report(repo / ".agentplane", clock=_clock)
+    assert report["rows"] == [] and "w1" in report["not_measured"]
+    assert report["not_measured_reasons"]["w1"] == "no token count has been found for its chat"
+
+
+def test_a_binding_that_names_no_app_is_not_taken_for_claude_code(tmp_path: Path) -> None:
+    repo, _ = _project(tmp_path, enabled=False)
+    _bind(repo, "cursor-1", "x-1", "cli", on=True)
+    reason = usage.report(repo / ".agentplane", clock=_clock)["not_measured_reasons"]["cursor-1"]
+    assert reason.endswith("its binding names no app, and off: usage.read_transcripts")

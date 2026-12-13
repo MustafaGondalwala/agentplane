@@ -99,11 +99,8 @@ def totals(conn: sqlite3.Connection, since: str) -> list[dict[str, Any]]:
 
 
 def measured_agents(conn: sqlite3.Connection) -> set[str]:
-    """Agents with a bound chat whose transcript has been found."""
-    rows = conn.execute(
-        "SELECT DISTINCT s.agent_id FROM sessions s "
-        "JOIN usage_offsets o ON o.session_id = s.session_id"
-    ).fetchall()
+    """Agents with a stored count. A file that was read and held none does not make one."""
+    rows = conn.execute("SELECT DISTINCT agent_id FROM usage_messages").fetchall()
     return {str(row["agent_id"]) for row in rows}
 
 

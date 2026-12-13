@@ -121,8 +121,8 @@ def _antigravity_answer(session_id: str, line: bytes) -> Answer | None:
     """Like ``_answer``. The file has no answer id and no cache write count."""
     try:
         data = json.loads(line)
-        if "input_tokens" not in data and "output_tokens" not in data:
-            return None
+        if not any(isinstance(data.get(k), int) for k in ("input_tokens", "output_tokens")):
+            return None  # no count is not the same as none used
         step, model = data["step_index"], data.get("model")
         at = parse_iso(data["created_at"])
         if at is None or not isinstance(step, int) or not 0 <= step <= _MAX_COUNT:
@@ -244,12 +244,17 @@ def _reason(runtimes: set[str], *, claude: bool, antigravity: bool) -> str:
             "Cursor keeps no token counts; its context percentage is not read, because the "
             "link from a chat to Cursor's database is not verified"
         )
-    if _ANTIGRAVITY in runtimes:
-        if not antigravity:
-            return f"{ANTIGRAVITY_SETTING} is off"
-    elif not claude:
-        return f"{SETTING} is off"
-    return "no token count has been found for its chat"
+    found_none = "no token count has been found for its chat"
+    switched = {"claude": (SETTING, claude), _ANTIGRAVITY: (ANTIGRAVITY_SETTING, antigravity)}
+    known = [switched[runtime] for runtime in sorted(runtimes) if runtime in switched]
+    if known:
+        off = [name for name, on in known if not on]
+        return f"{off[0]} is off" if len(off) == len(known) else found_none
+    # A chat bound without naming its app: either setting may be the one that matters.
+    off = [name for name, on in switched.values() if not on]
+    if not off:
+        return found_none
+    return f"{found_none}; its binding names no app, and off: {', '.join(off)}"
 
 
 def _windows(events: Sequence[sqlite3.Row]) -> list[Window]:
