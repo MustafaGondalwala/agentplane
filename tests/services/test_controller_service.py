@@ -9,11 +9,10 @@ from typing import Any
 
 import pytest
 
-from agentplane.services import controller, monitor, talk, tickets, workflow
+from agentplane.services import controller, monitor, pulls, talk, tickets, workflow
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
-from agentplane.storage.repositories import workflow as wf_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -230,13 +229,14 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
     task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/agentplane/cli/"])
     wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
+    pr_svc = pulls.PullService(tmp_path, clock=clock)
+    pr_svc.link(task["task_id"], 7, by="ap-core", head_sha="abc", state="ready")
     _rewrite_agent(
         tmp_path,
         "ap-core",
         metadata={
             "worktree": str(tmp_path / "shared"),
             "bound_project": "other-board",
-            "pr_draft": False,
             "changed_files": ["src/agentplane/api/routes.py"],
         },
     )
@@ -246,7 +246,6 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
         metadata={
             "worktree": str(tmp_path / ".worktrees" / "ap-qa"),
             "bound_project": "demo",
-            "pr_draft": True,
             "changed_files": ["src/agentplane/cli/main.py"],
         },
     )
@@ -272,18 +271,8 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
     assert "ap-qa" not in by_owner
     assert "master" not in by_owner
     with write_connection(tmp_path) as conn:
-        wf_repo.insert_review(
-            conn,
-            review_id="rev_qa_pass",
-            task_id=task["task_id"],
-            reviewer="ap-qa",
-            kind="qa_test",
-            verdict="pass",
-            summary="qa passed",
-            findings_json="[]",
-            test_results_json="[]",
-            now=START.isoformat(),
-        )
+        conn.execute("UPDATE tasks SET qa_agent = 'ap-qa'")
+    pr_svc.verdict(task["task_id"], 7, verdict="PASS", head_sha="abc", by="ap-qa")
     cleared = controller.reconcile(
         tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
     )
@@ -291,3 +280,16 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
     assert "pr_not_draft" not in healths
     assert "wrong_worktree" in healths
     assert "unowned_paths" in healths
+
+    pr_svc.link(task["task_id"], 7, by="ap-core", head_sha="def")
+    moved = controller.reconcile(
+        tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
+    )
+    (k15,) = [item for item in moved["items"] if item["health"] == "pr_not_draft"]
+    assert k15["details"] == {"prs": [7], "tasks": [task["task_id"]], "rule": "K15"}
+
+    pr_svc.link(task["task_id"], 7, by="ap-core", state="draft")
+    drafted = controller.reconcile(
+        tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
+    )
+    assert not [item for item in drafted["items"] if item["health"] == "pr_not_draft"]

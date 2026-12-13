@@ -19,8 +19,8 @@ __all__ = [
     "open_tasks_for_reconcile",
     "open_threads_for_reconcile",
     "open_tickets_for_reconcile",
-    "passed_qa_task_ids",
     "quarantine_agent_rows",
+    "ready_pulls_of_open_tasks",
     "record_nudge",
     "release_agent_row",
     "replace_plan",
@@ -202,12 +202,15 @@ def open_gates_for_reconcile(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def passed_qa_task_ids(conn: sqlite3.Connection) -> set[str]:
-    """Return task ids that have a passing ``qa_test`` review (K15)."""
+def ready_pulls_of_open_tasks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Return the pull requests marked ready on unfinished tasks, with each assignee (K15)."""
     rows = conn.execute(
-        "SELECT task_id FROM reviews WHERE kind = 'qa_test' AND verdict = 'pass'"
+        "SELECT p.task_id, p.number, p.head_sha, p.qa_verdict, p.qa_head_sha, t.assignee "
+        "FROM task_pulls p JOIN tasks t ON t.task_id = p.task_id "
+        "WHERE p.state = 'ready' AND t.state NOT IN ('done', 'cancelled') "
+        "ORDER BY p.task_id, p.number"
     ).fetchall()
-    return {str(row["task_id"]) for row in rows}
+    return [dict(row) for row in rows]
 
 
 def changed_files_by_agent(conn: sqlite3.Connection) -> dict[str, list[str]]:
