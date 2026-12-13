@@ -38,6 +38,7 @@ from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
+from agentplane.services.scope import check_submission
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -1032,6 +1033,7 @@ class WorkflowEngine:
     ) -> dict[str, Any]:
         if not summary or not summary.strip():
             raise ValueError("work summary is required")
+        check_submission(self.state_dir, task_id, author, changed_files or [])
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)

@@ -1,0 +1,181 @@
+"""``submit_work`` refuses changes outside the approved plan."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services import scope
+from agentplane.services.workflow import WorkflowEngine
+
+PLAN = ["src/a.py", "docs"]
+REPORT = {"candidates": [], "none_reason": "Nothing new.", "used": []}
+
+
+def _git(repo: Path, *args: str) -> None:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.local", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True)  # noqa: S603, S607
+
+
+def _write(root: Path, name: str, text: str = "new\n") -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _project(tmp_path: Path, *, git: bool = True) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("src/a.py", "src/b.py", "docs/x.md"):
+        _write(repo, name, f"{name}\n")
+    _write(repo, ".gitignore", ".agentplane/\n.worktrees/\n*.log\n")
+    if git:
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "base")
+    (repo / ".agentplane").mkdir()
+    return repo
+
+
+def _task(repo: Path, plan: list[str] = PLAN) -> tuple[WorkflowEngine, str]:
+    flow = WorkflowEngine(repo / ".agentplane")
+    tid = str(flow.create_task("Change a", "d")["task_id"])
+    flow.assign_task(tid, "dev", assigned_by="human")
+    gate = flow.submit_plan(
+        tid,
+        "dev",
+        summary="Make the one change the task asks for",
+        steps=["Edit src/a.py"],
+        inputs=["src/a.py"],
+        outputs=["src/a.py"],
+        test_plan=["pytest"],
+        files_to_touch=plan,
+    )["gate"]["gate_id"]
+    flow.decide_gate(gate, decision="approved", decided_by="human")
+    return flow, tid
+
+
+def _submit(flow: WorkflowEngine, tid: str, files: list[str]) -> dict[str, Any]:
+    return flow.submit_work(tid, "dev", summary="done", changed_files=files, knowledge=REPORT)
+
+
+def _refused(flow: WorkflowEngine, tid: str, files: list[str]) -> str:
+    with pytest.raises(ValueError, match="work refused") as caught:
+        _submit(flow, tid, files)
+    assert flow.get_task(tid)["state"] == "in_progress"
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("stage", ["committed", "staged", "unstaged", "untracked"])
+def test_a_change_outside_the_plan_is_refused(tmp_path: Path, stage: str) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _git(repo, "checkout", "-q", "-b", "work")
+    name = "src/new.py" if stage == "untracked" else "src/b.py"
+    _write(repo, name)
+    if stage in ("staged", "committed"):
+        _git(repo, "add", name)
+    if stage == "committed":
+        _git(repo, "commit", "-q", "-m", "extra")
+    assert f"not in the approved plan: {name}" in _refused(flow, tid, [])
+
+
+def test_planned_changes_and_ignored_files_pass(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py")
+    _write(repo, "docs/new.md")
+    _write(repo, "debug.log")
+    done = _submit(flow, tid, ["./src/a.py", str(repo / "docs" / "new.md")])
+    assert done["task"]["state"] == "in_review"
+
+
+def test_a_changed_file_left_out_of_files_is_refused(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py")
+    _write(repo, "docs/x.md")
+    assert "missing from --files: docs/x.md" in _refused(flow, tid, ["src/a.py"])
+
+
+def test_a_deleted_file_outside_the_plan_is_refused(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    (repo / "src" / "b.py").unlink()
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_a_rename_needs_both_paths(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _git(repo, "mv", "src/a.py", "docs/a.py")
+    assert "missing from --files: src/a.py" in _refused(flow, tid, ["docs/a.py"])
+    assert _submit(flow, tid, ["src/a.py", "docs/a.py"])["task"]["state"] == "in_review"
+
+
+def test_the_assignees_worktree_is_checked_not_the_main_checkout(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(repo, "src/b.py")
+    _write(tree, "src/a.py")
+    _write(tree, "other.py")
+    assert "not in the approved plan: other.py\n" in _refused(flow, tid, ["src/a.py"])
+    (tree / "other.py").unlink()
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_commits_on_main_that_the_branch_has_are_not_the_workers(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    _git(repo, "commit", "-q", "-a", "-m", "someone else")
+    _git(repo, "checkout", "-q", "-b", "work")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_the_refusal_never_prints_a_destructive_command(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    message = _refused(flow, tid, [])
+    assert "Undo only changes you made yourself" in message
+    assert "do not touch it" in message
+    for command in ("git checkout", "git restore", "git reset", "git clean"):
+        assert command not in message
+
+
+@pytest.mark.parametrize("state", ["no git", "no commit", "no git binary"])
+def test_a_project_without_a_comparable_git_is_not_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    repo = _project(tmp_path, git=state == "no git binary")
+    if state == "no commit":
+        _git(repo, "init", "-q", "-b", "main")
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    if state == "no git binary":
+        monkeypatch.setenv("PATH", "")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_a_broken_repository_refuses(tmp_path: Path) -> None:
+    repo = _project(tmp_path, git=False)
+    (repo / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
+    flow, tid = _task(repo)
+    with pytest.raises(ValueError, match="git failed"):
+        _submit(flow, tid, [])
+
+
+def test_a_git_timeout_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(*args: Any, **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired("git", 30)
+
+    repo = _project(tmp_path)
+    monkeypatch.setattr(scope.subprocess, "run", slow)
+    with pytest.raises(ValueError, match="timed out"):
+        scope.changed_files(repo)
