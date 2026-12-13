@@ -1024,3 +1024,35 @@ describe("Home with a project that could not be read", () => {
     expect(model.projects[0]?.readable).toBe(false);
   });
 });
+
+describe("Home attention wording", () => {
+  it("says the decisions could not be loaded when the list is missing", () => {
+    const model = normalizeHome(
+      { projects: [], attention: null, in_progress: [], coordination: null, as_of: "" },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("The waiting decisions could not be loaded.");
+    expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+
+  it("names a project that could not be read under Attention", () => {
+    const model = normalizeHome(
+      {
+        projects: [
+          { id: "broken", name: "Broken", repo_path: "/x", state_dir: "/x/.agentplane", db_path: "/x/db", readable: false },
+        ],
+        attention: [],
+        in_progress: [],
+        coordination: null,
+        as_of: "",
+      },
+      null,
+    );
+    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+
+    expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
+    expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+});

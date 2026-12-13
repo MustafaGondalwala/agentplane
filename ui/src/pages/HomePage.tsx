@@ -43,8 +43,17 @@ export function HomeView({
         <div class="stack">
           <section aria-labelledby="attention-heading">
             <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
-            {model.attention === null || model.attention.length === 0 ? (
-              <p>Nothing needs you right now.</p>
+            {projects
+              .filter((project) => project.readable === false)
+              .map((project) => (
+                <p key={`unreadable-${project.id}`}>
+                  Project {project.name} could not be read, its decisions are missing here.
+                </p>
+              ))}
+            {model.attention === null ? (
+              <p>The waiting decisions could not be loaded.</p>
+            ) : model.attention.length === 0 ? (
+              projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
             ) : (
               <ul class="stack">
                 {model.attention.map((item) => (
