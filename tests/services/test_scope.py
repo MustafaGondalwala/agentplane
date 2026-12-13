@@ -179,3 +179,30 @@ def test_a_git_timeout_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(scope.subprocess, "run", slow)
     with pytest.raises(ValueError, match="timed out"):
         scope.changed_files(repo)
+
+
+@pytest.mark.parametrize("worktree", [False, True], ids=["folder", "worktree"])
+def test_a_project_in_a_subfolder_of_a_repository_is_checked(
+    tmp_path: Path, worktree: bool
+) -> None:
+    mono = tmp_path / "mono"
+    mono.mkdir()
+    _write(mono, "app/src/a.py")
+    _write(mono, "other/x.py")
+    _git(mono, "init", "-q", "-b", "main")
+    _git(mono, "add", "-A")
+    _git(mono, "commit", "-q", "-m", "base")
+    repo = mono / "app"
+    (repo / ".agentplane").mkdir()
+    _write(repo, ".agentplane/state.txt")
+    flow, tid = _task(repo, ["src/a.py"])
+    work = repo
+    if worktree:
+        tree = repo / ".worktrees" / "dev"
+        _git(mono, "worktree", "add", "-q", "-b", "work", str(tree))
+        work = tree / "app"
+    _write(work, "src/a.py", "changed\n")
+    _write(work, "src/extra.py")
+    assert "not in the approved plan: src/extra.py\n" in _refused(flow, tid, ["src/a.py"])
+    (work / "src" / "extra.py").unlink()
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
