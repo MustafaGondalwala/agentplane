@@ -64,6 +64,8 @@ file is not in the approved plan, or is missing from `--files`, and lists those 
 a directory. A deleted file counts as changed, and a rename counts as both paths. A project without git, or
 a repository without a commit, is not checked. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
+A project in a subfolder of a repository is checked within that folder only. An old, empty
+`.worktrees/<agent>` is checked even when the work was done in the repository root, so remove it first.
 
 Some changes are not counted against the worker:
 

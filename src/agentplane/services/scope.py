@@ -86,12 +86,15 @@ def changed_files(root: Path, *, since: str | None = None) -> set[str] | None:
     counts as both paths. ``None`` means there is nothing to compare with. For work
     committed directly on main, ``since`` is the commit to compare with.
     """
-    if not (root / ".git").exists():
-        return None
     try:
-        head = _commit(root, "HEAD")
+        inside = _git(root, "rev-parse", "--is-inside-work-tree", allow=(128,))
     except FileNotFoundError:
         return None  # no git on this machine
+    if inside is None and any((p / ".git").exists() for p in (root, *root.parents)):
+        raise ValueError(f"cannot check the changed files: git failed in {root}")
+    if (inside or "").strip() != "true":
+        return None
+    head = _commit(root, "HEAD")
     if head is None:
         return None
     base = _base(root, head)
@@ -119,6 +122,14 @@ def _planned(path: str, entries: Iterable[str]) -> bool:
     return any(e == "." or path == e or path.startswith(f"{e}/") for e in entries)
 
 
+def _prefix(folder: Path) -> str:
+    """Where ``folder`` sits below the top of its work tree; empty at the top or without git."""
+    try:
+        return (_git(folder, "rev-parse", "--show-prefix", allow=(128,)) or "").strip()
+    except FileNotFoundError:
+        return ""
+
+
 def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
     """The agent's registered worktree, else ``.worktrees/<agent>``, else the repository."""
     candidates: list[Path] = []
@@ -126,7 +137,14 @@ def _checkout(repo_root: Path, agent_id: str, registered: object) -> Path:
         candidates.append(repo_root / registered.strip())
     if Path(agent_id).name == agent_id:
         candidates.append(repo_root / ".worktrees" / agent_id)
-    return next((path for path in candidates if path.is_dir()), repo_root)
+    found = next((path for path in candidates if path.is_dir()), None)
+    if found is None:
+        return repo_root
+    # A project below the top of its repository is that far down in a worktree too.
+    below = _prefix(repo_root)
+    if below and not _prefix(found) and (found / below).is_dir():
+        return found / below
+    return found
 
 
 def _digest(path: Path) -> str | None:
@@ -164,8 +182,8 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
     except DatabaseNotFoundError:
         return None
     metadata = agent["metadata"] if agent else {}
-    root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
     try:
+        root = _checkout(state_dir.absolute().parent, agent_id, metadata.get("worktree"))
         changed = changed_files(root)
         if changed is None:
             return None

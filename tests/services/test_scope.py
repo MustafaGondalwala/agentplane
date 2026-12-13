@@ -273,3 +273,30 @@ def test_a_commit_made_directly_on_main_after_approval_is_counted(tmp_path: Path
     _write(repo, "src/b.py")
     _git(repo, "commit", "-q", "-a", "-m", "straight to main")
     assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+@pytest.mark.parametrize("worktree", [False, True], ids=["folder", "worktree"])
+def test_a_project_in_a_subfolder_of_a_repository_is_checked(
+    tmp_path: Path, worktree: bool
+) -> None:
+    mono = tmp_path / "mono"
+    mono.mkdir()
+    _write(mono, "app/src/a.py")
+    _write(mono, "other/x.py")
+    _git(mono, "init", "-q", "-b", "main")
+    _git(mono, "add", "-A")
+    _git(mono, "commit", "-q", "-m", "base")
+    repo = mono / "app"
+    (repo / ".agentplane").mkdir()
+    _write(repo, ".agentplane/state.txt")
+    flow, tid = _task(repo, ["src/a.py"])
+    work = repo
+    if worktree:
+        tree = repo / ".worktrees" / "dev"
+        _git(mono, "worktree", "add", "-q", "-b", "work", str(tree))
+        work = tree / "app"
+    _write(work, "src/a.py", "changed\n")
+    _write(work, "src/extra.py")
+    assert "not in the approved plan: src/extra.py\n" in _refused(flow, tid, ["src/a.py"])
+    (work / "src" / "extra.py").unlink()
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
