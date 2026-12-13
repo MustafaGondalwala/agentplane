@@ -28,6 +28,7 @@ _VALUES = {
     "summary": "add a greet function",
     "tests": "python app.py passed",
     "reason": "nothing new",
+    "knowledge": '{"candidates": [], "none_reason": "nothing new", "used": []}',
     "minutes": "5",
     "plan": "do it",
     "answer": "done",
@@ -558,3 +559,42 @@ def test_a_later_failed_review_replaces_an_earlier_decision_of_the_human(
 
     assert f'Sent back by {_M} at review: "still"' in line
     assert "rename it" not in line
+
+
+def test_the_hand_in_command_holds_no_filled_in_lesson_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    woken = plane.wake(_W)
+    plane.result(plane.next(woken, _W, "reply"))
+    plane.result(plane.next(woken, _W, "task submit-plan"))
+    plane.wake(_M)
+    plane.approve("plan_approval")
+
+    line = _worker_line(plane)
+
+    assert "--knowledge-json '<knowledge>'" in line
+    assert "Write down what you learned" not in line
+
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+    plane.run(f'agentplane --as {_W} ask --to {_M} --question "{plane.task}: which port?"')
+    asked = _worker_line(plane)
+    assert "Write down what you learned" in asked and "WHEN <what you met>" not in asked
+    assert "WHEN <what you meet>" in asked
+    engine.submit_work(
+        plane.task, _W, summary="done", changed_files=["app.py"],
+        knowledge={"candidates": [], "none_reason": "test"},
+    )  # fmt: skip
+    engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="no test")
+    assert "Write down what you learned" in _worker_line(plane)
+
+
+def test_the_review_line_says_to_read_new_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    lines = _to_review(plane)
+
+    assert any("open every new file it lists" in line for line in lines)

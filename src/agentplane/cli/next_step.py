@@ -67,14 +67,25 @@ def plan_command(agent: str, task_id: str) -> str:
     )
 
 
+NO_LESSON = '{"candidates": [], "none_reason": "<why none>", "used": []}'
+LESSON = (
+    '{"candidates": [{"kind": "gotcha", "scopes": ["general"], '
+    '"title": "WHEN <what you meet> DO <what>", "summary": "BECAUSE <why>", '
+    '"evidence": ["<file>:<first line>-<last line>"]}], "used": []}'
+)
+
+
 def work_command(agent: str, task_id: str) -> str:
-    """A complete ``submit-work`` command, knowledge report included."""
-    return _cmd(
+    """A ``submit-work`` command and what its knowledge report may be.
+
+    Nothing is filled in for the report: a filled-in empty list gets copied.
+    """
+    command = _cmd(
         agent,
         f'task submit-work --id {task_id} --summary "<summary>" --files <file> '
-        '--tests "<tests>" --knowledge-json '
-        '\'{"candidates": [], "none_reason": "<reason>", "used": []}\'',
+        "--tests \"<tests>\" --knowledge-json '<knowledge>'",
     )
+    return f"{command} (<knowledge>: your lesson (skill hand-over-knowledge) or {NO_LESSON})"
 
 
 def _verdict_command(agent: str, verb: str, task_id: str) -> str:
@@ -224,11 +235,33 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
         lines.append(
             (
                 who,
-                "read the diff (git status, git diff), run the checks, do not edit any "
-                f"file, then (--verdict fail if wrong): {_verdict_command(who, verb, task_id)}",
+                "read the work (in its worktree when there is one): git status, open every new "
+                "file it lists, then git diff (a diff does not show new files). Run the checks, "
+                "do not edit any file, then (--verdict fail if wrong): "
+                f"{_verdict_command(who, verb, task_id)}",
             )
         )
     return lines
+
+
+def _asked(conn: sqlite3.Connection, task_id: str, worker: str, master: str) -> bool:
+    """True when the worker had to ask the master about this task."""
+    threads = talk_repo.list_threads(conn, agent_id=worker, status=None, kind="ask", limit=1000)
+    return any(
+        thread["from_agent"] == worker
+        and thread["to_agent"] == master
+        and task_id in str(thread["subject"])
+        for thread in threads
+    )
+
+
+def _lesson_request(
+    conn: sqlite3.Connection, task_id: str, worker: str, master: str, start: str
+) -> str:
+    """Asks for a lesson when the work was sent back or the worker had to ask."""
+    if start == "Gate 1 is approved." and not _asked(conn, task_id, worker, master):
+        return ""
+    return f" Write down what you learned here: {LESSON} (none, with a reason, is still fine)."
 
 
 def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
@@ -266,11 +299,12 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         ]
     if state == "in_progress":
         start = _start_of_work(conn, task_id)
+        lesson = _lesson_request(conn, task_id, worker, master, start)
         return [
             (
                 worker,
                 f"{start} {_goal(conn, task)} Read the plan and any findings: {show} Do each step "
-                f"and run its check, then: {work_command(worker, task_id)}",
+                f"and run its check, then: {work_command(worker, task_id)}{lesson}",
             )
         ]
     if state == "in_review":
