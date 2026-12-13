@@ -8,6 +8,8 @@ Related: [prd.md](prd.md) · [roadmap-v0.2.md](roadmap-v0.2.md) · [competition.
 
 **1.0.0 is the first tagged public release.** Its scope is the PRD Musts (M1–M14) plus lanes A–G in the v0.2 roadmap. Should items ship when they do not move the tag. The non-goals N1–N7 stay in force: the product dispatches work to chats that are already running, the daemon does not call a generating model, and agents do not approve gates or merge pull requests.
 
+**Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository; see [testing.md](../testing.md#retrieval-quality-adr-0006-section-6)). The 0.8 recall target moves to after 1.0.0; the original target in [ADR-0006](../adr/0006-semantic-repo-index.md) section 6 is kept as written. Dated audit rows below are not rewritten.
+
 The v0.2 roadmap §7 changes are in this release:
 
 - M7 includes the semantic index (ADR-0006).
@@ -104,7 +106,7 @@ Pull requests in this range that are not listed are fixes to the dashboard, the 
 | #104 | Keyword search on SQLite without FTS5 | M7 |
 | #126 | README quick start | Lane A |
 
-Still open before the tag: the Health page on live data, `/context`, `/knowledge` and `/search` routes, stale-ticket alerts, work-item and subagent closure, a way to set `require_spec`, automatic knowledge candidates, hybrid search and its recall target, the context quiz (9 of 10), the curator flow, a timed README-only journey, P3 dogfood metrics, and the P4 published-name decision ([competition.md](competition.md) §4).
+Still open before the tag: the Health page on live data, `/context`, `/knowledge` and `/search` routes, stale-ticket alerts, work-item and subagent closure, a way to set `require_spec`, automatic knowledge candidates, hybrid search and its recall target (decided by the human, 2026-12-13: not a condition for the tag, target moved after 1.0.0), the context quiz (9 of 10), the curator flow, a timed README-only journey, P3 dogfood metrics, and the P4 published-name decision ([competition.md](competition.md) §4).
 
 ## 4. Exit
 

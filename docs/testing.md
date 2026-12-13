@@ -219,6 +219,9 @@ repository stay outside this one.
 
 ### Status of the 0.8 target
 
+**Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this
+repository). The 0.8 target moves to after 1.0.0. The original target, as written below, is not deleted.
+
 The target of ADR-0006 section 6 (recall@10 of at least 0.8) is **not met**: hybrid search on this
 repository measures 0.66 with `nomic-embed-text`. A second run of the same snapshot during review of #189
 gave keyword 0.50 and hybrid 0.64. The fixture passes the target, but says little for the reason above.
@@ -233,7 +236,7 @@ uv run agentplane --json search-eval tests/fixtures/eval/agentplane_queries.json
   --provider auto --state-dir <dir outside the snapshot>
 ```
 
-To reach 0.8, ranking has to improve. Candidates to try, none of them measured: the `search_query:` and
+To reach 0.8 (after 1.0.0), ranking has to improve. Candidates to try, none of them measured: the `search_query:` and
 `search_document:` prefixes of `nomic-embed-text`, the path and symbol name in the embedded text, and at
 most one hit per file among the ten.
 
