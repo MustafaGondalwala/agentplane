@@ -31,6 +31,8 @@ export interface ProjectSummary {
   listeners_up: number | null;
   listeners_total: number | null;
   last_activity_at: string | null;
+  // false when the project's database could not be read (not when it has none yet).
+  readable?: boolean;
 }
 
 export interface CoordinationSummary {
@@ -53,8 +55,16 @@ export interface DaemonStatus {
   doctor: DoctorCheck[];
 }
 
+export interface InProgressItem {
+  id: string;
+  project: string;
+  title: string;
+  link: string;
+}
+
 export interface HomeModel {
   attention: AttentionItem[] | null;
+  in_progress: InProgressItem[];
   projects: ProjectSummary[];
   coordination: CoordinationSummary | null;
   daemon: DaemonStatus | null;

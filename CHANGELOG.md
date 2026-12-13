@@ -10,6 +10,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - MCP is HTTP only (owner decision 2026-12-13, ADR-0009). `agentplane init` writes only the `agentplane` HTTP entry and removes the old `agentplane-stdio` entry it wrote earlier; `agentplane mcp` and `mcp/stdio.py` are removed and the command exits 2 with a message; `agentplane mcp-headers` names `agentplane serve --detach` when the daemon is down. The direct-database CLI fallback is unchanged.
 
 ### Fixed
+- The dashboard Home page shows the waiting gates and the tasks in progress, each with a link, and the project counts. `GET /v1/projects` now sends them; before it sent only the project summary, so Home showed dashes.
 - MCP `plane_knowledge` `propose` saves the suggestion as a knowledge candidate instead of only publishing a bus event; a suggestion without a title, a summary or an evidence path that looks like a repository file is refused and the error names the missing field. The result says whether it was `saved`, `known` or `not_saved`.
 - A `held` verdict in a work report is recorded in `local/knowledge-use.jsonl` instead of being dropped; `entries.jsonl` is unchanged.
 - `init` ignores `knowledge/candidates.jsonl`, also on older projects on rerun. When git already tracks it, `init` prints the `git rm --cached` command and leaves git alone.
@@ -31,6 +32,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - `sync`, `task board`, `agent list` and `thread show` print short text with the `next:` lines first; `--json` prints what they printed before.
 - `agentplane join` prints the right text for each role: master, worker, QA and research each get their own rules after a shared head. QA and research chats are no longer told to send a plan and wait for Gate 1.
 - A newly registered agent no longer has to read the whole event history before it can listen; it starts at the latest event, and `agent register` names the work that waits for it.
+- An agent that runs commands or makes REST or MCP calls no longer looks stale an hour after it registered: that activity updates its `last_seen`, at most once a minute.
 - `agent register` binds the Claude Code chat to the agent, so its activity counts without a separate `bind`; other clients get the command to run.
 
 ### Added

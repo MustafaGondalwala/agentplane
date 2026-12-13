@@ -7,6 +7,7 @@
 5. Every behaviour change ships with tests. Before review: `uv run ruff check src tests`, `uv run ruff format --check src tests`, `uv run mypy`, `uv run pytest --cov` (85% or more).
 6. Open every pull request as a draft. Commits follow Conventional Commits.
 7. This repository is public. Never commit secrets, personal paths or another project's data.
+8. Do not edit `CHANGELOG.md`. Each pull request adds `changes/<name>.md`; see `changes/README.md`.
 
 Module owners, entry points and test commands are in `.agentplane/modules.toml`. More: `docs/architecture.md`, `docs/standards/`.
 
