@@ -181,7 +181,7 @@ Writes: `close(ticket, note)`, `reject(ticket, reason)`, `triage/assign` (master
 
 ### 3.6b Knowledge (v0.2 U3 / lane C)
 
-**Read (proposed):** `GET /v1/projects/{project}/knowledge` — **not on main yet** (ap-context). Until it ships, the UI mocks `domain/knowledge.py` shapes (`KnowledgeEntry.as_dict`, `KnowledgeCandidate`) behind `USE_KNOWLEDGE_MOCKS` (independent of Health, which is live).
+**Read:** `GET /v1/projects/{project}/knowledge` (`?limit=`). Read only; newest first. It also returns `total_entries`, `total_candidates` and `warnings[]`. Every candidate has status `proposed`; candidate text is shown as plain text only.
 
 **`KnowledgeModel`:** `{entries[], candidates[], as_of, seq, project_id, project_name}`
 

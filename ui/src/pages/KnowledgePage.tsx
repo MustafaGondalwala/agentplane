@@ -27,6 +27,15 @@ function EvidenceList({ entry }: { entry: KnowledgeEntry | KnowledgeCandidate })
   );
 }
 
+function Shown({ shown, total }: { shown: number; total: number | undefined }) {
+  if (total === undefined || total <= shown) return null;
+  return (
+    <p class="muted">
+      Showing the newest {shown} of {total}.
+    </p>
+  );
+}
+
 export function KnowledgeView({
   projectName,
   phase,
@@ -54,6 +63,12 @@ export function KnowledgeView({
         curator queue.
       </p>
 
+      {(model?.warnings ?? []).map((warning) => (
+        <p key={warning} class="banner banner--warn">
+          {warning}
+        </p>
+      ))}
+
       {phase === "loading" && !model ? <LoadingState label="Loading knowledge…" /> : null}
       {phase === "error" ? (
         <ErrorState title="Could not load knowledge." message={error} asOf={asOf} onRetry={onRetry} />
@@ -61,6 +76,7 @@ export function KnowledgeView({
 
       <section aria-labelledby="knowledge-entries-heading">
         <h2 id="knowledge-entries-heading">Entries</h2>
+        <Shown shown={entries.length} total={model?.total_entries} />
         {model && entries.length === 0 ? (
           <EmptyState title="No knowledge entries yet." />
         ) : null}
@@ -117,7 +133,8 @@ export function KnowledgeView({
 
       <section aria-labelledby="knowledge-candidates-heading">
         <h2 id="knowledge-candidates-heading">Candidates</h2>
-        <p class="muted">At most three candidates per knowledge report. Append-only queue until a reader API exists.</p>
+        <p class="muted">Waiting for a decision, newest first. Text is shown as it was written.</p>
+        <Shown shown={candidates.length} total={model?.total_candidates} />
         {model && candidates.length === 0 ? <EmptyState title="No candidates in the queue." /> : null}
         {candidates.length > 0 ? (
           <div class="table-wrap">
@@ -126,6 +143,7 @@ export function KnowledgeView({
               <thead>
                 <tr>
                   <th scope="col">Kind</th>
+                  <th scope="col">Status</th>
                   <th scope="col">Scopes</th>
                   <th scope="col">Title</th>
                   <th scope="col">Evidence</th>
@@ -135,6 +153,9 @@ export function KnowledgeView({
                 {candidates.map((candidate) => (
                   <tr key={`${candidate.kind}-${candidate.title}`}>
                     <td data-label="Kind">{candidate.kind}</td>
+                    <td data-label="Status">
+                      <StatusPill tone="info">proposed</StatusPill>
+                    </td>
                     <td data-label="Scopes" class="mono">
                       {candidate.scopes.join(", ") || "—"}
                     </td>

@@ -34,6 +34,7 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus, controller, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.dispatch import DispatchService
+from agentplane.services.knowledge import read_bank
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
@@ -361,6 +362,8 @@ class ApiRouter:
                         )
                     }
 
+        if tail == ["knowledge"] and method == "GET":
+            return read_bank(resolved.repo_path, limit=_clamp_limit(qs))
         if tail[0] == "tickets":
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
