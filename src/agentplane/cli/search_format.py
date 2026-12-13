@@ -10,14 +10,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from agentplane.cli import render
 from agentplane.storage.repo_paths import is_inside
 
 SNIPPET_LINES = 6
 _BAR = "│"
-
-
-def _printable(text: str) -> str:
-    return "".join(ch if ch.isprintable() else " " for ch in text)
 
 
 def snippet(repo: Path, rel: str, start: int, end: int) -> list[str]:
@@ -31,7 +28,7 @@ def snippet(repo: Path, rel: str, start: int, end: int) -> list[str]:
         return []
     first = max(1, int(start))
     last = min(len(lines), int(end), first + SNIPPET_LINES - 1)
-    return [f"  {_BAR} {n:>4} {_printable(lines[n - 1])}" for n in range(first, last + 1)]
+    return [f"  {_BAR} {n:>4} {render.safe(lines[n - 1])}" for n in range(first, last + 1)]
 
 
 def empty_hints(indexed: bool, provider: str) -> list[str]:
@@ -56,11 +53,13 @@ def text(result: Mapping[str, Any], repo: Path) -> str:
         return "\n".join([f"No results for {query!r}.", *empty_hints(indexed, provider)])
     out = [f"{len(hits)} result(s) for {query!r}:"]
     for hit in hits:
-        out.append(f"{hit['path']}:{hit['start_line']}-{hit['end_line']}")
+        out.append(render.safe(f"{hit['path']}:{hit['start_line']}-{hit['end_line']}"))
         score = float(hit.get("score") or 0.0)
         out.append(
-            f"  symbol {hit.get('symbol') or '-'} · module {hit.get('module') or '-'}"
-            f" · {hit.get('source') or '-'} · score {score:.2f}"
+            render.safe(
+                f"  symbol {hit.get('symbol') or '-'} · module {hit.get('module') or '-'}"
+                f" · {hit.get('source') or '-'} · score {score:.2f}"
+            )
         )
         out.extend(snippet(repo, str(hit["path"]), hit["start_line"], hit["end_line"]))
         out.append("")

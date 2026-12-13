@@ -38,6 +38,11 @@ def _visible(text: str) -> str:
     )
 
 
+def safe(text: object) -> str:
+    """``text`` as it may be printed: no control or format characters, no ``next:`` line start."""
+    return _NEXT.sub("next -", _visible(str(text)))
+
+
 def _line(text: str, indent: str = "") -> str:
     """``text`` as one line in which nothing an agent wrote reads as a next: line.
 

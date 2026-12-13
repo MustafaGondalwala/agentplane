@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -32,6 +33,9 @@ def json_list(raw: str) -> list[Any]:
     return value
 
 
+_MAX_MINUTES = 525_600.0
+
+
 def minutes_value(raw: str) -> float:
     """Argparse type: minutes as a number, with an optional m, min or mins suffix (5, 5m, 5 min)."""
     text = raw.strip().lower()
@@ -45,8 +49,10 @@ def minutes_value(raw: str) -> float:
         raise argparse.ArgumentTypeError(
             f"minutes must be a number such as 5 or 5m, not {raw!r}"
         ) from exc
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:
         raise argparse.ArgumentTypeError(f"minutes must be more than 0, not {raw!r}")
+    if value > _MAX_MINUTES:
+        raise argparse.ArgumentTypeError(f"minutes must be at most one year (525600), not {raw!r}")
     return value
 
 

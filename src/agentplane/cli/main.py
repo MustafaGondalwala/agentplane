@@ -577,7 +577,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use a non-loopback openai-compatible endpoint; only if the human set "
         "index.allow_remote. --no-allow-remote turns it off for this run",
     )
-    sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
+    sp_index.add_argument(
+        "--openai-base-url", default="", help="Required for openai-compatible: the endpoint URL"
+    )
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
     sp_search = add(sub, "search", help="Hybrid search over .agentplane/index.db")
@@ -711,9 +713,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ho.add_argument("--task", required=True, help="Task id")
 
     sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
-    sp_ctx.add_argument("--module", default=None)
-    sp_ctx.add_argument("--role", default=None)
-    sp_ctx.add_argument("--task", default=None)
+    sp_ctx.add_argument(
+        "--module", default=None, help="One of --module, --role or --task is required"
+    )
+    sp_ctx.add_argument(
+        "--role", default=None, help="One of --module, --role or --task is required"
+    )
+    sp_ctx.add_argument(
+        "--task", default=None, help="One of --module, --role or --task is required"
+    )
     sp_ctx.add_argument("--budget", type=int, default=4000)
     sp_ctx.add_argument(
         "--section", default=None, help="Print one section whole, e.g. one the pack omitted"
@@ -755,7 +763,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_rep.add_argument("--thread", "--id", dest="thread", required=True, help="The thread id")
     sp_rep.add_argument("--status", required=True)
     sp_rep.add_argument("--body", required=True)
-    sp_rep.add_argument("--eta", type=minutes_value, default=None)
+    sp_rep.add_argument(
+        "--eta",
+        type=minutes_value,
+        default=None,
+        help="Minutes (5 or 5m); required with --status working",
+    )
 
     sp_th = add(sub, "thread", help="Thread commands")
     th_sub = sp_th.add_subparsers(dest="th_cmd", required=True)
