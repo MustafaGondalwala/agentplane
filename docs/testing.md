@@ -206,7 +206,7 @@ counts when any expected file is among the first ten hits.
 | fixture, 50 questions, 54 chunks | `none` | 0.94 | not measured |
 | fixture, 50 questions, 54 chunks | `ollama` (`nomic-embed-text`) | 0.94 | 0.98 |
 | this repository at `f331c8e`, 50 questions, 2484 chunks | `none` | 0.48 | not measured |
-| this repository at `f331c8e`, 50 questions, 2484 chunks | `ollama` | 0.48 | **failed** (see below) |
+| this repository at `f331c8e`, 50 questions, 2687 chunks, with chunks capped at 3000 characters (#189) | `ollama` (`nomic-embed-text`) | 0.48 | 0.66 |
 
 `tests/services/test_search_eval.py` fails when keyword recall on the fixture drops below the
 baseline. With 54 chunks, ten hits are a large share of the index, so this number guards against
@@ -219,8 +219,9 @@ repository stay outside this one.
 
 ### Status of the 0.8 target
 
-The target of ADR-0006 section 6 (recall@10 of at least 0.8) **has not been shown** with a real
-embedding model on a real repository. The fixture passes it, but says little for the reason above.
+The target of ADR-0006 section 6 (recall@10 of at least 0.8) is **not met**: hybrid search on this
+repository measures 0.66 with `nomic-embed-text`. A second run of the same snapshot during review of #189
+gave keyword 0.50 and hybrid 0.64. The fixture passes the target, but says little for the reason above.
 The origin repository named in the ADR is private and was not measured.
 
 The questions about this repository are in `tests/fixtures/eval/agentplane_queries.jsonl`, written
@@ -232,20 +233,12 @@ uv run agentplane --json search-eval tests/fixtures/eval/agentplane_queries.json
   --provider auto --state-dir <dir outside the snapshot>
 ```
 
-What has to happen before 0.8 can be judged:
+To reach 0.8, ranking has to improve. Candidates to try, none of them measured: the `search_query:` and
+`search_document:` prefixes of `nomic-embed-text`, the path and symbol name in the embedded text, and at
+most one hit per file among the ten.
 
-1. **Indexing must finish.** `nomic-embed-text` in Ollama rejects input longer than its context
-   with HTTP 500 (`the input length exceeds the context length`). Chunks are not limited by size:
-   of 132 chunks over 3000 characters, 25 were rejected (shortest 4121 characters, 10 files, longest
-   chunk 24535 characters). One rejected chunk ends the whole run. Chunks need a size limit, or the
-   provider has to truncate.
-2. **Then measure hybrid search.** Keyword search alone finds 24 of 50 questions, so vector search
-   has to recover at least 16 of the other 26. No number exists yet for whether it does.
-3. **If it falls short**, candidates to try, none of them measured: the `search_query:` and
-   `search_document:` prefixes of `nomic-embed-text`, the path and symbol name in the embedded text,
-   and at most one hit per file among the ten.
-4. Memory pressure above normal pauses indexing, and `search-eval` then reports nothing. On a busy
-   24 GB Mac, run it when pressure is normal.
+Memory pressure above normal pauses indexing, and `search-eval` then reports nothing. On a busy 24 GB
+Mac, run it when pressure is normal.
 
 ## 12. Flaky-test policy
 
