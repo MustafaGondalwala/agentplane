@@ -194,3 +194,25 @@ def test_a_final_gate_reads_as_final_approval(tmp_path: Path) -> None:
     [gate] = body["attention"]
     assert gate["title"] == "Final approval: Ship it"
     assert gate["link"] == "/p/demo/tasks/task_final"
+
+
+def test_deferred_tickets_are_counted_apart_from_open_ones(tmp_path: Path) -> None:
+    from agentplane.services.tickets import TicketDesk
+    from tests.services.test_tickets_service import Clock, RecordingKnowledge, _setup
+
+    cfg = tmp_path / "config.toml"
+    state = tmp_path / "demo" / ".agentplane"
+    state.mkdir(parents=True)
+    _setup(state)
+    desk = TicketDesk(state, knowledge=RecordingKnowledge(), clock=Clock())  # type: ignore[arg-type]
+    desk.report("ap-qa", "open one", severity="minor", evidence=["e"])
+    parked = desk.report("ap-qa", "parked", severity="minor", evidence=["e"])
+    desk.defer(parked["ticket_id"], "human", reason="later")
+    add_project(tmp_path / "demo", project_id="demo", config_path=cfg)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+
+    [demo] = router.handle("GET", "/v1/projects", auth="session").body["projects"]
+
+    assert demo["tickets_open"] == 1
+    assert demo["tickets_deferred"] == 1
+
