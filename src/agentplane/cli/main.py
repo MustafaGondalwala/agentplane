@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -19,6 +21,7 @@ from urllib.parse import urlsplit
 
 from agentplane.api.errors import (
     ApiError,
+    ConfigUnreadableError,
     ForbiddenError,
     InvalidStatusError,
     ProjectRequiredError,
@@ -34,6 +37,7 @@ from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
 from agentplane.cli.listen import FileListenerHealth, run_listener
 from agentplane.cli.project import (
+    STATE_IGNORES,
     ResolvedProject,
     add_project,
     candidates_git_notice,
@@ -72,6 +76,9 @@ from agentplane.embeddings.host import (
     model_slot,
 )
 from agentplane.runtimes.client_config import (
+    AGENTS_BLOCK,
+    CLIENT_MANIFEST,
+    HEADERS_HELPER,
     MARKER_END,
     MARKER_START,
     ClaudeCodeWriter,
@@ -385,7 +392,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--yes",
         action="store_true",
-        help="Write Claude Code client files and the scanned module map without prompting",
+        help=(
+            "Write Claude Code client files and the scanned module map without prompting, and "
+            "install a login item that starts the daemon (skip it with --no-autostart)"
+        ),
     )
     sp.add_argument(
         "--no-scan",
@@ -784,7 +794,9 @@ def _run_command(
             raise
         _init_accept_map(sdir, scan_info, summary["client"].pop("map_accepted"), bool(args.yes))
         summary["modules"] = scan_info
-        daemon = start_detached(port=port, config_path=cfg, link_to=sys.stderr)
+        # The link is held back so that it can be the last thing on screen.
+        link = _HeldLink()
+        daemon = start_detached(port=port, config_path=cfg, link_to=link)
         summary["daemon"] = daemon
         if not daemon["ok"]:
             return 1, summary, resolved
@@ -794,6 +806,7 @@ def _run_command(
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
         )
+        summary[_FOOTER] = _init_next_steps(repo, daemon, link.getvalue())
         return 0, summary, resolved
 
     if cmd == "scan":
@@ -1727,6 +1740,119 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
     return 0
 
 
+_FOOTER = "_footer"
+_ACCEPTED_HEADER = "# Accepted from agentplane scan. Edit freely; scan never overwrites this file."
+_LOGIN_ITEM_NOTE = "(--yes also installs a login item; add --no-autostart to leave it out)"
+
+
+class _HeldLink(io.StringIO):
+    """Keeps the dashboard link. A terminal only when both output streams are one."""
+
+    def isatty(self) -> bool:
+        return sys.stdout.isatty() and sys.stderr.isatty()
+
+
+def _only_ours(repo: Path, name: str, text: str) -> bool:
+    """True when ``name`` holds nothing but what ``init`` writes, so no value of the user.
+
+    Anything unexpected in a file of the user means it is not only ours.
+    """
+    try:
+        return _matches_init(repo, name, text)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def _matches_init(repo: Path, name: str, text: str) -> bool:
+    if name == "AGENTS.md":
+        return text.strip() == AGENTS_BLOCK.strip()
+    if name == ".agentplane/.gitignore":
+        return {line for line in text.splitlines() if line} <= set(STATE_IGNORES)
+    if name == ".agentplane/modules.toml":
+        proposed = repo / ".agentplane" / "modules.proposed.toml"
+        if not proposed.is_file():
+            return False
+        # The whole file, its header line too: anything written there is the user's.
+        rest = proposed.read_text(encoding="utf-8").splitlines()[1:]
+        return text.splitlines() == [_ACCEPTED_HEADER, *rest]
+    data = json.loads(text)
+    if name == ".mcp.json":
+        servers = data.get("mcpServers") if set(data) == {"mcpServers"} else None
+        if not isinstance(servers, dict) or set(servers) != {"agentplane"}:
+            return False
+        entry = servers["agentplane"]
+        return (
+            set(entry) == {"type", "url", "headersHelper"}
+            and entry["headersHelper"] == HEADERS_HELPER
+            and str(entry["url"]).startswith("http://127.0.0.1:")
+        )
+    ours = [{"type": "command", "command": hook_command(event)} for event in EVENT_MAP["claude"]]
+    hooks = data.get("hooks") if set(data) == {"hooks"} else None
+    return isinstance(hooks, dict) and all(
+        set(group) == {"hooks"} and all(entry in ours for entry in group["hooks"])
+        for groups in hooks.values()
+        for group in groups
+    )
+
+
+def _ignored_by_git(repo: Path, name: str) -> bool:
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed argv
+            ["git", "-C", str(repo), "check-ignore", "-q", name],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def _init_files(repo: Path) -> tuple[list[str], list[str]]:
+    """Files ``init`` wrote that git would take: safe to commit, and to check first."""
+    written = [".agentplane/.gitignore", ".agentplane/modules.toml"]
+    manifest = repo / ".agentplane" / CLIENT_MANIFEST
+    if manifest.is_file():
+        # The manifest names only what init wrote; other paths in it are not trusted.
+        listed = json.loads(manifest.read_text(encoding="utf-8")).get("files") or []
+        written += [
+            name
+            for name in ("AGENTS.md", ".mcp.json", ".claude/settings.json")
+            if any(isinstance(e, dict) and e.get("path") == name for e in listed)
+        ]
+    safe: list[str] = []
+    check: list[str] = []
+    for name in sorted(written):
+        path = repo / name
+        if not path.is_file() or path.is_symlink() or _ignored_by_git(repo, name):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if name.endswith("modules.toml") and not text.startswith("# Accepted from agentplane"):
+            continue
+        (safe if _only_ours(repo, name, text) else check).append(name)
+    return safe, check
+
+
+def _init_next_steps(repo: Path, daemon: Mapping[str, Any], link: str) -> str:
+    """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
+    lines = [""]
+    safe, check = _init_files(repo)
+    if safe:
+        lines.append(f"Commit these files: {' '.join(safe)}")
+    if check:
+        lines.append(
+            "Check these for secrets before you commit, they hold more than init wrote: "
+            + " ".join(check)
+        )
+    lines.append("Next, in the chat that leads the work: agentplane join --role master")
+    lines.append("Then in each worker chat:            agentplane join --role worker")
+    if daemon.get("already"):
+        lines.append(f"Dashboard: {daemon['detail']}")
+    elif link:
+        lines.append(link.strip())
+    return "\n".join(lines) + "\n"
+
+
 def _init_claude(
     repo: Path,
     *,
@@ -1760,7 +1886,7 @@ def _init_claude(
             sys.stderr.write("\n")
     if not yes:
         if not sys.stdin.isatty():
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
             return {
                 "detected": True,
                 "applied": [],
@@ -1771,7 +1897,7 @@ def _init_claude(
         question = "Apply these client changes" + (" and write modules.toml" if map_offered else "")
         answer = input(f"{question}? [y/N] ").strip().lower()
         if answer not in {"y", "yes"}:
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT}\n")
+            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
             return {
                 "detected": True,
                 "applied": [],
@@ -2022,7 +2148,11 @@ def main(
     resolved: ResolvedProject | None = None
     if args.cmd == "mcp-headers":
         # Protocol output only: no project, no banner.
-        return _mcp_headers(args.config, environ)
+        try:
+            return _mcp_headers(args.config, environ)
+        except ConfigUnreadableError as err:
+            sys.stderr.write(f"mcp-headers: {err.message}\n")
+            return err.cli_exit
     try:
         rc, result, resolved = _run_command(args, env=environ, cwd=work_dir, clock=clk)
         if resolved is not None:
@@ -2087,12 +2217,25 @@ def main(
             elif hints and as_json:
                 result = "\n".join([str(result), *hints])
                 hints = []
+            footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:
                 sys.stdout.write("\n".join(hints) + "\n")
+            if footer:
+                sys.stdout.flush()
+                sys.stderr.write(footer)
         return rc
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
+        return err.cli_exit
+    except ConfigUnreadableError as err:
+        if args.cmd == "doctor":
+            details = {"checks": [_check("config", False, err.message, err.details["next"])]}
+            _emit_err("doctor", err.message, details=details, resolved=resolved, as_json=as_json)
+        else:
+            _emit_err(
+                err.code, err.message, details=err.details, resolved=resolved, as_json=as_json
+            )
         return err.cli_exit
     except ApiError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=resolved, as_json=as_json)
