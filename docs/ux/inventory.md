@@ -55,7 +55,7 @@ Page targets refer to the proposed IA in `information-architecture.md`: Home (cr
 | # | Element | Data | Actions | Decision | Target / note |
 |---|---|---|---|---|---|
 | A1 | HITL Action Center: pending gates, plan/QA preview, Approve / Changes / Reject with optional note | `plane_task.pending_gates` | `decide_gate` | Keep, top priority | Home "Attention" list, and Tasks & gates. Hidden today when empty; the new UI shows an explicit "no pending gates" state |
-| A2 | Master Controller health table: priority, item, health, next actor, next step | controller plan (15 s) | Refresh plan (observe), Reconcile now (assist), Copy bootstrap prompt, Quarantine | Keep, Move | Home "Attention" (cross-project) and project Overview. "Reconcile now" and "Quarantine" get a preview and a confirm step (today: no confirm on either) |
+| A2 | Master Controller health table: priority, item, health, next actor, next step | controller plan (10 s) | Refresh plan (observe), Reconcile now (assist), Copy bootstrap prompt, Quarantine | Keep, Move | Home "Attention" (cross-project) and project Overview. "Reconcile now" and "Quarantine" get a preview and a confirm step (today: no confirm on either) |
 | A3 | Controller meta: QA chip, lease holder | controller | — | Keep | Project Overview |
 | A4 | Activity alerts block | activity monitor | — | Keep | Home attention feed |
 
