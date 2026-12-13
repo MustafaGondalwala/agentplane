@@ -186,19 +186,52 @@ def _require_review_role(
     """
     if reviewer == HUMAN:
         return
+    expected = required_reviewer(conn, task, kind)
     if kind == "qa_test":
-        expected = task["qa_agent"] or qa_agent(conn)
         if reviewer != expected:
             raise PermissionError(
                 f"only the task's QA agent ({expected or 'not set'}) or the human may record "
                 "a QA test"
             )
-    elif task["reviewer"] and reviewer != task["reviewer"]:
+    elif expected and reviewer != expected:
         raise PermissionError(
             f"only the task's reviewer ({task['reviewer']}) or the human may record a code review"
         )
     if agents_repo.get_agent(conn, reviewer) is None:
         raise PermissionError(f"unknown agent: {reviewer!r}; register it before it reviews")
+
+
+def required_reviewer(conn: sqlite3.Connection, task: Mapping[str, Any], kind: str) -> str | None:
+    """The one agent named to record ``kind`` on ``task``; None when nobody is named.
+
+    Without a name, ``qa_test`` is for the human only and ``code_review`` is open to any
+    registered agent but the assignee.
+    """
+    if kind == "qa_test":
+        return str(task["qa_agent"]) if task["qa_agent"] else qa_agent(conn)
+    return str(task["reviewer"]) if task["reviewer"] else None
+
+
+def may_review(conn: sqlite3.Connection, task: Mapping[str, Any], reviewer: str, kind: str) -> bool:
+    """True when ``submit_review`` accepts ``reviewer`` for ``kind`` on ``task``."""
+    if task["assignee"] and reviewer == task["assignee"]:
+        return False
+    try:
+        _require_review_role(conn, task, reviewer, kind)
+    except PermissionError:
+        return False
+    return True
+
+
+def latest_verdicts(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
+    """Latest verdict per review kind since the work was last submitted."""
+    seq = repo.ready_for_review_seq(conn, task_id)
+    latest: dict[str, str] = {}
+    for raw in repo.review_payloads_after(conn, task_id, seq):
+        payload = _loads_dict(raw)
+        if payload.get("kind") and payload.get("verdict"):
+            latest[str(payload["kind"])] = str(payload["verdict"])
+    return latest
 
 
 class WorkflowEngine:
@@ -1165,12 +1198,7 @@ class WorkflowEngine:
                     },
                 )
             else:
-                cycle_seq = repo.ready_for_review_seq(conn, task_id)
-                latest_by_kind: dict[str, str] = {}
-                for raw_payload in repo.review_payloads_after(conn, task_id, cycle_seq):
-                    pl = _loads_dict(raw_payload)
-                    if pl.get("kind") and pl.get("verdict"):
-                        latest_by_kind[str(pl["kind"])] = str(pl["verdict"])
+                latest_by_kind = latest_verdicts(conn, task_id)
 
                 if (
                     latest_by_kind.get("code_review") == "pass"

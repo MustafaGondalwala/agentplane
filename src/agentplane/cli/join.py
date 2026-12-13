@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from typing import Any
 
 from agentplane.cli.next_step import plan_command, work_command
@@ -23,10 +24,11 @@ def build_join_prompt(
     other role gets the worker loop. Sentences are short so a small model follows them.
     """
     aid = (agent_id or "").strip() or f"{role}-1"
-    plane = f"agentplane --as {aid}"
-    register = f"{plane} agent register --id {aid} --role {role}"
+    quoted = shlex.quote(aid)
+    plane = f"agentplane --as {quoted}"
+    register = f"{plane} agent register --id {quoted} --role {shlex.quote(role)}"
     if module:
-        register = f"{register} --module {module}"
+        register = f"{register} --module {shlex.quote(module)}"
     module_line = (
         f"- Module for this chat: `{module}` (register returns the context pack for that module).\n"
         if module
@@ -41,7 +43,7 @@ def build_join_prompt(
         else "You are a WORKER. You do the tasks the master gives you.\n"
         "RULE: write no code until the human has approved your plan (Gate 1).\n"
     )
-    playbook = _master_steps(plane, aid) if master else _worker_steps(plane, aid)
+    playbook = _master_steps(plane) if master else _worker_steps(plane, quoted)
     return (
         f"You are joining agentplane project `{project_id}` as agent `{aid}` "
         f"(role `{role}`).\n"
@@ -50,7 +52,7 @@ def build_join_prompt(
         "Setup, in order:\n"
         f"1. `{register}` (the JSON result includes the context pack).\n"
         f"{module_line}"
-        + (_master_setup(plane, aid) if master else "")
+        + (_master_setup(plane, quoted) if master else "")
         + f"{4 if master else 2}. Run `{plane} listen` as a background task, "
         "so this chat stays free.\n"
         "\n"
@@ -89,27 +91,28 @@ def _closing(master: bool, suffix: str) -> str:
 
 def _master_setup(plane: str, aid: str) -> str:
     return (
-        "2. Ask the human to run this in their own terminal, once, and wait: "
+        "2. Unless step 1 shows tier master, ask the human to run this in their own terminal "
+        "and wait: "
         f"`agentplane agent grant {aid} --tier master`\n"
         f"3. `{plane} agent list`. No worker there? Ask the human to open a new chat and paste "
         "the output of `agentplane join --role coding --id worker-1`.\n"
     )
 
 
-def _master_steps(plane: str, aid: str) -> str:
+def _master_steps(plane: str) -> str:
     return (
         "For each goal:\n"
         "1. Split it into small tasks (1-3 files each). Write every step in the description as: "
         "file, what to change, how, check command. One task per command:\n"
         f'`{plane} task create --title "<title>" --description "<steps>" --paths <file>`\n'
-        "2. Give it to a registered worker. Tasks that depend on each other: one at a time.\n"
-        f"`{plane} task assign --id <task> --assignee <agent> --reviewer {aid} --qa {aid}`\n"
+        "2. Run the `task assign` command its `next:` line prints, with a registered worker as "
+        "<agent>. Tasks that depend on each other: one at a time.\n"
         "3. Run the order command its `next:` line prints. Then wait with `listen`.\n"
         f"4. A plan arrives: `{plane} task show --id <task>`. Check it. Tell the human: "
         '"Approve Gate 1 for <task> in the dashboard." Only the human can.\n'
-        "5. Work arrives: read `git status` and `git diff`, run the checks, then record both:\n"
+        "5. Work arrives: read `git status` and `git diff`, run the checks, then record:\n"
         f'`{plane} task submit-review --id <task> --verdict pass --summary "<summary>"`\n'
-        f'`{plane} task submit-qa --id <task> --verdict pass --summary "<summary>"`\n'
+        "Then run the submit-qa command if a `next:` line names you for it.\n"
         "Wrong? Use --verdict fail and say what to change. The worker fixes it, not you.\n"
         '6. Tell the human: "Approve Gate 2 for <task> in the dashboard." When it is done, '
         "report the result.\n"

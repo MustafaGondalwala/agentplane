@@ -7,8 +7,9 @@ woke a chat, so a late wake never names a step that is already done.
 from __future__ import annotations
 
 import argparse
-import json
+import logging
 import re
+import shlex
 import sqlite3
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 from agentplane.services import talk
 from agentplane.services.roles import is_moderator, qa_agent
+from agentplane.services.workflow import latest_verdicts, may_review, required_reviewer
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events
@@ -23,6 +25,8 @@ from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["for_result", "render"]
+
+log = logging.getLogger(__name__)
 
 Line = tuple[str, str]
 """``(agent who acts, what to do)``."""
@@ -34,7 +38,12 @@ _TASK_VERBS = frozenset(
 
 
 def _cmd(agent: str, rest: str) -> str:
-    return f"`agentplane --as {agent} {rest}`"
+    return f"`agentplane --as {shlex.quote(agent)} {rest}`"
+
+
+def _clean(text: object) -> str:
+    """Free text made safe to sit inside one printed command."""
+    return " ".join(str(text or "").split()).replace("`", "")[:200]
 
 
 def plan_command(agent: str, task_id: str) -> str:
@@ -70,10 +79,91 @@ def _master_id(conn: sqlite3.Connection, me: str) -> str:
     return "master-1"
 
 
-def _missing_verdicts(conn: sqlite3.Connection, task_id: str) -> list[str]:
-    seq = repo.ready_for_review_seq(conn, task_id)
-    done = {json.loads(raw).get("kind") for raw in repo.review_payloads_after(conn, task_id, seq)}
-    return [kind for kind in ("code_review", "qa_test") if kind not in done]
+def _last_gate(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
+    gates = repo.gates_for_task(conn, task_id)
+    return gates[-1] if gates else None
+
+
+def _rejection(conn: sqlite3.Connection, task_id: str) -> str:
+    """One sentence saying why a cancelled task stopped."""
+    gate = _last_gate(conn, task_id)
+    if gate is None or gate["status"] != "rejected":
+        return f"{task_id} was cancelled."
+    number = 1 if gate["gate_type"] == "plan_approval" else 2
+    note = _clean(gate["decision_note"]).rstrip(".")
+    return f"{task_id} was rejected at Gate {number}" + (f": {note}." if note else ".")
+
+
+def _tasks_in(conn: sqlite3.Connection, subject: object) -> list[dict[str, Any]]:
+    found = (repo.get_task(conn, task_id) for task_id in _TASK_ID.findall(str(subject)))
+    return [task for task in found if task is not None]
+
+
+def _receiver_line(conn: sqlite3.Connection, thread: dict[str, Any]) -> Line | None:
+    """What the receiver of an open thread does in it; None while its task is being done."""
+    tid, me = str(thread["thread_id"]), str(thread["to_agent"])
+    ack = f'reply --thread {tid} --status working --eta <minutes> --body "<plan>"'
+    answer = f'reply --thread {tid} --status answered --body "<answer>"'
+    if thread["kind"] == "ask":
+        return (me, f"answer the question {tid}: {_cmd(me, answer)}")
+    tasks = _tasks_in(conn, thread["subject"])
+    if tasks and tasks[0]["state"] == "cancelled":
+        why = _rejection(conn, str(tasks[0]["task_id"]))
+        refuse = f"reply --thread {tid} --status answered --body {shlex.quote(why)}"
+        return (me, f"report the rejection: {_cmd(me, refuse)}")
+    if tasks and tasks[0]["state"] in ("in_review", "final_gate", "done"):
+        return (me, f"report back: {_cmd(me, answer)}")
+    if int(thread["rounds"]) == 0:
+        return (me, f"acknowledge {tid} at once: {_cmd(me, ack)}")
+    if tasks:
+        return None
+    return (me, f"do the work. When it is finished: {_cmd(me, answer)}")
+
+
+def _unblock_line(thread: dict[str, Any]) -> Line:
+    asker = str(thread["from_agent"])
+    answer = f'reply --thread {thread["thread_id"]} --status answered --body "<answer>"'
+    return (asker, f"{thread['to_agent']} is blocked. Unblock it: {_cmd(asker, answer)}")
+
+
+def _order_open(conn: sqlite3.Connection, task_id: str, worker: str) -> bool:
+    """True when ``worker`` still has an open thread about the task to answer."""
+    return any(
+        thread["to_agent"] == worker and task_id in str(thread["subject"])
+        for thread in talk_repo.waiting_threads(conn, worker)
+    )
+
+
+def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
+    """Who records each verdict still missing; QA by the reviewer waits for the review."""
+    task_id = str(task["task_id"])
+    passed = latest_verdicts(conn, task_id)
+    reviewer = required_reviewer(conn, task, "code_review") or master
+    lines: list[Line] = []
+    for kind, verb in (("code_review", "submit-review"), ("qa_test", "submit-qa")):
+        if kind in passed:
+            continue
+        named = reviewer if kind == "code_review" else required_reviewer(conn, task, kind)
+        who = named if named and may_review(conn, task, named, kind) else None
+        if kind == "qa_test" and "code_review" not in passed and who in (None, reviewer):
+            continue
+        if who is None:
+            lines.append(
+                (
+                    master,
+                    f"no agent may record {verb} for {task_id}. Tell the human to run this in "
+                    f"their own terminal: {_verdict_command('human', verb, task_id)}",
+                )
+            )
+            continue
+        lines.append(
+            (
+                who,
+                "read the diff (git status, git diff), run the checks, do not edit any "
+                f"file, then (--verdict fail if wrong): {_verdict_command(who, verb, task_id)}",
+            )
+        )
+    return lines
 
 
 def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
@@ -85,8 +175,12 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     worker = str(task["assignee"] or "")
     state = task["state"]
     show = _cmd(worker or master, f"task show --id {task_id}")
+    master_show = _cmd(master, f"task show --id {task_id}")
     if state == "intake":
-        assign = f"task assign --id {task_id} --assignee <agent> --reviewer {master} --qa {master}"
+        # A per-task QA agent beats the qa_agent setting, which only the human sets.
+        assign = f"task assign --id {task_id} --assignee <agent> --reviewer {shlex.quote(master)}"
+        if qa_agent(conn) is None:
+            assign += f" --qa {shlex.quote(master)}"
         return [(master, f"give {task_id} to a worker: {_cmd(master, assign)}")]
     if state in ("assigned", "planning") and worker:
         return [
@@ -100,34 +194,25 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         return [
             (
                 master,
-                f"check the plan: {_cmd(master, f'task show --id {task_id}')} then tell the "
+                f"check the plan: {master_show} then tell the "
                 f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it.",
             ),
             (worker, f"write no code yet. Wait for Gate 1: {_cmd(worker, 'listen')}"),
         ]
     if state == "in_progress":
+        gate = _last_gate(conn, task_id)
+        start = "Gate 1 is approved."
+        if gate and gate["gate_type"] != "plan_approval" and gate["status"] != "approved":
+            start = f"The human asked for changes: {_clean(gate['decision_note'])}."
         return [
             (
                 worker,
-                f"Gate 1 is approved. Read the plan and any findings: {show} Do each step and "
+                f"{start} Read the plan and any findings: {show} Do each step and "
                 f"run its check, then: {work_command(worker, task_id)}",
             )
         ]
     if state == "in_review":
-        lines: list[Line] = []
-        for kind in _missing_verdicts(conn, task_id):
-            if kind == "code_review":
-                who, verb = str(task["reviewer"] or master), "submit-review"
-            else:
-                who, verb = str(task["qa_agent"] or qa_agent(conn) or master), "submit-qa"
-            lines.append(
-                (
-                    who,
-                    "read the diff (git status, git diff), run the checks, do not edit any "
-                    f"file, then (--verdict fail if wrong): {_verdict_command(who, verb, task_id)}",
-                )
-            )
-        return lines
+        return _review_lines(conn, task, master)
     if state == "final_gate":
         return [
             (
@@ -138,69 +223,96 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         ]
     if state == "done":
         return [(master, f"{task_id} is done. Tell the human what changed.")]
+    if state == "blocked":
+        return [
+            (master, f"{task_id} is blocked. Read it: {master_show} then tell the human."),
+            (worker, f"{task_id} is blocked. Write no code. Wait: {_cmd(worker, 'listen')}"),
+        ]
+    if state == "cancelled":
+        return _cancelled_lines(conn, task_id, master, worker)
     return []
 
 
-def _open_line(kind: str, tid: str, who: str) -> Line:
-    """First reply to a new thread: a question is answered, an order is acknowledged."""
-    if kind == "ask":
-        answer = f'reply --thread {tid} --status answered --body "<answer>"'
-        return (who, f"answer the question {tid}: {_cmd(who, answer)}")
-    ack = f'reply --thread {tid} --status working --eta <minutes> --body "<plan>"'
-    return (who, f"acknowledge {tid} at once: {_cmd(who, ack)}")
+def _cancelled_lines(
+    conn: sqlite3.Connection, task_id: str, master: str, worker: str
+) -> list[Line]:
+    why = _rejection(conn, task_id)
+    lines = [(master, f"{why} Tell the human. Create a new task only if it is still wanted.")]
+    if not worker:
+        return lines
+    gate = _last_gate(conn, task_id)
+    stop = f"{why} Stop: write no more code for it."
+    # Only the assignee hears of a Gate 1 rejection, so it has to wake the master.
+    if gate and gate["gate_type"] == "plan_approval" and not _order_open(conn, task_id, worker):
+        tell = f"ask --to {shlex.quote(master)} --question {shlex.quote(why)}"
+        stop += f" Tell the master: {_cmd(worker, tell)}"
+    return [*lines, (worker, stop)]
 
 
-def _thread_lines(thread: dict[str, Any], me: str) -> list[Line]:
-    """What ``me`` does about a thread after sending in it."""
+def _thread_lines(
+    conn: sqlite3.Connection, thread: dict[str, Any], me: str, status: str | None
+) -> list[Line]:
+    """What comes next after ``me`` sent in a thread; ``status`` is the reply just sent."""
     tid = str(thread["thread_id"])
     asker, receiver = str(thread["from_agent"]), str(thread["to_agent"])
-    answer = f'reply --thread {tid} --status answered --body "<answer>"'
-    close = f"thread close --id {tid}"
     if thread["status"] == "answered":
+        close = f"thread close --id {tid}"
         lines = [(asker, f"read the answer, then: {_cmd(asker, close)}")]
         if me == receiver:
             lines.append((me, f"nothing more here: {_cmd(me, 'listen')}"))
         return lines
     if thread["status"] != "open":
         return []
+    wait = (me, f"wait for the reply: {_cmd(me, 'listen')}")
+    if status == "blocked" and me == receiver:
+        return [_unblock_line(thread), wait]
+    line = _receiver_line(conn, thread)
     if int(thread["rounds"]) == 0:
-        return [
-            _open_line(str(thread["kind"]), tid, receiver),
-            (asker, f"wait for the reply: {_cmd(asker, 'listen')}"),
-        ]
+        return [*([line] if line else []), (asker, f"wait for the reply: {_cmd(asker, 'listen')}")]
     if me == receiver:
-        return [(me, f"do the work. When it is finished: {_cmd(me, answer)}")]
-    return [(receiver, f"answer: {_cmd(receiver, answer)}")]
+        return [line] if line else []
+    return [line or wait]
 
 
-def _inbox_lines(conn: sqlite3.Connection, me: str) -> list[Line]:
+def _inbox_lines(conn: sqlite3.Connection, me: str, items: list[dict[str, Any]]) -> list[Line]:
     lines: list[Line] = []
-    for item in talk.inbox_items(conn, me):
+    for item in items:
         tid = item["id"]
-        if item["action"] == "reply":
-            lines.append(_open_line(item["kind"], tid, me))
-        elif item["action"] == "close":
-            lines.append(
-                (me, f"{tid} is answered. Close it: {_cmd(me, f'thread close --id {tid}')}")
-            )
+        thread = talk_repo.get_thread(conn, tid)
+        if item["action"] == "close":
+            close = f"thread close --id {tid}"
+            lines.append((me, f"{tid} is answered. Close it: {_cmd(me, close)}"))
+        elif item["action"] == "reply" and thread is not None:
+            if thread["to_agent"] != me:
+                lines.append(_unblock_line(thread))
+            elif line := _receiver_line(conn, thread):
+                lines.append(line)
     return lines
 
 
-def _report_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
-    """The order about ``task_id`` that ``me`` still has to report back on."""
+def _owed_lines(conn: sqlite3.Connection, me: str, skip: set[str]) -> list[Line]:
+    """Open threads ``me`` has replied in but still has to answer."""
+    lines: list[Line] = []
     for thread in talk_repo.waiting_threads(conn, me):
-        if thread["to_agent"] == me and task_id in str(thread["subject"]):
-            tid = thread["thread_id"]
-            answer = f'reply --thread {tid} --status answered --body "<answer>"'
-            return [(me, f"report back: {_cmd(me, answer)}")]
-    return []
+        tid = str(thread["thread_id"])
+        if thread["to_agent"] != me or tid in skip:
+            continue
+        last = talk_repo.last_message(conn, tid)
+        if last and last["author"] == me and last["status_line"] == "blocked":
+            continue
+        if line := _receiver_line(conn, thread):
+            lines.append(line)
+    return lines
 
 
 def _wake(conn: sqlite3.Connection, me: str, task_ids: Iterable[str]) -> list[Line]:
-    lines = _inbox_lines(conn, me)
-    for task_id in dict.fromkeys(task_ids):
+    items = [item for item in talk.inbox_items(conn, me) if item["kind"] in ("ask", "order")]
+    lines = _inbox_lines(conn, me, items)
+    lines += _owed_lines(conn, me, {str(item["id"]) for item in items})
+    about = [found for item in items for found in _TASK_ID.findall(str(item["summary"]))]
+    for task_id in dict.fromkeys([*task_ids, *about]):
         lines += [line for line in _task_lines(conn, task_id, me) if line[0] == me]
-    return lines
+    return list(dict.fromkeys(lines))
 
 
 def _unread_tasks(conn: sqlite3.Connection, me: str) -> list[str]:
@@ -236,8 +348,9 @@ def _lines(conn: sqlite3.Connection, args: argparse.Namespace, result: Any, me: 
         lines = _wake(conn, me, [str(t) for t in (*woken, *tasks, *gated) if t])
         return lines or [(me, f"nothing to do now: {_cmd(me, 'listen')}")]
     if cmd in ("ask", "reply") and {"thread_id", "from_agent", "status"} <= result.keys():
-        lines = _thread_lines(result, me)
-        if cmd == "reply" and me == result["to_agent"] and result["status"] == "open":
+        status = args.status if cmd == "reply" else None
+        lines = _thread_lines(conn, result, me, status)
+        if status == "working" and me == result["to_agent"]:
             for task_id in _TASK_ID.findall(str(result["subject"])):
                 lines += [ln for ln in _task_lines(conn, task_id, me) if ln[0] == me]
         return lines
@@ -248,12 +361,12 @@ def _lines(conn: sqlite3.Connection, args: argparse.Namespace, result: Any, me: 
     lines = _task_lines(conn, task_id, me)
     if args.ts_cmd == "assign" and is_moderator(conn, me):
         order = (
-            f"ask --to {task['assignee']} --order --question "
+            f"ask --to {shlex.quote(str(task['assignee']))} --order --question "
             f'"Do {task_id}: run task show, send a plan, wait for Gate 1"'
         )
         lines.insert(0, (me, f"order the worker: {_cmd(me, order)}"))
     if args.ts_cmd == "submit-work":
-        lines += _report_lines(conn, task_id, me)
+        lines += [ln for ln in _owed_lines(conn, me, set()) if ln not in lines]
     return lines
 
 
@@ -261,5 +374,10 @@ def for_result(args: argparse.Namespace, result: Any, *, me: str, state_dir: Pat
     """``next:`` lines for the outcome of one command; empty when there is no next step."""
     if not me or not database_file(state_dir).exists():
         return []
-    with read_connection(state_dir) as conn:
-        return render(_lines(conn, args, result, me), me)
+    # The command has already committed: a failing hint must not report it as failed.
+    try:
+        with read_connection(state_dir) as conn:
+            return render(_lines(conn, args, result, me), me)
+    except (sqlite3.Error, KeyError, ValueError) as exc:
+        log.warning("no next: lines: %s", exc)
+        return []

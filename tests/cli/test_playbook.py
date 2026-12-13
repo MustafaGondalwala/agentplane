@@ -15,6 +15,7 @@ from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
+from agentplane.storage.repositories.settings import set_setting
 
 _SPAN = re.compile(r"`(agentplane [^`]+)`")
 _M, _W = "master-1", "worker-1"
@@ -57,7 +58,7 @@ class _Plane:
         argv = shlex.split(command)[1:]
         if "listen" in argv:
             argv += ["--timeout", "0.1"]
-        human = "grant" in argv
+        human = "grant" in argv or argv[:2] == ["--as", "human"]
         with self.monkeypatch.context() as patch:
             if human:
                 patch.setattr("sys.stdin.isatty", lambda: True)
@@ -88,11 +89,11 @@ class _Plane:
         synced = self.result(self.next(lines, agent, "sync --advance"))
         return [*lines, *synced.get("next", [])]
 
-    def approve(self, gate_type: str) -> None:
+    def approve(self, gate_type: str, decision: str = "approved", note: str = "") -> None:
         """The human's decision, as the dashboard records it."""
         engine = WorkflowEngine(self.repo / ".agentplane")
         [gate] = engine.pending_gates(gate_type=gate_type)
-        engine.decide_gate(gate["gate_id"], decision="approved")
+        engine.decide_gate(gate["gate_id"], decision=decision, note=note)
 
 
 def test_two_chats_finish_a_task_using_only_printed_commands(
@@ -114,7 +115,7 @@ def test_two_chats_finish_a_task_using_only_printed_commands(
     created = plane.result(printed(master, "task create"))
     plane.task = created["task_id"]
     plane.next(created["next"], _M, "task assign")
-    assigned = plane.result(printed(master, "task assign"))
+    assigned = plane.result(plane.next(created["next"], _M, "task assign"))
     order = plane.result(plane.next(assigned["next"], _M, "ask --to worker-1 --order"))
     plane.thread = order["thread_id"]
 
@@ -157,14 +158,17 @@ def test_every_command_in_both_playbooks_runs_as_printed(
     plane.task = plane.result(ran[-1])["task_id"]
 
     # State-changing order: the master's commands up to assignment, then the worker's.
-    order = ["agent list", "agentplane join", "task assign", "task show", "submit-plan"]
+    plane.run(
+        f"agentplane --as {_M} task assign --id <task> --assignee {_W} --reviewer {_M} --qa {_M}"
+    )
+    order = ["agent list", "agentplane join", "task show", "submit-plan"]
     for start in order:
         for command in (c for c in [*master, *worker] if start in c):
             if "task show" in command or command not in ran:
                 plane.run(command)
                 ran.append(command)
     plane.approve("plan_approval")
-    for start in ("submit-work", "submit-review", "submit-qa"):
+    for start in ("submit-work", "submit-review"):
         for command in (c for c in [*worker, *master] if start in c):
             plane.run(command)
             ran.append(command)
@@ -207,3 +211,158 @@ def test_a_question_is_answered_and_an_order_acknowledged(
     answered = plane.result(answer)
 
     plane.run(plane.next(answered["next"], _W, "thread close"))
+
+
+def _start(plane: _Plane, assign: str | None = None) -> None:
+    """A task assigned to the worker and ordered, using the printed commands."""
+    for agent in (_M, _W):
+        plane.run(f"agentplane --as {agent} agent register --id {agent}")
+    plane.run(f"agentplane agent grant {_M} --tier master")
+    created = plane.result(f"agentplane --as {_M} task create --title t --paths app.py")
+    plane.task = created["task_id"]
+    assigned = plane.result(assign or plane.next(created["next"], _M, "task assign"))
+    order = plane.result(plane.next(assigned["next"], _M, "ask --to worker-1 --order"))
+    plane.thread = order["thread_id"]
+
+
+def _to_review(plane: _Plane) -> list[str]:
+    """Plan, Gate 1, work; returns what the master is told when the work arrives."""
+    woken = plane.wake(_W)
+    plane.result(plane.next(woken, _W, "reply"))
+    plane.result(plane.next(woken, _W, "task submit-plan"))
+    plane.wake(_M)
+    plane.approve("plan_approval")
+    handed = plane.result(plane.next(plane.wake(_W), _W, "task submit-work"))
+    plane.result(plane.next(handed["next"], _W, "reply"))
+    return plane.wake(_M)
+
+
+def _commands(lines: list[str]) -> str:
+    return " ".join(command for line in lines for command in _SPAN.findall(line))
+
+
+def test_after_the_order_ack_the_worker_is_told_to_plan_not_to_work(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+
+    acked = plane.result(plane.next(plane.wake(_W), _W, "reply"))["next"]
+
+    assert "write no code yet" in acked[0]
+    assert "--status answered" not in _commands(acked)
+    assert "do the work" not in " ".join(acked)
+
+
+def test_a_gate_1_rejection_reaches_the_master_through_the_order(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    woken = plane.wake(_W)
+    plane.result(plane.next(woken, _W, "reply"))
+    plane.result(plane.next(woken, _W, "task submit-plan"))
+    plane.wake(_M)
+    plane.approve("plan_approval", "rejected", "use a `docstring`, don't skip it")
+
+    told = plane.wake(_W)
+    plane.result(plane.next(told, _W, "reply"))
+    woken = plane.wake(_M)
+    plane.run(plane.next(woken, _M, "thread close"))
+
+    assert any("rejected at Gate 1" in line and "Create a new task only" in line for line in woken)
+    assert plane.result(f"agentplane --as {_M} thread show --id <id>")["status"] == "closed"
+
+
+def test_a_gate_1_rejection_without_an_order_tells_the_worker_to_tell_the_master(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    for agent in (_M, _W):
+        plane.run(f"agentplane --as {agent} agent register --id {agent}")
+    plane.run(f"agentplane agent grant {_M} --tier master")
+    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
+    plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
+    plane.wake(_M)
+    plane.approve("plan_approval", "rejected")
+
+    plane.run(plane.next(plane.wake(_W), _W, "ask"))
+
+    assert any("rejected at Gate 1" in line for line in plane.wake(_M))
+
+
+def test_a_gate_2_rejection_tells_the_master_to_tell_the_human(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    woken = _to_review(plane)
+    plane.run(plane.next(woken, _M, "thread close"))
+    reviewed = plane.result(plane.next(woken, _M, "task submit-review"))
+    plane.result(plane.next(reviewed["next"], _M, "task submit-qa"))
+    plane.approve("final_go_ahead", "rejected", "not wanted")
+
+    told = plane.wake(_M)
+
+    assert any("rejected at Gate 2: not wanted. Tell the human" in line for line in told)
+    assert "Stop: write no more code" in " ".join(plane.wake(_W))
+
+
+def test_qa_waits_for_the_review_and_goes_to_the_human_when_no_agent_may(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane, f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
+
+    woken = _to_review(plane)
+    assert "submit-qa" not in _commands(woken)
+    reviewed = plane.result(plane.next(woken, _M, "task submit-review"))["next"]
+
+    assert f"--as {_M} task submit-qa" not in _commands(reviewed)
+    assert "Tell the human" in " ".join(reviewed)
+    done = plane.result(plane.next(reviewed, "human", "task submit-qa"))
+    assert done["task"]["state"] == "final_gate"
+
+
+def test_the_qa_agent_setting_is_not_overridden(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    plane.run("agentplane --as qa-1 agent register --id qa-1 --role review")
+    with write_connection(plane.repo / ".agentplane") as conn:
+        set_setting(conn, "qa_agent", "qa-1", now="2026-01-01T00:00:00+00:00")
+    for agent in (_M, _W):
+        plane.run(f"agentplane --as {agent} agent register --id {agent}")
+    plane.run(f"agentplane agent grant {_M} --tier master")
+    created = plane.result(f"agentplane --as {_M} task create --title t")
+
+    assert "--qa" not in plane.next(created["next"], _M, "task assign")
+    assert "--qa" not in build_join_prompt(project_id="demo", role="master")
+
+
+def test_a_question_answered_working_stays_on_the_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    for agent in (_M, _W):
+        plane.run(f"agentplane --as {agent} agent register --id {agent}")
+    plane.thread = plane.result(f"agentplane --as {_W} ask --to {_M} --question q")["thread_id"]
+    plane.run(f"agentplane --as {_M} reply --thread <id> --status working --eta 1 --body b")
+
+    synced = plane.result(f"agentplane --as {_M} sync --advance")["next"]
+
+    assert "--status answered" in plane.next(synced, _M, "reply")
+
+
+def test_an_agent_id_with_a_space_is_quoted_in_every_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    prompt = build_join_prompt(project_id="demo", role="coding", agent_id="my worker")
+    register, sync = (
+        next(c for c in _SPAN.findall(prompt) if part in c) for part in ("register", " sync")
+    )
+    plane.run(register)
+
+    assert "--as 'my worker' listen" in " ".join(plane.result(sync)["next"])
