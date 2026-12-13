@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import secrets
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -147,10 +148,16 @@ def _save_user_config(doc: Mapping[str, Any], config_path: Path | None = None) -
     path = config_path or default_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
-    tmp = path.with_suffix(".toml.tmp")
-    tmp.write_text(_dump_user_config(doc), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    # A temporary file per writer: a shared name lets one writer rename it away from another.
+    fd, name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(_dump_user_config(doc))
+        os.chmod(tmp, 0o600)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
     os.chmod(path, 0o600)
     return path
 

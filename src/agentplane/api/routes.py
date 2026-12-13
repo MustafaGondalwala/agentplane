@@ -810,6 +810,7 @@ class ApiRouter:
                 decision=str(body.get("decision") or ""),
                 decided_by=HUMAN,
                 note=str(body.get("note") or ""),
+                expected_head_sha=str(body.get("expected_head_sha") or "") or None,
             )
         raise NotFoundError(f"unknown gates route: {method} /{'/'.join(tail)}")
 

@@ -9,7 +9,11 @@ import hashlib
 from dataclasses import asdict, dataclass
 from typing import Any
 
-__all__ = ["Chunk", "content_hash", "file_hash"]
+__all__ = ["Chunk", "EmbeddingRejectedError", "content_hash", "file_hash"]
+
+
+class EmbeddingRejectedError(RuntimeError):
+    """The model server answered but refused this input; other inputs may still work."""
 
 
 def content_hash(text: str) -> str:

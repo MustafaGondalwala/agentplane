@@ -16,7 +16,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project
-from agentplane.domain.pulls import gate2_blockers
+from agentplane.domain.pulls import gate2_blockers, head_moved
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection
@@ -58,7 +58,7 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
     return cfg, repo, task, gate2
 
 
-def _decide_in_dashboard(router: ApiRouter, path: str) -> tuple[int, dict[str, Any]]:
+def _decide_in_dashboard(router: ApiRouter, path: str, **extra: str) -> tuple[int, dict[str, Any]]:
     """Approve a gate as the dashboard does: over HTTP with a session cookie and CSRF token."""
     auth = AuthManager("test-bearer", clock=lambda: START)
     session = auth.exchange_pair_code(auth.create_pair_code())
@@ -69,7 +69,7 @@ def _decide_in_dashboard(router: ApiRouter, path: str) -> tuple[int, dict[str, A
         conn.request(
             "POST",
             path,
-            body=json.dumps({"decision": "approved", "decided_by": "human"}),
+            body=json.dumps({"decision": "approved", "decided_by": "human", **extra}),
             headers={
                 "Content-Type": "application/json",
                 "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
@@ -120,6 +120,43 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     status, approved = _decide_in_dashboard(router, decide)
     assert status == 200
     assert approved["task"]["state"] == "done"
+
+
+def test_gate2_refuses_a_head_that_moved_after_the_page_was_loaded(tmp_path: Path) -> None:
+    cfg, repo, task, gate2 = _task_at_gate2(tmp_path)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    decide = f"/v1/projects/demo/gates/{gate2}/actions/decide"
+    service = PullService(repo / ".agentplane", clock=lambda: START)
+    service.link(task, 20, by="worker", head_sha=HEAD, state="ready")
+    service.verdict(task, 20, verdict="PASS", head_sha=HEAD, by="qa")
+    # A new commit lands and passes QA while the human still looks at the old one.
+    service.link(task, 20, by="worker", head_sha="8e0d1b3")
+    service.verdict(task, 20, verdict="PASS", head_sha="8e0d1b3", by="qa")
+
+    status, refused = _decide_in_dashboard(router, decide, expected_head_sha=HEAD)
+    assert status == 409
+    assert "head changed" in refused["error"]["message"]
+
+    status, approved = _decide_in_dashboard(router, decide, expected_head_sha="8e0d1b3")
+    assert status == 200
+    assert approved["task"]["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("records", "moved"),
+    [
+        ([("ready", "a")], False),
+        ([("ready", "b")], True),
+        ([("ready", "a"), ("draft", "b")], True),
+        ([("merged", "a")], False),
+        ([("merged", "old"), ("merged", "a")], False),
+        ([("closed", "a")], True),
+        ([], True),
+    ],
+)
+def test_head_moved(records: list[tuple[str, str]], moved: bool) -> None:
+    rows = [{"state": state, "head_sha": head} for state, head in records]
+    assert head_moved(rows, "a") is moved
 
 
 def test_verdicts_come_from_the_qa_agent_on_the_linked_head(tmp_path: Path) -> None:

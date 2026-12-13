@@ -46,7 +46,7 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 
 | Item | Status | Evidence |
 |---|---|---|
-| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Unverified | `.github/workflows/ci.yml` job `check`, steps "Typecheck, test, and build UI" and "Build wheel and check contents". The standard names this job "ui build, test, and wheel content", which does not match the CI job name. |
+| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Repo proves it (the check covers `index.html` only, not static assets) | `.github/workflows/ci.yml` job `check`, steps "Typecheck, test, and build UI" and "Build wheel and check contents", which greps the wheel for `agentplane/web/index.html` (#33; single job per PR in #123; sdist fix in #159). The standard names this job "ui build, test, and wheel content", which does not match the CI job name. |
 | `ruff`, `mypy`, and `pytest` pass on the release commit | Unverified | CI runs `ruff check .`, `ruff format --check .`, `mypy`, and `pytest --cov`. The standard names `ruff check src tests` and `mypy src`. Reconcile the two before tagging. |
 | Coverage is at least 85% | Unverified | `pyproject.toml` sets `fail_under = 85`. No coverage run is recorded. |
 | Platform target is macOS only | Unverified | The standard says "v0.1 platform target", and roadmap P0 is macOS. Update the standard's wording for 1.0.0. |

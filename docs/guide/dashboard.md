@@ -33,7 +33,7 @@ A second tab in the same browser can act too.
 | Tickets | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
 | Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
 | Health | Live project health |
-| Knowledge | **Sample data, not your project** |
+| Knowledge | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 | Search | Placeholder |
 
 Reload the page to be sure you see the latest state.

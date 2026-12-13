@@ -771,6 +771,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["task", "pending-gates"],
     ["task", "board"],
     ["bus", "publish", "--to", "a", "--kind", "note", "--summary", "s"],
+    ["bus", "stats"],
     ["settings", "show"],
     ["settings", "set", "k", "v"],
     ["hook", "cursor", "stop"],

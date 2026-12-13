@@ -15,7 +15,7 @@ Section numbers are referenced from `inventory.md` (§4 confirmation rules) and 
 
 ## 2. Tokens
 
-Tokens are CSS custom properties on `:root`. Dark values replace light values under `prefers-color-scheme: dark`, and a manual `data-theme` attribute on `<html>` overrides the system setting (`light` or `dark`). The manual choice is a UI preference and may be kept in `localStorage`; nothing else is stored there.
+Tokens are CSS custom properties on `:root`. Dark values replace light values under `prefers-color-scheme: dark`, and a manual `data-theme` attribute on `<html>` overrides the system setting (`light` or `dark`). The manual choice is a UI preference and may be kept in `localStorage`. The only other value stored there is the CSRF token (ADR-0002).
 
 ### 2.1 Colour
 

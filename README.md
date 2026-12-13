@@ -37,16 +37,16 @@ agentplane init
 It creates `.agentplane/` and `.mcp.json`, adds hooks to `.claude/settings.json` and a short block to `AGENTS.md`,
 and starts a daemon on `127.0.0.1:8766`.
 
-**`.mcp.json` now holds the daemon's access token. Do not commit it.** Git ignores only that file and the state files
-under `.agentplane/` that stay on one machine (`plane.db*`, `index.db*`, `local/`, `backups/`, `activity/`,
-`listeners/`, `artifacts/`, `client.json`, `scan.json`, `scan.md`, `knowledge/.lock`). `modules.toml` and
-`knowledge/` are meant to be committed. `git status` must not show `.mcp.json` or those state files before you commit:
+`.mcp.json` does not hold the daemon's access token: Claude Code gets it by running `agentplane mcp-headers`, so
+`agentplane` must be on the `PATH` of the program that runs the chat. The file does name your daemon port and
+project id. If your team does not share those, ignore it:
 
 ```sh
-printf '.mcp.json\n.agentplane/plane.db*\n.agentplane/index.db*\n.agentplane/local/\n.agentplane/backups/\n.agentplane/activity/\n.agentplane/listeners/\n.agentplane/artifacts/\n.agentplane/client.json\n.agentplane/scan.json\n.agentplane/scan.md\n.agentplane/knowledge/.lock\n' >> .gitignore
+echo .mcp.json >> .gitignore
 ```
 
-A `.mcp.json` that git already tracks stays tracked: move the token out before you commit that file.
+`init` also writes `.agentplane/.gitignore`, which keeps the database and the other files that stay on one machine
+out of git. The rest of `.agentplane/` is meant to be committed.
 
 Check the setup. The output should say `"ok": true`; a failed check names the next command.
 
@@ -94,12 +94,14 @@ the listener, and the chat that asked closes the thread once it has the answer.
 
 ### Open the dashboard
 
+The git install above includes the [web dashboard](docs/guide/dashboard.md); the steps on this page do not need it.
+
 The one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
 The daemon that the login item starts prints none. To get a link, stop the daemon and start it again:
 
 ```sh
 kill "$(cat ~/.config/agentplane/daemon.pid)"
-agentplane serve --detach            # add --port if you do not use 8766
+agentplane serve --detach
 ```
 
 ### If port 8766 is taken
@@ -121,8 +123,6 @@ kill "$(cat ~/.config/agentplane/daemon.pid)"
 The daemon and the login item are shared by all your repositories. `uninstall` keeps the login item while
 another registered repository exists, and says so. If another repository still uses agentplane, do not stop the
 daemon. `.agentplane/` with the database stays in place.
-
-A git install does not include the web dashboard. The commands above do not need it.
 
 ## Requirements
 

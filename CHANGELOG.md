@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 ## [1.0.0] - Unreleased
 
-Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12:21 UTC), including those that reached `main` through a stacked branch.
+Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12:39 UTC), including those that reached `main` through a stacked branch.
 
 ### Added
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
@@ -69,6 +69,7 @@ Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12
 - feat(api,mcp): accept require_spec on plan submission (#147)
 - feat(knowledge): automatic candidates from threads, tickets and Gate 2 (#148)
 - feat(knowledge): publish reminder for changed contract paths (#151)
+- feat(goals): create and list goals from CLI, REST and MCP (tkt_8e1d977013) (#170)
 
 ### Fixed
 - fix(lint): reject typed silent except (K7) (#16)
@@ -93,6 +94,7 @@ Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12
 - fix(index): keep module-code windows within 60 lines (tkt_3db039585c) (#97)
 - fix(index): provider-aware reuse and line-independent chunk ids (D4 review) (#98)
 - fix(cli): default index provider is ollama when ready, else none (D3 review) (#101)
+- fix(api): serve task pull requests so Gate 2 can be approved (#102)
 - fix(cli): let signals stop the daemon and detach when the log is fd 3 (#103)
 - fix(index): keyword search on SQLite without FTS5 (D4 review) (#104)
 - fix(api): serve the concern list and controller actions the dashboard calls (#106)
@@ -128,11 +130,14 @@ Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12
 - fix(build): include the built dashboard in the sdist (#159)
 - fix(cli): uninstall keeps a login item that other projects or configs need (#162)
 - fix(talk): refuse an ask from or to an unknown agent (#163)
+- fix(cli): give a busy daemon port a way out on first run (#164)
 - fix(tickets): say who was told about a raised concern (#165)
 - fix: keep repository reads and writes inside the repository (tkt_c5e5084cef) (#166)
 - fix(cli): state the whole listener loop in the join prompt (#167)
 - fix(mcp): bind the caller to the session agent and reserve plane events (tkt_797021a920) (#168)
 - fix(api,mcp): only a dashboard session is the human (#169)
+- fix(roles): only the human changes settings that grant rights (tkt_e558680e41) (#171)
+- fix(roles): only the human gives or removes tier master (tkt_49c7aeda47) (#172)
 
 ### Changed
 - docs(test): add test strategy, CI gates and QA verdict process (#1)
@@ -166,7 +171,9 @@ Covers all 159 pull requests merged into `main` up to #125 (merged 2026-12-12 12
 - docs: add the module map and AGENTS.md (#119)
 - ci: one quick check per PR; full matrix on demand (#123)
 - docs: add a README quick start for two chats (#126)
+- docs: add the user guide (#129)
 - test(e2e): acceptance tests for isolation, controller faults, goal-to-close and pack knowledge (#133)
 - docs: ignore only the state files under .agentplane (#142)
 - docs(adr): ADR-0008, role grants need the human (#152)
 - docs: drop startup workarounds and match the CI workflows (#160)
+- docs: add 1.0.0 changelog and release checklist (#161)
