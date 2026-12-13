@@ -14,7 +14,7 @@ from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 
-__all__ = ["add_parsers", "run"]
+__all__ = ["add_parsers", "plan_fields", "refusal", "run"]
 
 _REVIEW_KIND = {"submit-review": "code_review", "submit-qa": "qa_test"}
 
@@ -75,6 +75,29 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp.add_argument("--head", required=True)
 
 
+def plan_fields(args: argparse.Namespace) -> dict[str, Any]:
+    """The ``submit-plan`` flags, named as ``submit_plan`` and the REST body name them."""
+    return {
+        "summary": args.summary,
+        "steps": args.steps_json,
+        "inputs": args.inputs_json,
+        "outputs": args.outputs_json,
+        "test_plan": args.test_plan_json,
+        "files_to_touch": list(args.files),
+        "risks": args.risks_json,
+        "require_spec": args.require_spec,
+        "no_code_changes": args.no_code_changes,
+    }
+
+
+def refusal(result: dict[str, Any]) -> str | None:
+    """Why a ``submit-plan`` result opened no gate, or ``None`` when it did."""
+    if result.get("gate") is not None:
+        return None
+    errors = result.get("validation", {}).get("errors", [])
+    return "plan refused: " + "; ".join(errors)
+
+
 def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, actor: str) -> Any:
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
@@ -108,19 +131,7 @@ def run(args: argparse.Namespace, wf: WorkflowEngine, pulls: PullService, *, act
             args.id, args.assignee, reviewer=args.reviewer, qa_agent=args.qa, assigned_by=actor
         )
     if verb == "submit-plan":
-        return wf.submit_plan(
-            args.id,
-            actor,
-            summary=args.summary,
-            steps=args.steps_json,
-            inputs=args.inputs_json,
-            outputs=args.outputs_json,
-            test_plan=args.test_plan_json,
-            files_to_touch=list(args.files),
-            risks=args.risks_json,
-            require_spec=args.require_spec,
-            no_code_changes=args.no_code_changes,
-        )
+        return wf.submit_plan(args.id, actor, **plan_fields(args))
     if verb == "submit-work":
         return wf.submit_work(
             args.id,
