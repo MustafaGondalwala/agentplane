@@ -76,3 +76,14 @@ to the approve button.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
+
+## When a task waits for a reviewer
+
+The daemon sweeps every project every 10 seconds (`agentplane serve --interval`). When a task is in `in_review` and still lacks a code review or a QA test, the controller adds an item `<task>:code_review` or `<task>:qa_test` to its plan. It names the agent that may record that verdict, using the same rules as `task submit-review` and `task submit-qa`. QA by the code reviewer waits until the review has passed.
+
+- After 5 minutes the controller wakes that agent. The wake message names the task, so the agent's `next:` line prints the exact command. Change the wait with the setting `controller_review_wait_min`.
+- Repeats follow the usual cooldown (`controller_nudge_cooldown_min`) and escalation (`controller_max_nudges`). A master that is nudged this many times without acting is escalated to the human.
+- A verdict that no agent may record is shown as `waiting_human` and nobody is nudged: the human runs the command in their own terminal.
+- If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
+
+An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down.

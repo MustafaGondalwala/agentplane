@@ -104,7 +104,7 @@ def test_scheduler_reconciles_controller_with_apply(tmp_path: Path) -> None:
             now=START.isoformat(),
         )
     add_project(repo, project_id="demo", config_path=cfg)
-    sched = DaemonScheduler(config_path=cfg, interval_s=15.0, clock=clock)
+    sched = DaemonScheduler(config_path=cfg, interval_s=10.0, clock=clock)
     res = sched.tick_once()
     ctrl = res["projects"]["demo"]["controller"]
     assert ctrl["items"] >= 1

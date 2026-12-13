@@ -8,13 +8,13 @@ from typing import Any
 
 __all__ = [
     "active_agents",
+    "agents_with_open_work",
     "all_agents",
     "all_presence",
     "clear_alert",
     "delete_offset",
     "delete_old_fyi_events",
     "delete_old_hourly",
-    "agents_with_open_work",
     "finished_agent_ids",
     "get_offset",
     "get_presence",

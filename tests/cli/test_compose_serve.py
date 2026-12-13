@@ -109,7 +109,7 @@ def test_serve_parser_defaults() -> None:
     args = build_parser().parse_args([])
     assert args.port is None
     assert args.rotate is False
-    assert args.interval == 15.0
+    assert args.interval == 10.0
     assert args.config is None
     assert args.detach is False
 

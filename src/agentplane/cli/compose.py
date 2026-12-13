@@ -67,7 +67,7 @@ def build_daemon(
     *,
     port: int = DEFAULT_PORT,
     rotate: bool = False,
-    interval_s: float = 15.0,
+    interval_s: float = 10.0,
     config_path: Path | None = None,
     web_dir: Path | None = None,
     clock: Clock | None = None,
