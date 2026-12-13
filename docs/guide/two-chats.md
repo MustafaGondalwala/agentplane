@@ -10,7 +10,10 @@ agentplane agent register --id core-1 --role core
 agentplane agent list
 ```
 
-The `master` tier may assign tasks, and triage and assign tickets. `ask` refuses an id that is not registered.
+The `master` tier may assign tasks, and triage and assign tickets. Only the human gives it: `--tier master`
+works only at an interactive terminal, and an agent that tries it is refused. Without a terminal, register
+`master` without `--tier`, then have the human run `agentplane agent grant master --tier master` at an
+interactive terminal. `ask` refuses an id that is not registered.
 
 ## Start the second chat
 

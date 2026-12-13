@@ -72,8 +72,8 @@ Port 8766 is the default. To use another one, put it in the config file **before
 port = 9000
 ```
 
-`serve` does not read that setting: always pass `--port 9000` to `agentplane serve`, or it moves the
-daemon back to 8766 and records that in the file.
+`serve` reads that setting too. Pass `--port 9000` to `agentplane serve` only to use a different port for one
+run; without it, `serve` uses the port in the config file.
 
 ## Remove it
 
