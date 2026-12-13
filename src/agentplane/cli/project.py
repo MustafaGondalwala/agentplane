@@ -32,6 +32,7 @@ from agentplane.storage.repo_paths import is_inside, require_inside
 
 __all__ = [
     "DEFAULT_PORT",
+    "STATE_IGNORES",
     "ProjectIdInUseError",
     "ProjectRecord",
     "ResolvedProject",
@@ -522,7 +523,7 @@ def format_project_banner(resolved: ResolvedProject) -> str:
 
 # What is local to one machine (ADR-0005). ``backups/`` holds copies of client
 # config files, which can contain the daemon token.
-_STATE_IGNORES = (
+STATE_IGNORES = (
     "plane.db*",
     "index.db*",
     "local/",
@@ -534,6 +535,7 @@ _STATE_IGNORES = (
     "scan.json",
     "scan.md",
     "overview.json",
+    "modules.proposed.toml",
     "knowledge/.lock",
     # Copied message text can land here; it is machine-local, never shared (ADR-0005).
     "knowledge/candidates.jsonl",
@@ -572,7 +574,7 @@ def ensure_state_gitignore(state_dir: Path) -> Path:
     path = require_inside(state_dir, state_dir / ".gitignore")
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     present = {line.strip() for line in text.splitlines()}
-    missing = [pattern for pattern in _STATE_IGNORES if pattern not in present]
+    missing = [pattern for pattern in STATE_IGNORES if pattern not in present]
     if missing:
         separator = "\n" if text and not text.endswith("\n") else ""
         path.write_text(text + separator + "".join(f"{line}\n" for line in missing), "utf-8")
