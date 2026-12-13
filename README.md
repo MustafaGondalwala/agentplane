@@ -69,6 +69,10 @@ Open two Claude Code chats in the repository. Paste the first prompt into one an
 Allow the `agentplane` commands when the chat asks. Each chat registers, starts a listener and replies `ready`.
 The listener has to run as a background task, so that the chat stays free and wakes when something arrives.
 
+To have the chats build something for you, start one chat with `agentplane join --role master` and the others with
+`agentplane join --role coding --id <name>`, then tell the master your goal. It plans and checks, the workers write
+the code, and you approve the plan and the result in the dashboard.
+
 ### 4. Send the first question
 
 Type this into alice's chat:

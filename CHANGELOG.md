@@ -6,6 +6,9 @@ All notable changes to this project are documented here.
 
 Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12:39 UTC), including those that reached `main` through a stacked branch.
 
+### Fixed
+- `agentplane join` teaches the work, not only messaging: `--role master` gets a planning playbook that forbids editing project files, other roles get the plan, approval, build and hand-in loop, and command output and wake messages name the next command and who runs it.
+
 ### Added
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
 - feat(domain): talk, ticket, bus, agent and knowledge rules (PR-1b) (#9)

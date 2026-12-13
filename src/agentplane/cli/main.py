@@ -23,7 +23,7 @@ from agentplane.api.errors import (
     InvalidStatusError,
     ProjectRequiredError,
 )
-from agentplane.cli import goal_verbs, talk_verbs, task_verbs, ticket_verbs
+from agentplane.cli import goal_verbs, next_step, talk_verbs, task_verbs, ticket_verbs
 from agentplane.cli.autostart import (
     autostart_config,
     autostart_paths,
@@ -1919,7 +1919,7 @@ def main(
             if message is not None:
                 _emit_err(
                     "plan_refused",
-                    message,
+                    f"{message}. next: fix these, then run task submit-plan again",
                     details={
                         "plan_id": result["plan"]["plan_id"],
                         "errors": result["validation"]["errors"],
@@ -1936,7 +1936,20 @@ def main(
             _emit_hook(args.runtime, result)
             return rc
         if args.cmd not in ("mcp", "serve"):
+            hints: list[str] = []
+            if rc == 0 and resolved is not None:
+                me = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
+                hints = next_step.for_result(
+                    args, result, me=me.strip(), state_dir=resolved.state_dir
+                )
+            if hints and as_json and isinstance(result, dict):
+                result = {**result, "next": hints}
+            elif hints and as_json:
+                result = "\n".join([str(result), *hints])
+                hints = []
             _emit_ok(result, resolved=resolved, as_json=as_json)
+            if hints and not as_json:
+                sys.stdout.write("\n".join(hints) + "\n")
         return rc
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)

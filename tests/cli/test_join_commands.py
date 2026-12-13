@@ -50,7 +50,8 @@ def test_every_command_in_the_join_prompt_runs_as_printed(
 ) -> None:
     project = _Project(tmp_path, capsys)
     prompt = build_join_prompt(project_id="demo", role="coding", agent_id="alice", module="cli")
-    printed = set(_SPAN.findall(prompt))
+    # The task commands need a task and two gates: tests/cli/test_playbook.py runs them.
+    printed = {c for c in _SPAN.findall(prompt) if " task " not in c}
     ran: set[str] = set()
 
     def run(start: str, **values: str) -> str:
