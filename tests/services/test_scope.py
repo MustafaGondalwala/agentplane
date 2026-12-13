@@ -292,7 +292,10 @@ def test_a_blocked_task_excuses_and_a_cancelled_one_never(
     flow, tid = _task(repo, ["src/a.py"])
     _, other = _task(repo, ["src/b.py"])
     _write(repo, "src/b.py")
-    (flow.block_task if end == "block" else flow.cancel_task)(other, "stop")
+    if end == "block":
+        flow.block_task(other, "stop", actor="human")
+    else:
+        flow.cancel_task(other, "stop")
     if excuses:
         assert _submit(flow, tid, [])["task"]["state"] == "in_review"
     else:

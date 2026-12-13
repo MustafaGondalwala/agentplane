@@ -758,6 +758,17 @@ class ApiRouter:
                     findings=list(body.get("findings") or []),
                     test_results=list(body.get("test_results") or []),
                 )
+            if action == "reassign":
+                return {
+                    "task": svc.reassign_task(
+                        tid,
+                        _caller(body, "actor", auth),
+                        assignee=body.get("assignee") or None,
+                        reviewer=body.get("reviewer") or None,
+                        qa_agent=body.get("qa_agent") or None,
+                        note=str(body.get("note") or ""),
+                    )
+                }
             if action == "block":
                 return {
                     "task": svc.block_task(
