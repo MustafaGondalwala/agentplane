@@ -33,6 +33,7 @@ from agentplane.api.errors import (
 from agentplane.cli import (
     goal_verbs,
     handover_verbs,
+    init_offers,
     next_step,
     render,
     search_format,
@@ -531,6 +532,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip the login/user service even with --yes",
     )
+    sp.add_argument(
+        "--index",
+        action="store_true",
+        help="Build the search index without asking (--yes alone does not)",
+    )
+    sp.add_argument(
+        "--lessons",
+        metavar="FILE",
+        help=(
+            "Offer to import this lessons file (default: <repo>/knowledge/entries.jsonl); "
+            "needs a terminal and a typed yes"
+        ),
+    )
 
     # scan (lane D1): local filesystem only; does not require the daemon
     sp_scan = add(
@@ -927,6 +941,7 @@ def _run_command(
         blocked = port_blocked(port, cfg)
         if blocked is not None:
             return 1, {"daemon": {"ok": False, "detail": blocked}}, None
+        lessons = init_offers.lessons_source(repo, args.lessons, cwd)
         sdir = repo / ".agentplane"
         refuse_symlinked_state_dir(sdir)
         sdir.mkdir(parents=True, exist_ok=True)
@@ -969,6 +984,17 @@ def _run_command(
             yes=bool(args.yes),
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
+        )
+        summary.update(
+            init_offers.run_offers(
+                repo,
+                lessons=lessons,
+                build_index=bool(args.index),
+                yes=bool(args.yes),
+                lock_dir=(cfg or default_config_path()).parent,
+                ask=_answer,
+                clock=clock,
+            )
         )
         summary[_FOOTER] = _init_next_steps(
             repo, daemon, link.getvalue(), autostart=summary["autostart"]

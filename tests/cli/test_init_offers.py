@@ -1,0 +1,251 @@
+"""``init`` offers the search index and the old lessons; neither happens unasked."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.cli.main import main
+from agentplane.embeddings import get_provider
+
+START = datetime(2026, 12, 14, tzinfo=UTC)
+INDEX_QUESTION = "Build the search index"
+LESSON_QUESTION = "Import 1 lessons?"
+
+
+@pytest.fixture(autouse=True)
+def _stub_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "agentplane.cli.main.start_detached",
+        lambda **_kwargs: {"ok": True, "already": False, "pid": None, "detail": "", "next": None},
+    )
+    monkeypatch.setattr("agentplane.cli.main.port_blocked", lambda _port, _config: None)
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart", lambda **_k: {"ok": True, "skipped": True}
+    )
+    monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+    # No real model: "auto" is the keyword-only provider here.
+    monkeypatch.setattr(
+        "agentplane.cli.init_offers.get_provider", lambda _name: get_provider("none")
+    )
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "demo"
+    (root / "knowledge").mkdir(parents=True)
+    (root / "app.py").write_text("def run() -> None:\n    pass\n", encoding="utf-8")
+    good = {
+        "id": "keep",
+        "kind": "gotcha",
+        "scope": ["general"],
+        "title": "Keep",
+        "summary": "Watch this.",
+        "evidence": ["app.py:1-2"],
+        "author": "ada",
+        "status": "active",
+    }
+    bad = {**good, "id": "gone\u001b[2J", "evidence": ["missing.py"]}
+    (root / "knowledge" / "entries.jsonl").write_text(
+        json.dumps(good) + "\n" + json.dumps(bad) + "\n", encoding="utf-8"
+    )
+    for cmd in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(root), *cmd], check=True)  # noqa: S603, S607
+    return root
+
+
+def _init(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *flags: str,
+    yes_to: tuple[str, ...] = (),
+    tty: bool = True,
+) -> tuple[dict[str, Any], list[str], str]:
+    asked: list[str] = []
+
+    def answer(prompt: str) -> str:
+        asked.append(prompt)
+        return "y" if prompt.startswith(yes_to or ("never",)) else "n"
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr("builtins.input", answer)
+    rc = main(
+        ["--json", "--config", str(tmp_path / "c.toml"), "init", str(repo), "--id", "demo", *flags],
+        env={},
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+    captured = capsys.readouterr()
+    assert rc == 0, captured.err
+    offers = [q for q in asked if q.startswith((INDEX_QUESTION, "Import"))]
+    return json.loads(captured.out.strip().splitlines()[-1])["result"], offers, captured.err
+
+
+def _bank(repo: Path) -> Path:
+    return repo / ".agentplane" / "knowledge" / "entries.jsonl"
+
+
+def test_a_no_builds_and_imports_nothing(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked, err = _init(tmp_path, repo, capsys, monkeypatch)
+
+    assert [question.split("?")[0] for question in asked] == [
+        "Build the search index now",
+        "Import 1 lessons",
+    ]
+    assert result["index"] == {"built": False, "next": "agentplane index"}
+    assert result["lessons"]["imported"] == 0
+    assert result["lessons"]["refused"] == 1
+    assert "refused line 2 gone?[2J: evidence is not a file" in err
+    assert "1 stored no line hash" in err
+    assert not (repo / ".agentplane" / "index.db").exists()
+    assert not _bank(repo).exists()
+
+
+def test_a_yes_builds_the_index_and_imports_the_good_lesson_once(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    both = (INDEX_QUESTION, LESSON_QUESTION)
+
+    result, _, _ = _init(tmp_path, repo, capsys, monkeypatch, yes_to=both)
+
+    assert result["index"]["built"] is True
+    assert result["index"]["provider"] == "none"
+    assert (repo / ".agentplane" / "index.db").is_file()
+    assert result["lessons"]["imported"] == 1
+    assert json.loads(_bank(repo).read_text(encoding="utf-8"))["id"] == "keep"
+
+    again, asked, _ = _init(tmp_path, repo, capsys, monkeypatch, yes_to=both)
+
+    assert [question for question in asked if question.startswith("Import")] == []
+    assert again["lessons"]["already_present"] == 1
+
+
+@pytest.mark.parametrize(("flags", "tty"), [(("--yes", "--no-autostart"), True), ((), False)])
+def test_without_a_question_nothing_is_imported(
+    flags: tuple[str, ...],
+    tty: bool,
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked, err = _init(tmp_path, repo, capsys, monkeypatch, *flags, tty=tty)
+
+    assert asked == []
+    assert result["index"]["built"] is False
+    assert result["lessons"]["imported"] == 0
+    assert "next, in a terminal: agentplane init --lessons" in err
+    assert not _bank(repo).exists()
+
+
+def test_index_flag_builds_without_asking_and_lessons_names_another_file(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = tmp_path / "old.jsonl"
+    (repo / "knowledge" / "entries.jsonl").rename(other)
+
+    result, asked, _ = _init(
+        tmp_path, repo, capsys, monkeypatch, "--index", "--lessons", "old.jsonl", tty=False
+    )
+
+    assert asked == []
+    assert result["index"]["built"] is True
+    assert result["lessons"]["source"] == str(other)
+
+
+def test_no_lessons_file_means_no_lesson_offer(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (repo / "knowledge" / "entries.jsonl").unlink()
+
+    result, asked, _ = _init(tmp_path, repo, capsys, monkeypatch)
+
+    assert "lessons" not in result
+    assert len(asked) == 1
+
+
+def test_a_missing_lessons_file_is_refused_before_anything_is_written(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(
+        ["--config", str(tmp_path / "c.toml"), "init", str(repo), "--lessons", "nope.jsonl"],
+        env={},
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+
+    assert rc == 1
+    assert "lessons file not found" in capsys.readouterr().err
+    assert not (repo / ".agentplane").exists()
+
+
+def test_a_failed_build_or_import_does_not_fail_init(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("model is gone")
+
+    monkeypatch.setattr("agentplane.cli.init_offers.index_service.sync_index", broken)
+    (repo / "knowledge" / "entries.jsonl").write_bytes(b"\xff\xfe")
+
+    result, _, err = _init(tmp_path, repo, capsys, monkeypatch, "--index")
+
+    assert result["index"]["detail"] == "model is gone"
+    assert result["lessons"]["imported"] == 0
+    assert "could not be read" in err
+
+
+def test_a_busy_local_model_skips_the_build(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("agentplane.cli.init_offers.loads_local_model", lambda _name: True)
+    monkeypatch.setattr("agentplane.cli.init_offers.model_slot", lambda _path: nullcontext(False))
+
+    result, _, err = _init(tmp_path, repo, capsys, monkeypatch, "--index")
+
+    assert result["index"] == {"built": False, "next": "agentplane index"}
+    assert "another local model job" in err
+
+
+def test_many_refused_lessons_are_summed_up(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (repo / "knowledge" / "entries.jsonl").write_text("x\n" * 23, encoding="utf-8")
+
+    result, asked, err = _init(tmp_path, repo, capsys, monkeypatch)
+
+    assert result["lessons"]["refused"] == 23
+    assert "and 3 more refused" in err
+    assert len(asked) == 1
