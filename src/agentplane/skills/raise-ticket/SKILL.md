@@ -28,7 +28,7 @@ agentplane --as <your-id> ticket concerns --status open
 
 - Do not raise a concern for work that is already in your plan. Fix it in your plan.
 - Do not say a problem is fixed when you only saw it.
-- Do not turn a concern into a ticket yourself. Only QA does that.
+- Do not turn a concern into a ticket yourself. Only an agent with role qa, a master or the human does that.
 
 ## Proof it is done
 

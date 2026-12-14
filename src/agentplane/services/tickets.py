@@ -31,6 +31,7 @@ from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside
+from agentplane.storage.repositories import agents as repo_agents
 from agentplane.storage.repositories import tickets as repo
 from agentplane.storage.repositories import workflow as workflow_repo
 from agentplane.storage.repositories.settings import get_setting
@@ -103,6 +104,18 @@ class TicketDesk:
         allowed = {HUMAN} | ({qa} if qa else set())
         if actor not in allowed:
             raise PermissionError(f"only the QA agent ({qa or 'not set'}) or a human can {what}")
+
+    @staticmethod
+    def _require_filer(conn: sqlite3.Connection, actor: str, what: str) -> None:
+        """Filing is open to every role-qa agent and master, not only the ``qa_agent`` one."""
+        qa = qa_agent(conn)
+        agent = repo_agents.get_agent(conn, actor)
+        if is_moderator(conn, actor) or actor == qa or (agent and agent["role"] == "qa"):
+            return
+        raise PermissionError(
+            f"only an agent with role qa, a master, the QA agent ({qa or 'not set'}) "
+            f"or a human can {what}"
+        )
 
     @staticmethod
     def _require_moderator(conn: sqlite3.Connection, actor: str, what: str) -> None:
@@ -401,7 +414,7 @@ class TicketDesk:
         note: str = "",
     ) -> dict[str, Any]:
         with write_connection(self.state_dir) as conn:
-            self._require_qa(conn, actor, "accept a concern")
+            self._require_filer(conn, actor, "accept a concern")
             concern = self._concern(conn, concern_id)
             if concern["status"] != "open":
                 raise ValueError(f"{concern_id} is already {concern['status']}")
@@ -488,7 +501,7 @@ class TicketDesk:
         module: str | None = None,
     ) -> dict[str, Any]:
         with write_connection(self.state_dir) as conn:
-            self._require_qa(conn, actor, "file a ticket (others: raise a concern to QA)")
+            self._require_filer(conn, actor, "file a ticket (others: raise a concern to QA)")
             return self._insert_ticket(
                 conn,
                 reporter=actor,
