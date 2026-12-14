@@ -382,6 +382,7 @@ def validate_plan(
     mapped_files: Sequence[str] | None = None,
     existing_files: Sequence[str] | None = None,
     outside_root: Sequence[str] | None = None,
+    joined_entries: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
@@ -394,6 +395,7 @@ def validate_plan(
     ``mapped_files`` limits the symbol check to the files the caller read symbols
     from. ``existing_files`` turns on the refusal of changes to missing files.
     ``outside_root`` lists paths that leave the repository; they are refused.
+    ``joined_entries`` lists file entries that hold several paths; they are refused.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -433,7 +435,13 @@ def validate_plan(
 
     no_code_changes = bool(plan.get("no_code_changes", False))
     files_to_touch = _as_nonempty_items(plan.get("files_to_touch"))
-    if files_to_touch or no_code_changes:
+    if joined_entries:
+        errors.extend(
+            f"files_to_touch entry is several paths joined by spaces: '{entry}'; "
+            "pass each path as its own entry"
+            for entry in joined_entries
+        )
+    elif files_to_touch or no_code_changes:
         checks_passed += 1
     else:
         errors.append("files_to_touch must list target paths (or set no_code_changes=true)")
