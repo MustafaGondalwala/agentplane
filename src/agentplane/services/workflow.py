@@ -28,7 +28,6 @@ from agentplane.domain.pulls import gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
-    GOAL_STATUSES,
     REVIEW_KINDS,
     REVIEW_VERDICTS,
     TASK_STATES,
@@ -388,48 +387,6 @@ class WorkflowEngine:
             return []
         with read_connection(self.state_dir) as conn:
             return [self._goal_with_progress(conn, g) for g in repo.list_goals(conn, status=status)]
-
-    def update_goal(
-        self,
-        goal_id: str,
-        *,
-        status: str | None = None,
-        owner: str | None = None,
-        title: str | None = None,
-        description: str | None = None,
-        actor: str = "human",
-    ) -> dict[str, Any]:
-        if status and status not in GOAL_STATUSES:
-            raise ValueError(f"invalid goal status: {status!r}")
-        now = self._now()
-        with write_connection(self.state_dir) as conn:
-            existing = repo.get_goal(conn, goal_id)
-            if existing is None:
-                raise KeyError(f"unknown goal: {goal_id}")
-            new_status = status or existing["status"]
-            repo.set_goal_fields(
-                conn,
-                goal_id,
-                status=new_status,
-                owner=owner if owner is not None else existing["owner"],
-                title=title if title is not None else existing["title"],
-                description=description if description is not None else existing["description"],
-                now=now,
-            )
-            bus.publish(
-                conn,
-                channel="goal",
-                from_agent=actor,
-                to_agent="all",
-                kind="goal.updated",
-                summary=f"Goal {goal_id} updated (status={new_status})",
-                now=now,
-                payload={"goal_id": goal_id, "status": new_status},
-            )
-            updated = repo.get_goal(conn, goal_id)
-            if updated is None:
-                raise KeyError(f"unknown goal: {goal_id}")
-            return self._goal_with_progress(conn, updated)
 
     def _recompute_goal_in_tx(
         self, conn: sqlite3.Connection, goal_id: str | None, actor: str, *, now: str
