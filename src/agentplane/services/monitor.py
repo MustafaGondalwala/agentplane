@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.agents import OLD_AFTER
 from agentplane.domain.monitor import (
     FIELDS,
     FYI_RETENTION_DAYS,
@@ -28,6 +29,7 @@ from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, parse_iso, utc_now
 from agentplane.services.ports import BackgroundJobs, ListenerHealth
 from agentplane.services.roles import is_moderator, master_address
+from agentplane.services.roster import old_agents
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import monitor as repo
@@ -579,6 +581,7 @@ def status(
                 c["tools_1h"] += int(r["tool_calls"])
                 c["tokens_1h"] += int(r["tokens_out"])
         alerts = repo.open_alerts(conn)
+        old = old_agents(conn, now=now, listener_health=l_health)
         out: list[dict[str, Any]] = []
         for aid in sorted(set(presence) | set(agents)):
             p = presence.get(aid) or {}
@@ -605,6 +608,7 @@ def status(
                     "tool_started_at": p.get("tool_started_at"),
                     "last_mcp_at": p.get("last_mcp_at"),
                     "listener": listener,
+                    "hidden": aid in old,
                     "inbox": len(inbox),
                     **counts.get(aid, {}),
                     "alerts": [x["rule"] for x in alerts if x["agent_id"] == aid],
@@ -613,10 +617,11 @@ def status(
     return {"agents": out, "alerts": alerts, "generated_at": now.isoformat()}
 
 
-def format_status(st: Mapping[str, Any]) -> str:
-    """Render a compact status summary table for CLI and logs."""
+def format_status(st: Mapping[str, Any], *, show_all: bool = False) -> str:
+    """Render a compact status summary table for CLI and logs; old agents on request."""
     lines = [f"[ACTIVITY · {len(st['agents'])} agents · {len(st['alerts'])} open alert(s)]"]
-    for a in st["agents"]:
+    shown = [a for a in st["agents"] if show_all or not a.get("hidden")]
+    for a in shown:
         tool = f" tool={a['last_tool']}" if a.get("last_tool") and a["state"] == "in_tool" else ""
         heavy = " [heavy]" if a.get("heavy_job") else ""
         alert = f" ALERT={','.join(a['alerts'])}" if a["alerts"] else ""
@@ -625,5 +630,11 @@ def format_status(st: Mapping[str, Any]) -> str:
             f"listener={a['listener']:<5} inbox={a['inbox']:<2} "
             f"tools1h={a.get('tools_1h', 0):<4} last={str(a.get('last_event_at') or '-')[11:16]}"
             f"{heavy}{tool}{alert}"
+        )
+    hidden = len(st["agents"]) - len(shown)
+    if hidden:
+        lines.append(
+            f"  {hidden} hidden (not seen for {OLD_AFTER.days} days, no open work): "
+            "agentplane status --all"
         )
     return "\n".join(lines)

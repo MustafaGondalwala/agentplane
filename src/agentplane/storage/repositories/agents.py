@@ -15,8 +15,10 @@ from agentplane.storage.repositories.settings import get_setting
 
 __all__ = [
     "addresses",
+    "delete_agent",
     "get_agent",
     "list_agents",
+    "open_work",
     "set_status_and_metadata",
     "set_tier",
     "touch_agent",
@@ -194,3 +196,40 @@ def set_status_and_metadata(
 def set_tier(conn: sqlite3.Connection, agent_id: str, tier: str) -> None:
     """Store a registered agent's tier. Who may do so is decided in ``services.roles``."""
     conn.execute("UPDATE agents SET tier = ? WHERE agent_id = ?", (tier, agent_id))
+
+
+_OPEN_WORK = (
+    "SELECT assignee AS a, task_id AS item FROM tasks WHERE state NOT IN ('done', 'cancelled') "
+    "UNION SELECT reviewer, task_id FROM tasks WHERE state NOT IN ('done', 'cancelled') "
+    "UNION SELECT qa_agent, task_id FROM tasks WHERE state NOT IN ('done', 'cancelled') "
+    "UNION SELECT owner, ticket_id FROM tickets WHERE state NOT IN ('closed', 'rejected') "
+    "UNION SELECT to_agent, thread_id FROM threads WHERE status IN ('open', 'escalated') "
+    "ORDER BY 1, 2"
+)
+
+
+def open_work(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """The unfinished tasks, tickets and threads that wait on each agent."""
+    held: dict[str, list[str]] = {}
+    for row in conn.execute(_OPEN_WORK).fetchall():
+        if row["a"]:
+            held.setdefault(str(row["a"]), []).append(str(row["item"]))
+    return held
+
+
+_DELETE_AGENT = (
+    "DELETE FROM agents WHERE agent_id = ?",
+    "DELETE FROM presence WHERE agent_id = ?",
+    "DELETE FROM cursors WHERE agent_id = ?",
+    "DELETE FROM sessions WHERE agent_id = ?",
+)
+
+
+def delete_agent(conn: sqlite3.Connection, agent_id: str, *, now: str) -> None:
+    """Forget an agent and clear its alerts. Tasks, threads, events and usage keep its id."""
+    for statement in _DELETE_AGENT:
+        conn.execute(statement, (agent_id,))
+    conn.execute(
+        "UPDATE monitor_alerts SET cleared_at = ? WHERE agent_id = ? AND cleared_at IS NULL",
+        (now, agent_id),
+    )

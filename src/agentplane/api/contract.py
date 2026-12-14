@@ -47,6 +47,8 @@ _ROUTES: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/v1/projects/{project}/agents"},
     {"method": "POST", "path": "/v1/projects/{project}/agents/{agent}/actions/heartbeat"},
     {"method": "POST", "path": "/v1/projects/{project}/agents/{agent}/actions/grant"},
+    {"method": "POST", "path": "/v1/projects/{project}/agents/{agent}/actions/remove"},
+    {"method": "POST", "path": "/v1/projects/{project}/agents/actions/remove-old"},
     {"method": "GET", "path": "/v1/projects/{project}/threads"},
     {"method": "POST", "path": "/v1/projects/{project}/threads"},
     {"method": "GET", "path": "/v1/projects/{project}/threads/{thread}"},

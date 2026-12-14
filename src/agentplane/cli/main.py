@@ -105,7 +105,7 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, handover, monitor, search_eval, usage
+from agentplane.services import bus, controller, handover, monitor, roster, search_eval, usage
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -713,6 +713,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg.add_argument("--runtime", default="cli")
     sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
     add(ag_sub, "list")
+    sp_ag_rm = add(ag_sub, "remove", help="Master or human: remove old agents; history stays")
+    which = sp_ag_rm.add_mutually_exclusive_group(required=True)
+    which.add_argument("--id", help="One agent not seen for 7 days with no open work")
+    which.add_argument("--old", action="store_true", help="Every such agent")
     sp_ag_grant = add(ag_sub, "grant", help="Human only: set a registered agent's tier")
     sp_ag_grant.add_argument("id")
     sp_ag_grant.add_argument("--tier", required=True, choices=PLANE_TIERS)
@@ -784,7 +788,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_listen = add(sub, "listen", help="Block until a wake arrives for --as")
     sp_listen.add_argument("--timeout", type=float, default=600.0)
 
-    add(sub, "status", help="Show agent declared status and observed activity")
+    sp_status = add(sub, "status", help="Show agent declared status and observed activity")
+    sp_status.add_argument("--all", action="store_true", help="Also list old, hidden agents")
 
     # ask / reply / thread
     sp_ask = add(sub, "ask", help="Ask or order another agent")
@@ -1417,6 +1422,19 @@ def _run_command(
                     conn, args.id, args.tier, human_via=terminal_human(actor.strip()), now=now
                 )
             return 0, granted, resolved
+        if args.ag_cmd == "remove":
+            actor = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+            via = terminal_human(actor)
+            health = FileListenerHealth(sdir)
+            if args.old:
+                swept = roster.remove_old_agents(
+                    sdir, actor=actor, human_via=via, listener_health=health, clock=clock
+                )
+                return 0, swept, resolved
+            one = roster.remove_agent(
+                sdir, args.id, actor=actor, human_via=via, listener_health=health, clock=clock
+            )
+            return 0, one, resolved
         if args.ag_cmd == "register":
             actor = args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or ""
             with write_connection(sdir) as conn:
@@ -1486,7 +1504,8 @@ def _run_command(
 
     if cmd == "status":
         st = monitor.status(state_dir=sdir, clock=clock, listener_health=FileListenerHealth(sdir))
-        return 0, st if args.as_json else monitor.format_status(st), resolved
+        text = monitor.format_status(st, show_all=args.all)
+        return 0, st if args.as_json else text, resolved
 
     if cmd == "handover":
         data = handover.gather(sdir, args.task)

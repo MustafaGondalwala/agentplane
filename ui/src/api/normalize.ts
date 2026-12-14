@@ -208,6 +208,7 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     agents_total: numOrNull(row.agents_total),
     listeners_up: numOrNull(row.listeners_up),
     listeners_total: numOrNull(row.listeners_total),
+    agents_hidden: numOrNull(row.agents_hidden) ?? 0,
     last_activity_at: strOrNull(row.last_activity_at),
     readable: row.readable !== false,
   };
@@ -369,6 +370,7 @@ function mapControllerRow(row: Record<string, unknown>): ControllerRow | null {
     : null;
   return {
     agent_id: agentId,
+    hidden: row.hidden === true,
     role: str(row.role),
     tier: str(row.tier),
     listener: { state: listenerState(listenerRaw), since: listenerSince },
@@ -478,6 +480,7 @@ function mapHealthAgent(row: Record<string, unknown>): HealthAgent | null {
     : [];
   return {
     agent_id: agentId,
+    hidden: row.hidden === true,
     role: str(row.role),
     tier: str(row.tier),
     parent: strOrNull(row.parent),

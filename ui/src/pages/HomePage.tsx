@@ -1,3 +1,4 @@
+import { useState } from "preact/hooks";
 import { loadHome } from "../api/client";
 import type { HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
@@ -18,10 +19,17 @@ function checksSummary(checks: { check: string; ok: boolean }[]): string {
     : ` · ${ok} of ${checks.length} checks ok`;
 }
 
-function listenerCell(project: ProjectSummary): string {
+// Hidden agents are never active or listening, so showing them only raises the totals.
+function agentCell(project: ProjectSummary, showAll: boolean): string {
+  if (project.agents_active === null || project.agents_total === null) return "—";
+  return `${project.agents_active}/${project.agents_total + (showAll ? (project.agents_hidden ?? 0) : 0)}`;
+}
+
+function listenerCell(project: ProjectSummary, showAll: boolean): string {
   if (project.listeners_up === null || project.listeners_total === null) return "—";
-  if (project.listeners_total === 0) return "— none";
-  return `${project.listeners_up} up / ${project.listeners_total}`;
+  const total = project.listeners_total + (showAll ? (project.agents_hidden ?? 0) : 0);
+  if (total === 0) return "— none";
+  return `${project.listeners_up} up / ${total}`;
 }
 
 export function HomeView({
@@ -36,6 +44,8 @@ export function HomeView({
   onRetry: () => void;
 }) {
   const projects = model?.projects ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const hidden = projects.reduce((sum, project) => sum + (project.agents_hidden ?? 0), 0);
   return (
     <>
       <h1 class="page-title">Home</h1>
@@ -120,12 +130,8 @@ export function HomeView({
                         <td data-label="Id" class="mono">{project.id}</td>
                         <td data-label="Open tasks">{count(project.open_tasks)}</td>
                         <td data-label="Gates">{count(project.pending_gates)}</td>
-                        <td data-label="Agents">
-                          {project.agents_active === null || project.agents_total === null
-                            ? "—"
-                            : `${project.agents_active}/${project.agents_total}`}
-                        </td>
-                        <td data-label="Listeners">{listenerCell(project)}</td>
+                        <td data-label="Agents">{agentCell(project, showAll)}</td>
+                        <td data-label="Listeners">{listenerCell(project, showAll)}</td>
                         <td data-label="Last activity">
                           {project.readable === false ? "could not be read" : formatTime(project.last_activity_at)}
                         </td>
@@ -135,6 +141,11 @@ export function HomeView({
                 </table>
               </div>
             )}
+            {hidden > 0 ? (
+              <button type="button" class="btn btn--ghost" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+                {showAll ? `Hide old agents (${hidden})` : `Show all (${hidden} hidden)`}
+              </button>
+            ) : null}
           </section>
           <section aria-labelledby="coordination-heading">
             <h2 id="coordination-heading">Coordination</h2>
