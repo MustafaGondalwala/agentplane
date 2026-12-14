@@ -119,8 +119,10 @@ task names none. With neither, only the human can record it. `--verdict` is `pas
 
 ```sh
 agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary "Reviewed the diff"
-agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --summary "Ran the tests"
+agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --head <sha> --summary "Ran the tests"
 ```
+
+When non-closed pull requests with a `head_sha` are linked, `submit-qa` requires `--head` to match the linked head (exact or unambiguous >=7-character prefix, which is stored as the full linked head).
 
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a

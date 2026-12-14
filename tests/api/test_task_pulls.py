@@ -187,6 +187,15 @@ def test_verdicts_come_from_the_qa_agent_on_the_linked_head(tmp_path: Path) -> N
             service.verdict(task, 20, verdict="PASS", head_sha=HEAD, by=actor)
     with pytest.raises(ValueError, match="link the current head"):
         service.verdict(task, 20, verdict="PASS", head_sha="other", by="qa")
+    # Short SHA < 7 chars is refused; >= 7-char prefix resolves to full head_sha (not stale)
+    full_sha = "1234567890abcdef1234567890abcdef12345678"
+    service.link(task, 21, by="worker", head_sha=full_sha, state="ready")
+    with pytest.raises(ValueError, match="link the current head"):
+        service.verdict(task, 21, verdict="PASS", head_sha=full_sha[:6], by="qa")
+    res = service.verdict(task, 21, verdict="PASS", head_sha=full_sha[:7], by="qa")
+    pr21 = next(pr for pr in res["prs"] if pr["number"] == 21)
+    assert pr21["qa"]["head_sha"] == full_sha
+    assert pr21["stale"] is False
     with pytest.raises(ValueError, match="invalid QA verdict"):
         service.verdict(task, 20, verdict="maybe", head_sha=HEAD, by="qa")
     for bad in ({"number": 0}, {"number": 1, "state": "open"}, {"number": 1, "ci": "red"}):

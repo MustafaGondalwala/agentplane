@@ -2316,6 +2316,8 @@ def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
             tid,
             "--verdict",
             "pass",
+            "--head",
+            "deadbeef",
             "--summary",
             "ok",
         ]

@@ -752,8 +752,18 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
     pulls.link(tid, 44, by="ap-core", head_sha="abc1234", state="draft")
     wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
 
+    # submit-qa requires matching head_sha when PRs with head_sha are linked
+    with pytest.raises(ValueError, match="requires --head"):
+        wf.submit_review(tid, "human", kind="qa_test", verdict="pass", summary="ok")
+    with pytest.raises(ValueError, match="is for head"):
+        wf.submit_review(
+            tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="wrong000"
+        )
+
     # submit-qa records PASS on PR #44, but Gate 2 is withheld because PR #44 is still a draft
-    qa_res = wf.submit_review(tid, "human", kind="qa_test", verdict="pass", summary="ok")
+    qa_res = wf.submit_review(
+        tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="abc1234"
+    )
     assert qa_res["gate"] is None
     assert qa_res["task"]["state"] == "in_review"
     assert qa_res["gate2_blockers"] == ["#44 is a draft"]
@@ -768,6 +778,53 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
     assert any(
         g["gate_type"] == "final_go_ahead" and g["status"] == "pending" for g in task_after["gates"]
     )
+
+
+def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_path: Path) -> None:
+    from agentplane.services.pulls import PullService
+
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+    pulls = PullService(sdir, clock=Clock())
+
+    tid = wf.create_task("Short SHA QA", "Test short sha matching on submit-qa")["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        author="ap-core",
+        summary="Plan for testing short SHA QA",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    full_sha = "deadbeef0123456789abcdef0123456789abcdef"
+    pulls.link(tid, 45, by="ap-core", head_sha=full_sha, state="ready")
+    wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
+
+    with pytest.raises(ValueError, match="is for head"):
+        wf.submit_review(
+            tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha=full_sha[:6]
+        )
+
+    res = wf.submit_review(
+        tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha=full_sha[:8]
+    )
+    pr_rec = pulls.records(tid)["prs"][0]
+    assert pr_rec["qa"]["head_sha"] == full_sha
+    assert pr_rec["stale"] is False
+    assert res["task"]["state"] == "final_gate"
 
 
 def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: Path) -> None:

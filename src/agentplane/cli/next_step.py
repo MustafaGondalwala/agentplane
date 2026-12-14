@@ -97,11 +97,12 @@ def work_command(agent: str, task_id: str) -> str:
     return f"{command} (<knowledge>: your lesson (skill hand-over-knowledge) or {NO_LESSON})"
 
 
-def _verdict_command(agent: str, verb: str, task_id: str) -> str:
+def _verdict_command(agent: str, verb: str, task_id: str, *, head_sha: str | None = None) -> str:
     # No verdict is filled in: a ready one gets copied without anything being checked.
+    head = f" --head {shlex.quote(head_sha)}" if verb == "submit-qa" and head_sha else ""
     return _cmd(
         agent,
-        f"task {verb} --id {task_id} --verdict <pass|fail> "
+        f"task {verb} --id {task_id} --verdict <pass|fail>{head} "
         '--summary "<commit, commands run and result>"',
     )
 
@@ -235,14 +236,21 @@ def _master_hears(
 def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
     """Who records each verdict still missing; QA by the reviewer waits for the review."""
     task_id = str(task["task_id"])
+    heads = [
+        str(pr["head_sha"]).strip()
+        for pr in pulls_repo.list_for_task(conn, task_id)
+        if pr.get("state") != "closed" and str(pr.get("head_sha") or "").strip()
+    ]
+    qa_head = heads[0] if len(set(heads)) == 1 else ("<sha>" if heads else None)
     lines: list[Line] = []
     for _kind, verb, who in pending_reviews(conn, task, master):
         if who is None:
+            cmd = _verdict_command("human", verb, task_id, head_sha=qa_head)
             lines.append(
                 (
                     master,
                     f"no agent may record {verb} for {task_id}. Tell the human to run this in "
-                    f"their own terminal: {_verdict_command('human', verb, task_id)}",
+                    f"their own terminal: {cmd}",
                 )
             )
             continue
@@ -252,7 +260,7 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 "read the work (in its worktree when there is one): git status, open every new "
                 "file it lists, then git diff (a diff does not show new files). Run the checks, "
                 "do not edit any file, then record pass or fail: "
-                f"{_verdict_command(who, verb, task_id)}",
+                f"{_verdict_command(who, verb, task_id, head_sha=qa_head)}",
             )
         )
     if not lines:
