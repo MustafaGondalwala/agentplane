@@ -387,6 +387,8 @@ def _short_text(
         return render.task_board(result)
     if args.cmd == "thread" and args.th_cmd == "show":
         return render.thread_show(result)
+    if args.cmd == "ticket" and args.tk_cmd == "list":
+        return render.ticket_list(result)
     if args.cmd == "agent" and args.ag_cmd == "list":
         return _short_agent_list(args, result, resolved.state_dir)
     return None
@@ -736,7 +738,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ho = add(sub, "handover", help="Show what the board and git know about a task")
     sp_ho.add_argument("--task", required=True, help="Task id")
 
-    sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
+    sp_ctx = add(
+        sub,
+        "context",
+        help="Build a context pack for a module, role, or task (needs --as)",
+        description="--as <agent-id> or AGENT_PLANE_AGENT_ID is required.",
+    )
     sp_ctx.add_argument(
         "--module", default=None, help="One of --module, --role or --task is required"
     )

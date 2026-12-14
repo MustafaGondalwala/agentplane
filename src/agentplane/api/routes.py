@@ -791,12 +791,22 @@ class ApiRouter:
                     )
                 }
             if action == "submit-plan":
-                return svc.submit_plan(
+                planned = svc.submit_plan(
                     tid,
                     str(body.get("author") or ""),
                     repo_root=repo_root,
                     **plan_arguments(body),
                 )
+                if planned.get("gate") is None:
+                    errors = planned["validation"]["errors"]
+                    raise ApiError(
+                        f"plan refused: {'; '.join(errors)}. "
+                        "next: fix these, then run task submit-plan again",
+                        code="plan_refused",
+                        http_status=422,
+                        details={"plan_id": planned["plan"]["plan_id"], "errors": errors},
+                    )
+                return planned
             if action == "submit-work":
                 knowledge = body.get("knowledge")
                 return svc.submit_work(

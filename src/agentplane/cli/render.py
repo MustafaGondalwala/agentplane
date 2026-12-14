@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["agent_list", "hints", "sync", "task_board", "thread_show"]
+__all__ = ["agent_list", "hints", "sync", "task_board", "thread_show", "ticket_list"]
 
 # Room for the next: lines that are printed above the list.
 _BOARD_CHARS = 3400
@@ -196,6 +196,18 @@ def agent_list(result: Sequence[Mapping[str, Any]], live: set[str]) -> str:
     if hidden:
         out.append(f"{hidden} more not shown. All: agentplane --json agent list")
     return "\n".join(out)
+
+
+def ticket_list(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each ticket."""
+    lines = [
+        _line(
+            f"{t['ticket_id']} {t.get('severity') or '-'} {t.get('state') or '-'} "
+            f"{t.get('owner') or 'no owner'}: {_clip(t.get('title'), 90)}"
+        )
+        for t in result
+    ]
+    return "\n".join(lines or ["no tickets"])
 
 
 def thread_show(result: Mapping[str, Any]) -> str:
