@@ -72,7 +72,7 @@ class PullService:
             raise ValueError(f"invalid CI result: {ci!r}; expected {CI_STATUSES}")
         now = iso(self._clock())
         with write_connection(self.state_dir) as conn:
-            _task(conn, task_id)
+            task = _task(conn, task_id)
             old = pulls_repo.get_pull(conn, task_id, number) or {}
             head = (head_sha or "").strip() or old.get("head_sha") or ""
             kept_ci = old.get("ci_status") if head == old.get("head_sha") else None
@@ -98,6 +98,10 @@ class PullService:
                 task_id=task_id,
                 payload={"number": number},
             )
+            if task["state"] == "in_review":
+                from agentplane.services.workflow import maybe_open_gate2
+
+                maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
         return self.records(task_id)
 
     def verdict(
@@ -138,6 +142,10 @@ class PullService:
                 task_id=task_id,
                 payload={"number": number, "verdict": verdict, "head_sha": head_sha},
             )
+            if task["state"] == "in_review":
+                from agentplane.services.workflow import maybe_open_gate2
+
+                maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
         log.debug("QA %s on #%s of %s", verdict, number, task_id)
         return self.records(task_id)
 

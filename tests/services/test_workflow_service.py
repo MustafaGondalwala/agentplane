@@ -718,6 +718,58 @@ def test_a_revised_plan_can_add_a_file_inside_the_assigned_paths(tmp_path: Path)
     assert approved["task"]["owned_paths"] == ["src/x.py", "tests/test_x.py"]
 
 
+def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
+    tmp_path: Path,
+) -> None:
+    from agentplane.services.pulls import PullService
+
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+    pulls = PullService(sdir, clock=Clock())
+
+    tid = wf.create_task("PR Gate 2", "Test submit-qa + blockers")["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        author="ap-core",
+        summary="Plan for testing Gate 2 blockers",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    pulls.link(tid, 44, by="ap-core", head_sha="abc1234", state="draft")
+    wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
+
+    # submit-qa records PASS on PR #44, but Gate 2 is withheld because PR #44 is still a draft
+    qa_res = wf.submit_review(tid, "human", kind="qa_test", verdict="pass", summary="ok")
+    assert qa_res["gate"] is None
+    assert qa_res["task"]["state"] == "in_review"
+    assert qa_res["gate2_blockers"] == ["#44 is a draft"]
+    pr_rec = pulls.records(tid)["prs"][0]
+    assert pr_rec["qa"]["verdict"] == "PASS"
+    assert pr_rec["qa"]["head_sha"] == "abc1234"
+
+    # Marking PR #44 ready opens Gate 2 automatically
+    pulls.link(tid, 44, by="ap-core", state="ready")
+    task_after = wf.get_task(tid)
+    assert task_after["state"] == "final_gate"
+    assert any(
+        g["gate_type"] == "final_go_ahead" and g["status"] == "pending" for g in task_after["gates"]
+    )
+
+
 def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: Path) -> None:
     sdir = tmp_path / ".agentplane"
     _setup(sdir)

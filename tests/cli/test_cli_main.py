@@ -2247,3 +2247,93 @@ def test_cli_register_and_join_allow_legacy_agent_id_already_on_board(
     )
     assert rc_join == 0
     assert join_body["result"]["agent_id"] == "Legacy.Agent"
+
+
+def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.services.knowledge import KnowledgeStore
+    from agentplane.services.pulls import PullService
+    from agentplane.services.workflow import WorkflowEngine
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rc, _ = _run_json(
+        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    sdir = repo / ".agentplane"
+    for agent_id, role in [("worker-1", "worker"), ("ap-master", "master"), ("qa-2", "qa")]:
+        rc_reg, _ = _run_json(
+            ["--config", str(cfg), "agent", "register", "--id", agent_id, "--role", role],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc_reg == 0
+    wf = WorkflowEngine(sdir, knowledge=KnowledgeStore(repo, sdir))
+    pulls = PullService(sdir)
+
+    tid = wf.create_task("Gate 2 blockers", "Test next_step")["task_id"]
+    wf.assign_task(tid, "worker-1", reviewer="ap-master", qa_agent="qa-2", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        author="worker-1",
+        summary="Plan for testing Gate 2 blockers",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="worker-1",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    pulls.link(tid, 99, by="worker-1", head_sha="deadbeef", state="draft")
+    wf.submit_review(tid, "ap-master", kind="code_review", verdict="pass", summary="ok")
+
+    monkeypatch.chdir(repo)
+    capsys.readouterr()
+    rc_qa = main(
+        [
+            "--config",
+            str(cfg),
+            "--as",
+            "qa-2",
+            "task",
+            "submit-qa",
+            "--id",
+            tid,
+            "--verdict",
+            "pass",
+            "--summary",
+            "ok",
+        ]
+    )
+    assert rc_qa == 0
+    next_lines = capsys.readouterr().out
+    assert "approve Gate 2" not in next_lines
+    assert "worker-1" in next_lines
+    assert "task link-pr" in next_lines
+    assert "--state ready" in next_lines
+
+    # Clear draft -> Gate 2 opens; then move head -> Gate 2 withheld and qa-2 named
+    pulls.link(tid, 99, by="worker-1", state="ready")
+    pulls.link(tid, 99, by="worker-1", head_sha="cafebabe")
+    rc_sync2 = main(["--config", str(cfg), "--as", "qa-2", "sync"])
+    assert rc_sync2 == 0
+    next_lines2 = capsys.readouterr().out
+    assert "approve Gate 2" not in next_lines2
+    assert "qa-2" in next_lines2
+    assert "task pr-verdict" in next_lines2
+    assert "cafebabe" in next_lines2
