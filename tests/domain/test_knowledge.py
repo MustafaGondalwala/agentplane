@@ -299,3 +299,29 @@ def test_automatic_candidate_clips_and_keeps_only_file_evidence() -> None:
     assert (body["kind"], body["title"], len(body["summary"])) == ("gotcha", "Two lines", 600)
     assert body["evidence"] == [{"path": "src/a.py"}]
     assert automatic_candidate(kind_hint="decision", title="t", summary=" ", evidence=[]) is None
+
+
+def test_a_placeholder_none_reason_is_refused_with_the_placeholder_named() -> None:
+    result = validate_report({"candidates": [], "none_reason": "<reason>", "used": []})
+
+    assert any("placeholder <reason>" in error for error in result.errors)
+    assert (
+        validate_report(
+            {"candidates": [], "none_reason": "Nothing new in this change.", "used": []}
+        ).errors
+        == ()
+    )
+
+
+def test_a_placeholder_candidate_title_or_summary_is_refused() -> None:
+    candidate = {
+        "kind": "gotcha",
+        "scopes": ["api"],
+        "title": "<short title>",
+        "summary": "<what to do and why>",
+        "evidence": ["src/x.py"],
+    }
+    errors = validate_report({"candidates": [candidate], "used": []}).errors
+
+    assert any("title is still the placeholder <short title>" in error for error in errors)
+    assert any("summary is still the placeholder <what to do and why>" in error for error in errors)
