@@ -764,6 +764,9 @@ def build_parser() -> argparse.ArgumentParser:
     know_sub = sp_know.add_subparsers(dest="know_cmd", required=True)
     add(know_sub, "needs-review", help="List entries in needs_review (curator queue)")
     add(know_sub, "sweep-evidence", help="Flag active entries whose evidence hash drifted")
+    sp_restore = add(know_sub, "restore", help="Confirm a needs_review entry again")
+    sp_restore.add_argument("--id", required=True)
+    sp_restore.add_argument("--evidence", nargs="*", default=[], help="path or path:start-end")
 
     # sync & listen & status
     sp_sync = add(sub, "sync", help="Sync unread events, tasks, gates, and inbox")
@@ -1384,6 +1387,14 @@ def _run_command(
             return 0, store.needs_review_queue(), resolved
         if args.know_cmd == "sweep-evidence":
             return 0, store.sweep_evidence(resolved.repo_path), resolved
+        if args.know_cmd == "restore":
+            entry = store.restore(
+                args.id,
+                by=_identity(args, env),
+                root=resolved.repo_path,
+                evidence=args.evidence,
+            )
+            return 0, entry.as_dict(), resolved
 
     if cmd == "agent":
         if args.ag_cmd == "grant":
