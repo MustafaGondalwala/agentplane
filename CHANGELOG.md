@@ -4,12 +4,54 @@ All notable changes to this project are documented here.
 
 ## [1.0.0] - Unreleased
 
-Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12:39 UTC), including those that reached `main` through a stacked branch.
+Written entries come first. The commit subjects of earlier pull requests, up to #172, follow them.
 
 ### Changed
+- Commands print readable text to a person: a result is key-value lines, not raw JSON. `--json` still gives the same JSON as before. An error from a command names the project it ran against, in text and in JSON.
+- A read-only report lists worktrees and branches that can be removed (merged, clean, pushed) and those to keep with the reason; the git workflow standard now has a cleanup section, and nothing is removed by the report.
+- Contributors write one change note per pull request under `changes/` instead of editing `CHANGELOG.md`; a release builds the changelog from the notes, and CI says when a note is missing.
+- Questions the agent asks the human now appear in Home's Attention list, and the header no longer says Connected when the page cannot read or the session has ended.
+- Pull request titles, bodies, branch names and commit messages are checked in CI and must not name an agent or a model, or carry an AI co-author trailer or a Generated-with line (ADR-0010). The check runs in its own workflow, pr-text.yml.
+- The README and the install guide now say how to update an installed agentplane, and that upgrade copies the database first.
+- `ticket list` prints one readable line per ticket (`--json` is unchanged), `context --help` says that `--as` is required, and the REST API answers a refused plan with `422 plan_refused` instead of `200`.
+- `agentplane init --yes` now says that it installed a login item, which starts the daemon at every login, and how to remove it with `agentplane uninstall`. `agentplane doctor` prints the dashboard address of a running daemon and the steps a person takes for a new dashboard link; no login link is printed. A start that finds the daemon already running prints the same address.
+- Any agent with role qa and any master can file a ticket or accept a concern, not only the one QA agent in the settings.
 - MCP is HTTP only (owner decision 2026-12-13, ADR-0009). `agentplane init` writes only the `agentplane` HTTP entry and removes the old `agentplane-stdio` entry it wrote earlier; `agentplane mcp` and `mcp/stdio.py` are removed and the command exits 2 with a message; `agentplane mcp-headers` names `agentplane serve --detach` when the daemon is down. The direct-database CLI fallback is unchanged.
 
 ### Fixed
+- Require `submit-qa` to name and match the tested head SHA when non-closed pull requests with a head SHA are linked, and match unambiguous short SHAs (>= 7 characters) to the full PR head SHA in both `submit-qa` and `pr-verdict`.
+- `agentplane listen` now wakes only for actionable events and inbox items meant for that agent (or `--wake` broadcasts from a human or master), leaving informational and broadcast events visible in `sync --json` and on the dashboard.
+- `task submit-qa` now records the QA verdict on linked non-closed pull requests as well, Gate 2 is withheld while any pull request blocker remains, and `next:` lines name who must run which command to clear each blocker.
+- Detached daemon startup waits until the port and link hint are ready, and the test quarantine marker is registered and checked.
+- The dashboard removes hidden characters that could reverse the text a person reads.
+- In an app whose sandbox blocks the user config, commands now say what to allow instead of printing a raw system error. An unreadable config or pidfile is never treated as missing, so it is not overwritten and no second daemon starts.
+- init no longer reports AGENTS.md as applied when it left a doubtful agentplane marker unchanged, and doctor tells a person to delete that line by hand instead of sending the chat to init again. A file that is not UTF-8 is named in init's error; a block inside a code fence and an AGENTS.md that was empty before init are left as they were.
+- The README now says the terminal shows `ok: True` when doctor passes, and that `doctor --json` prints `"ok": true`.
+- MCP over HTTP follows the protocol. A notification (such as notifications/initialized) gets HTTP 202 with an empty body instead of an error answer, and the X-AgentPlane-Agent header is read whatever its letter case.
+- A search that finds something no longer crashes.
+- A module's title in a context pack now prints behind a `title:` label, like its other values, on one line.
+- A pull request linked after QA passed no longer leaves Gate 2 stuck silently: the pass is applied to the commit it named, or the tester is told to give a verdict.
+- A ticket with a task now follows it: it shows the assignee and progress, goes to QA when Gate 2 is approved, and returns to triage when the task is cancelled. Before, it stayed `triaged` after its task was done.
+- An older agentplane refuses a database written by a newer one with a message naming both versions, at every entry point, and changes nothing; before a migration one copy of the database is kept in backups/, taken with the SQLite backup function.
+- The dashboard's approvals: a blocked Approve button is readable, a held task names who must do what, decisions that are ready are listed apart from those that are not, and Gate 1 is decided under its plan.
+- The docs no longer name `agentplane knowledge reindex` or `agentplane knowledge report`, which do not exist; the roadmap now marks the report command as planned.
+- The board and the task page say why a task is blocked and who acts next: each task carries its blocked reason and one sentence that names the actor, from the same rule the next: lines use.
+- A ticket with path:line evidence gets the module of its file, and raise-concern refuses an unknown module at once. A master can unassign a ticket or defer it with a reason; a deferred ticket sends no reminders and is counted apart on Home.
+- The test-and-submit skill now says only the lesson report refuses a placeholder such as `<reason>`; the other `<...>` values are not checked.
+- The context pack for the tests module carries what its quiz asks, and the testing doc names the quiz file of this repository.
+- Writes to the user config (projects, daemon token, autostart) no longer lose each other's changes when several commands run at once. A command that waits longer than five seconds for the lock says so and asks you to run it again. Only the human can allow a remote embedding host, with `agentplane settings set index.allow_remote true` in a terminal. `index --allow-remote` and `allow_remote = true` in the repository config.toml no longer grant it; `--no-allow-remote` and `allow_remote = false` turn it off.
+- Cancelling a task now closes any pending Gate 1 or Gate 2 on it, and gate decisions are refused when the task is not in that gate's expected state (such as cancelled or blocked).
+- Agent registration and `agentplane join` now validate agent ids against `^[a-z0-9][a-z0-9_-]{0,63}$` across CLI, REST, MCP, and `join`, rejecting newlines, brackets, and other unsafe characters while previously registered ids keep working.
+- Search prints readable results with snippets and says what to do when nothing matches, without creating an empty index. --eta and --deadline take minutes such as 5m, reply and thread accept --id or --thread, and internal notes are gone from help and errors.
+- The test run no longer hangs silently: every test has a time limit (120 seconds by default, AGENTPLANE_TEST_TIMEOUT to change it) that fails a stuck test with its name and a stack, and the waits in tests now carry timeouts.
+- Rename the `Dev` / `In progress` board and Home labels to `Approved / in work` with `approved; <actor> can start` (and `(<actor> is not listening)` when the listener is down), and report `listening` instead of `offline` when an agent's listener is up without hook events.
+- A placeholder such as `<reason>` is refused as a lesson report, and the test-and-submit skill labels its empty form apart from the command.
+- `task submit-work` checks the worktree it is run in when that holds the task's work, as well as the agent's own checkout, where files changed before the plan was approved do not count, and a refusal names the folder and branch it read.
+- Cap the `Done` column on the Board to the 10 latest finished tasks by `updated_at`, with a `Show all` button to reveal the rest.
+- GET tickets/concerns answers an empty list on a project with no database yet, instead of an internal error. A task id that does not exist shows one error on the dashboard task page, not two. The dashboard Home line says "project databases ok" when its checks are the project database checks, and "checks ok" for the daemon's own checks.
+- Ctrl-D at an `init` question now ends with a short no message, with no Python traceback.
+- Context packs print each value from modules.toml on one labelled line, so a line break in a value can no longer start a new line. Settings that nothing read are removed from the defaults; the two controller nudge settings the controller reads are listed. BackgroundJobs is documented as not implemented: its bg_crashed rule and heavy_job badge stay inactive.
+- A detached daemon no longer ends its start early when daemon.log is unreadable for one check, so the start waits for the startup banner.
 - A task page before Gate 1 says who acts next (for example Waiting for worker-2 to send a plan) and no longer shows the Gate 2 text or the pull request box until work has started.
 - The dashboard Home page shows the waiting gates and the tasks in progress, each with a link, and the project counts. `GET /v1/projects` now sends them; before it sent only the project summary, so Home showed dashes.
 - MCP `plane_knowledge` `propose` saves the suggestion as a knowledge candidate instead of only publishing a bus event; a suggestion without a title, a summary or an evidence path that looks like a repository file is refused and the error names the missing field. The result says whether it was `saved`, `known` or `not_saved`.
@@ -40,6 +82,16 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - The dashboard's Knowledge page shows the saved lessons and the suggestions waiting for a decision, instead of `Could not load knowledge`: the daemon now has `GET /v1/projects/{project}/knowledge`.
 
 ### Added
+- The dashboard's Health page shows token use per agent for the last 7 days, or why an agent is not measured.
+- `agentplane knowledge restore` confirms a lesson that was set aside for review, and lines that only moved no longer set a lesson aside.
+- Token use is also counted for Antigravity chats, off until the human sets `usage.read_antigravity`. An unbound Antigravity or Cursor chat is told how to bind itself, and each agent that is not measured is listed with the reason.
+- A master or the human can now reassign a task's assignee, reviewer or tester (`agentplane task reassign --id ID --qa NAME`), and cancel, block or unblock a task (`task cancel`, `task block`, `task unblock`), in the CLI, through the daemon and without it. A worker is refused, and the board names the tester the master set.
+- `agentplane handover --task <id>` shows what the board and git know about a task, for whoever takes it over, also when its agent is gone. Handing in work now records the branch and commit.
+- Agents not seen for 7 days with no open work are hidden on Listeners, Health, Home and in `agentplane status`, behind "Show all" (`status --all`). A master or the human can remove them with `agentplane agent remove --id <id>` or `--old`, and the human also from the Listeners page. Tasks, threads and events stay.
+- `agentplane usage` and `GET /v1/projects/{p}/usage` show the tokens each agent used per model and day, from the local Claude Code transcripts. It is off until the human sets `usage.read_transcripts`, and stores numbers only.
+- Token use per task: `agentplane usage`, the API and the task page show what the assignee spent on a task, and say unknown or partial where a count cannot be tied to it.
+- `thread close --answered` closes every answered thread you asked, in one step.
+- The dashboard Join page shows the exact text agentplane join prints for each role, with a copy button and the context pack; GET /v1/projects/{project}/join returns the same text and pack for a running chat to fetch again.
 - feat(skills): six team skills (start-task, ask-master, check-others, raise-ticket, test-and-submit, hand-over-knowledge) ship in the wheel; `agentplane skill list` and `agentplane skill show <name>` print them; `agentplane join` lists them for workers
 - feat(domain): plan validation, renderers and workflow vocabulary (PR-1a) (#8)
 - feat(domain): talk, ticket, bus, agent and knowledge rules (PR-1b) (#9)
@@ -211,3 +263,7 @@ Covers all 166 pull requests merged into `main` up to #164 (merged 2026-12-12 12
 - docs(adr): ADR-0008, role grants need the human (#152)
 - docs: drop startup workarounds and match the CI workflows (#160)
 - docs: add 1.0.0 changelog and release checklist (#161)
+
+### Removed
+- The unused goal update method and its storage helper are gone; nothing called them, and sessions_for_agent stays with a written reason.
+- Unused helpers are gone: normalize_path, ClientWriter, fallback_paths, increment_tokens, open_orders_to, open_asks_to and max_msg_id; nothing in the product called them.

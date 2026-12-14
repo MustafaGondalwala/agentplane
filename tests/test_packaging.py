@@ -6,6 +6,9 @@ import re
 import tomllib
 from pathlib import Path
 
+import agentplane
+from agentplane.api.routes import ApiRouter
+
 _ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -48,3 +51,13 @@ def test_ci_refuses_a_stale_dashboard() -> None:
 
     check = "git status --porcelain -- src/agentplane/web"
     assert ci.index("pnpm build\n") < ci.index(check)
+
+
+def test_the_release_version_is_the_same_everywhere() -> None:
+    project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    locked = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    response = ApiRouter().handle("GET", "/v1/health")
+
+    assert agentplane.__version__ == project["version"]
+    assert [p["version"] for p in locked if p["name"] == "agentplane"] == [project["version"]]
+    assert response.payload["version"] == project["version"]

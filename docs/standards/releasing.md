@@ -12,8 +12,10 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 
 ## 2. Release verification
 - CI (the `check` job) builds `ui/`, fails if the result differs from the committed bundle, builds the wheel, and verifies `src/agentplane/web/index.html` and static assets are present in the `.whl` archive.
-- `uv run ruff check src tests`, `uv run mypy src`, and `uv run pytest` (>= 85% coverage) must pass on the release commit.
-- **v0.1 platform target:** macOS only (Linux and Windows support deferred to v0.2).
+- On the release commit, from a clean checkout after `uv sync --locked --group dev`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` and `uv run pytest -n auto --cov --cov-report=term-missing` (85% coverage or more) must pass.
+- Run the OS and Python matrix on that commit: `gh workflow run full.yml --ref <branch>`.
+- **1.0.0 platform target:** macOS. The matrix also runs the tests on Linux; Windows is not supported.
+- **1.0.0 is released from GitHub only:** a `v1.0.0` tag, installed from the repository URL. Nothing is published to PyPI, where the name `agentplane` belongs to another project.
 
 ## 3. Changelog
 - Pull requests add a note under [`changes/`](../../changes/README.md) and leave `CHANGELOG.md` alone.

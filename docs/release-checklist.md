@@ -14,24 +14,31 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 
 | # | Criterion | Status | Evidence / related merged work |
 |---|---|---|---|
-| A1 | Two chats answer each other in under five minutes on a clean Mac, from the README only | Unverified | #53 (five-minute e2e test), #126 (README quick start). No clean-Mac run is recorded. |
-| A2 | A context pack on register answers the module quiz (9 of 10) inside the budget | Unverified | #58, #61, #74, #122 (quiz scoring). No quiz run is recorded. |
-| A3 | Submit-work requires a knowledge report, and packs include only active entries | Unverified | #73, #92, #94. |
-| A4 | Scan and hybrid search work, and keyword search works when no embedding provider is installed | Unverified | #45, #64, #104 (keyword fallback without FTS5). **Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository, see [testing.md](testing.md#retrieval-quality-adr-0006-section-6)); the 0.8 recall target moves to after 1.0.0. |
-| A5 | Dispatch packets go to agents and subagents without starting a process | Unverified | #75, #79, #87. |
-| A6 | `validate_plan` enforces work specs when the plan sets `require_spec` | Unverified | #52, #96. |
+| A1 | Two chats answer each other in under five minutes on a clean Mac, from the README only | Unverified | Scripted walk of the README as commands on macOS (`5f2d4859`, 2026-12-14): install from GitHub, `init`, two agents, ask, wake, answer, close in 14 seconds of machine time, with `--port` because 8766 was in use. No two real chats and no clean Mac: that run is the human's. |
+| A2 | A context pack on register answers the module quiz (9 of 10) inside the budget | Verified | Graded with answers from fresh chats that saw only the printed pack, 2026-12-14: `agentplane` 10/10 and `ui` 10/10 on `5f2d4859` (the `ui` `entry` answer names both entry files and says the pack does not tell which starts the app; 9/10 without it), `tests` 10/10 on `a5269c1c`. Coverage mode on `a5269c1c` passes all three. Run with `--quiz tests/fixtures/quiz/agentplane.toml`; there is no `.agentplane/quiz.toml`. |
+| A3 | Submit-work requires a knowledge report, and packs include only active entries | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: a missing or empty knowledge report is refused and proposed candidates stay out of packs. On the real board the pack lists exactly the 8 active entries, no `needs_review` or superseded one. #73, #92, #94. |
+| A4 | Scan and hybrid search work, and keyword search works when no embedding provider is installed | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: scan, index and keyword search pass with no embedding provider. #45, #64, #104 (keyword fallback without FTS5). **Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository, see [testing.md](testing.md#retrieval-quality-adr-0006-section-6)); the 0.8 recall target moves to after 1.0.0. |
+| A5 | Dispatch packets go to agents and subagents without starting a process | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: dispatch builds packets and starts no process. #75, #79, #87. |
+| A6 | `validate_plan` enforces work specs when the plan sets `require_spec` | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: `require_spec` refuses a missing standards path. #52, #96. |
 | A7 | The dogfood week has zero wrong-project actions and zero gate decisions recorded by an agent | Unverified | #95, #144. No dogfood record is in the repository. |
-| A8 | The GitHub tag is `v1.0.0` and the published name is confirmed | Open | `git tag` lists no tags. `pyproject.toml` version is `0.0.1`. [competition.md](product/competition.md) §4 records that the name `agentplane` is already held on PyPI and npm. |
+| A8 | The GitHub tag is `v1.0.0` and the published name is confirmed | Open | `git tag` lists no tags. `pyproject.toml` version is `1.0.0`. [competition.md](product/competition.md) §4 records that the name `agentplane` is already held on PyPI and npm. |
+
+## Upgrade and uninstall
+
+| Item | Status | Evidence |
+|---|---|---|
+| A board of the previous schema upgrades with a backup | Verified | A schema 7 board made by the code of `938a6370`, upgraded by `5f2d4859`, 2026-12-14: `doctor` named `upgrade` and wrote nothing; agents, thread, message and event were kept; `backups/plane-before-upgrade.db` holds schema 7. |
+| `uninstall` removes what `init` wrote | Verified | Walk (`5f2d4859`, 2026-12-14): `.claude`, `.mcp.json` and `AGENTS.md` were gone; `.agentplane/` stays. |
 
 ## B. Tag phase (roadmap §2, P4)
 
 | Item | Status | Evidence |
 |---|---|---|
-| `pyproject` version is `1.0.0` | Open | `pyproject.toml` line 7 is `version = "0.0.1"`. |
+| `pyproject` version is `1.0.0` | Repo proves it | `pyproject.toml`, `uv.lock`, `agentplane.__version__` and the daemon say `1.0.0`; `tests/test_packaging.py` checks that they agree. |
 | Tag `v1.0.0` is on the default branch | Open | No tags exist yet. |
 | Published package name is confirmed | Open | Same conflict as A8. A rename would need its own ADR (roadmap §1). |
-| P0: `init` leaves one detached daemon running, and `doctor` names the next command | Unverified | #60, #76, #78. |
-| P0: five-minute journey is green on macOS | Unverified | #53, #133. |
+| P0: `init` leaves one detached daemon running, and `doctor` names the next command | Verified | Walk (`5f2d4859`, 2026-12-14): `init` started one daemon; `doctor` printed `ok: True` and a next command where something was missing. |
+| P0: five-minute journey is green on macOS | Verified | The suite with `tests/e2e/test_five_minute_journey.py` passed on macOS (`5f2d4859`, 2026-12-14), locally and in Full matrix run 49236053961. |
 
 ## C. Package and UI build (releasing standard §1)
 
@@ -39,14 +46,14 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 |---|---|---|
 | Build backend is `hatchling`, with a `src/` layout and an `agentplane` console script | Repo proves it | `pyproject.toml`: `build-backend = "hatchling.build"`, `packages = ["src/agentplane"]`, `[project.scripts] agentplane`. |
 | Runtime dependencies are empty | Repo proves it | `pyproject.toml`: `dependencies = []`. |
-| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Unverified | The bundle is in git. CI builds the UI with pnpm in `.github/workflows/ci.yml`. No wheel build has been checked against this item. |
+| `ui/` is built into `src/agentplane/web/` and packaged in the wheel | Verified | `pnpm build` matched the committed bundle; `uv build` from a clean clone (`5f2d4859`, 2026-12-14) produced a wheel with `agentplane/web/index.html` and two assets. |
 | `src/agentplane/web/` is committed and matches `ui/` | Repo proves it | `.gitignore` does not list it; the `check` job in `.github/workflows/ci.yml` rebuilds and fails on a difference. |
 
 ## D. Release verification (releasing standard §2)
 
 | Item | Status | Evidence |
 |---|---|---|
-| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Repo proves it (the check covers `index.html` only, not static assets) | `.github/workflows/ci.yml` job `check`, steps "Typecheck, test, and build UI" and "Build wheel and check contents", which greps the wheel for `agentplane/web/index.html` (#33; single job per PR in #123; sdist fix in #159). The standard names this job "ui build, test, and wheel content", which does not match the CI job name. |
-| `ruff`, `mypy`, and `pytest` pass on the release commit | Unverified | CI runs `ruff check .`, `ruff format --check .`, `mypy`, and `pytest --cov`. The standard names `ruff check src tests` and `mypy src`. Reconcile the two before tagging. |
-| Coverage is at least 85% | Unverified | `pyproject.toml` sets `fail_under = 85`. No coverage run is recorded. |
-| Platform target is macOS only | Unverified | The standard says "v0.1 platform target", and roadmap P0 is macOS. Update the standard's wording for 1.0.0. |
+| CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Repo proves it | CI checks `index.html` and `assets/`. A wheel built by hand (`5f2d4859`, 2026-12-14) holds them, `py.typed`, the four role texts, the six skills and both licence files. |
+| `ruff`, `mypy`, and `pytest` pass on the release commit | Verified | Locally on macOS (`5f2d4859`, 2026-12-14): ruff check and format clean, mypy clean, 1659 passed, 1 xpassed. |
+| Coverage is at least 85% | Verified | 92% locally (`5f2d4859`, 2026-12-14). |
+| Platform target is macOS only | Verified | Full matrix run 49236053961 (`5f2d4859`, 2026-12-14): macOS and Ubuntu on Python 3.11, 3.12 and 3.13 all passed. |
