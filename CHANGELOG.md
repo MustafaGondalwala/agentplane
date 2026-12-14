@@ -228,7 +228,7 @@ Written entries come first. The commit subjects of earlier pull requests, up to 
 ### Changed
 - docs(test): add test strategy, CI gates and QA verdict process (#1)
 - chore: bootstrap Python tooling, CI and package skeleton (#2)
-- docs(migration): record demon source snapshot and mapping (PR-0) (#3)
+- docs(migration): record the source snapshot and mapping (PR-0) (#3)
 - docs(product): v0.1 product requirements, competition, scan and feature inventory (#4)
 - docs(product): record 7 Dec decisions and corrected counts (follow-up to #4) (#5)
 - docs(product): add PR-level review records (M13) and gap G6 (#7)
