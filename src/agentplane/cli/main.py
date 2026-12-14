@@ -2149,6 +2149,15 @@ def _init_next_steps(
     return "\n".join(lines) + "\n"
 
 
+def _answer(prompt: str) -> str:
+    """The lower-cased answer to a yes/no question. End of input is an empty answer, i.e. no."""
+    try:
+        return input(prompt).strip().lower()
+    except EOFError:
+        sys.stderr.write("\n")
+        return ""
+
+
 def _init_claude(
     repo: Path,
     *,
@@ -2191,7 +2200,7 @@ def _init_claude(
                 "map_accepted": False,
             }
         question = "Apply these client changes" + (" and write modules.toml" if map_offered else "")
-        answer = input(f"{question}? [y/N] ").strip().lower()
+        answer = _answer(f"{question}? [y/N] ")
         if answer not in {"y", "yes"}:
             sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
             return {
@@ -2251,10 +2260,7 @@ def _init_accept_map(
         # No client prompt happened (Claude Code absent): ask for the map alone.
         accepted = yes
         if not yes and sys.stdin.isatty():
-            accepted = input("Write modules.toml from this map? [y/N] ").strip().lower() in {
-                "y",
-                "yes",
-            }
+            accepted = _answer("Write modules.toml from this map? [y/N] ") in {"y", "yes"}
     if accepted and scan_service.promote_modules(state_dir):
         scan["written"] = True
         return
@@ -2286,7 +2292,7 @@ def _init_autostart(
             "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
             "next": _NEXT_AUTOSTART,
         }
-    answer = input("Install a login item so the daemon starts after reboot? [y/N] ").strip().lower()
+    answer = _answer("Install a login item so the daemon starts after reboot? [y/N] ")
     if answer not in {"y", "yes"}:
         set_daemon_autostart(False, config_path)
         return {
