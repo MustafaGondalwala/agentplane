@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -302,7 +302,48 @@ def test_module_pack_lists_latest_handoffs(tmp_path: Path) -> None:
     assert "Pack handoff for cards" in packed.text
     assert "Other module only" not in packed.text
     by_role = pack("worker-1", role="qa", budget=4000, root=root, state_dir=state)
-    assert "none" in by_role.text
+    assert "Pack handoff for cards" in by_role.text
+    assert "Other module only" in by_role.text
+
+
+@pytest.mark.parametrize("role", ["master", "coding", "qa", "research", "docs"])
+def test_a_chat_that_joins_by_role_sees_the_three_newest_handoffs(
+    tmp_path: Path, role: str
+) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    for hour, module in enumerate(["cards", "other", "cards", "other"]):
+        write_checkpoint(
+            root=root,
+            agent="ada",
+            module=module,
+            done=[f"handoff-{hour}"],
+            clock=lambda hour=hour: datetime(2026, 12, 12, hour, tzinfo=UTC),
+        )
+
+    joined = pack("new-chat", role=role, budget=4000, root=root, state_dir=state)
+    registered = for_registration("new-chat", role=role, root=root, state_dir=state)
+
+    for text in (joined.text, registered.text):
+        assert [
+            name for name in ("handoff-0", "handoff-1", "handoff-2", "handoff-3") if name in text
+        ] == ["handoff-1", "handoff-2", "handoff-3"]
+
+
+def test_a_task_without_a_module_shows_the_newest_handoffs(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    with write_connection(state) as conn:
+        conn.execute("UPDATE tasks SET module = NULL WHERE task_id = 'task_cards'")
+    write_checkpoint(root=root, agent="ada", module="other", done=["from-another-module"])
+
+    packed = pack("worker-1", task="task_cards", budget=4000, root=root, state_dir=state)
+
+    assert "from-another-module" in packed.text
 
 
 def test_registration_and_session_start_packs(tmp_path: Path) -> None:

@@ -19,6 +19,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import talk as talk_repo
@@ -96,6 +97,7 @@ def project_overview(
             tickets_open = _tickets_open(conn)
             tickets_deferred = _tickets_deferred(conn)
             last_at = _last_event_at(conn)
+            registered = agents_repo.list_agents(conn)
     except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
@@ -142,6 +144,9 @@ def project_overview(
         for t in threads
         if t.get("to_agent") == "human"
     ]
+    attention += _waiting_masters(
+        project_id, registered, hidden={str(a["agent_id"]) for a in everyone if a.get("hidden")}
+    )
     return {
         "id": project_id,
         "name": name,
@@ -202,6 +207,32 @@ def home_overview(
         "coordination": coordination,
         "as_of": iso(now),
     }
+
+
+def _waiting_masters(
+    project_id: str, registered: Iterable[Mapping[str, Any]], *, hidden: set[str]
+) -> list[dict[str, Any]]:
+    """Agents that joined to lead and still have no rights. Only the human can give them.
+
+    A ``lead`` tier was chosen by someone, so only a plain ``worker`` tier counts.
+    """
+    return [
+        {
+            "id": f"permission:{project_id}:{a['agent_id']}",
+            "project": project_id,
+            "kind": "permission",
+            "severity": "warn",
+            "agent_id": str(a["agent_id"]),
+            "title": f"{a['agent_id']} needs your permission to lead: it cannot assign work yet",
+            "since": str(a.get("registered_at") or ""),
+            "link": "",
+        }
+        for a in registered
+        if a["role"] == "master"
+        and a["tier"] == "worker"
+        and a["status"] != "quarantined"
+        and str(a["agent_id"]) not in hidden
+    ]
 
 
 def _gate_words(gate: Mapping[str, Any]) -> str:

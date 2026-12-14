@@ -301,6 +301,15 @@ export async function loadAgents(projectId: string): Promise<AgentListItem[]> {
   return normalizeAgents(await requestJson(projectPath(projectId, "agents"), { projectId }));
 }
 
+/** Give an agent the master rights. The daemon accepts this from the human only. */
+export async function grantMaster(projectId: string, agentId: string): Promise<void> {
+  await requestJson(projectPath(projectId, "agents", agentId, "actions", "grant"), {
+    method: "POST",
+    projectId,
+    body: { tier: "master" },
+  });
+}
+
 export async function sendAsk(
   projectId: string,
   input: { to: string; text: string; order: boolean; options: string[]; request_id: string },
