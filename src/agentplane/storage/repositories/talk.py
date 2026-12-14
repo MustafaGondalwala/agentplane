@@ -10,6 +10,8 @@ import json
 import sqlite3
 from typing import Any
 
+from agentplane.storage.repositories import agents as agents_repo
+
 __all__ = [
     "clear_eta",
     "close_thread",
@@ -27,11 +29,13 @@ __all__ = [
     "messages_after",
     "open_threads",
     "open_threads_past_deadline",
+    "receiving_as",
     "reopen_thread",
     "row_to_thread",
     "set_eta",
     "set_nudged_ack",
     "set_nudged_eta",
+    "set_receiver",
     "update_thread_status",
     "waiting_threads",
 ]
@@ -260,13 +264,29 @@ def escalated_threads(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [row_to_thread(row) for row in rows]
 
 
+def receiving_as(conn: sqlite3.Connection, agent_id: str) -> str:
+    """The second address whose threads ``agent_id`` answers, else its own id.
+
+    A master answers for the master address, unless an agent is registered under it.
+    """
+    for address in agents_repo.addresses(conn, agent_id):
+        if address not in (agent_id, "human") and not agents_repo.get_agent(conn, address):
+            return address
+    return agent_id
+
+
+def set_receiver(conn: sqlite3.Connection, thread_id: str, agent_id: str) -> None:
+    conn.execute("UPDATE threads SET to_agent = ? WHERE thread_id = ?", (agent_id, thread_id))
+
+
 def waiting_threads(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
+    """Open threads ``agent_id`` is in, including those a master may answer."""
     rows = conn.execute(
         """
-        SELECT * FROM threads WHERE status = 'open' AND (from_agent = ? OR to_agent = ?)
+        SELECT * FROM threads WHERE status = 'open' AND (from_agent = ? OR to_agent IN (?, ?))
         ORDER BY updated_at DESC LIMIT 20
         """,
-        (agent_id, agent_id),
+        (agent_id, agent_id, receiving_as(conn, agent_id)),
     ).fetchall()
     return [row_to_thread(row) for row in rows]
 
@@ -276,10 +296,10 @@ def inbox_threads(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any
         """
         SELECT * FROM threads
         WHERE status IN ('open', 'answered', 'escalated')
-          AND (to_agent = ? OR from_agent = ?)
+          AND (to_agent IN (?, ?) OR from_agent = ?)
         ORDER BY updated_at DESC LIMIT 40
         """,
-        (agent_id, agent_id),
+        (agent_id, receiving_as(conn, agent_id), agent_id),
     ).fetchall()
     return [row_to_thread(row) for row in rows]
 

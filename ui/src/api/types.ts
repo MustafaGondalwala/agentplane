@@ -7,7 +7,7 @@ export interface ReadMeta {
   project_name: string | null;
 }
 
-export type AttentionKind = "gate" | "alert" | "ticket" | "thread" | "mismatch";
+export type AttentionKind = "gate" | "alert" | "ticket" | "thread" | "mismatch" | "permission";
 export type Severity = "blocker" | "warn" | "info";
 
 export interface AttentionItem {
@@ -18,6 +18,8 @@ export interface AttentionItem {
   title: string;
   since: string;
   link: string;
+  /** The agent the item is about, on a permission item. */
+  agent_id?: string;
 }
 
 export interface ProjectSummary {
