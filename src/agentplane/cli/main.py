@@ -804,7 +804,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_th_show = add(th_sub, "show")
     sp_th_show.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp_th_close = add(th_sub, "close")
-    sp_th_close.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
+    closing = sp_th_close.add_mutually_exclusive_group(required=True)
+    closing.add_argument("--id", "--thread", dest="id", help="The thread id")
+    closing.add_argument(
+        "--answered", action="store_true", help="Every answered thread you asked, at once"
+    )
     sp_th_close.add_argument("--note", default="")
 
     # ticket
@@ -1508,6 +1512,9 @@ def _run_command(
         if args.th_cmd == "show":
             return 0, t_svc.show(args.id), resolved
         if args.th_cmd == "close":
+            if args.answered:
+                closed = t_svc.close_answered(_identity(args, env), note=args.note)
+                return 0, {"closed": closed}, resolved
             return 0, t_svc.close(args.id, _identity(args, env), note=args.note), resolved
         if args.th_cmd == "extend":
             return 0, talk_verbs.extend(args, t_svc, actor=_identity(args, env)), resolved

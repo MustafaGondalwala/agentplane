@@ -81,6 +81,7 @@ agentplane thread show --id <thread_id>
 agentplane --as master thread close --id <thread_id> --note "ok"
 ```
 
+- `thread close --answered` closes every answered thread you asked, in one step.
 - `ask` prints the `thread_id`. `agentplane thread list` shows all threads.
 - Add `--order` for an order instead of a question.
 - Reply statuses are `working`, `blocked`, `done`, `answered` and `declined`. `working` needs `--eta`.
