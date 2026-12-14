@@ -11,7 +11,8 @@ import { useProject } from "../project-context";
 function GateRows({
   projectId,
   projectName,
-  gate,
+  group,
+  title,
   items,
   expandedId,
   onToggle,
@@ -24,7 +25,8 @@ function GateRows({
 }: {
   projectId: string;
   projectName: string;
-  gate: 1 | 2;
+  group: "ready" | "held";
+  title: string;
   items: GateItem[];
   expandedId: string | null;
   onToggle: (id: string) => void;
@@ -35,26 +37,34 @@ function GateRows({
   onRetryPulls: () => void;
   onDecide: (gateId: string, decision: GateDecisionName, note: string, head: string | null) => Promise<void>;
 }) {
-  const rows = items.filter((item) => item.gate === gate);
+  const rows = items.filter((item) => (item.blockers.length > 0) === (group === "held"));
+  if (rows.length === 0 && group === "held") return null;
   return (
-    <section class="stack" aria-labelledby={`gate-${gate}-heading`}>
-      <h2 id={`gate-${gate}-heading`}>Gate {gate}</h2>
-      {rows.length === 0 ? <p>No Gate {gate} items are waiting.</p> : null}
+    <section class="stack" aria-labelledby={`gates-${group}-heading`}>
+      <h2 id={`gates-${group}-heading`}>{title}</h2>
+      {rows.length === 0 ? <p>Nothing is ready for your decision.</p> : null}
       {rows.map((item) => {
-        const open = expandedId === item.gate_id;
+        const gate = item.gate;
+        const open = gate === 2 && expandedId === item.gate_id;
         return (
           <article key={item.gate_id} class="card">
             <h3>
               <a href={projectHref(projectId, "tasks", item.task_id)}>{item.title}</a>
             </h3>
             <p class="muted">
-              {item.gate_id} · task {item.task_id} · requested {formatTime(item.requested_at)} · age {item.age}
+              Gate {gate} · {item.gate_id} · task {item.task_id} · requested {formatTime(item.requested_at)} · age {item.age}
             </p>
             {item.blockers.length > 0 ? <p class="banner banner--warn">▲ {item.blockers.join("; ")}</p> : null}
-            <button type="button" class="btn btn--ghost" aria-expanded={open} onClick={() => onToggle(item.gate_id)}>
-              {open ? "Hide" : gate === 2 ? "Show pull requests" : "Show decision"}
-            </button>
-            {open && gate === 2 ? (
+            {gate === 1 ? (
+              <p>
+                <a href={projectHref(projectId, "tasks", item.task_id)}>Read the plan and decide</a>
+              </p>
+            ) : (
+              <button type="button" class="btn btn--ghost" aria-expanded={open} onClick={() => onToggle(item.gate_id)}>
+                {open ? "Hide" : "Review and decide"}
+              </button>
+            )}
+            {open ? (
               <PrTable
                 phase={pullsPhase}
                 records={pulls}
@@ -68,8 +78,8 @@ function GateRows({
                 projectName={projectName}
                 taskTitle={item.title}
                 gate={gate}
-                records={gate === 2 ? pulls : null}
-                recordsPhase={gate === 2 ? pullsPhase : "unused"}
+                records={pulls}
+                recordsPhase={pullsPhase}
                 onDecide={(decision, note, head) => onDecide(item.gate_id, decision, note, head)}
               />
             ) : null}
@@ -132,7 +142,8 @@ export function GatesView({
           <GateRows
             projectId={projectId}
             projectName={projectName}
-            gate={1}
+            group="ready"
+            title="Ready for you"
             items={items}
             expandedId={expandedId}
             onToggle={onToggle}
@@ -146,7 +157,8 @@ export function GatesView({
           <GateRows
             projectId={projectId}
             projectName={projectName}
-            gate={2}
+            group="held"
+            title="Waiting for someone else"
             items={items}
             expandedId={expandedId}
             onToggle={onToggle}

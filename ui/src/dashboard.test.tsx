@@ -20,7 +20,7 @@ import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
 import { JoinText } from "./pages/JoinPage";
-import { PAGE_TITLES } from "./App";
+import { App, PAGE_TITLES } from "./App";
 import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
@@ -1093,5 +1093,44 @@ describe("Join text", () => {
 describe("Join page title", () => {
   it("is a known page, so it is not shown as Not found", () => {
     expect(PAGE_TITLES.join).toBe("Join");
+  });
+});
+
+describe("connection header when the page cannot read", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+    window.history.pushState({}, "", "/");
+  });
+
+  it("is not Connected when the daemon does not answer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    await vi.waitFor(() => expect(container.querySelector(".conn-pill")?.textContent).toContain("Offline"));
+    expect(container.querySelector(".conn-pill")?.textContent).not.toContain("Connected");
+  });
+
+  it("is not Connected when the session has ended", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: { code: "unauthorized", message: "invalid or expired session" } }), {
+            status: 401,
+          }),
+      ),
+    );
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    await vi.waitFor(() => expect(container.querySelector(".conn-pill")?.textContent).toContain("Offline"));
+    expect(container.querySelector(".conn-pill")?.textContent).not.toContain("Connected");
   });
 });

@@ -99,14 +99,24 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
+export const LOAD_NOT_ANSWERED = "The daemon is not answering. Start it again, then press Retry.";
+/** A write whose answer never came may still have reached the daemon. */
+export const SAVE_NOT_ANSWERED = "The daemon is not answering. Your decision may not have been saved. Reload to check.";
+export const SIGNED_OUT =
+  "You are signed out because the daemon restarted or the session ended. To get a new link, "
+  + "stop and start the daemon in a terminal: kill \"$(head -n 1 ~/.config/agentplane/daemon.pid)\", "
+  + "then run agentplane serve --detach";
+
 function errorFrom(body: unknown, response: Response): ApiClientError {
   const record = isRecord(body) ? body : {};
   const nested = isRecord(record.error) ? record.error : record;
   const code = typeof nested.code === "string" ? nested.code : "daemon_unavailable";
   const message =
-    typeof nested.message === "string" && nested.message.length > 0
-      ? nested.message
-      : response.statusText || "Request failed";
+    response.status === 401
+      ? SIGNED_OUT
+      : typeof nested.message === "string" && nested.message.length > 0
+        ? nested.message
+        : response.statusText || "Request failed";
   const retryable = typeof nested.retryable === "boolean" ? nested.retryable : response.status >= 500;
   return new ApiClientError(message, code, response.status, retryable);
 }
@@ -129,8 +139,7 @@ export async function requestJson(
       body: init.body ? JSON.stringify(init.body) : null,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Daemon not reachable";
-    throw new ApiClientError(message, "daemon_unavailable", 0, true);
+    throw new ApiClientError(writes ? SAVE_NOT_ANSWERED : LOAD_NOT_ANSWERED, "daemon_unavailable", 0, true);
   }
   const body = await parseBody(response);
   if (!response.ok) throw errorFrom(body, response);

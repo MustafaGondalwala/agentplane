@@ -43,7 +43,7 @@ from agentplane.services.scope import (
     head_of,
     submitted_head,
 )
-from agentplane.services.task_next import next_action_for
+from agentplane.services.task_next import held_action, next_action_for
 from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
@@ -250,11 +250,12 @@ def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[di
         conn, [str(task["task_id"]) for task in tasks if task["state"] == "blocked"]
     )
     for task in tasks:
-        review_actor = ""
+        review_actor, held = "", task["state"] == "final_gate"
         if task["state"] == "in_review":
             # The agent the next verdict waits for, as the next: lines name it.
             waiting = pending_reviews(conn, task, master)
             review_actor = (waiting[0][2] or "human") if waiting else ""
+            held = not waiting
         task["next_action"] = next_action_for(
             str(task["state"]),
             worker=str(task.get("assignee") or ""),
@@ -262,6 +263,16 @@ def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[di
             reviewer=str(task.get("reviewer") or ""),
             review_actor=review_actor,
         )
+        if held:
+            # Every verdict is in: what stands in the way is on the pull requests.
+            task["next_action"] = (
+                held_action(
+                    pulls_repo.list_for_task(conn, str(task["task_id"])),
+                    worker=str(task.get("assignee") or "") or master,
+                    tester=str(task.get("qa_agent") or "") or master,
+                )
+                or task["next_action"]
+            )
         task["blocked_reason"] = (
             reasons.get(str(task["task_id"]), "") or None if task["state"] == "blocked" else None
         )
@@ -1496,7 +1507,14 @@ class WorkflowEngine:
         if not database_file(self.state_dir).exists():
             return []
         with read_connection(self.state_dir) as conn:
-            return repo.pending_gates(conn, gate_type=gate_type)
+            gates = repo.pending_gates(conn, gate_type=gate_type)
+            for gate in gates:
+                gate["blockers"] = (
+                    gate2_blockers(pulls_repo.list_for_task(conn, gate["task_id"]))
+                    if gate["gate_type"] == "final_go_ahead"
+                    else []
+                )
+            return gates
 
     def board_snapshot(self) -> dict[str, Any]:
         if not database_file(self.state_dir).exists():

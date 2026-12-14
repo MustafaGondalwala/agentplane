@@ -303,3 +303,31 @@ def test_cli_links_a_pull_request_and_records_the_verdict(
     run("qa", "pr-verdict", "--id", task, "--number", "20", "--verdict", "PASS", "--head", HEAD)
     capsys.readouterr()
     assert PullService(repo / ".agentplane").records(task)["gate2_ready"] is True
+
+
+def test_a_held_gate2_names_who_must_act_and_lists_after_ready_ones(tmp_path: Path) -> None:
+    cfg, _, task, gate2 = _task_at_gate2(tmp_path)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    project = "/v1/projects/demo"
+
+    def get(path: str) -> dict[str, Any]:
+        return router.handle("GET", path, auth="session").body
+
+    [listed] = get(f"{project}/gates")["gates"]
+    assert (listed["gate_id"], listed["blockers"]) == (gate2, [])
+    [ready] = get("/v1/projects")["attention"]
+    assert (ready["held"], ready["title"]) == (False, "Final approval: Ship it")
+
+    router.handle(
+        "POST",
+        f"{project}/tasks/{task}/pulls",
+        body={"number": 20, "task_id": task},
+        auth="session",
+    )
+
+    [listed] = get(f"{project}/gates")["gates"]
+    assert listed["blockers"] == ["#20 is a draft", "#20 has no QA verdict"]
+    [held] = get("/v1/projects")["attention"]
+    assert (held["held"], held["title"]) == (True, "Final approval not ready: Ship it")
+    [row] = [t for t in get(f"{project}/tasks")["tasks"] if t["task_id"] == task]
+    assert row["next_action"] == "Waiting for qa to test pull request #20."

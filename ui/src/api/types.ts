@@ -344,6 +344,7 @@ export interface TaskPlan {
   summary: string;
   steps: string[];
   test_plan: string;
+  files: string[];
   validation: PlanValidation;
 }
 
@@ -393,6 +394,7 @@ export interface TaskUsage {
 export interface TaskDetail extends ReadMeta {
   usage: TaskUsage | null;
   task: TaskCard;
+  description: string;
   plans: TaskPlan[];
   decisions: GateDecisionRecord[];
   pending_gates: PendingGate[];

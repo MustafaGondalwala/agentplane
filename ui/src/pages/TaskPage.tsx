@@ -76,6 +76,48 @@ export function TaskView({
   const showPulls = Boolean(task) && (started || hasRecords);
   // Before Gate 1 the page says who acts; later, the server's sentence names the actor (review, blocked).
   const actor = task ? (nextActor(task) ?? (task.next_action || null)) : null;
+  // A pull request, not a missing verdict, can be what holds Gate 2; the sentence above says which.
+  const heldByRecords = (pulls?.gate2_blockers.length ?? 0) > 0;
+  const plans = (
+    <section aria-labelledby="plans-heading">
+      <h2 id="plans-heading">Plans</h2>
+      {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}
+      {detail?.plans.map((plan) => (
+        <article key={plan.id} class="card">
+          <h3>
+            Plan {plan.version} · {plan.id}
+          </h3>
+          <p>{plan.summary}</p>
+          <p>
+            Validation {plan.validation.passed} of {plan.validation.total} passed.
+          </p>
+          {plan.validation.scope_violations.length > 0 ? (
+            <p class="banner banner--warn">Scope: {plan.validation.scope_violations.join("; ")}</p>
+          ) : null}
+          {plan.steps.length > 0 ? (
+            <ol>
+              {plan.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          ) : null}
+          {plan.test_plan ? <p>Test plan: {plan.test_plan}</p> : null}
+          {plan.files.length > 0 ? (
+            <>
+              <p>Files the plan may change:</p>
+              <ul>
+                {plan.files.map((file) => (
+                  <li key={file} class="mono">
+                    {file}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </article>
+      ))}
+    </section>
+  );
   return (
     <>
       <p>
@@ -106,6 +148,12 @@ export function TaskView({
           <p>Current stage: {stageName(task.state)}{task.state === "blocked" && task.blocked_reason ? ` — ${task.blocked_reason}` : ""}</p>
           {actor ? <p>{actor}</p> : null}
           {task.state === "blocked" ? <StatusPill tone="warn">Blocked</StatusPill> : null}
+          {gate === 1 ? (
+            <>
+              {detail?.description ? <p>Task: {detail.description}</p> : null}
+              {plans}
+            </>
+          ) : null}
           {gate ? (
             <GateDecision
               projectName={projectName}
@@ -115,36 +163,11 @@ export function TaskView({
               recordsPhase={gate === 2 ? pullsPhase : "unused"}
               onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
             />
-          ) : started && task.state !== "done" && task.state !== "cancelled" ? (
+          ) : started && !heldByRecords && task.state !== "done" && task.state !== "cancelled" ? (
             <p>Gate 2 opens after QA verdict.</p>
           ) : null}
           {detail?.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
-          <section aria-labelledby="plans-heading">
-            <h2 id="plans-heading">Plans</h2>
-            {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}
-            {detail?.plans.map((plan) => (
-              <article key={plan.id} class="card">
-                <h3>
-                  Plan {plan.version} · {plan.id}
-                </h3>
-                <p>{plan.summary}</p>
-                <p>
-                  Validation {plan.validation.passed} of {plan.validation.total} passed.
-                </p>
-                {plan.validation.scope_violations.length > 0 ? (
-                  <p class="banner banner--warn">Scope: {plan.validation.scope_violations.join("; ")}</p>
-                ) : null}
-                {plan.steps.length > 0 ? (
-                  <ol>
-                    {plan.steps.map((step) => (
-                      <li key={step}>{step}</li>
-                    ))}
-                  </ol>
-                ) : null}
-                {plan.test_plan ? <p>Test plan: {plan.test_plan}</p> : null}
-              </article>
-            ))}
-          </section>
+          {gate === 1 ? null : plans}
           <section aria-labelledby="decisions-heading">
             <h2 id="decisions-heading">Decisions</h2>
             {detail && detail.decisions.length === 0 ? <p>No gate decision recorded.</p> : null}

@@ -10,6 +10,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.cli.project import add_project
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -216,3 +217,42 @@ def test_deferred_tickets_are_counted_apart_from_open_ones(tmp_path: Path) -> No
 
     assert demo["tickets_open"] == 1
     assert demo["tickets_deferred"] == 1
+
+
+def test_a_question_for_the_human_is_in_attention_not_an_agent_thread(tmp_path: Path) -> None:
+    router = _setup(tmp_path)
+    with write_connection(tmp_path / "demo" / ".agentplane") as conn:
+        talk_repo.insert_thread(
+            conn,
+            thread_id="ask_human",
+            kind="ask",
+            from_agent="fern",
+            to_agent="human",
+            subject="Which bed do the tomatoes go in?",
+            options_json="[]",
+            max_rounds=20,
+            deadline_at=None,
+            ref_id=None,
+            now=START.isoformat(),
+        )
+        talk_repo.insert_thread(
+            conn,
+            thread_id="ask_agent",
+            kind="ask",
+            from_agent="fern",
+            to_agent="worker",
+            subject="Between agents",
+            options_json="[]",
+            max_rounds=20,
+            deadline_at=None,
+            ref_id=None,
+            now=START.isoformat(),
+        )
+
+    body = router.handle("GET", "/v1/projects", auth="session").body
+
+    questions = [item for item in body["attention"] if item["kind"] == "thread"]
+    assert [item["id"] for item in questions] == ["ask_human"]
+    assert questions[0]["title"] == "Question for you from fern: Which bed do the tomatoes go in?"
+    assert questions[0]["link"] == "/p/demo/talk/ask_human"
+    assert "gate_plan" in [item["id"] for item in body["attention"]]
