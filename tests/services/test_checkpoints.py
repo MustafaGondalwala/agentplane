@@ -64,3 +64,10 @@ def test_two_checkpoints_in_the_same_second_are_both_kept(tmp_path: Path) -> Non
 
     assert [row.summary for row in rows] == ["third", "second", "first"]
     assert len({row.id for row in rows}) == 3
+
+
+def test_text_that_cannot_be_written_leaves_no_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="surrogate"):
+        write_checkpoint(root=tmp_path, agent="ada", module="cards", done=["cut \ud800"])
+
+    assert list(tmp_path.rglob("*.md")) == []

@@ -725,7 +725,9 @@ def _open_items(value: object, errors: list[str]) -> tuple[str, ...]:
         line = _line(item, f"open[{index}]", errors)
         if line is None:
             continue
-        if _is_placeholder(line):
+        if any("\ud800" <= char <= "\udfff" for char in line):
+            errors.append(f"open[{index}] holds characters that are not valid text")
+        elif _is_placeholder(line):
             errors.append(f"open[{index}] is still the placeholder {line}")
         elif len(line) > SUMMARY_MAX:
             errors.append(f"open[{index}] must be at most {SUMMARY_MAX} characters")

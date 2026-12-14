@@ -340,7 +340,17 @@ def test_a_report_may_list_what_is_still_open() -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["text", ["x"] * 11, [""], ["two\nlines"], ["<what is left>"], ["x" * 601], [3]]
+    "value",
+    [
+        "text",
+        ["x"] * 11,
+        [""],
+        ["two\nlines"],
+        ["<what is left>"],
+        ["x" * 601],
+        [3],
+        ["cut \ud800"],
+    ],
 )
 def test_a_bad_open_list_is_refused(value: object) -> None:
     checked = validate_report(

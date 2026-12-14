@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from agentplane.services import signoff
-from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, talk
@@ -56,7 +57,7 @@ def _task_id(state: Path, title: str) -> str:
 
 def _text(repo: Path) -> str:
     folder = repo / ".agentplane" / "knowledge" / "checkpoints"
-    return "".join(p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.md")))
+    return "".join(p.read_text(encoding="utf-8") for p in sorted(folder.rglob("*.md")))
 
 
 def test_after_a_task_the_work_and_what_is_open_are_written(tmp_path: Path) -> None:
@@ -137,3 +138,40 @@ def test_a_failed_write_is_logged_and_not_raised(
 
     monkeypatch.setattr("agentplane.services.signoff.read_connection", locked)
     assert signoff.at_session_end(state, "ada") is None
+
+
+def _git(repo: Path, *args: str) -> str:
+    command = ["git", "-C", str(repo), *args]
+    done = subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
+    return done.stdout
+
+
+def test_git_add_all_never_stages_a_handover_agentplane_wrote(tmp_path: Path) -> None:
+    state = _board(tmp_path)
+    _git(tmp_path, "init", "-q")
+
+    signoff.after_task(state, "ada", _task_id(state, "first"), done="x")
+    signoff.at_session_end(state, "ada")
+    own = write_checkpoint(root=tmp_path, agent="ada", module="cards", done=["by hand"])
+    _git(tmp_path, "add", "-A")
+
+    staged = _git(tmp_path, "diff", "--cached", "--name-only").split()
+    assert [name for name in staged if "checkpoints" in name] == [own.path]
+    assert len(list_checkpoints(tmp_path, agent="ada")) == 3
+
+
+def test_work_added_later_is_written_and_a_long_item_only_once(tmp_path: Path) -> None:
+    state = _board(tmp_path)
+    engine = WorkflowEngine(state, clock=_clock)
+    long = engine.create_task("t" * 300, "d")
+    engine.assign_task(long["task_id"], "ada", assigned_by="boss")
+
+    assert signoff.at_session_end(state, "ada", clock=_clock) is not None
+    assert signoff.at_session_end(state, "ada", clock=_clock) is None
+    extra = engine.create_task("added later", "d")
+    engine.assign_task(extra["task_id"], "ada", assigned_by="boss")
+    for _ in range(4):
+        task = engine.create_task("more", "d")
+        engine.assign_task(task["task_id"], "ada", assigned_by="boss")
+        assert signoff.at_session_end(state, "ada", clock=_clock) is not None
+    assert signoff.at_session_end(state, "ada", clock=_clock) is None

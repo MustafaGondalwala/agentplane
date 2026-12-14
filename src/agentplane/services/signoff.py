@@ -1,8 +1,9 @@
 """Handovers agentplane writes for an agent, so the next chat can continue.
 
 One is written when a task's work or verdict is accepted, and one when a session
-ends with work still open. They are ordinary checkpoints under
-``<repo>/.agentplane/knowledge/checkpoints/``. Writing one never fails the call
+ends with work still open. They are checkpoints under
+``<repo>/.agentplane/knowledge/checkpoints/auto/``, which git ignores: they hold
+task titles, questions and paths as typed. Writing one never fails the call
 that led to it.
 """
 
@@ -13,7 +14,12 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
-from agentplane.services.checkpoints import Checkpoint, list_checkpoints, write_checkpoint
+from agentplane.services.checkpoints import (
+    Checkpoint,
+    list_checkpoints,
+    next_steps_of,
+    write_checkpoint,
+)
 from agentplane.services.clock import Clock, utc_now
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import talk as talk_repo
@@ -25,6 +31,7 @@ __all__ = ["after_task", "at_session_end"]
 _log = logging.getLogger(__name__)
 _OWNED_STATES = ("assigned", "planning", "plan_review", "in_progress", "blocked")
 _GENERAL = "general"
+_ITEM_LIMIT = 200
 _SESSION_ENDED = "Session ended with work open"
 
 
@@ -56,6 +63,7 @@ def after_task(
             state=[_line(f"tests: {tests}")] if tests.strip() else [],
             next_steps=[*(_line(item) for item in open_items), *still_open],
             files=[_line(item) for item in files],
+            automatic=True,
             clock=clock,
         )
     except (OSError, ValueError, sqlite3.Error) as exc:
@@ -74,7 +82,8 @@ def at_session_end(state_dir: Path, agent: str, *, clock: Clock = utc_now) -> Ch
         if not still_open:
             return None
         last = list_checkpoints(root, agent=agent, limit=1)
-        if last and last[0].summary.startswith(_SESSION_ENDED) and _same(last[0], still_open):
+        listed = bool(last) and last[0].summary.startswith(_SESSION_ENDED)
+        if listed and next_steps_of(root, last[0]) == still_open:
             return None
         return write_checkpoint(
             root=root,
@@ -82,16 +91,12 @@ def at_session_end(state_dir: Path, agent: str, *, clock: Clock = utc_now) -> Ch
             module=module,
             done=[f"{_SESSION_ENDED}: {len(still_open)} item(s), first {still_open[0]}"],
             next_steps=still_open,
+            automatic=True,
             clock=clock,
         )
     except (OSError, ValueError, sqlite3.Error) as exc:
         _log.warning("no handover for %s at the end of its session: %s", agent, exc)
         return None
-
-
-def _same(last: Checkpoint, still_open: list[str]) -> bool:
-    """True when ``last`` already lists what is open. A checkpoint reads back five lines."""
-    return list(last.next) == still_open[: len(last.next)]
 
 
 def _repository(state_dir: Path) -> Path | None:
@@ -106,6 +111,11 @@ def _line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+def _item(text: str) -> str:
+    """One open item, short enough to scan."""
+    return _line(text)[:_ITEM_LIMIT].rstrip()
+
+
 def _open_work(conn: sqlite3.Connection, agent: str) -> tuple[list[str], str]:
     """What the board says ``agent`` still owes, and the module of its first open task."""
     items: list[str] = []
@@ -114,16 +124,16 @@ def _open_work(conn: sqlite3.Connection, agent: str) -> tuple[list[str], str]:
         for task in workflow_repo.list_tasks(
             conn, state=state, assignee=agent, goal_id=None, limit=100
         ):
-            items.append(_line(f"{task['task_id']} [{state}] {task['title']}"))
+            items.append(_item(f"{task['task_id']} [{state}] {task['title']}"))
             module = module or str(task.get("module") or "").strip()
     for ticket in ticket_repo.list_tickets(
         conn, state=None, owner=agent, module=None, include_closed=False, limit=100
     ):
         if ticket["state"] in ("assigned", "fixing"):
             title = f"{ticket['ticket_id']} [{ticket['state']}] {ticket['title']}"
-            items.append(_line(title))
+            items.append(_item(title))
     for thread in talk_repo.list_threads(conn, agent_id=agent, status="open", kind=None, limit=100):
         if thread["to_agent"] == agent:
             title = f"{thread['thread_id']} [{thread['kind']}] {thread['subject']}"
-            items.append(_line(title)[:200])
+            items.append(_item(title))
     return items, module or _GENERAL
