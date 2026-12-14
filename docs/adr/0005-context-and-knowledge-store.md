@@ -67,7 +67,7 @@ Positive:
 
 - A teammate who pulls the repository gets the module map, knowledge and handoffs, so their chats start with the same context.
 - Knowledge changes are reviewed in pull requests like code, and `git blame` shows who added what.
-- Losing the database loses no knowledge: `agentplane knowledge reindex` rebuilds it.
+- Losing the database loses no knowledge: the index is rebuilt from the entry files the next time knowledge is read.
 - Import from `demon` is a format conversion, not a migration of live state.
 
 Negative or accepted:
