@@ -325,3 +325,27 @@ def test_a_placeholder_candidate_title_or_summary_is_refused() -> None:
 
     assert any("title is still the placeholder <short title>" in error for error in errors)
     assert any("summary is still the placeholder <what to do and why>" in error for error in errors)
+
+
+def test_a_report_may_list_what_is_still_open() -> None:
+    base: dict[str, object] = {"candidates": [], "none_reason": "nothing new", "used": []}
+
+    without = validate_report(base)
+    listed = validate_report({**base, "open": [" Wire the CLI "]})
+
+    assert without.report is not None
+    assert "open" not in without.report.as_dict()
+    assert listed.report is not None
+    assert listed.report.as_dict()["open"] == ["Wire the CLI"]
+
+
+@pytest.mark.parametrize(
+    "value", ["text", ["x"] * 11, [""], ["two\nlines"], ["<what is left>"], ["x" * 601], [3]]
+)
+def test_a_bad_open_list_is_refused(value: object) -> None:
+    checked = validate_report(
+        {"candidates": [], "none_reason": "nothing new", "used": [], "open": value}
+    )
+
+    assert not checked.ok
+    assert any(error.startswith("open") for error in checked.errors)

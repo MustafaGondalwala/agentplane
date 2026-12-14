@@ -86,7 +86,9 @@ def build_join_prompt(
         "Lessons: something that would have saved you time goes to the master as one line: "
         "WHEN <what you meet> DO <what> BECAUSE <why>; PROOF <file:line or output>. "
         "None is fine. Earlier lessons: the context pack, or context --section knowledge.\n"
-        "\n" + _closing(master, f" (module {module})" if module else "")
+        + _sign_off(plane, skills)
+        + "\n"
+        + _closing(master, f" (module {module})" if module else "")
     )
 
 
@@ -105,6 +107,16 @@ def _role_text(role: str, plane: str, aid: str, agent: str) -> str:
     for mark, value in fills.items():
         text = text.replace(mark, value)
     return text
+
+
+def _sign_off(plane: str, skills: str) -> str:
+    """Ask for a handover before the chat ends. A worker has the skill that says how."""
+    if skills:
+        return "Before you sign off: skill hand-over-knowledge.\n"
+    return (
+        "Before you sign off or stop, hand over so the next chat can continue: "
+        f"{plane} checkpoint --module general --done '<what is done>' --next '<what is open>'\n"
+    )
 
 
 def _closing(master: bool, suffix: str) -> str:

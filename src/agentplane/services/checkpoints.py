@@ -62,8 +62,6 @@ def write_checkpoint(
     stamp = now.strftime("%Y%m%d-%H%M%S")
     safe_module = _SAFE.sub("-", module)
     safe_agent = _SAFE.sub("-", agent)
-    name = f"{stamp}-{safe_module}-{safe_agent}.md"
-    rel = _REL / name
     done_list = _clean(done)
     next_list = _clean(next_steps)
     failed_list = _clean(failed)
@@ -98,12 +96,13 @@ def write_checkpoint(
             "",
         ]
     )
-    path = require_inside(root, root / rel)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    folder = require_inside(root, root / _REL)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem, path = _write_new(root, f"{stamp}-{safe_module}-{safe_agent}", text)
+    rel = path.relative_to(root)
     summary = "; ".join(done_list) or "; ".join(next_list) or "(empty)"
     return Checkpoint(
-        id=f"{stamp}-{safe_module}-{safe_agent}",
+        id=stem,
         path=rel.as_posix(),
         at=at,
         agent=agent,
@@ -112,6 +111,24 @@ def write_checkpoint(
         next=tuple(_one_line(item, 200) for item in next_list[:5]),
         failed=tuple(_one_line(item, 200) for item in failed_list[:5]),
     )
+
+
+def _write_new(root: Path, stem: str, text: str) -> tuple[str, Path]:
+    """Write a new file and never over an older one of the same second.
+
+    A later one gets ``~2``, ``~3``: it sorts after the first, as the newer of the two.
+    """
+    number = 1
+    while True:
+        name = stem if number == 1 else f"{stem}~{number}"
+        path = require_inside(root, root / _REL / f"{name}.md")
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+        except FileExistsError:
+            number += 1
+            continue
+        return name, path
 
 
 def list_checkpoints(
@@ -131,7 +148,7 @@ def list_checkpoints(
     want_module = module.strip() if isinstance(module, str) and module.strip() else None
     want_agent = agent.strip() if isinstance(agent, str) and agent.strip() else None
     found: list[Checkpoint] = []
-    for path in sorted(folder.glob("*.md"), key=lambda item: item.name, reverse=True):
+    for path in sorted(folder.glob("*.md"), key=lambda item: item.stem, reverse=True):
         if not is_inside(root, path):
             _log.warning("checkpoint at %s leads outside the repository; not read", path)
             continue
