@@ -98,6 +98,7 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
             "plane_knowledge",
             "plane_health",
             "plane_context",
+            "plane_search",
         }
         st_health, b_health = _post_mcp(
             srv.port,

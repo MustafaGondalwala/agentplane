@@ -110,6 +110,7 @@ A Claude Code chat can use these tools instead of the command line:
 | `plane_master` | `status` |
 | `plane_knowledge` | `propose` |
 | `plane_health`, `plane_context` | (no action) |
+| `plane_search` | (no action; `query`) |
 
 Register the agent first, and pass `agent_id` in the arguments of every call, unless the session is bound
 to an agent. Without either the call fails with `agent identity is required`. A bound session cannot act
