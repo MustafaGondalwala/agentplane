@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,9 +21,11 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
-__all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
+__all__ = ["DEFAULT_TIMEOUT_S", "FileListenerHealth", "listener_pid_path", "run_listener"]
 
 log = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT_S = 7200.0
 
 
 def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
@@ -40,6 +43,33 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _ancestors() -> list[int]:
+    """The processes above this one, nearest first, up to but not including pid 1.
+
+    A chat often starts ``listen`` through a shell that outlives it, so the direct
+    parent alone does not say whether the chat is still there. Without ``ps`` only
+    the direct parent is known.
+    """
+    parents: dict[int, int] = {}
+    try:
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="],  # noqa: S607
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+        parents = {int(pid): int(ppid) for pid, ppid in (row.split() for row in out.splitlines())}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("could not list processes, watching the parent only: %s", exc)
+    chain: list[int] = []
+    pid = parents.get(os.getpid(), os.getppid())
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = parents.get(pid, 0)
+    return chain
 
 
 class FileListenerHealth:
@@ -67,14 +97,15 @@ def run_listener(
     state_dir: Path,
     agent_id: str,
     *,
-    timeout_s: float = 600.0,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
     poll_s: float = 1.0,
     clock: Clock | None = None,
 ) -> tuple[int, str]:
-    """Block until a wake event arrives for ``agent_id``, timeout, or supersession.
+    """Block until a wake event for ``agent_id``, timeout, supersession, or a lost chat.
 
     Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
-    0 = wake arrived, 2 = timeout, 3 = superseded.
+    0 = wake arrived, 2 = timeout or a process that started this one is gone,
+    3 = superseded.
     """
     pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
     pidfile.parent.mkdir(parents=True, exist_ok=True)
@@ -171,6 +202,7 @@ def _wait_for_wake(
     my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
     local_seen_seq = 0
+    starters: Sequence[int] = _ancestors()
     while True:
         # Check supersession
         try:
@@ -179,6 +211,13 @@ def _wait_for_wake(
                 return 3, f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
         except (OSError, ValueError):
             return 3, f"[LISTEN agent={agent_id}] pidfile removed"
+
+        gone = next((pid for pid in starters if not _pid_alive(pid)), None)
+        if gone is not None:
+            return 2, (
+                f"[LISTEN agent={agent_id}] the chat that started it is gone "
+                f"(process {gone} ended); if you are still there, start listen again"
+            )
 
         if database_file(state_dir).exists():
             try:
