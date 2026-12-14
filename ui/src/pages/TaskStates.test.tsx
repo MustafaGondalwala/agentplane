@@ -220,3 +220,33 @@ describe("TaskView names the actor in review and blocked", () => {
   });
 });
 
+
+describe("TaskView Gate 1", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the plan, its files and the task above the decision", () => {
+    const view = mount(
+      normalizeTaskDetail({
+        task: { task_id: "task_1", state: "plan_review", description: "Make the thing" },
+        plans: [{ plan_id: "plan_1", version: 1, summary: "Do it", files_to_touch: ["src/a.py"] }],
+      }),
+    );
+    const text = view.textContent ?? "";
+    for (const shown of ["Make the thing", "Do it", "src/a.py"]) {
+      expect(text.indexOf(shown)).toBeGreaterThan(-1);
+      expect(text.indexOf(shown)).toBeLessThan(text.indexOf("Approve Gate 1"));
+    }
+    expect(text.split("Do it").length).toBe(2);
+  });
+
+  it("makes no QA promise when a pull request is what holds Gate 2", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_review" } }), {
+      prs: [],
+      gate2_ready: false,
+      gate2_blockers: ["#4 is a draft"],
+    });
+    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+  });
+});
