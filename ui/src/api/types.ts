@@ -30,6 +30,8 @@ export interface ProjectSummary {
   agents_total: number | null;
   listeners_up: number | null;
   listeners_total: number | null;
+  // Old agents left out of the four counts above.
+  agents_hidden?: number;
   last_activity_at: string | null;
   // false when the project's database could not be read (not when it has none yet).
   readable?: boolean;
@@ -93,6 +95,7 @@ export interface RuleViolation {
 
 export interface ControllerRow {
   agent_id: string;
+  hidden?: boolean;
   role: string;
   tier: string;
   listener: { state: ListenerState; since: string | null };
@@ -242,6 +245,7 @@ export interface HealthItem {
 
 export interface HealthAgent {
   agent_id: string;
+  hidden?: boolean;
   role: string;
   tier: string;
   parent: string | null;

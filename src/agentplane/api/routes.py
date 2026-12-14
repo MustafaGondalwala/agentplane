@@ -34,7 +34,7 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, monitor, usage
+from agentplane.services import bus, controller, monitor, roster, usage
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack as context_pack
@@ -311,6 +311,32 @@ class ApiRouter:
             return self._join(resolved, qs)
         if tail == ["agents"]:
             return self._handle_agents(resolved, method, body, auth)
+        if tail == ["agents", "actions", "remove-old"] and method == "POST":
+            return {
+                "removal": roster.remove_old_agents(
+                    sdir,
+                    actor=_caller(body, "actor", auth),
+                    human_via=_human_via(auth),
+                    listener_health=self._listener_health(sdir),
+                    clock=self._clock,
+                )
+            }
+        if (
+            len(tail) == 4
+            and tail[0] == "agents"
+            and tail[2:] == ["actions", "remove"]
+            and method == "POST"
+        ):
+            return {
+                "removal": roster.remove_agent(
+                    sdir,
+                    tail[1],
+                    actor=_caller(body, "actor", auth),
+                    human_via=_human_via(auth),
+                    listener_health=self._listener_health(sdir),
+                    clock=self._clock,
+                )
+            }
         if (
             len(tail) == 4
             and tail[0] == "agents"

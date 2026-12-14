@@ -419,6 +419,16 @@ export async function ticketAction(
   return normalizeTicketDetail(body);
 }
 
+/** Remove one old agent, or every old agent when no id is given. Returns the ids removed. */
+export async function removeAgents(projectId: string, agentId?: string): Promise<string[]> {
+  const path = agentId
+    ? projectPath(projectId, "agents", agentId, "actions", "remove")
+    : projectPath(projectId, "agents", "actions", "remove-old");
+  const body = await requestJson(path, { method: "POST", projectId, body: withRequest({}) });
+  const removal = (body as { removal?: { removed?: unknown } } | null)?.removal;
+  return Array.isArray(removal?.removed) ? removal.removed.map(String) : [];
+}
+
 export async function controllerAction(
   projectId: string,
   action: "nudge" | "alert" | "escalate" | "quarantine" | "release",

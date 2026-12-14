@@ -6,10 +6,19 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from typing import Final
 
 AGENT_ID_RE: Final[re.Pattern[str]] = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 PLANE_TIERS: Final[tuple[str, ...]] = ("master", "lead", "worker", "human", "qa", "reviewer")
+
+OLD_AFTER: Final[timedelta] = timedelta(days=7)
+"""An agent unseen for this long, with no open work, is hidden and may be removed."""
+
+
+def is_old(last_seen: datetime | None, now: datetime) -> bool:
+    """True when ``last_seen`` is ``OLD_AFTER`` or more in the past. Unknown is not old."""
+    return last_seen is not None and now - last_seen >= OLD_AFTER
 
 
 def validate_agent_id(agent_id: str) -> str:

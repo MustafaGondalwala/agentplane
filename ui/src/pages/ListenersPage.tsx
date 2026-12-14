@@ -1,6 +1,6 @@
 import { Fragment } from "preact";
 import { useState } from "preact/hooks";
-import { controllerAction, loadController } from "../api/client";
+import { controllerAction, loadController, removeAgents } from "../api/client";
 import type { ControllerModel, ControllerRow, LoadPhase } from "../api/types";
 import { useRead } from "../api/useRead";
 import { Dialog } from "../components/Dialog";
@@ -40,6 +40,8 @@ export function ListenersView({
   onEscalate,
   onQuarantine,
   onRelease,
+  onRemove,
+  onRemoveOld,
 }: {
   projectName: string;
   phase: LoadPhase;
@@ -53,6 +55,8 @@ export function ListenersView({
   onEscalate: (agentId: string, to: "master" | "human", note: string) => Promise<void>;
   onQuarantine: (agentId: string, note: string) => Promise<void>;
   onRelease: (agentId: string, note: string) => Promise<void>;
+  onRemove?: (agentId: string) => Promise<void>;
+  onRemoveOld?: () => Promise<void>;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<
@@ -62,7 +66,11 @@ export function ListenersView({
   const [escalateTo, setEscalateTo] = useState<"master" | "human">("master");
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const rows = model?.rows ?? [];
+  const all = model?.rows ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const [removal, setRemoval] = useState<{ agentId: string | null } | null>(null);
+  const hidden = all.filter((row) => row.hidden).length;
+  const rows = showAll ? all : all.filter((row) => !row.hidden);
   const now = Date.now();
 
   async function run(label: string, work: () => Promise<void>) {
@@ -71,6 +79,7 @@ export function ListenersView({
       await work();
       setNotice(label);
       setDialog(null);
+      setRemoval(null);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "The action failed.");
     }
@@ -102,8 +111,28 @@ export function ListenersView({
           onRetry={onRetry}
         />
       ) : null}
-      {model && rows.length === 0 ? (
+      {model && all.length === 0 ? (
         <EmptyState title="No agents are registered in this project yet. Approve the team blueprint (Settings › Onboarding), then paste join prompts." />
+      ) : null}
+      {hidden > 0 ? (
+        <div class="cluster">
+          <button type="button" class="btn btn--ghost" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+            {showAll ? `Hide old agents (${hidden})` : `Show all (${hidden} hidden)`}
+          </button>
+          {onRemoveOld ? (
+            <button
+              type="button"
+              class="btn btn--danger"
+              disabled={Boolean(actionsDisabledReason)}
+              onClick={() => {
+                setActionError(null);
+                setRemoval({ agentId: null });
+              }}
+            >
+              Remove all old agents ({hidden})
+            </button>
+          ) : null}
+        </div>
       ) : null}
       {rows.length > 0 ? (
         <div class="table-wrap">
@@ -229,6 +258,19 @@ export function ListenersView({
                               Quarantine {row.agent_id}
                             </button>
                           )}
+                          {row.hidden && onRemove ? (
+                            <button
+                              type="button"
+                              class="btn btn--danger"
+                              disabled={Boolean(actionsDisabledReason)}
+                              onClick={() => {
+                                setActionError(null);
+                                setRemoval({ agentId: row.agent_id });
+                              }}
+                            >
+                              Remove {row.agent_id}
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -264,6 +306,26 @@ export function ListenersView({
             </tbody>
           </table>
         </div>
+      ) : null}
+      {removal ? (
+        <Dialog
+          title={removal.agentId ? `Remove ${removal.agentId}` : "Remove all old agents"}
+          description={`Removes ${removal.agentId ?? `${hidden} old agent(s)`} from ${projectName}. Tasks, threads and events stay readable. This cannot be undone.`}
+          confirmLabel={removal.agentId ? `Remove ${removal.agentId}` : `Remove ${hidden} agent(s)`}
+          tone="danger"
+          note="none"
+          error={actionError}
+          pending={false}
+          onCancel={() => setRemoval(null)}
+          onConfirm={() => {
+            const agentId = removal.agentId;
+            if (agentId) {
+              void run(`Removed ${agentId}.`, async () => onRemove?.(agentId));
+              return;
+            }
+            void run("Removed the old agents.", async () => onRemoveOld?.());
+          }}
+        />
       ) : null}
       {dialog ? (
         <Dialog
@@ -347,6 +409,12 @@ export function ListenersPage({ actionsDisabledReason = null }: { actionsDisable
     }
   }
 
+  async function remove(agentId?: string) {
+    await removeAgents(id, agentId);
+    setRows(null);
+    read.retry();
+  }
+
   return (
     <ListenersView
       projectName={name}
@@ -364,6 +432,8 @@ export function ListenersPage({ actionsDisabledReason = null }: { actionsDisable
       onEscalate={(agentId, to, note) => apply(agentId, "escalate", note, to)}
       onQuarantine={(agentId, note) => apply(agentId, "quarantine", note)}
       onRelease={(agentId, note) => apply(agentId, "release", note)}
+      onRemove={remove}
+      onRemoveOld={() => remove()}
     />
   );
 }

@@ -43,6 +43,7 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "pending_gates": None,
         "agents_active": None,
         "agents_total": None,
+        "agents_hidden": None,
         "listeners_up": None,
         "listeners_total": None,
         "last_activity_at": None,
@@ -78,7 +79,8 @@ def project_overview(
             listener_health=listener_health,
             background_jobs=background_jobs,
         )
-        agents: list[Mapping[str, Any]] = list(mon.get("agents", []))
+        everyone: list[Mapping[str, Any]] = list(mon.get("agents", []))
+        agents = [a for a in everyone if not a.get("hidden")]
         with read_connection(state_dir) as conn:
             tasks = workflow_repo.list_tasks(
                 conn, state=None, assignee=None, goal_id=None, limit=10_000
@@ -148,6 +150,7 @@ def project_overview(
         "pending_gates": len(gates),
         "agents_active": sum(1 for a in agents if a.get("observed_activity") == "active"),
         "agents_total": len(agents),
+        "agents_hidden": len(everyone) - len(agents),
         "listeners_up": sum(1 for a in agents if a.get("listener") == "up"),
         "listeners_total": len(agents),
         "last_activity_at": last_at,

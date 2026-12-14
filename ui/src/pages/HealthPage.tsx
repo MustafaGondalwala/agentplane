@@ -1,3 +1,5 @@
+import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
 import { loadProjectHealth } from "../api/client";
 import type { HealthAgent, HealthAlert, HealthItem, LoadPhase, ProjectHealthModel } from "../api/types";
 import { useRead } from "../api/useRead";
@@ -53,6 +55,7 @@ export function HealthView({
   error,
   asOf,
   onRetry,
+  tokenUse,
 }: {
   projectName: string;
   phase: LoadPhase;
@@ -60,8 +63,14 @@ export function HealthView({
   error: string | null;
   asOf: string | null;
   onRetry: () => void;
+  /** The token section, told which agents this page is hiding. */
+  tokenUse?: (hide: ReadonlySet<string>) => ComponentChildren;
 }) {
   const agents = model?.agents ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const hidden = agents.filter((agent) => agent.hidden).length;
+  const listed = showAll ? agents : agents.filter((agent) => !agent.hidden);
+  const notListed = new Set(agents.filter((agent) => !listed.includes(agent)).map((agent) => agent.agent_id));
   const items = model?.items ?? [];
   const alerts = model?.alerts ?? [];
   const findings = items.filter(needsAttention);
@@ -97,6 +106,11 @@ export function HealthView({
       {agents.length > 0 ? (
         <section aria-labelledby="health-agents-heading">
           <h2 id="health-agents-heading">Controller</h2>
+          {hidden > 0 ? (
+            <button type="button" class="btn btn--ghost" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
+              {showAll ? `Hide old agents (${hidden})` : `Show all (${hidden} hidden)`}
+            </button>
+          ) : null}
           <div class="table-wrap">
             <table class="data-table">
               <caption>
@@ -116,7 +130,7 @@ export function HealthView({
                 </tr>
               </thead>
               <tbody>
-                {agents.map((agent) => (
+                {listed.map((agent) => (
                   <tr key={agent.agent_id}>
                     <th scope="row">
                       <span class="mono">{agent.agent_id}</span>
@@ -196,6 +210,7 @@ export function HealthView({
         {model && alerts.length === 0 ? <EmptyState title="No open alerts." /> : null}
         {alerts.length > 0 ? <AlertList alerts={alerts} /> : null}
       </section>
+      {tokenUse?.(notListed)}
     </div>
   );
 }
@@ -252,8 +267,8 @@ export function HealthPage() {
         error={read.error}
         asOf={read.asOf ? formatTime(read.asOf) : null}
         onRetry={read.retry}
+        tokenUse={(hide) => <AgentUsage hide={hide} />}
       />
-      <AgentUsage />
     </div>
   );
 }

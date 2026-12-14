@@ -24,12 +24,16 @@ export function AgentUsageView({
   usage,
   error,
   onRetry,
+  hide,
 }: {
   phase: LoadPhase;
   usage: UsageReport | null;
   error: string | null;
   onRetry: () => void;
+  /** Old agents whose "Not measured" line is left out. */
+  hide?: ReadonlySet<string> | undefined;
 }) {
+  const notMeasured = usage?.not_measured.filter((agent) => !hide?.has(agent.agent_id)) ?? [];
   return (
     <section aria-labelledby="usage-heading">
       <h2 id="usage-heading">Token use</h2>
@@ -40,7 +44,7 @@ export function AgentUsageView({
       {usage ? (
         <>
           <p class="muted">{readers(usage)}</p>
-          {usage.agents.length === 0 && usage.not_measured.length === 0 ? (
+          {usage.agents.length === 0 && notMeasured.length === 0 ? (
             <EmptyState title={`No token counts in the last ${usage.days} days.`} />
           ) : null}
           {usage.agents.length > 0 ? (
@@ -76,9 +80,9 @@ export function AgentUsageView({
               </table>
             </div>
           ) : null}
-          {usage.not_measured.length > 0 ? (
+          {notMeasured.length > 0 ? (
             <ul>
-              {usage.not_measured.map((agent) => (
+              {notMeasured.map((agent) => (
                 <li key={agent.agent_id}>
                   <span class="mono">{agent.agent_id}</span> · Not measured: {agent.reason}
                 </li>
@@ -91,8 +95,8 @@ export function AgentUsageView({
   );
 }
 
-export function AgentUsage() {
+export function AgentUsage({ hide }: { hide?: ReadonlySet<string> }) {
   const { id } = useProject();
   const read = useRead(`usage:${id}`, () => loadUsage(id));
-  return <AgentUsageView phase={read.phase} usage={read.data} error={read.error} onRetry={read.retry} />;
+  return <AgentUsageView phase={read.phase} usage={read.data} error={read.error} onRetry={read.retry} hide={hide} />;
 }
