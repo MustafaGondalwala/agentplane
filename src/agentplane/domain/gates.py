@@ -437,8 +437,8 @@ def validate_plan(
     files_to_touch = _as_nonempty_items(plan.get("files_to_touch"))
     if joined_entries:
         errors.extend(
-            f"files_to_touch entry is several paths joined by spaces: '{entry}'; "
-            "pass each path as its own entry"
+            f"files_to_touch entry is several paths in one: '{entry}'; pass each path as its "
+            "own entry, or list the folder if it is one name"
             for entry in joined_entries
         )
     elif files_to_touch or no_code_changes:

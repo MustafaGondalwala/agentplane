@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -166,20 +167,29 @@ def _read_anchors(root: Path, steps: Sequence[Any]) -> dict[str, Any]:
     }
 
 
+_EXTENSION = re.compile(r"[^/.]\.[A-Za-z0-9]{1,8}$")
+
+
 def _joined_entries(root: Path, entries: Sequence[Any]) -> list[str]:
     """File entries that are several paths in one string, which no changed file matches.
 
-    A real name with spaces exists, or has a part that does not look like a path.
+    Spaces and commas separate them. An entry that exists is a real name. One that does
+    not is joined when every part has a file extension, or every part has a slash, or
+    every part has either and one of them exists.
     """
     joined: list[str] = []
     for entry in entries:
         text = str(entry).strip()
-        parts = text.split()
+        parts = [part for part in re.split(r"[\s,]+", text) if part]
+        if len(parts) < 2 or os.path.exists(root / text):
+            continue
         if (
-            len(parts) > 1
-            and not os.path.exists(root / text)
-            and all("/" in part or "." in part for part in parts)
-            and any(os.path.exists(root / part) for part in parts)
+            all(_EXTENSION.search(part) for part in parts)
+            or all("/" in part for part in parts)
+            or (
+                all("/" in part or "." in part or os.path.isdir(root / part) for part in parts)
+                and any(os.path.exists(root / part) for part in parts)
+            )
         ):
             joined.append(text)
     return joined

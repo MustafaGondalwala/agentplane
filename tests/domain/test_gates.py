@@ -456,6 +456,6 @@ def test_joined_file_entries_fail_the_files_check() -> None:
     assert not result["valid"]
     assert result["checks_passed"] == result["checks_total"] - 1
     assert result["errors"] == [
-        "files_to_touch entry is several paths joined by spaces: 'a.py b.py'; "
-        "pass each path as its own entry"
+        "files_to_touch entry is several paths in one: 'a.py b.py'; pass each path as its "
+        "own entry, or list the folder if it is one name"
     ]
