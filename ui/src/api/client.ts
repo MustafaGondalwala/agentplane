@@ -83,13 +83,19 @@ function csrfToken(): string | null {
   return localStorage.getItem("ap_csrf") || null;
 }
 
+/** Bidi embeddings, overrides and isolates: they reverse what a person reads. */
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/g;
+
+const withoutBidi = (_key: string, value: unknown): unknown =>
+  typeof value === "string" ? value.replace(BIDI, "") : value;
+
 async function parseBody(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) return {};
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(text, withoutBidi) as unknown;
   } catch {
-    return { message: text };
+    return { message: text.replace(BIDI, "") };
   }
 }
 
