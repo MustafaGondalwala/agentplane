@@ -1132,6 +1132,7 @@ describe("Board Done column cap", () => {
     expect(doneCol?.querySelectorAll("article.task-card").length).toBe(10);
     expect(doneCol?.textContent).toContain("Finished task 12");
     expect(doneCol?.textContent).not.toContain("Finished task 01");
+    expect(doneCol?.textContent).not.toContain("No next action recorded.");
     const btn = [...(doneCol?.querySelectorAll("button") ?? [])].find((b) =>
       b.textContent?.includes("Show all (12)"),
     );

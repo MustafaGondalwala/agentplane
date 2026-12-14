@@ -15,7 +15,11 @@ function CardBody({ projectId, card }: { projectId: string; card: TaskCard }) {
       <p>
         {card.assignee || "Unassigned"} · reviewer {card.reviewer || "—"} · QA {card.qa_agent || "—"}
       </p>
-      <p>{card.next_action || "No next action recorded."}</p>
+      {card.next_action ? (
+        <p>{card.next_action}</p>
+      ) : card.state !== "done" && card.state !== "cancelled" ? (
+        <p>No next action recorded.</p>
+      ) : null}
       {card.state === "blocked" ? (
         <StatusPill tone="warn">Blocked{card.blocked_reason ? `: ${card.blocked_reason}` : ""}</StatusPill>
       ) : null}
