@@ -45,7 +45,7 @@ def visible(text: str) -> str:
 
 def safe(text: object) -> str:
     """``text`` as it may be printed: no control or format characters, no ``next:`` line start."""
-    return _NEXT.sub("next -", _visible(str(text)))
+    return _NEXT.sub("next -", visible(str(text)))
 
 
 def _line(text: str, indent: str = "") -> str:
