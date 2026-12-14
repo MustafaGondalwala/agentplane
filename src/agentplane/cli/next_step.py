@@ -7,6 +7,7 @@ woke a chat, so a late wake never names a step that is already done.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import re
 import shlex
@@ -35,6 +36,7 @@ Line = tuple[str, str]
 """``(agent who acts, what to do)``."""
 
 _TASK_ID = re.compile(r"task_[0-9a-f]+")
+_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 _TASK_VERBS = frozenset(
     {"create", "assign", "submit-plan", "submit-work", "submit-review", "submit-qa"}
 )
@@ -337,6 +339,39 @@ def _lesson_request(
     return f" Write down what you learned here: {LESSON} (none, with a reason, is still fine)."
 
 
+def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
+    """Where the work of a done task is and how the human brings it in.
+
+    agentplane merges nothing, so "done" does not mean the change is in the project.
+    A linked pull request counts before the branch and commit of the last submit-work.
+    """
+    linked = [pr for pr in pulls_repo.list_for_task(conn, task_id) if pr["state"] != "closed"]
+    if linked:
+        waiting = [pr for pr in linked if pr["state"] != "merged"]
+        if not waiting:
+            return "Its pull request is recorded as merged."
+        names = " and ".join(
+            f"#{int(pr['number'])}"
+            + (f" (commit {_clean(pr['head_sha'])})" if pr.get("head_sha") else "")
+            for pr in waiting
+        )
+        return f"agentplane merges nothing: tell the human to merge pull request {names}."
+    work = repo.latest_ready_for_review(conn, task_id)
+    handed_in = json.loads(work["payload_json"]) if work else {}
+    commit = str(handed_in.get("commit") or "")
+    if not _COMMIT.fullmatch(commit):
+        return (
+            "No commit was recorded for it: tell the human where the work is, "
+            "because agentplane merges nothing."
+        )
+    branch = _clean(handed_in.get("branch"))
+    where = f"branch {_quoted(branch)}" if branch else "no branch"
+    return (
+        f"agentplane merges nothing. The work was handed in on {where}, commit {commit}: "
+        f"tell the human to run this on their main branch: `git merge {commit}`"
+    )
+
+
 def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     """What each agent does for ``task_id`` in its current state."""
     task = repo.get_task(conn, task_id)
@@ -399,7 +434,8 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
             )
         ]
     if state == "done":
-        return [(master, f"{task_id} is done. Tell the human what changed.")]
+        note = _merge_note(conn, task_id)
+        return [(master, f"{task_id} is done. Tell the human what changed. {note}")]
     if state == "blocked":
         return [
             (master, f"{task_id} is blocked. Read it: {master_show} then tell the human."),
