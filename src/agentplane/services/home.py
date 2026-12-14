@@ -126,6 +126,20 @@ def project_overview(
         }
         for g in gates
     ]
+    # A question a chat asked the human waits on the human, not on a gate.
+    attention += [
+        {
+            "id": str(t["thread_id"]),
+            "project": project_id,
+            "kind": "thread",
+            "severity": "warn",
+            "title": f"Question for you from {t.get('from_agent')}: {t.get('subject')}",
+            "since": str(t.get("created_at") or iso(now)),
+            "link": f"/p/{project_id}/talk/{t['thread_id']}",
+        }
+        for t in threads
+        if t.get("to_agent") == "human"
+    ]
     return {
         "id": project_id,
         "name": name,
