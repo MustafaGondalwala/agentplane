@@ -64,6 +64,7 @@ def test_allow_on_home_lets_the_master_assign(tmp_path: Path) -> None:
     router = ApiRouter(config_path=config)
     engine = WorkflowEngine(state)
     task_id = engine.create_task("Greet", "greet")["task_id"]
+
     def waiting() -> list[dict[str, str]]:
         attention = router.handle("GET", "/v1/projects", auth="session").body["attention"]
         return [item for item in attention if item["kind"] == "permission"]
