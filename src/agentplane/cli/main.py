@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from agentplane import __version__
 from agentplane.api.errors import (
     ApiError,
     ConfigUnreadableError,
@@ -510,6 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="AgentPlane coordination CLI.",
         parents=[shared],
     )
+    p.add_argument("--version", action="version", version=f"agentplane {__version__}")
 
     def add(sub: Any, name: str, **kwargs: Any) -> argparse.ArgumentParser:
         extra = list(kwargs.pop("parents", []))

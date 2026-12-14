@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agentplane import __version__
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
@@ -130,7 +131,7 @@ class ApiRouter:
         knowledge: KnowledgeSink | None = None,
         listeners: ListenerHealthFactory | None = None,
         background_jobs: BackgroundJobs | None = None,
-        version: str = "0.1.0",
+        version: str = __version__,
     ) -> None:
         self._config_path = config_path
         self._clock = clock or utc_now
