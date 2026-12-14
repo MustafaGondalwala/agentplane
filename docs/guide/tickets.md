@@ -14,7 +14,8 @@ agentplane settings set qa_agent qa-1
 ```
 
 Only the human can set `qa_agent`: run that command at an interactive terminal, or use a dashboard session.
-Only the QA agent or a human can report or verify. Only a `master` or a human can triage and assign.
+Any agent with role `qa`, any `master`, the `qa_agent` or a human can report a ticket or accept a concern.
+Only the `qa_agent` or a human can verify or decline. Only a `master` or a human can triage and assign.
 
 ## Concerns
 
@@ -24,8 +25,15 @@ Any agent can raise a concern:
 agentplane --as core-1 ticket raise-concern --title "Parser drops the last line" --body "Seen with no final newline"
 ```
 
-It shows up in the QA agent's `sync` output and on the dashboard's Tickets page. There is no way yet to
-accept or decline a concern. The QA agent reports a ticket for it instead, and the concern stays open.
+It shows up in the QA agent's `sync` output and on the dashboard's Tickets page. Accepting it files a
+ticket:
+
+```sh
+agentplane --as qa-1 ticket concerns
+agentplane --as qa-1 ticket accept-concern --id <concern_id> --severity minor
+```
+
+`ticket decline-concern --id <concern_id> --reason "..."` closes it without a ticket.
 
 ## A ticket with a task
 

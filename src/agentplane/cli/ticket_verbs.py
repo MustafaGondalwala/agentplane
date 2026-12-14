@@ -30,7 +30,7 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp = verb("concerns", "List concerns", ident=False)
     sp.add_argument("--status", default="open", choices=(*CONCERN_STATUSES, "all"))
 
-    sp = verb("accept-concern", "QA: turn a concern into a ticket")
+    sp = verb("accept-concern", "QA or master: turn a concern into a ticket")
     sp.add_argument("--severity", required=True, choices=SEVERITIES)
     sp.add_argument("--title", default=None)
     sp.add_argument("--body", default=None)
@@ -40,7 +40,7 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp = verb("decline-concern", "QA: decline a concern")
     sp.add_argument("--reason", required=True)
 
-    sp = verb("report", "QA: file a ticket", ident=False)
+    sp = verb("report", "QA or master: file a ticket", ident=False)
     sp.add_argument("--title", required=True)
     sp.add_argument("--severity", required=True, choices=SEVERITIES)
     sp.add_argument("--body", default="")
