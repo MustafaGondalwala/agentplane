@@ -48,7 +48,7 @@ echo .mcp.json >> .gitignore
 `init` also writes `.agentplane/.gitignore`, which keeps the database and the other files that stay on one machine
 out of git. The rest of `.agentplane/` is meant to be committed.
 
-Check the setup. The output should say `"ok": true`; a failed check names the next command.
+Check the setup. When every check passes, the output says `ok: True`; `agentplane doctor --json` prints `"ok": true`. A failed check names the next command.
 
 ```sh
 agentplane doctor
