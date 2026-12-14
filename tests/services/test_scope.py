@@ -639,15 +639,16 @@ def _with_origin(tmp_path: Path) -> tuple[Path, Path]:
     _git(repo, "clone", "-q", "--bare", ".", str(bare))
     _git(repo, "remote", "add", "origin", str(bare))
     _git(repo, "fetch", "-q", "origin")
+    _git(repo, "config", "user.email", "t@t.local")
     return repo, _clone(tmp_path, bare)
 
 
-def _their_push(other: Path, *names: str) -> None:
+def _their_push(other: Path, *names: str, email: str = "them@t.local") -> None:
     _git(other, "pull", "-q", "--ff-only")
     for name in names:
         _write(other, name, "theirs\n")
     _git(other, "add", "-A")
-    _git(other, "commit", "-q", "-m", "theirs")
+    _git(other, "-c", f"user.email={email}", "commit", "-q", "-m", "theirs")
     _git(other, "push", "-q")
 
 
@@ -715,3 +716,26 @@ def test_without_a_reflog_pulled_commits_still_count(tmp_path: Path) -> None:
     _their_push(other, "src/b.py")
     _git(repo, "pull", "-q", "--ff-only", "origin", "main")
     assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_an_own_commit_pushed_from_another_clone_counts_after_a_pull(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _their_push(other, "src/evil.py", email="T@t.local")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    _write(repo, "src/a.py")
+    message = _refused(flow, tid, ["src/a.py"])
+    assert "not in the approved plan: src/evil.py\n" in message
+
+
+def test_a_merged_branch_does_not_count_whoever_committed_it(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _git(other, "checkout", "-q", "-b", "feature")
+    _write(other, "src/b.py")
+    _commit_all(other, "another task")
+    _git(other, "checkout", "-q", "main")
+    _git(other, "merge", "-q", "--no-ff", "--no-edit", "feature")
+    _git(other, "push", "-q")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"

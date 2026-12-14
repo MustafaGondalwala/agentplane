@@ -95,7 +95,9 @@ def _arrived(root: Path, since: str, head: str) -> set[str]:
     """Commits of ``since..head`` that a pull or merge brought in from origin.
 
     Such a commit is on an origin branch and the reflog does not show it being made
-    here. Without a reflog none is, so every commit counts.
+    here. Without a reflog none is, so every commit counts. Neither has arrived when it
+    was committed with this checkout's identity and put straight on the origin branch,
+    not merged into it: it may be the agent's own, pushed from another clone.
     """
     origin = [ref for ref in _BASES if ref.startswith("origin/") and _commit(root, ref)]
     reflog = _git(root, "log", "-g", "--format=%H%x09%gs", "HEAD", "--", allow=(128,))
@@ -106,10 +108,22 @@ def _arrived(root: Path, since: str, head: str) -> set[str]:
         for commit, _, what in (line.partition("\t") for line in reflog.splitlines())
         if what.startswith(_MADE_HERE) or any(step in what for step in _REBASE_STEPS)
     }
+    me = (_git(root, "config", "--get", "user.email", allow=(1,)) or "").strip().lower()
+    straight = _git(
+        root,
+        *("log", "--first-parent", "--no-merges", "--format=%H%x09%ce"),
+        *origin,
+        *("--not", since, "--"),
+    )
+    own = {
+        commit
+        for commit, _, email in (line.partition("\t") for line in (straight or "").splitlines())
+        if not me or email.lower() == me
+    }
     span = f"{since}..{head}"
     every = (_git(root, "rev-list", span, "--") or "").split()
     local = (_git(root, "rev-list", span, "--not", *origin, "--") or "").split()
-    return set(every) - set(local) - made
+    return set(every) - set(local) - made - own
 
 
 def _files_of(root: Path, commits: Sequence[str]) -> set[str]:
