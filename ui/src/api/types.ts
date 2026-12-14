@@ -81,7 +81,7 @@ export interface HomeModel {
 
 export type ListenerState = "up" | "down" | "none";
 export type DeclaredStatus = "idle" | "busy" | "blocked";
-export type ObservedState = "active" | "quiet" | "offline";
+export type ObservedState = "active" | "quiet" | "listening" | "offline";
 export type ThresholdSource = "settings" | "origin_default";
 
 export interface RuleViolation {

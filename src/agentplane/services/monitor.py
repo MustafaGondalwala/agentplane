@@ -521,12 +521,14 @@ def _observed_activity(
 ) -> tuple[str, str]:
     """Return ``(presence_state, adr0004_observed_activity)``."""
     if not presence_row:
-        return "unknown", "offline"
+        return ("unknown", "listening") if listener == "up" else ("unknown", "offline")
     raw_state = str(presence_row.get("state") or "unknown")
     last_at = presence_row.get("last_event_at")
     if raw_state != "offline" and _age_min(last_at, now) >= stale_m:
         raw_state = "stale"
-    if raw_state == "offline" or (raw_state == "stale" and listener != "up"):
+    if raw_state == "offline":
+        return (raw_state, "listening") if listener == "up" else (raw_state, "offline")
+    if raw_state == "stale" and listener != "up":
         return raw_state, "offline"
     if raw_state in ("idle", "stale") or _age_min(last_at, now) >= silent_m:
         return raw_state, "quiet"

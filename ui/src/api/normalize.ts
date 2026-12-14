@@ -189,7 +189,7 @@ function declaredStatus(value: unknown): string {
 
 function observedState(value: unknown): string {
   const text = str(value);
-  const known: readonly ObservedState[] = ["active", "quiet", "offline"];
+  const known: readonly ObservedState[] = ["active", "quiet", "listening", "offline"];
   if ((known as readonly string[]).includes(text)) return text;
   if (text === "busy" || text === "in_tool") return "active";
   if (text === "idle" || text === "stale") return "quiet";

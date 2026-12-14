@@ -696,3 +696,47 @@ def test_rest_register_refuses_invalid_agent_id(daemon: Any, bad_id: str) -> Non
     )
     assert status in (400, 409)
     assert "invalid agent id" in out["error"]["message"]
+
+
+def test_rest_in_progress_task_notes_when_assignee_is_not_listening(daemon: Any) -> None:
+    from agentplane.api.routes import ApiRouter
+    from agentplane.services.workflow import WorkflowEngine
+
+    srv, sessions, cfg = daemon
+    _register(srv.port, sessions, "demo", (("master", "master"), ("ap-core", "worker")))
+    wf = WorkflowEngine(cfg.parent / "demo" / ".agentplane")
+    tid = wf.create_task("Approved task", "Check listener note")["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        author="ap-core",
+        summary="Plan for testing listener note",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+
+    class _StubListeners:
+        def __init__(self, state: str) -> None:
+            self._state = state
+
+        def state(self, agent_id: str) -> dict[str, Any]:
+            return {"agent_id": agent_id, "health": self._state}
+
+    down_router = ApiRouter(config_path=cfg, listeners=lambda _sdir: _StubListeners("down"))
+    detail = down_router.handle("GET", f"/v1/projects/demo/tasks/{tid}")
+    assert (
+        detail.body["task"]["next_action"]
+        == "approved; ap-core can start (ap-core is not listening)"
+    )
+
+    listed = down_router.handle("GET", "/v1/projects/demo/tasks")
+    row = next(t for t in listed.body["tasks"] if t["task_id"] == tid)
+    assert row["next_action"] == "approved; ap-core can start (ap-core is not listening)"
+
+    up_router = ApiRouter(config_path=cfg, listeners=lambda _sdir: _StubListeners("up"))
+    detail_up = up_router.handle("GET", f"/v1/projects/demo/tasks/{tid}")
+    assert detail_up.body["task"]["next_action"] == "approved; ap-core can start"

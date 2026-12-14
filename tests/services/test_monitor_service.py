@@ -295,3 +295,30 @@ def test_idle_agent_with_open_task_is_flagged_stale(tmp_path: Path) -> None:
     clock = Clock()
     clock.advance(120)
     assert _stale_alerts(tmp_path, clock) != []
+
+
+def test_listening_agent_without_hook_events_shows_listening_not_offline(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    up = StubListenerHealth({"ap-core": {"health": "up"}})
+    st_up = monitor.status(state_dir=tmp_path, clock=clock, listener_health=up)
+    row_up = next(a for a in st_up["agents"] if a["agent_id"] == "ap-core")
+    assert row_up["observed_activity"] == "listening"
+
+    down = StubListenerHealth({"ap-core": {"health": "down"}})
+    st_down = monitor.status(state_dir=tmp_path, clock=clock, listener_health=down)
+    row_down = next(a for a in st_down["agents"] if a["agent_id"] == "ap-core")
+    assert row_down["observed_activity"] == "offline"
+
+
+def test_listening_agent_without_hook_events_is_listening_not_offline(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    up = StubListenerHealth({"ap-core": {"health": "up"}})
+    st_up = monitor.status(state_dir=tmp_path, clock=Clock(), listener_health=up)
+    row_up = next(a for a in st_up["agents"] if a["agent_id"] == "ap-core")
+    assert row_up["observed_activity"] == "listening"
+
+    down = StubListenerHealth({"ap-core": {"health": "down", "down_since": START.isoformat()}})
+    st_down = monitor.status(state_dir=tmp_path, clock=Clock(), listener_health=down)
+    row_down = next(a for a in st_down["agents"] if a["agent_id"] == "ap-core")
+    assert row_down["observed_activity"] == "offline"

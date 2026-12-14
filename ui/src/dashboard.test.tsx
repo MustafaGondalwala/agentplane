@@ -975,7 +975,7 @@ describe("Home with the API's overview", () => {
     const links = [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(links).toContain("/p/demo/gates");
     expect(links).toContain("/p/demo/tasks/task_build");
-    expect(el.textContent).toContain("In progress (1)");
+    expect(el.textContent).toContain("Approved / in work (1)");
     expect(el.textContent).toContain("Build the thing");
   });
 
@@ -1005,7 +1005,7 @@ describe("Home with the API's overview", () => {
     const model = normalizeHome({ ...apiBody, in_progress: [] }, null);
     const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
 
-    expect(el.textContent).toContain("No task is in progress.");
+    expect(el.textContent).toContain("No task is approved or in work.");
   });
 });
 
