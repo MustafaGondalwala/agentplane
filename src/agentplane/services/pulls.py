@@ -17,6 +17,7 @@ from agentplane.domain.pulls import (
     QA_VERDICTS,
     gate2_blockers,
     is_stale,
+    resolve_head_sha,
 )
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, utc_now
@@ -123,13 +124,29 @@ class PullService:
             row = pulls_repo.get_pull(conn, task_id, number)
             if row is None:
                 raise KeyError(f"PR #{number} is not linked to {task_id}")
-            if not head_sha or head_sha != row["head_sha"]:
+            matched = resolve_head_sha(head_sha, str(row["head_sha"] or ""))
+            if matched is None:
                 raise ValueError(
                     f"verdict is for head {head_sha!r} but PR #{number} is linked at "
                     f"{row['head_sha']!r}; link the current head first"
                 )
+            if head_sha.strip() != matched:
+                ambiguous = [
+                    f"#{other['number']}@{other['head_sha']}"
+                    for other in pulls_repo.list_for_task(conn, task_id)
+                    if int(other["number"]) != number
+                    and other.get("state") != "closed"
+                    and (resolved := resolve_head_sha(head_sha, str(other.get("head_sha") or "")))
+                    is not None
+                    and resolved != matched
+                ]
+                if ambiguous:
+                    raise ValueError(
+                        f"head {head_sha.strip()!r} is ambiguous across linked PRs "
+                        f"(#{number}@{matched}, {', '.join(ambiguous)}); pass the full head SHA"
+                    )
             pulls_repo.set_verdict(
-                conn, task_id, number, verdict=verdict, head_sha=head_sha, by=by, now=now
+                conn, task_id, number, verdict=verdict, head_sha=matched, by=by, now=now
             )
             bus.publish(
                 conn,
@@ -137,10 +154,10 @@ class PullService:
                 from_agent=by,
                 to_agent=master_address(conn),
                 kind="qa.verdict",
-                summary=f"QA {verdict} on PR #{number} at {head_sha} for {task_id}",
+                summary=f"QA {verdict} on PR #{number} at {matched} for {task_id}",
                 now=now,
                 task_id=task_id,
-                payload={"number": number, "verdict": verdict, "head_sha": head_sha},
+                payload={"number": number, "verdict": verdict, "head_sha": matched},
             )
             if task["state"] == "in_review":
                 from agentplane.services.workflow import maybe_open_gate2

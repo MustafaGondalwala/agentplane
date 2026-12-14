@@ -61,6 +61,12 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         sp.add_argument("--summary", required=True)
         sp.add_argument("--findings-json", type=json_list, default=[])
         sp.add_argument("--tests-json", type=json_list, default=[])
+        if name == "submit-qa":
+            sp.add_argument(
+                "--head",
+                default=None,
+                help="Tested head commit SHA (required when a PR with head_sha is linked)",
+            )
 
     sp = add(sub, "reassign", help="Master or human: change the assignee, reviewer or tester")
     sp.add_argument("--id", required=True)
@@ -207,4 +213,5 @@ def run(
         summary=args.summary,
         findings=args.findings_json,
         test_results=args.tests_json,
+        head_sha=getattr(args, "head", None),
     )

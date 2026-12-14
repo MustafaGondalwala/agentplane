@@ -5,11 +5,30 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["CI_STATUSES", "PR_STATES", "QA_VERDICTS", "gate2_blockers", "head_moved", "is_stale"]
+__all__ = [
+    "CI_STATUSES",
+    "PR_STATES",
+    "QA_VERDICTS",
+    "gate2_blockers",
+    "head_moved",
+    "is_stale",
+    "resolve_head_sha",
+]
 
 PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
 CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
 QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
+
+
+def resolve_head_sha(given: str | None, expected: str | None) -> str | None:
+    """Return ``expected`` when ``given`` is an exact match or >=7-char prefix, else None."""
+    g = (given or "").strip()
+    e = (expected or "").strip()
+    if not g or not e:
+        return None
+    if g == e or (len(g) >= 7 and e.startswith(g)):
+        return e
+    return None
 
 
 def is_stale(record: Mapping[str, Any]) -> bool:

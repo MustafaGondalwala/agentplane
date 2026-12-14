@@ -24,7 +24,7 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.pulls import gate2_blockers, head_moved
+from agentplane.domain.pulls import gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
@@ -1252,6 +1252,7 @@ class WorkflowEngine:
         findings: list[Any] | None = None,
         test_results: list[Any] | None = None,
         allow_self_review: bool = False,
+        head_sha: str | None = None,
     ) -> dict[str, Any]:
         if kind not in REVIEW_KINDS:
             raise ValueError(f"invalid review kind: {kind!r}; expected {REVIEW_KINDS}")
@@ -1276,6 +1277,34 @@ class WorkflowEngine:
                     f"cannot equal task assignee {task['assignee']!r}"
                 )
             _require_review_role(conn, task, reviewer, kind)
+            matched_prs: list[tuple[int, str]] = []
+            if kind == "qa_test":
+                headed_prs = [
+                    pr
+                    for pr in pulls_repo.list_for_task(conn, task_id)
+                    if pr.get("state") != "closed" and str(pr.get("head_sha") or "").strip()
+                ]
+                if headed_prs:
+                    if not (head_sha and head_sha.strip()):
+                        heads = ", ".join(f"#{pr['number']}@{pr['head_sha']}" for pr in headed_prs)
+                        raise ValueError(
+                            f"submit-qa requires --head <sha> matching the linked PR head ({heads})"
+                        )
+                    for pr in headed_prs:
+                        matched = resolve_head_sha(head_sha, str(pr["head_sha"]))
+                        if matched is None:
+                            raise ValueError(
+                                f"QA verdict is for head {head_sha.strip()!r} but PR "
+                                f"#{pr['number']} is linked at {pr['head_sha']!r}; re-test the "
+                                "current head or link it first"
+                            )
+                        matched_prs.append((int(pr["number"]), matched))
+                    if len({m for _, m in matched_prs}) > 1:
+                        heads = ", ".join(f"#{pr['number']}@{pr['head_sha']}" for pr in headed_prs)
+                        raise ValueError(
+                            f"head {head_sha.strip()!r} is ambiguous across linked PRs ({heads}); "
+                            "pass the full head SHA"
+                        )
 
             repo.insert_review(
                 conn,
@@ -1294,18 +1323,16 @@ class WorkflowEngine:
                 raise KeyError(f"unknown review: {rid}")
             if kind == "qa_test":
                 pr_verdict = "PASS" if verdict == "pass" else "FAIL"
-                for pr in pulls_repo.list_for_task(conn, task_id):
-                    pr_head = str(pr.get("head_sha") or "").strip()
-                    if pr.get("state") != "closed" and pr_head:
-                        pulls_repo.set_verdict(
-                            conn,
-                            task_id,
-                            int(pr["number"]),
-                            verdict=pr_verdict,
-                            head_sha=pr_head,
-                            by=reviewer,
-                            now=now,
-                        )
+                for pr_num, pr_head in matched_prs:
+                    pulls_repo.set_verdict(
+                        conn,
+                        task_id,
+                        pr_num,
+                        verdict=pr_verdict,
+                        head_sha=pr_head,
+                        by=reviewer,
+                        now=now,
+                    )
             art_path = _write_artifact(
                 self.state_dir,
                 self._artifacts_dir_for(task_id),
