@@ -45,6 +45,8 @@ def resolve_session(conn: sqlite3.Connection, session_id: str) -> str | None:
     return str(row["agent_id"]) if row else None
 
 
+# Kept: docs/migration.md names it in the table that maps the earlier project's symbols.
+# Delete it once that table is settled.
 def sessions_for_agent(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:
     """Return every session bound to an agent, most recently seen first."""
     rows = conn.execute(

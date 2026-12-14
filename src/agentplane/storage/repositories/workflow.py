@@ -43,7 +43,6 @@ __all__ = [
     "row_to_plan",
     "row_to_review",
     "row_to_task",
-    "set_goal_fields",
     "set_goal_status",
     "set_lease",
     "set_owned_paths",
@@ -213,23 +212,6 @@ def list_goals(conn: sqlite3.Connection, *, status: str | None) -> list[dict[str
             "SELECT * FROM goals WHERE status = ? ORDER BY priority ASC, created_at ASC", (status,)
         ).fetchall()
     return [row_to_goal(row) for row in rows]
-
-
-def set_goal_fields(
-    conn: sqlite3.Connection,
-    goal_id: str,
-    *,
-    status: str,
-    owner: str | None,
-    title: str,
-    description: str,
-    now: str,
-) -> None:
-    conn.execute(
-        "UPDATE goals SET status = ?, owner = ?, title = ?, description = ?, updated_at = ? "
-        "WHERE goal_id = ?",
-        (status, owner, title, description, now, goal_id),
-    )
 
 
 def set_goal_status(conn: sqlite3.Connection, goal_id: str, status: str, *, now: str) -> None:
