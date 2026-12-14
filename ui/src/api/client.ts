@@ -99,7 +99,9 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
-export const DAEMON_NOT_ANSWERING = "The daemon is not answering. Your decision was not saved.";
+export const LOAD_NOT_ANSWERED = "The daemon is not answering. Start it again, then press Retry.";
+/** A write whose answer never came may still have reached the daemon. */
+export const SAVE_NOT_ANSWERED = "The daemon is not answering. Your decision may not have been saved. Reload to check.";
 export const SIGNED_OUT =
   "You are signed out because the daemon restarted or the session ended. To get a new link, "
   + "stop and start the daemon in a terminal: kill \"$(head -n 1 ~/.config/agentplane/daemon.pid)\", "
@@ -137,7 +139,7 @@ export async function requestJson(
       body: init.body ? JSON.stringify(init.body) : null,
     });
   } catch (err) {
-    throw new ApiClientError(DAEMON_NOT_ANSWERING, "daemon_unavailable", 0, true);
+    throw new ApiClientError(writes ? SAVE_NOT_ANSWERED : LOAD_NOT_ANSWERED, "daemon_unavailable", 0, true);
   }
   const body = await parseBody(response);
   if (!response.ok) throw errorFrom(body, response);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DAEMON_NOT_ANSWERING, SIGNED_OUT, requestJson } from "./client";
+import { LOAD_NOT_ANSWERED, SAVE_NOT_ANSWERED, SIGNED_OUT, requestJson } from "./client";
 
 function stubFetch() {
   const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
@@ -50,14 +50,26 @@ describe("messages a page shows when the daemon cannot answer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("says the daemon is not answering, and that the decision was not saved", async () => {
+  it("does not mention a decision when a page only fails to load", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
-    await expect(requestJson("/v1/projects")).rejects.toMatchObject({
-      message: DAEMON_NOT_ANSWERING,
-      code: "daemon_unavailable",
-      status: 0,
-    });
-    expect(DAEMON_NOT_ANSWERING).toBe("The daemon is not answering. Your decision was not saved.");
+    for (const init of [{}, { method: "GET" }]) {
+      await expect(requestJson("/v1/projects", init)).rejects.toMatchObject({
+        message: LOAD_NOT_ANSWERED,
+        code: "daemon_unavailable",
+        status: 0,
+      });
+    }
+    expect(LOAD_NOT_ANSWERED).toBe("The daemon is not answering. Start it again, then press Retry.");
+  });
+
+  it("says a decision may not have been saved when sending it gets no answer", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(
+      requestJson("/v1/projects/core/gates/gate_1/actions/decide", { method: "POST", body: {} }),
+    ).rejects.toMatchObject({ message: SAVE_NOT_ANSWERED, code: "daemon_unavailable", status: 0 });
+    expect(SAVE_NOT_ANSWERED).toBe(
+      "The daemon is not answering. Your decision may not have been saved. Reload to check.",
+    );
   });
 
   it("tells a signed-out person how to get a new link, not the server's session text", async () => {
