@@ -2,6 +2,8 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
 ## [1.0.0] - 2026-12-14
 
 The first release. agentplane lets AI coding chats that work on one repository talk to each other and hand work over, with a person approving the plan and the result. It runs on your machine and needs no third-party packages at runtime.
