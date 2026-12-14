@@ -7,6 +7,7 @@ How to read the status column:
 - **Unverified:** nothing in the repository shows the item has been run or met. This is the default.
 - **Repo proves it:** a file or config in the repository shows the item is in place. It does not show a run passed.
 - **Open:** the repository shows the item is not met yet.
+- **Waived:** the human decided to release without it.
 
 Update the status and evidence when a check is run. Link the run, the CI job, or the PR that proves it.
 
@@ -14,14 +15,14 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 
 | # | Criterion | Status | Evidence / related merged work |
 |---|---|---|---|
-| A1 | Two chats answer each other in under five minutes on a clean Mac, from the README only | Unverified | Scripted walk of the README as commands on macOS (`54d520db`, 2026-12-14): install from the GitHub commit, `init`, two agents, ask, wake, answer, close in 11 seconds of machine time, with `--port` because 8766 was in use. No two real chats and no clean Mac: that run is the human's. |
+| A1 | Two chats answer each other in under five minutes on a clean Mac, from the README only | Unverified | Scripted walk of the README as commands on macOS (`54d520db`, 2026-12-14): install from the GitHub commit, `init`, two agents, ask, wake, answer, close in 11 seconds of machine time, with `--port` because 8766 was in use. No two real chats and no clean Mac: that run is the human's. The human accepted the release on 2026-12-14. |
 | A2 | A context pack on register answers the module quiz (9 of 10) inside the budget | Verified | Graded with answers from fresh chats that saw only the printed pack, 2026-12-14: `agentplane` 10/10 and `ui` 10/10 on `5f2d4859` (the `ui` `entry` answer names both entry files and says the pack does not tell which starts the app; 9/10 without it), `tests` 10/10 on `a5269c1c`. Coverage mode on `a5269c1c` passes all three. Run with `--quiz tests/fixtures/quiz/agentplane.toml`; there is no `.agentplane/quiz.toml`. |
 | A3 | Submit-work requires a knowledge report, and packs include only active entries | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: a missing or empty knowledge report is refused and proposed candidates stay out of packs. On the real board the pack lists exactly the 8 active entries, no `needs_review` or superseded one. #73, #92, #94. |
 | A4 | Scan and hybrid search work, and keyword search works when no embedding provider is installed | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: scan, index and keyword search pass with no embedding provider. #45, #64, #104 (keyword fallback without FTS5). **Decided by the human, 2026-12-13:** 1.0.0 ships with search as it is (hybrid recall@10 0.66, keyword 0.48 on this repository, see [testing.md](testing.md#retrieval-quality-adr-0006-section-6)); the 0.8 recall target moves to after 1.0.0. |
 | A5 | Dispatch packets go to agents and subagents without starting a process | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: dispatch builds packets and starts no process. #75, #79, #87. |
 | A6 | `validate_plan` enforces work specs when the plan sets `require_spec` | Verified | Run on made-up boards on `f89bca7a`, 2026-12-14: `require_spec` refuses a missing standards path. #52, #96. |
-| A7 | The dogfood week has zero wrong-project actions and zero gate decisions recorded by an agent | Unverified | #95, #144. No dogfood record is in the repository. |
-| A8 | The GitHub tag is `v1.0.0` and the published name is confirmed | Open | `git tag` lists no tags. `pyproject.toml` version is `1.0.0`. [competition.md](product/competition.md) §4 records that the name `agentplane` is already held on PyPI and npm. |
+| A7 | The dogfood week has zero wrong-project actions and zero gate decisions recorded by an agent | Waived | Waived by the human, 2026-12-14: released without a recorded dogfood week. |
+| A8 | The GitHub tag is `v1.0.0` and the published name is confirmed | Open | The name `agentplane` is confirmed; 1.0.0 is released from GitHub only (human, 2026-12-14). The tag follows the merge of this change. PyPI and npm hold the name for other projects ([competition.md](product/competition.md) §4). |
 
 ## Upgrade and uninstall
 
@@ -35,8 +36,8 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 | Item | Status | Evidence |
 |---|---|---|
 | `pyproject` version is `1.0.0` | Repo proves it | `pyproject.toml`, `uv.lock`, `agentplane.__version__` and the daemon say `1.0.0`; `tests/test_packaging.py` checks that they agree. |
-| Tag `v1.0.0` is on the default branch | Open | No tags exist yet. |
-| Published package name is confirmed | Open | Same conflict as A8. A rename would need its own ADR (roadmap §1). |
+| Tag `v1.0.0` is on the default branch | Open | The tag follows the merge of this change. |
+| Published package name is confirmed | Verified | `agentplane`, released from GitHub only (human, 2026-12-14). Nothing is published to PyPI, so no rename is needed for 1.0.0. |
 | P0: `init` leaves one detached daemon running, and `doctor` names the next command | Verified | Walk (`54d520db`, 2026-12-14): `init` started one daemon; `doctor` printed `ok: True`. On the older board `doctor` named the next command. |
 | P0: five-minute journey is green on macOS | Verified | The suite with `tests/e2e/test_five_minute_journey.py` passed on macOS (`54d520db`, 2026-12-14), locally and on Python 3.11 in Full matrix run 49282183444. |
 
