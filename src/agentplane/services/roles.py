@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from agentplane.domain.agents import PLANE_TIERS
+from agentplane.domain.agents import PLANE_TIERS, validate_agent_id
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import parse_iso, utc_now
@@ -187,6 +187,8 @@ def register_agent(
     Changing whether the agent is a ``master`` needs the human.
     """
     existing = get_agent(conn, agent_id)
+    if existing is None:
+        validate_agent_id(agent_id)
     old = str(existing["tier"]) if existing else None
     new = tier or old or "worker"
     changes_master = (old == "master") != (new == "master")

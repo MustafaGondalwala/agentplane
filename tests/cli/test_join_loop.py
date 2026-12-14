@@ -79,3 +79,9 @@ def test_an_ask_answered_by_the_prompt_leaves_both_listeners_waiting(
     assert rc == 0
     assert "ask.closed" in out
     assert bob.listen() == _IDLE
+
+
+@pytest.mark.parametrize("bad_id", ["bad\nid", "bad[id]", "bad id"])
+def test_join_refuses_invalid_agent_id(bad_id: str) -> None:
+    with pytest.raises(ValueError, match="invalid agent id"):
+        build_join_prompt(project_id="demo", role="worker", agent_id=bad_id)

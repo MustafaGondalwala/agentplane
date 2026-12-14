@@ -680,3 +680,18 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
     assert out["validation"]["errors"] == []
     assert out["plan"]["require_spec"] is True
     assert out["gate"]["status"] == "pending"
+
+
+@pytest.mark.parametrize("bad_id", ["bad\nid", "bad[id]", "bad id"])
+def test_rest_register_refuses_invalid_agent_id(daemon: Any, bad_id: str) -> None:
+    srv, _, _ = daemon
+    hdr = {"Authorization": "Bearer test-bearer"}
+    status, _, out = _request(
+        srv.port,
+        "POST",
+        "/v1/projects/demo/agents",
+        body={"agent_id": bad_id, "role": "worker"},
+        headers=hdr,
+    )
+    assert status in (400, 409)
+    assert "invalid agent id" in out["error"]["message"]
