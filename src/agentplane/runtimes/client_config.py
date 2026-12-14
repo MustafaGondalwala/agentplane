@@ -265,6 +265,9 @@ def apply_planned(
             require_inside(repo, repo / item.relative)
             require_inside(state_dir, backup_root / item.relative)
         for item in planned:
+            # Unchanged (for example a lone marker left alone) is not written and not reported.
+            if item.before is not None and item.after == item.before:
+                continue
             path = repo / item.relative
             if item.before is not None and path.is_file():
                 dest = backup_root / item.relative
@@ -430,14 +433,62 @@ def _read_exact(path: Path) -> str:
         return handle.read()
 
 
+def _segments(text: str) -> list[tuple[bool, str]]:
+    """``text`` split into ``(is_code, chunk)``: fenced code blocks, and the text around them."""
+    out: list[tuple[bool, str]] = []
+    fence: str | None = None
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip(" ")
+        if fence is None and stripped[:3] in ("```", "~~~"):
+            fence = stripped[:3]
+            out.append((True, line))
+        elif fence is not None:
+            out.append((True, line))
+            if stripped.startswith(fence):
+                fence = None
+        elif out and not out[-1][0]:
+            out[-1] = (False, out[-1][1] + line)
+        else:
+            out.append((False, line))
+    return out
+
+
+def _sub_outside_fences(text: str, repl: str) -> tuple[str, int]:
+    """Replace our block outside fenced code; return the text and how many blocks were found."""
+    found = 0
+    parts: list[str] = []
+    for is_code, chunk in _segments(text):
+        if is_code:
+            parts.append(chunk)
+            continue
+        chunk, count = _OUR_BLOCK.subn(repl, chunk)
+        found += count
+        parts.append(chunk)
+    return "".join(parts), found
+
+
 def _doubtful_lines(text: str) -> list[int]:
-    """Numbers of the marker lines that belong to no block exactly as ``init`` writes it."""
-    rest = _OUR_BLOCK.sub(lambda found: "\n" * found.group().count("\n"), text)
+    """Numbers of the marker lines that belong to no block exactly as ``init`` writes it.
+
+    A marker line inside a fenced code block is the user's text, not a doubt.
+    """
+    parts: list[str] = []
+    for is_code, chunk in _segments(text):
+        if is_code:
+            parts.append("\n" * chunk.count("\n"))
+        else:
+            parts.append(_OUR_BLOCK.sub(lambda found: "\n" * found.group().count("\n"), chunk))
+    rest = "".join(parts)
     return [
         number
         for number, line in enumerate(rest.split("\n"), start=1)
         if line.strip() in (MARKER_START, MARKER_END)
     ]
+
+
+def agents_doubt(text: str) -> list[int]:
+    """Line numbers of agentplane marker lines in ``text`` that init does not own."""
+    return _doubtful_lines(text)
 
 
 def _warn_doubt(relative: str, lines: Sequence[int]) -> None:
@@ -451,7 +502,15 @@ def _warn_doubt(relative: str, lines: Sequence[int]) -> None:
 
 def _plan_agents(repo: Path, relative: str) -> PlannedFile:
     path = _client_file(repo, relative)
-    before = _read_exact(path) if path.is_file() else None
+    try:
+        before = _read_exact(path) if path.is_file() else None
+    except UnicodeDecodeError as exc:
+        raise ClientConfigError(
+            f"{relative} is not UTF-8, so init left it unchanged. "
+            f"next: save {relative} as UTF-8, or remove the agentplane block by hand, then run "
+            "agentplane init --yes",
+            written=[],
+        ) from exc
     if before is None:
         after = AGENTS_BLOCK
     elif doubtful := _doubtful_lines(before):
@@ -459,7 +518,7 @@ def _plan_agents(repo: Path, relative: str) -> PlannedFile:
         after = before
     else:
         end = "\r\n" if "\r\n" in before else "\n"
-        base = _OUR_BLOCK.sub("", before)
+        base, _found = _sub_outside_fences(before, "")
         if base and not base.endswith("\n"):
             base += end
         after = base + AGENTS_BLOCK.replace("\n", end)
@@ -529,12 +588,12 @@ def _reverse(text: str, kind: str, *, created: bool) -> tuple[str | None, bool, 
 
 
 def _reverse_agents(text: str, *, created: bool) -> tuple[str | None, bool, bool]:
-    updated, found = _OUR_BLOCK.subn("", text)
+    updated, found = _sub_outside_fences(text, "")
     if not found or _doubtful_lines(text):
         return text, False, False
-    # Also a file init created is kept once the user has written in it.
     if not updated.strip():
-        return None, True, True
+        # A file init created goes away; one that was empty before init stays, empty.
+        return (None, True, True) if created else ("", True, False)
     return updated, True, False
 
 
