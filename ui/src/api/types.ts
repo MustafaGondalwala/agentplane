@@ -168,6 +168,7 @@ export interface ThreadDetail extends ReadMeta {
 export type TicketState =
   | "reported"
   | "triaged"
+  | "deferred"
   | "assigned"
   | "fixing"
   | "fixed"
@@ -176,7 +177,7 @@ export type TicketState =
   | "rejected"
   | "duplicate";
 
-export type TicketFilter = "open" | "awaiting_verify" | "closed";
+export type TicketFilter = "open" | "awaiting_verify" | "deferred" | "closed";
 
 export interface TicketSummary {
   ticket_id: string;
@@ -357,6 +358,24 @@ export interface GateDecisionRecord {
 export interface PendingGate {
   gate: 1 | 2;
   gate_id: string;
+}
+
+/** One agent's counts in one app over the days asked for. null: the app gives no number. */
+export interface AgentUsageRow {
+  agent_id: string;
+  client: string;
+  input: number | null;
+  cache_write: number | null;
+  cache_read: number | null;
+  output: number | null;
+}
+
+export interface UsageReport {
+  claude_on: boolean;
+  antigravity_on: boolean;
+  days: number;
+  agents: AgentUsageRow[];
+  not_measured: Array<{ agent_id: string; reason: string }>;
 }
 
 /** The assignee's tokens on one task. `known` is false when no count can be tied to it. */

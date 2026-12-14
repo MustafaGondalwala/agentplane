@@ -103,7 +103,8 @@ def sync_index(
             _store(store, done, vectors, provider=provider.name)
             _keep_without_vectors(store, refused, existing)
             store.commit()
-            embedded += len(done)
+            # Only a provider with real vectors embeds anything; keyword-only (dim 0) stores none.
+            embedded += len(done) if provider.dim > 0 else 0
             rejected += len(refused)
         stale = set(existing) - wanted_ids
         if stale:

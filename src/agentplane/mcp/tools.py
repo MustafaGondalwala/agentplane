@@ -80,9 +80,10 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     ),
     _tool(
         "plane_ticket",
-        "List tickets or raise a concern to QA. Actions: list (optional state, owner); "
-        "raise_concern (title; optional body, module, evidence).",
-        actions=("list", "raise_concern"),
+        "List tickets, raise a concern to QA, or (master only) return a ticket to triaged or "
+        "defer it. Actions: list (optional state, owner); raise_concern (title; optional body, "
+        "module, evidence); unassign (ticket_id; optional note); defer (ticket_id, reason).",
+        actions=("list", "raise_concern", "unassign", "defer"),
         properties={
             "state": _string("list: only this state.", enum=TICKET_STATES),
             "owner": _string("list: only this owner's tickets."),
@@ -90,6 +91,9 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "body": _string("raise_concern: what is wrong."),
             "module": _string("raise_concern: the affected module."),
             "evidence": _strings("raise_concern: path:line references."),
+            "ticket_id": _string("unassign, defer: the ticket."),
+            "note": _string("unassign: optional note."),
+            "reason": _string("defer: why the ticket waits; required."),
         },
     ),
     _tool(

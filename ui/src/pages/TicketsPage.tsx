@@ -13,6 +13,7 @@ const FILTERS: Array<{ id: TicketFilter | "all"; label: string }> = [
   { id: "all", label: "All states" },
   { id: "open", label: "Open" },
   { id: "awaiting_verify", label: "Awaiting verify" },
+  { id: "deferred", label: "Deferred" },
   { id: "closed", label: "Closed" },
 ];
 
@@ -22,7 +23,7 @@ export const TICKETS_VIEWER_ID = "human";
 function stateTone(state: TicketState): "ok" | "warn" | "danger" | "neutral" {
   if (state === "fixed" || state === "verified") return "warn";
   if (state === "rejected") return "danger";
-  if (state === "closed" || state === "duplicate") return "neutral";
+  if (state === "closed" || state === "duplicate" || state === "deferred") return "neutral";
   return "ok";
 }
 
@@ -289,6 +290,11 @@ export function TicketView({
             · owner {ticket.owner || "—"} · QA {ticket.qa_agent || "—"}
           </p>
           {ticket.state === "fixed" ? <p>Waiting for {ticket.qa_agent || "QA"} to verify.</p> : null}
+          {ticket.state === "deferred" ? (
+            <p>
+              Deferred. Reason: {detail.timeline[detail.timeline.length - 1]?.summary ?? "none recorded"}. It sends no reminders and waits for triage.
+            </p>
+          ) : null}
           {detail.root_cause ? <p>Root cause: {detail.root_cause}</p> : null}
           {detail.acceptance.length > 0 ? (
             <section>

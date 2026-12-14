@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, json_object
+from agentplane.cli.verbs import AddParser, json_object, minutes_value
 from agentplane.domain.tickets import CONCERN_STATUSES, SEVERITIES
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -59,9 +59,17 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp.add_argument("--owner", required=True)
     sp.add_argument("--note", default="")
 
+    sp = verb("unassign", "Master: return the ticket to triaged with no owner")
+    sp.add_argument("--note", default="")
+
+    sp = verb("defer", "Master: park the ticket until a later release")
+    sp.add_argument("--reason", required=True)
+
     for name, help_text in (("start", "Owner: start fixing"), ("eta", "Owner: post a new ETA")):
         sp = verb(name, help_text)
-        sp.add_argument("--eta", type=float, required=True, help="Minutes until fixed")
+        sp.add_argument(
+            "--eta", type=minutes_value, required=True, help="Minutes until fixed (5 or 5m)"
+        )
         sp.add_argument("--note", default="")
 
     sp = verb("fixed", "Owner: hand the fix to QA")
@@ -144,6 +152,10 @@ def run(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, *, actor
         )
     if verb == "assign":
         return desk.assign(args.id, actor, args.owner, note=args.note)
+    if verb == "unassign":
+        return desk.unassign(args.id, actor, note=args.note)
+    if verb == "defer":
+        return desk.defer(args.id, actor, reason=args.reason)
     if verb == "start":
         return desk.start(args.id, actor, eta_minutes=args.eta, note=args.note)
     if verb == "eta":

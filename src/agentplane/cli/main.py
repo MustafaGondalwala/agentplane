@@ -34,6 +34,7 @@ from agentplane.cli import (
     handover_verbs,
     next_step,
     render,
+    search_format,
     skill_verbs,
     talk_verbs,
     task_verbs,
@@ -77,7 +78,7 @@ from agentplane.cli.serve import (
     start_detached,
 )
 from agentplane.cli.serve import main as serve_main
-from agentplane.cli.verbs import require_human_terminal, terminal_human
+from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
@@ -374,6 +375,9 @@ def _short_text(
     args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
 ) -> str | None:
     """The short form of a command an agent reads often, or None for every other command."""
+    if args.cmd == "search":
+        repo = resolved.repo_path if resolved is not None else Path(args.path or ".").expanduser()
+        return search_format.text(result, repo.resolve())
     if resolved is None:
         return None
     if args.cmd == "sync":
@@ -582,7 +586,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         default="auto",
         choices=("auto", "none", "ollama", "openai-compatible", "stub"),
-        help="Embedding provider (default auto: ollama when ready, else none; stub is for tests)",
+        help="Embedding provider (default auto: ollama when ready, else none)",
     )
     sp_index.add_argument(
         "--force",
@@ -594,9 +598,11 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Use a non-loopback openai-compatible endpoint; only if the human set "
-        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
+        "index.allow_remote. --no-allow-remote turns it off for this run",
     )
-    sp_index.add_argument("--openai-base-url", default="", help="For openai-compatible")
+    sp_index.add_argument(
+        "--openai-base-url", default="", help="Required for openai-compatible: the endpoint URL"
+    )
     sp_index.add_argument("--openai-api-key", default="", help="For openai-compatible")
 
     sp_search = add(sub, "search", help="Hybrid search over .agentplane/index.db")
@@ -614,7 +620,7 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Use a non-loopback openai-compatible endpoint; only if the human set "
-        "index.allow_remote. --no-allow-remote turns it off for this run (N6)",
+        "index.allow_remote. --no-allow-remote turns it off for this run",
     )
     sp_search.add_argument("--openai-base-url", default="", help="For openai-compatible")
     sp_search.add_argument("--openai-api-key", default="", help="For openai-compatible")
@@ -730,9 +736,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ho.add_argument("--task", required=True, help="Task id")
 
     sp_ctx = add(sub, "context", help="Build a context pack for a module, role, or task")
-    sp_ctx.add_argument("--module", default=None)
-    sp_ctx.add_argument("--role", default=None)
-    sp_ctx.add_argument("--task", default=None)
+    sp_ctx.add_argument(
+        "--module", default=None, help="One of --module, --role or --task is required"
+    )
+    sp_ctx.add_argument(
+        "--role", default=None, help="One of --module, --role or --task is required"
+    )
+    sp_ctx.add_argument(
+        "--task", default=None, help="One of --module, --role or --task is required"
+    )
     sp_ctx.add_argument("--budget", type=int, default=4000)
     sp_ctx.add_argument(
         "--section", default=None, help="Print one section whole, e.g. one the pack omitted"
@@ -768,22 +780,27 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ask.add_argument("--to", required=True)
     sp_ask.add_argument("--question", required=True)
     sp_ask.add_argument("--order", action="store_true")
-    sp_ask.add_argument("--deadline", type=float, default=30.0)
+    sp_ask.add_argument("--deadline", type=minutes_value, default=30.0)
 
     sp_rep = add(sub, "reply", help="Reply in a thread")
-    sp_rep.add_argument("--thread", required=True)
+    sp_rep.add_argument("--thread", "--id", dest="thread", required=True, help="The thread id")
     sp_rep.add_argument("--status", required=True)
     sp_rep.add_argument("--body", required=True)
-    sp_rep.add_argument("--eta", type=float, default=None)
+    sp_rep.add_argument(
+        "--eta",
+        type=minutes_value,
+        default=None,
+        help="Minutes (5 or 5m); required with --status working",
+    )
 
     sp_th = add(sub, "thread", help="Thread commands")
     th_sub = sp_th.add_subparsers(dest="th_cmd", required=True)
     sp_th_list = add(th_sub, "list")
     sp_th_list.add_argument("--status", default=None)
     sp_th_show = add(th_sub, "show")
-    sp_th_show.add_argument("--id", required=True)
+    sp_th_show.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp_th_close = add(th_sub, "close")
-    sp_th_close.add_argument("--id", required=True)
+    sp_th_close.add_argument("--id", "--thread", dest="id", required=True, help="The thread id")
     sp_th_close.add_argument("--note", default="")
 
     # ticket
@@ -1047,24 +1064,33 @@ def _run_command(
             )
             repo = search_resolved.repo_path
         state_dir = repo / ".agentplane"
+        # No index yet: say so, and do not create an empty index.db by searching.
+        indexed = (state_dir / "index.db").is_file()
         provider = _query_provider(
-            index_service.stored_providers(state_dir),
+            index_service.stored_providers(state_dir) if indexed else set(),
             allow_remote=_index_allow_remote(repo, search_resolved, flag=args.allow_remote),
             openai_base_url=str(args.openai_base_url or ""),
             openai_api_key=str(args.openai_api_key or ""),
         )
-        local_model = provider is not None and loads_local_model(provider.name)
-        lock_path = (cfg or default_config_path()).parent / LOCK_NAME
-        with model_slot(lock_path) if local_model else nullcontext(True) as free:
-            hits = index_service.search(
-                state_dir,
-                args.query,
-                provider=provider if free else None,
-                module=str(args.module or ""),
-                limit=int(args.limit),
-            )
-        found = [hit.as_dict() for hit in hits]
-        return 0, {"query": args.query, "hits": found}, search_resolved
+        found: list[dict[str, Any]] = []
+        if indexed:
+            local_model = provider is not None and loads_local_model(provider.name)
+            lock_path = (cfg or default_config_path()).parent / LOCK_NAME
+            with model_slot(lock_path) if local_model else nullcontext(True) as free:
+                hits = index_service.search(
+                    state_dir,
+                    args.query,
+                    provider=provider if free else None,
+                    module=str(args.module or ""),
+                    limit=int(args.limit),
+                )
+            found = [hit.as_dict() for hit in hits]
+        provider_name = provider.name if provider is not None else "none"
+        return (
+            0,
+            {"query": args.query, "hits": found, "indexed": indexed, "provider": provider_name},
+            search_resolved,
+        )
 
     if cmd == "search-eval":
         eval_resolved: ResolvedProject | None
@@ -2457,10 +2483,10 @@ def main(
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
             short = None if as_json or rc != 0 else _short_text(args, result, resolved)
-            if short is not None and resolved is not None:
+            if short is not None:
                 # The next: lines come first: they are what an agent acts on.
-                banner = format_project_banner(resolved)
-                sys.stdout.write("\n".join([*hints, banner, short]) + "\n")
+                banner = format_project_banner(resolved) if resolved is not None else ""
+                sys.stdout.write("\n".join([*hints, *([banner] if banner else []), short]) + "\n")
                 return rc
             _emit_ok(result, resolved=resolved, as_json=as_json)
             if hints and not as_json:

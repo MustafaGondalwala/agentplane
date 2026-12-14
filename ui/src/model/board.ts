@@ -56,6 +56,7 @@ export function stageName(state: TaskState): string {
 
 export function ticketGroup(state: TicketState): TicketFilter {
   if (state === "fixed") return "awaiting_verify";
+  if (state === "deferred") return "deferred";
   if (state === "verified" || state === "closed" || state === "rejected" || state === "duplicate") {
     return "closed";
   }

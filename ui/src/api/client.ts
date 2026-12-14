@@ -15,6 +15,7 @@ import {
   normalizePulls,
   normalizeTaskCards,
   normalizeTaskDetail,
+  normalizeUsage,
   normalizeThreadDetail,
   normalizeThreads,
   normalizeTicketDetail,
@@ -41,6 +42,7 @@ import type {
   ReplyStatus,
   TaskCard,
   TaskDetail,
+  UsageReport,
   ThreadDetail,
   ThreadStatus,
   ThreadSummary,
@@ -188,6 +190,10 @@ export async function loadTask(projectId: string, taskId: string): Promise<TaskD
   return normalizeTaskDetail(
     await requestJson(projectPath(projectId, "tasks", taskId), { projectId }),
   );
+}
+
+export async function loadUsage(projectId: string): Promise<UsageReport> {
+  return normalizeUsage(await requestJson(projectPath(projectId, "usage"), { projectId }));
 }
 
 export async function loadPulls(projectId: string, taskId: string): Promise<PullRequestRecords> {

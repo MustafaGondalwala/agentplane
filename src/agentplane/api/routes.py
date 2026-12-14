@@ -713,6 +713,10 @@ class ApiRouter:
                 return {"ticket": svc.close(tid, actor, note=str(body.get("note") or ""))}
             if action == "reject":
                 return {"ticket": svc.reject(tid, actor, reason=str(body.get("reason") or ""))}
+            if action == "unassign":
+                return {"ticket": svc.unassign(tid, actor, note=str(body.get("note") or ""))}
+            if action == "defer":
+                return {"ticket": svc.defer(tid, actor, reason=str(body.get("reason") or ""))}
         raise NotFoundError(f"unknown tickets route: {method} /{'/'.join(tail)}")
 
     def _handle_goals(
