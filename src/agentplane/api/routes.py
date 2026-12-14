@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agentplane import __version__
 from agentplane.api.errors import (
     AckRequiredError,
     ApiError,
