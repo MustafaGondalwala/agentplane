@@ -519,7 +519,14 @@ def check_submission(
     own = _checkout(repo_root, agent_id, _registered_worktree(agent))
     merged = _merged_pr_changes(own, linked_prs) or _merged_pr_changes(repo_root, linked_prs)
     if merged is not None:
-        seen: dict[Path, tuple[set[str], bool]] = {own: merged}
+        files = set(merged[0])
+        commits_checked = merged[1]
+        if head_of(own)[0] not in ("main", "master"):
+            own_found = _new_changes(own, baseline)
+            if own_found is not None:
+                files |= own_found[0]
+                commits_checked = commits_checked and own_found[1]
+        seen: dict[Path, tuple[set[str], bool]] = {own: (files, commits_checked)}
         root = own
     else:
         own_found = _new_changes(own, baseline)

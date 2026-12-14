@@ -665,3 +665,30 @@ def test_merged_pr_scopes_submit_work_to_pr_commit_and_ignores_other_main_commit
     pulls.link(tid2, 248, by="dev", head_sha=pr2_sha, state="merged")
     with pytest.raises(ValueError, match=r"not in the approved plan: src/unplanned\.py"):
         _from(flow2, tid2, repo, ["src/a.py"])
+
+
+def test_merged_pr_still_checks_agents_branch_commits_outside_plan(tmp_path: Path) -> None:
+    from agentplane.services.pulls import PullService
+    from agentplane.services.scope import head_of
+
+    repo = _project(tmp_path)
+    own = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(own))
+    flow, tid = _task(repo)
+
+    # Agent commits an unplanned file on its own branch
+    _write(own, "src/b.py")
+    _git(own, "add", "src/b.py")
+    _git(own, "commit", "-q", "-m", "unplanned branch commit")
+
+    # A commit on main changes only the planned file and is linked as merged
+    _write(repo, "src/a.py")
+    _git(repo, "add", "src/a.py")
+    _git(repo, "commit", "-q", "-m", "planned main commit")
+    pr_sha = head_of(repo)[1]
+    assert pr_sha is not None
+
+    PullService(repo / ".agentplane").link(tid, 7, by="dev", head_sha=pr_sha, state="merged")
+
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py"):
+        _from(flow, tid, own, ["src/a.py"])
