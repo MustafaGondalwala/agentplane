@@ -97,6 +97,7 @@ from agentplane.runtimes.client_config import (
     MARKER_START,
     ClaudeCodeWriter,
     ClientConfigError,
+    agents_doubt,
     apply_planned,
     has_static_token,
     hook_command,
@@ -1784,6 +1785,18 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
     readable = agents.is_file() and is_inside(resolved.repo_path, agents)
     agents_text = agents.read_text(encoding="utf-8") if readable else ""
     has_agents = MARKER_START in agents_text and MARKER_END in agents_text
+    doubt = agents_doubt(agents_text) if readable else []
+    if doubt:
+        # init leaves such a file alone, so running it again changes nothing: the human acts.
+        line = ", ".join(map(str, doubt))
+        return _check(
+            "client",
+            False,
+            f"AGENTS.md has an agentplane marker on line {line} that init does not own and "
+            "left unchanged. next: a person deletes that marker line by hand, then runs "
+            "agentplane doctor",
+            None,
+        )
     if f"/mcp/{resolved.id}" in url and has_agents:
         return _check("client", True, "Claude Code MCP entry and AGENTS.md block are present", None)
     missing: list[str] = []
