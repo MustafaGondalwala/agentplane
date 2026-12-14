@@ -2,7 +2,8 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeAgents } from "../api/client";
-import { normalizeController, normalizeHome, normalizeProjectHealth } from "../api/normalize";
+import { AgentUsageView } from "../components/AgentUsage";
+import { normalizeController, normalizeHome, normalizeProjectHealth, normalizeUsage } from "../api/normalize";
 import { HealthView } from "./HealthPage";
 import { HomeView } from "./HomePage";
 import { ListenersView } from "./ListenersPage";
@@ -108,6 +109,32 @@ describe("old agents", () => {
     expect(view.textContent).toContain("gone");
     await click(view, "Hide old agents (1)");
     expect(view.textContent).not.toContain("gone");
+  });
+
+  it("are left out of Token use on Health until Show all", async () => {
+    const usage = normalizeUsage({
+      usage: {
+        not_measured: ["here", "gone"],
+        not_measured_reasons: { here: "no chat is bound", gone: "no chat is bound" },
+      },
+    });
+    const view = mount(
+      <HealthView
+        projectName="Core"
+        phase="ready"
+        model={normalizeProjectHealth({ agents: AGENTS })}
+        error={null}
+        asOf={null}
+        onRetry={() => {}}
+        tokenUse={(hide) => <AgentUsageView phase="ready" usage={usage} error={null} onRetry={() => {}} hide={hide} />}
+      />,
+    );
+    const lines = () => [...view.querySelectorAll("li .mono")].map((item) => item.textContent);
+    expect(lines()).toEqual(["here"]);
+
+    await click(view, "Show all (1 hidden)");
+
+    expect(lines()).toEqual(["here", "gone"]);
   });
 
   it("are left out of the Home counts until Show all", async () => {
