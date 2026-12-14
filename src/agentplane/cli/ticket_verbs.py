@@ -59,6 +59,12 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp.add_argument("--owner", required=True)
     sp.add_argument("--note", default="")
 
+    sp = verb("unassign", "Master: return the ticket to triaged with no owner")
+    sp.add_argument("--note", default="")
+
+    sp = verb("defer", "Master: park the ticket until a later release")
+    sp.add_argument("--reason", required=True)
+
     for name, help_text in (("start", "Owner: start fixing"), ("eta", "Owner: post a new ETA")):
         sp = verb(name, help_text)
         sp.add_argument(
@@ -146,6 +152,10 @@ def run(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, *, actor
         )
     if verb == "assign":
         return desk.assign(args.id, actor, args.owner, note=args.note)
+    if verb == "unassign":
+        return desk.unassign(args.id, actor, note=args.note)
+    if verb == "defer":
+        return desk.defer(args.id, actor, reason=args.reason)
     if verb == "start":
         return desk.start(args.id, actor, eta_minutes=args.eta, note=args.note)
     if verb == "eta":

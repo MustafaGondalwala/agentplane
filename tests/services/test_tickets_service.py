@@ -364,6 +364,37 @@ def test_another_agents_event_wakes_the_owner_again(tmp_path: Path) -> None:
     assert _woken(tmp_path, clock) == [ticket_id]
 
 
+_EXACT_FILE_MAP = """
+[modules.dispatch]
+paths = ["src/domain/gates.py"]
+
+[modules.architecture]
+paths = ["src/domain"]
+"""
+
+
+def test_evidence_with_a_line_suffix_gets_the_module_of_its_file(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    (tmp_path / "modules.toml").write_text(_EXACT_FILE_MAP, encoding="utf-8")
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    plain = desk.report("ap-qa", "plain", severity="minor", evidence=["src/domain/gates.py"])
+    lined = desk.report("ap-qa", "line", severity="minor", evidence=["src/domain/gates.py:5"])
+    ranged = desk.report("ap-qa", "range", severity="minor", evidence=["src/domain/gates.py:5-9"])
+    assert plain["module"] == "dispatch"
+    assert lined["module"] == "dispatch"
+    assert ranged["module"] == "dispatch"
+
+
+def test_raise_concern_refuses_an_unknown_module_at_once(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    (tmp_path / "modules.toml").write_text(_EXACT_FILE_MAP, encoding="utf-8")
+    desk = _desk(tmp_path, Clock(), RecordingKnowledge())
+    with pytest.raises(ValueError, match="not in modules"):
+        desk.raise_concern("dev", "unknown module", module="nosuchmod")
+    kept = desk.raise_concern("dev", "known module", module="dispatch")
+    assert kept["module"] == "dispatch"
+
+
 def test_qa_verify_and_decide_items_wake_qa(tmp_path: Path) -> None:
     _setup(tmp_path)
     clock = Clock()

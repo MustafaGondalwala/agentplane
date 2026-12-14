@@ -63,3 +63,36 @@ describe("TicketView actions", () => {
     });
   });
 });
+
+describe("TicketView deferred", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the reason the ticket waits, from its latest history entry", () => {
+    const detail = normalizeTicketDetail({
+      ticket: { ticket_id: "tkt_1", short_id: "T-4", state: "deferred" },
+      timeline: [{ at: "2026-12-13T10:00:00Z", summary: "after 1.1" }],
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <LocationProvider>
+        <TicketView
+          projectId="core"
+          projectName="Core"
+          phase="ready"
+          detail={detail}
+          error={null}
+          asOf={null}
+          onRetry={() => {}}
+          onClose={() => Promise.resolve()}
+          onReject={() => Promise.resolve()}
+          onVerify={() => Promise.resolve()}
+        />
+      </LocationProvider>,
+      container,
+    );
+    expect(container.textContent).toContain("Reason: after 1.1");
+    expect(container.textContent).toContain("sends no reminders");
+  });
+});

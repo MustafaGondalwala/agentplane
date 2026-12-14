@@ -19,11 +19,13 @@ __all__ = [
     "ModuleMapError",
     "parse_modules",
     "path_matches",
+    "strip_line_suffix",
 ]
 
 _LIST_FIELDS = ("paths", "docs", "tests", "entry", "outputs", "scopes", "depends_on")
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 _TOKEN_RE = re.compile(r"<[^>]+>")
+_LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
 
 
 class ModuleMapError(ValueError):
@@ -162,6 +164,15 @@ def parse_modules(text: str) -> ModuleMap:
     if errors:
         raise ModuleMapError(errors)
     return ModuleMap(tuple(modules))
+
+
+def strip_line_suffix(path: str) -> str:
+    """Return an evidence path without a trailing ``:line`` or ``:start-end`` suffix.
+
+    ``src/x.py:5`` and ``src/x.py:5-9`` both become ``src/x.py``; a path with no such
+    suffix is returned unchanged.
+    """
+    return _LINE_SUFFIX_RE.sub("", str(path).strip())
 
 
 def path_matches(rel: str, pattern: str) -> bool:

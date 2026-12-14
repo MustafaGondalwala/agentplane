@@ -75,6 +75,7 @@ const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "answered", "escalated
 const TICKET_STATES: readonly TicketState[] = [
   "reported",
   "triaged",
+  "deferred",
   "assigned",
   "fixing",
   "fixed",
