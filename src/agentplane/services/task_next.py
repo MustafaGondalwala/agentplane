@@ -11,7 +11,6 @@ _ACTION = {
     "assigned": "writes the plan",
     "planning": "writes the plan",
     "plan_review": "checks the plan and asks the human to approve Gate 1",
-    "in_progress": "does the work",
     "in_review": "reviews the work",
     "final_gate": "asks the human to approve Gate 2",
     "blocked": "unblocks the task",
@@ -44,8 +43,12 @@ def next_action_for(
     actor = actor_for(
         state, worker=worker, master=master, reviewer=reviewer, review_actor=review_actor
     )
-    if not actor or state not in _ACTION:
+    if not actor:
         return ""
     if state in ("assigned", "planning", "in_progress") and not worker:
+        return ""
+    if state == "in_progress":
+        return f"approved; {actor} can start"
+    if state not in _ACTION:
         return ""
     return f"{actor} {_ACTION[state]}"

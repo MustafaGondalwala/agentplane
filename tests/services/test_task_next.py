@@ -18,7 +18,7 @@ from tests.services.test_workflow_service import Clock, _register, _setup
         ("assigned", "", "ap-core writes the plan"),
         ("planning", "", "ap-core writes the plan"),
         ("plan_review", "", "master checks the plan and asks the human to approve Gate 1"),
-        ("in_progress", "", "ap-core does the work"),
+        ("in_progress", "", "approved; ap-core can start"),
         ("in_review", "ap-qa", "ap-qa reviews the work"),
         ("in_review", "", "master reviews the work"),
         ("final_gate", "", "master asks the human to approve Gate 2"),

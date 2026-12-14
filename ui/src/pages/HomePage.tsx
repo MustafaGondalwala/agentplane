@@ -77,9 +77,9 @@ export function HomeView({
             )}
           </section>
           <section aria-labelledby="progress-heading">
-            <h2 id="progress-heading">In progress ({model.in_progress.length})</h2>
+            <h2 id="progress-heading">Approved / in work ({model.in_progress.length})</h2>
             {model.in_progress.length === 0 ? (
-              <p>No task is in progress.</p>
+              <p>No task is approved or in work.</p>
             ) : (
               <ul class="stack">
                 {model.in_progress.map((item) => (
