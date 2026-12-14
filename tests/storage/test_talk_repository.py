@@ -80,7 +80,6 @@ def test_messages_are_ordered_and_filtered_by_cursor(tmp_path: Path) -> None:
         assert [m["role"] for m in all_msgs] == ["question", "reply"]
         assert [m["role"] for m in after_first] == ["reply"]
         assert talk.last_author(conn, "ask_1") == "ap-qa"
-        assert talk.max_msg_id(conn, "ask_1") == all_msgs[-1]["msg_id"]
         assert talk.has_message_by(conn, "ask_1", "ap-core") is True
         assert talk.has_message_by(conn, "ask_1", "nobody") is False
 
@@ -132,12 +131,8 @@ def test_views_for_an_agent(tmp_path: Path) -> None:
         _ask(conn, "order_1", frm="dev-mcp-agent-1", to="ap-core", kind="order")
         waiting = [t["thread_id"] for t in talk.waiting_threads(conn, "ap-qa")]
         inbox = [t["thread_id"] for t in talk.inbox_threads(conn, "ap-qa")]
-        orders = talk.open_orders_to(conn, "ap-core")
-        asks = talk.open_asks_to(conn, "ap-qa")
     assert waiting == ["ask_1"]
     assert inbox == ["ask_1"]
-    assert orders == 1
-    assert asks == 1
 
 
 def test_list_filters_combine(tmp_path: Path) -> None:

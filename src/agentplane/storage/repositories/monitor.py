@@ -20,7 +20,6 @@ __all__ = [
     "get_presence",
     "hourly_since",
     "increment_hourly",
-    "increment_tokens",
     "oldest_updated_at",
     "open_alert",
     "open_alerts",
@@ -134,15 +133,6 @@ def increment_hourly(conn: sqlite3.Connection, agent_id: str, hour: str, column:
     if sql is None:
         raise ValueError(f"unsupported hourly column: {column!r}")
     conn.execute(sql, (agent_id, hour))
-
-
-def increment_tokens(conn: sqlite3.Connection, agent_id: str, hour: str, tokens: int) -> None:
-    """Add ``tokens`` to ``tokens_out`` for ``(agent_id, hour)``."""
-    conn.execute(
-        "INSERT INTO activity_hourly (agent_id, hour, tokens_out) VALUES (?, ?, ?) "
-        "ON CONFLICT(agent_id, hour) DO UPDATE SET tokens_out = tokens_out + excluded.tokens_out",
-        (agent_id, hour, int(tokens)),
-    )
 
 
 def hourly_since(conn: sqlite3.Connection, since_hour: str) -> list[dict[str, Any]]:
