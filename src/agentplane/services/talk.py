@@ -44,6 +44,9 @@ def _require_path(state_dir: Path) -> Path:
     return state_dir
 
 
+_ALL_THREADS = 100_000
+
+
 class Talk:
     """Ask, answer and order threads over one plane database."""
 
@@ -306,6 +309,23 @@ class Talk:
             )
 
     # -- moderate -------------------------------------------------------------------------------
+
+    def close_answered(self, actor: str, *, note: str = "") -> list[str]:
+        """Close every answered thread that ``actor`` asked, and return their ids.
+
+        Only the caller's own, a master's too: an answer is for the one who asked to read.
+        """
+        with read_connection(self.state_dir) as conn:
+            waiting = [
+                str(th["thread_id"])
+                for th in repo.list_threads(
+                    conn, agent_id=actor, status="answered", kind=None, limit=_ALL_THREADS
+                )
+                if th["from_agent"] == actor
+            ]
+        for thread_id in waiting:
+            self.close(thread_id, actor, note=note)
+        return waiting
 
     def close(self, thread_id: str, actor: str, *, note: str = "") -> dict[str, Any]:
         with write_connection(self.state_dir) as conn:
