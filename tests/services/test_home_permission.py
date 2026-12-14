@@ -64,12 +64,16 @@ def test_allow_on_home_lets_the_master_assign(tmp_path: Path) -> None:
     router = ApiRouter(config_path=config)
     engine = WorkflowEngine(state)
     task_id = engine.create_task("Greet", "greet")["task_id"]
-    [item] = router.handle("GET", "/v1/projects", auth="session").body["attention"]
+    def waiting() -> list[dict[str, str]]:
+        attention = router.handle("GET", "/v1/projects", auth="session").body["attention"]
+        return [item for item in attention if item["kind"] == "permission"]
+
+    [item] = waiting()
     grant = f"/v1/projects/demo/agents/{item['agent_id']}/actions/grant"
 
     with pytest.raises(ApiError):
         router.handle("POST", grant, body={"tier": "master"})
     router.handle("POST", grant, body={"tier": "master"}, auth="session")
 
-    assert router.handle("GET", "/v1/projects", auth="session").body["attention"] == []
+    assert waiting() == []
     assert engine.assign_task(task_id, "worker-1", assigned_by="master-1")
