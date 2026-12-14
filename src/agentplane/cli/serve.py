@@ -232,7 +232,9 @@ def start_detached(
     spawned = _spawn_detached(cmd, log_path, _daemon_child_env(), stdin_text=code)
     deadline = time.monotonic() + wait_s
     saw_pid = False
-    port_seen_at: float | None = None
+    # Since when daemon.log has been unreadable without a break. One failed read is not
+    # "gone": the banner may still be on its way (tkt_c84f538f63).
+    unreadable_since: float | None = None
     while time.monotonic() < deadline:
         pid = read_daemon_pid(config_path)
         if pid is not None:
@@ -241,10 +243,14 @@ def start_detached(
                 # Pid is written before build_daemon; give the bind more time.
                 deadline = max(deadline, time.monotonic() + _PORT_GRACE_S)
             if port_open(port):
-                port_seen_at = time.monotonic() if port_seen_at is None else port_seen_at
+                now = time.monotonic()
+                if _log_readable(log_path):
+                    unreadable_since = None
+                elif unreadable_since is None:
+                    unreadable_since = now
                 log_gone = (
-                    not _log_readable(log_path)
-                    and time.monotonic() - port_seen_at >= _LOG_UNREADABLE_WAIT_S
+                    unreadable_since is not None
+                    and now - unreadable_since >= _LOG_UNREADABLE_WAIT_S
                 )
                 if _log_ready(log_path, log_offset) or log_gone:
                     if code and link_to is not None:

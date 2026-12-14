@@ -209,6 +209,32 @@ def test_a_deleted_log_does_not_stall_a_start_that_is_up(
         _stop(started.get("pid"))
 
 
+def test_one_failed_log_read_does_not_end_the_wait_for_the_banner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tkt_c84f538f63: a read of daemon.log that fails once, while the banner is still on its
+    # way, must not end the wait. The start returns only when the log stays unreadable.
+    from agentplane.cli import serve
+
+    monkeypatch.setattr(serve, "_log_ready", lambda path, offset: False)
+    monkeypatch.setattr(serve, "_PORT_GRACE_S", 2.0)
+    reads = {"n": 0}
+
+    def fails_every_other_read(path: Path) -> bool:
+        reads["n"] += 1
+        return reads["n"] % 2 == 0
+
+    monkeypatch.setattr(serve, "_log_readable", fails_every_other_read)
+    started = start_detached(
+        port=_free_port(),
+        config_path=tmp_path / "cfg" / "config.toml",
+        interval_s=60.0,
+        wait_s=2.0,
+    )
+
+    assert started["ok"] is False, started
+
+
 def test_detached_daemon_does_not_import_from_the_working_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
