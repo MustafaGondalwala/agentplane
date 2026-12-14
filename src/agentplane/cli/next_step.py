@@ -17,7 +17,12 @@ from typing import Any
 
 from agentplane.domain.pulls import gate2_blockers, is_stale
 from agentplane.services import talk
-from agentplane.services.roles import is_moderator, qa_agent, registered_master
+from agentplane.services.roles import (
+    is_moderator,
+    master_address,
+    qa_agent,
+    registered_master,
+)
 from agentplane.services.task_next import actor_for
 from agentplane.services.workflow import latest_verdicts, pending_reviews
 from agentplane.storage.db import database_file, read_connection
@@ -187,6 +192,9 @@ def _tasks_in(conn: sqlite3.Connection, subject: object) -> list[dict[str, Any]]
 def _receiver_line(conn: sqlite3.Connection, thread: dict[str, Any]) -> Line | None:
     """What the receiver of an open thread does in it; None while its task is being done."""
     tid, me = str(thread["thread_id"]), str(thread["to_agent"])
+    if me == master_address(conn) and agents_repo.get_agent(conn, me) is None:
+        # No agent has this name: a master is the one who can run the command.
+        me = registered_master(conn) or me
     ack = f'reply --thread {tid} --status working --eta <minutes> --body "<plan>"'
     answer = f'reply --thread {tid} --status answered --body "<answer>"'
     if thread["kind"] == "ask":
@@ -464,6 +472,7 @@ def _inbox_lines(conn: sqlite3.Connection, me: str, items: list[dict[str, Any]])
             close = f"thread close --id {tid}"
             lines.append((me, f"{tid} is answered. Close it: {_cmd(me, close)}"))
         elif item["action"] == "reply" and thread is not None:
+            thread = talk.as_receiver(conn, thread, me)
             if thread["to_agent"] != me:
                 lines.append(_unblock_line(thread))
             elif line := _receiver_line(conn, thread):
@@ -474,7 +483,8 @@ def _inbox_lines(conn: sqlite3.Connection, me: str, items: list[dict[str, Any]])
 def _owed_lines(conn: sqlite3.Connection, me: str, skip: set[str]) -> list[Line]:
     """Open threads ``me`` has replied in but still has to answer."""
     lines: list[Line] = []
-    for thread in talk_repo.waiting_threads(conn, me):
+    for row in talk_repo.waiting_threads(conn, me):
+        thread = talk.as_receiver(conn, row, me)
         tid = str(thread["thread_id"])
         if thread["to_agent"] != me or tid in skip:
             continue

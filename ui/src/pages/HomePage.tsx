@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
-import { loadHome } from "../api/client";
-import type { HomeModel, LoadPhase, ProjectSummary } from "../api/types";
+import { grantMaster, loadHome } from "../api/client";
+import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
@@ -30,6 +30,32 @@ function listenerCell(project: ProjectSummary, showAll: boolean): string {
   const total = project.listeners_total + (showAll ? (project.agents_hidden ?? 0) : 0);
   if (total === 0) return "— none";
   return `${project.listeners_up} up / ${total}`;
+}
+
+function AllowButton({ item, onDone }: { item: AttentionItem; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const agent = item.agent_id ?? "";
+  async function allow() {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await grantMaster(item.project, agent);
+      onDone();
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : "Request failed");
+    }
+    setBusy(false);
+  }
+  return (
+    <>
+      <button type="button" class="btn btn--primary" disabled={busy} onClick={allow}>
+        Allow {agent} to lead
+      </button>{" "}
+      <span>It can then assign work, order agents and review.</span>
+      {failed ? <span role="alert"> Not allowed: {failed}</span> : null}
+    </>
+  );
 }
 
 export function HomeView({
@@ -81,6 +107,9 @@ export function HomeView({
                       {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
                     </span>{" "}
                     {item.link ? <a href={item.link}>Open</a> : null}
+                    {item.kind === "permission" && item.agent_id ? (
+                      <AllowButton item={item} onDone={onRetry} />
+                    ) : null}
                   </li>
                 ))}
               </ul>
