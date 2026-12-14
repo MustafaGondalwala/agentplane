@@ -455,6 +455,14 @@ def _choice(value: object, allowed: tuple[str, ...], field: str, errors: list[st
     return value
 
 
+_PLACEHOLDER_RE: Final = re.compile(r"<[^<>\n]+>")
+
+
+def _is_placeholder(text: str) -> bool:
+    """True when the whole text is an angle-bracket placeholder such as <reason>."""
+    return _PLACEHOLDER_RE.fullmatch(text.strip()) is not None
+
+
 def _line(value: object, field: str, errors: list[str]) -> str | None:
     if not isinstance(value, str) or not value.strip() or "\n" in value:
         errors.append(f"{field} must be a non-empty single line")
@@ -645,6 +653,12 @@ def _candidates(value: object, errors: list[str]) -> tuple[KnowledgeCandidate, .
         summary = _summary(item.get("summary"), item_errors)
         if item_errors and "summary" in item_errors[-1]:
             item_errors[-1] = f"candidates[{index}].{item_errors[-1]}"
+        for field, text in (("title", title), ("summary", summary)):
+            if text is not None and _is_placeholder(text):
+                item_errors.append(
+                    f"candidates[{index}].{field} is still the placeholder {text}; "
+                    f"write the real {field}"
+                )
         evidence = _evidence_list(
             item.get("evidence"),
             item_errors,
@@ -680,6 +694,11 @@ def _none_reason(
         errors.append("none_reason must be a non-empty single line")
         return None
     text = reason.strip()
+    if _is_placeholder(text):
+        errors.append(
+            f"none_reason is still the placeholder {text}; say in one line why there is no lesson"
+        )
+        return None
     if len(text) > SUMMARY_MAX:
         errors.append(f"none_reason must be at most {SUMMARY_MAX} characters")
         return None

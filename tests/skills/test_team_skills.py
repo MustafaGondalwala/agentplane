@@ -128,3 +128,12 @@ def test_skill_lines_come_from_the_headers() -> None:
 
     assert [name for name, _ in lines] == list(SKILL_NAMES)
     assert all(when.startswith("Use ") for _, when in lines)
+
+
+def test_test_and_submit_labels_the_empty_form_and_refuses_it_unchanged() -> None:
+    text = skill_text("test-and-submit")
+
+    assert "Empty form, for a task with no lesson only:" in text
+    assert "A placeholder left as it is is refused." in text
+    raw = '{"candidates": [], "none_reason": "<reason>", "used": []}'
+    assert validate_report(json.loads(raw)).errors != ()
