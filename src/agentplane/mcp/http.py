@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -20,14 +22,18 @@ from agentplane.api.goal_body import goal_arguments, goal_status
 from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.project import (
     ResolvedProject,
+    default_config_path,
     get_project,
     knowledge_store,
     resolve_project,
 )
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.talk import HUMAN
+from agentplane.embeddings import query_provider
+from agentplane.embeddings.host import LOCK_NAME, loads_local_model, model_slot
 from agentplane.mcp.tools import MCP_TOOLS
 from agentplane.services import bus, controller, monitor
+from agentplane.services import index as index_service
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack
@@ -48,6 +54,14 @@ from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["MCP_TOOLS", "McpHttpHandler"]
+
+_SEARCH_DEFAULT = 10
+_SEARCH_MAX = 50
+_NO_INDEX = (
+    "No search index for this repository: run `agentplane index` to build one. "
+    "Until then, find code with grep and by reading files."
+)
+_NO_HITS = "No match. Try the words the code uses, or run `agentplane index` to refresh the index."
 
 
 def _jsonrpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -381,6 +395,15 @@ class McpHttpHandler:
                 raise ValueError("candidate not_saved: the suggestion could not be written")
             return {**event, "candidate": outcome}
 
+        if name == "plane_search":
+            limit = args.get("limit")
+            return self._search(
+                resolved.repo_path,
+                str(args.get("query") or ""),
+                module=str(args.get("module") or ""),
+                limit=max(1, min(limit, _SEARCH_MAX)) if type(limit) is int else _SEARCH_DEFAULT,
+            )
+
         if name == "plane_context":
             budget_raw = args.get("budget", 4000)
             budget = int(budget_raw) if isinstance(budget_raw, int) else 4000
@@ -396,3 +419,36 @@ class McpHttpHandler:
             return {"text": built.text, "tokens": built.tokens, "omitted": list(built.omitted)}
 
         raise ValueError(f"unsupported tool/action: {name}.{action}")
+
+    def _search(self, repo: Path, query: str, *, module: str, limit: int) -> dict[str, Any]:
+        """Hits from the repository index. Without an index nothing is created; a note says so.
+
+        Only a loopback model is ever asked to embed the query: a remote endpoint is
+        configured by command line flags, which an MCP call does not have.
+        """
+        if not query.strip():
+            raise ValueError("plane_search requires query")
+        state_dir = repo / ".agentplane"
+        found: dict[str, Any] = {"query": query, "hits": [], "indexed": False, "provider": "none"}
+        if not (state_dir / "index.db").is_file():
+            return {**found, "note": _NO_INDEX}
+        try:
+            provider = query_provider(index_service.stored_providers(state_dir))
+            local = provider is not None and loads_local_model(provider.name)
+            lock_path = (self._config_path or default_config_path()).parent / LOCK_NAME
+            with model_slot(lock_path) if local else nullcontext(True) as free:
+                if not free:
+                    provider = None
+                hits = index_service.search(
+                    state_dir, query, provider=provider, module=module, limit=limit
+                )
+        except sqlite3.Error as exc:
+            raise ValueError(
+                f"the search index could not be read: {exc}; run `agentplane index`"
+            ) from exc
+        found.update(indexed=True, hits=[hit.as_dict() for hit in hits])
+        if provider is not None:
+            found["provider"] = provider.name
+        if not hits:
+            found["note"] = _NO_HITS
+        return found

@@ -38,6 +38,7 @@ def _tool(
     *,
     actions: tuple[str, ...] = (),
     properties: dict[str, Any] | None = None,
+    required: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     props: dict[str, Any] = {}
     if actions:
@@ -47,6 +48,8 @@ def _tool(
     schema: dict[str, Any] = {"type": "object", "properties": props}
     if actions:
         schema["required"] = ["action"]
+    if required:
+        schema["required"] = list(required)
     return {"name": name, "description": description, "inputSchema": schema}
 
 
@@ -171,6 +174,18 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             ),
             "kind": _string("propose: optional. Default gotcha.", enum=KINDS),
         },
+    ),
+    _tool(
+        "plane_search",
+        "Search this repository's index by words, and by meaning when a local model is ready. "
+        "Use it before reading many files. Returns file paths and line ranges, not file text. "
+        "indexed is false when there is no index yet.",
+        properties={
+            "query": _string("What to look for. Words the code uses work best. Required."),
+            "module": _string("Rank this module's files higher."),
+            "limit": {"type": "integer", "description": "Most hits, 1 to 50. Default 10."},
+        },
+        required=("query",),
     ),
     _tool(
         "plane_context",

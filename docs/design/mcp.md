@@ -24,7 +24,7 @@ Both transports refuse requests that do not name a resolvable project (ADR-0003 
 
 Tool names carry the product prefix `plane_` (F29). The origin's `demon_plane_*` names are not used.
 
-The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`, `create_goal`, `list_goals` (`create_goal` records the calling agent as creator; `owner` is who the goal is for and defaults to `human`); `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health` and `plane_context` take no action. Any other action returns an error.
+The table is the design. The actions implemented today are: `plane_ask` `ask`, `reply`, `list`, `close`; `plane_ticket` `list`, `raise_concern`; `plane_task` `list`, `board`, `submit_plan`, `create_goal`, `list_goals` (`create_goal` records the calling agent as creator; `owner` is who the goal is for and defaults to `human`); `plane_bus` `sync`, `publish`; `plane_master` `status`; `plane_knowledge` `propose`; `plane_health`, `plane_context` and `plane_search` take no action. Any other action returns an error.
 
 | Tool | Purpose | Origin tool |
 |---|---|---|
@@ -35,6 +35,7 @@ The table is the design. The actions implemented today are: `plane_ask` `ask`, `
 | `plane_master` | Intake, scope check, tick, controller status. Dispatch is v0.2 (F13) | `demon_plane_master` |
 | `plane_health` | Project health. Same `controller.status` object as `GET /v1/projects/{p}/health`, including that route's `listener_health` and `background_jobs` ports | — |
 | `plane_knowledge` | Publish and propose entries. `propose` keeps the bus event and saves a knowledge candidate (source `mcp`). Required: `title`, `summary`, `evidence` (paths that look like repository files, such as `src/x.py:10-12`); `kind` is optional, default `gotcha`. The result field `candidate` is `saved`, `known` (already recorded) or `not_saved`, which is an error (F22) | `demon_plane_knowledge` |
+| `plane_search` | Search the repository index: `query` (required), `module`, `limit` (1 to 50, default 10). Result: `query`, `hits` (`path`, `start_line`, `end_line`, `symbol`, `module`, `score`, `source`; no file text), `indexed`, `provider`, and a `note` when there is no index or no hit. Keyword search needs no model; a query is embedded only by a loopback model that made the stored vectors, so an `openai-compatible` index is searched by keyword here ([ADR-0006](../adr/0006-semantic-repo-index.md)) | — |
 | `plane_context` | Context pack for one `module`, `role` or `task` inside a token `budget` ([ADR-0005](../adr/0005-context-and-knowledge-store.md)) | — |
 
 Deferred: `plane_improve` (F18), knowledge sweeps that depend on the origin's contract files, and all origin tools in F30–F39 (feature inventory section 2).

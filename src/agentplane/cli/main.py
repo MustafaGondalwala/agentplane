@@ -83,7 +83,7 @@ from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError
-from agentplane.embeddings import get_provider, ollama_ready
+from agentplane.embeddings import get_provider, query_provider
 from agentplane.embeddings.host import (
     LOCK_NAME,
     loads_local_model,
@@ -209,31 +209,6 @@ def _index_allow_remote(
     if flag:
         raise ValueError(_REMOTE_NEEDS_HUMAN)
     return False
-
-
-def _query_provider(
-    stored: set[str],
-    *,
-    allow_remote: bool,
-    openai_base_url: str,
-    openai_api_key: str,
-) -> EmbeddingProvider | None:
-    """The provider that can embed a query for this index, or None for keywords only."""
-    if "ollama" in stored and ollama_ready():
-        return cast(EmbeddingProvider, get_provider("ollama"))
-    if "openai-compatible" in stored and openai_base_url:
-        return cast(
-            EmbeddingProvider,
-            get_provider(
-                "openai-compatible",
-                allow_remote=allow_remote,
-                openai_base_url=openai_base_url,
-                openai_api_key=openai_api_key,
-            ),
-        )
-    if "stub" in stored:
-        return cast(EmbeddingProvider, get_provider("stub"))
-    return None
 
 
 def _knowledge(resolved: ResolvedProject, *, clock: Clock) -> KnowledgeStore:
@@ -1088,11 +1063,14 @@ def _run_command(
         state_dir = repo / ".agentplane"
         # No index yet: say so, and do not create an empty index.db by searching.
         indexed = (state_dir / "index.db").is_file()
-        provider = _query_provider(
-            index_service.stored_providers(state_dir) if indexed else set(),
-            allow_remote=_index_allow_remote(repo, search_resolved, flag=args.allow_remote),
-            openai_base_url=str(args.openai_base_url or ""),
-            openai_api_key=str(args.openai_api_key or ""),
+        provider = cast(
+            "EmbeddingProvider | None",
+            query_provider(
+                index_service.stored_providers(state_dir) if indexed else set(),
+                allow_remote=_index_allow_remote(repo, search_resolved, flag=args.allow_remote),
+                openai_base_url=str(args.openai_base_url or ""),
+                openai_api_key=str(args.openai_api_key or ""),
+            ),
         )
         found: list[dict[str, Any]] = []
         if indexed:

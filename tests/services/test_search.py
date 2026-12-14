@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from agentplane.cli import main as cli
-from agentplane.embeddings import get_provider, host
+from agentplane.embeddings import get_provider, host, providers
 from agentplane.services import index as index_service
 from agentplane.services.index import reciprocal_rank_fusion, search, sync_index
 from agentplane.storage import index_db
@@ -143,8 +143,8 @@ def test_cli_search_takes_the_model_slot(
 ) -> None:
     repo = _mini_repo(tmp_path)
     sync_index(repo, provider=_Meaning())
-    monkeypatch.setattr(cli, "ollama_ready", lambda: True)
-    monkeypatch.setattr(cli, "get_provider", lambda name, **_: _Meaning())
+    monkeypatch.setattr(providers, "ollama_ready", lambda: True)
+    monkeypatch.setattr(providers, "get_provider", lambda name, **_: _Meaning())
     cfg = tmp_path / "cfg" / "config.toml"
     argv = ["--config", str(cfg), "--json", "search", "salutation", str(repo), "--module", "x"]
 
@@ -157,13 +157,13 @@ def test_cli_search_takes_the_model_slot(
 
 
 def test_query_provider_follows_the_index(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "ollama_ready", lambda: False)
+    monkeypatch.setattr(providers, "ollama_ready", lambda: False)
     options = {"allow_remote": False, "openai_base_url": "", "openai_api_key": ""}
 
-    assert cli._query_provider({"ollama"}, **options) is None
-    assert cli._query_provider({"none"}, **options) is None
-    stub = cli._query_provider({"stub"}, **options)
+    assert providers.query_provider({"ollama"}, **options) is None
+    assert providers.query_provider({"none"}, **options) is None
+    stub = providers.query_provider({"stub"}, **options)
     assert stub is not None and stub.name == "stub"
     options["openai_base_url"] = "http://127.0.0.1:9/v1"
-    remote = cli._query_provider({"openai-compatible"}, **options)
+    remote = providers.query_provider({"openai-compatible"}, **options)
     assert remote is not None and remote.name == "openai-compatible"

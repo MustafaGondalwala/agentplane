@@ -432,6 +432,34 @@
       }
     },
     {
+      "name": "plane_search",
+      "description": "Search this repository's index by words, and by meaning when a local model is ready. Use it before reading many files. Returns file paths and line ranges, not file text. indexed is false when there is no index yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "What to look for. Words the code uses work best. Required."
+          },
+          "module": {
+            "type": "string",
+            "description": "Rank this module's files higher."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Most hits, 1 to 50. Default 10."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Your registered agent id. Required unless the session is already bound to an agent."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
       "name": "plane_context",
       "description": "Build a budgeted context pack for a module, role, or task.",
       "inputSchema": {

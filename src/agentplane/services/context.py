@@ -69,6 +69,7 @@ _log = logging.getLogger(__name__)
 _DISPLAY: tuple[str, ...] = (
     "rules",
     "overview",
+    "search",
     "module",
     "knowledge",
     "open-work",
@@ -145,6 +146,7 @@ def pack(
     bodies = {
         "rules": _rules(root),
         "overview": project_overview(root),
+        "search": _search_hint(root, agent),
         "module": _module_body(loaded, modules, kind, value, tasks),
         "knowledge": _knowledge(
             root,
@@ -272,6 +274,20 @@ def _rules(root: Path) -> str:
     except (OSError, UnicodeError) as exc:
         _log.warning("AGENTS.md unreadable at %s: %s", path, exc)
         return ""
+
+
+def _search_hint(root: Path, agent: str) -> str:
+    """Tell the agent to search the index before reading many files, or that there is none."""
+    if not (root / ".agentplane" / "index.db").is_file():
+        return (
+            "No search index for this repository yet: `agentplane index` builds one. "
+            "Until then, find code with grep."
+        )
+    return (
+        "Search before reading many files: MCP tool plane_search, or "
+        f'`agentplane --as {shlex.quote(agent)} search "<words>"`. '
+        "Then open only the lines it names."
+    )
 
 
 def _read_modules(root: Path) -> ModuleMap | str:
@@ -767,6 +783,7 @@ def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
         ("knowledge", 0),
         ("module", 0),
         ("overview", 0),
+        ("search", 0),
         ("rules", 0),
         ("handoffs", 0),
         ("open-work", 0),

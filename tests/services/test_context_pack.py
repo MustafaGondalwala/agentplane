@@ -892,3 +892,35 @@ def test_a_small_budget_never_cuts_a_context_command(budget: int) -> None:
     assert len(text) <= budget * 4
     for section in re.findall(r"--section ([\w-]+)", text):
         assert section in _DISPLAY, section
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_the_pack_and_the_session_start_say_how_to_search(tmp_path: Path, indexed: bool) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    if indexed:
+        (root / ".agentplane" / "index.db").write_bytes(b"")
+    state = tmp_path / "state"
+    with write_connection(state) as conn:
+        sessions.bind_session(conn, "sess-1", "worker-1", runtime="cli", now=_NOW)
+    started = for_session_start("sess-1", root=root, state_dir=state)
+    assert started is not None
+    section = pack("worker-1", role="coding", section="search", root=root, state_dir=state)
+
+    if indexed:
+        assert "Search before reading many files: MCP tool plane_search" in section.text
+        assert '`agentplane --as worker-1 search "<words>"`' in section.text
+    else:
+        assert "No search index for this repository yet" in section.text
+        assert "plane_search" not in section.text
+    assert section.text.strip() in started.text
+
+
+def test_a_small_budget_names_the_search_section_it_left_out(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules\n" * 50)
+
+    tight = pack("worker-1", module="cards", budget=40, root=root, state_dir=tmp_path / "state")
+
+    assert "search" in tight.omitted
+    assert tight.tokens <= 40
