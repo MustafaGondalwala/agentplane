@@ -134,6 +134,7 @@ def test_test_and_submit_labels_the_empty_form_and_refuses_it_unchanged() -> Non
     text = skill_text("test-and-submit")
 
     assert "Empty form, for a task with no lesson only:" in text
-    assert "A placeholder left as it is is refused." in text
+    assert "The lesson report refuses `<reason>` left as it is." in text
+    assert "submit-work does not check them." in text
     raw = '{"candidates": [], "none_reason": "<reason>", "used": []}'
     assert validate_report(json.loads(raw)).errors != ()

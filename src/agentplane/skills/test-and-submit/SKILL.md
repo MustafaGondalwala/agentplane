@@ -22,7 +22,7 @@ agentplane --as <your-id> task show --id <task>
 
 3. Hand the work in. List every changed file after --files, separated by spaces. If you learned something, do not use this command: use the lesson command in hand-over-knowledge instead.
 
-Only when you have no lesson, use the empty form below, and replace `<reason>` with one line saying why there is no lesson. A placeholder left as it is is refused. Every `<...>` value in this command must be replaced with your own text. You can submit only once.
+Only when you have no lesson, use the empty form below, and replace `<reason>` with one line saying why there is no lesson. The lesson report refuses `<reason>` left as it is. The other `<...>` values in the command are yours to fill in; submit-work does not check them. You can submit only once.
 
 Empty form, for a task with no lesson only: `{"candidates": [], "none_reason": "<reason>", "used": []}`
 
