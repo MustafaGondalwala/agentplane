@@ -272,3 +272,12 @@ def test_sweep_flags_entries_on_a_database_that_never_indexed(tmp_path: Path) ->
     root = tmp_path / "empty-repo"
     root.mkdir()
     assert len(fresh.sweep_evidence(root)) == 1
+
+
+def test_append_entries_writes_all_of_them_or_none(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(KnowledgeError, match="600"):
+        store.append_entries([_entry(), _entry(id="two", summary="x" * 601)])
+    assert store.entry_ids() == set()
+    store.append_entries([_entry(), _entry(id="two")])
+    assert store.entry_ids() == {"gotcha-v1", "two"}
