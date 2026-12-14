@@ -65,6 +65,9 @@ class PullService:
 
         A new link without a state is a draft, so it cannot pass Gate 2 by omission.
         A new head has not been built yet: its CI is ``pending`` unless ``ci`` is given.
+
+        When QA already passed and named this head, the verdict is applied to it. When it
+        named no head or another one, the tester is told and the result has a ``notice``.
         """
         _check_number(number)
         if state and state not in PR_STATES:
@@ -99,11 +102,16 @@ class PullService:
                 task_id=task_id,
                 payload={"number": number},
             )
+            notice = None
+            if task["state"] in ("in_review", "final_gate"):
+                new_head = head != old.get("head_sha")
+                notice = _settle_qa(conn, task, number, by=by, tell=new_head, now=now)
             if task["state"] == "in_review":
                 from agentplane.services.workflow import maybe_open_gate2
 
                 maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
-        return self.records(task_id)
+        result = self.records(task_id)
+        return {**result, "notice": notice} if notice else result
 
     def verdict(
         self, task_id: str, number: int, *, verdict: str, head_sha: str, by: str
@@ -130,21 +138,12 @@ class PullService:
                     f"verdict is for head {head_sha!r} but PR #{number} is linked at "
                     f"{row['head_sha']!r}; link the current head first"
                 )
-            if head_sha.strip() != matched:
-                ambiguous = [
-                    f"#{other['number']}@{other['head_sha']}"
-                    for other in pulls_repo.list_for_task(conn, task_id)
-                    if int(other["number"]) != number
-                    and other.get("state") != "closed"
-                    and (resolved := resolve_head_sha(head_sha, str(other.get("head_sha") or "")))
-                    is not None
-                    and resolved != matched
-                ]
-                if ambiguous:
-                    raise ValueError(
-                        f"head {head_sha.strip()!r} is ambiguous across linked PRs "
-                        f"(#{number}@{matched}, {', '.join(ambiguous)}); pass the full head SHA"
-                    )
+            ambiguous = _other_heads(conn, task_id, number, head_sha, matched)
+            if ambiguous:
+                raise ValueError(
+                    f"head {head_sha.strip()!r} is ambiguous across linked PRs "
+                    f"(#{number}@{matched}, {', '.join(ambiguous)}); pass the full head SHA"
+                )
             pulls_repo.set_verdict(
                 conn, task_id, number, verdict=verdict, head_sha=matched, by=by, now=now
             )
@@ -165,6 +164,84 @@ class PullService:
                 maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
         log.debug("QA %s on #%s of %s", verdict, number, task_id)
         return self.records(task_id)
+
+
+def _other_heads(
+    conn: sqlite3.Connection, task_id: str, number: int, given: str, matched: str
+) -> list[str]:
+    """Open pull requests whose different head a short ``given`` sha also names."""
+    if given.strip() == matched:
+        return []
+    return [
+        f"#{other['number']}@{other['head_sha']}"
+        for other in pulls_repo.list_for_task(conn, task_id)
+        if int(other["number"]) != number
+        and other.get("state") != "closed"
+        and resolve_head_sha(given, str(other.get("head_sha") or "")) not in (None, matched)
+    ]
+
+
+def _settle_qa(
+    conn: sqlite3.Connection,
+    task: dict[str, Any],
+    number: int,
+    *,
+    by: str,
+    tell: bool,
+    now: str,
+) -> str | None:
+    """Give a linked head the QA pass that named it, or report that it has no verdict.
+
+    Returns the report, and with ``tell`` also sends it to the tester. A verdict for
+    another head is never applied.
+    """
+    from agentplane.services.workflow import latest_qa_test, required_reviewer
+
+    task_id = str(task["task_id"])
+    row = pulls_repo.get_pull(conn, task_id, number)
+    if row is None or row["state"] == "closed" or not row["head_sha"]:
+        return None
+    if row["qa_verdict"] and not is_stale(row):
+        return None
+    passed = latest_qa_test(conn, task_id)
+    if passed.get("verdict") != "pass":
+        return None
+    head = str(row["head_sha"])
+    named = str(passed.get("head_sha") or "")
+    matched = resolve_head_sha(named, head)
+    if matched and not _other_heads(conn, task_id, number, named, matched):
+        pulls_repo.set_verdict(
+            conn,
+            task_id,
+            number,
+            verdict="PASS",
+            head_sha=matched,
+            by=str(passed["reviewer"]),
+            now=now,
+        )
+        return None
+    tester = required_reviewer(conn, task, "qa_test")
+    if tester:
+        todo = (
+            f"{tester} must test it and run: agentplane --as {tester} task pr-verdict "
+            f"--id {task_id} --number {number} --head {head} --verdict <PASS|FAIL>"
+        )
+    else:
+        todo = f"name a tester first: agentplane task reassign --id {task_id} --qa <agent>"
+    notice = f"PR #{number} at {head} has no QA verdict; {todo}"
+    if tell:
+        bus.publish(
+            conn,
+            channel="qa",
+            from_agent=by,
+            to_agent=tester or master_address(conn),
+            kind="qa.verdict_missing",
+            summary=notice,
+            now=now,
+            task_id=task_id,
+            payload={"number": number, "head_sha": head, "wake": True},
+        )
+    return notice
 
 
 def _check_number(number: int) -> None:
