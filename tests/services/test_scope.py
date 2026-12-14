@@ -692,3 +692,56 @@ def test_merged_pr_still_checks_agents_branch_commits_outside_plan(tmp_path: Pat
 
     with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py"):
         _from(flow, tid, own, ["src/a.py"])
+
+
+def test_merged_pr_checks_branch_predating_approval_and_branch_named_master(
+    tmp_path: Path,
+) -> None:
+    from agentplane.services.pulls import PullService
+    from agentplane.services.scope import head_of
+
+    # Case 1: worktree branch predates approval head
+    (tmp_path / "case1").mkdir()
+    repo = _project(tmp_path / "case1")
+    own = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "older-work", str(own))
+
+    _write(repo, "other.py")
+    _git(repo, "add", "other.py")
+    _git(repo, "commit", "-q", "-m", "main moves on before approval")
+
+    flow, tid = _task(repo)
+    _write(own, "src/b.py")
+    _git(own, "add", "src/b.py")
+    _git(own, "commit", "-q", "-m", "unplanned commit on older branch")
+
+    _write(repo, "src/a.py")
+    _git(repo, "add", "src/a.py")
+    _git(repo, "commit", "-q", "-m", "planned main commit")
+    pr_sha = head_of(repo)[1]
+    assert pr_sha is not None
+    PullService(repo / ".agentplane").link(tid, 8, by="dev", head_sha=pr_sha, state="merged")
+
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py"):
+        _from(flow, tid, own, ["src/a.py"])
+
+    # Case 2: worktree branch named "master"
+    (tmp_path / "case2").mkdir()
+    repo2 = _project(tmp_path / "case2")
+    own2 = repo2 / ".worktrees" / "dev"
+    _git(repo2, "worktree", "add", "-q", "-b", "master", str(own2))
+    flow2, tid2 = _task(repo2)
+
+    _write(own2, "src/b.py")
+    _git(own2, "add", "src/b.py")
+    _git(own2, "commit", "-q", "-m", "unplanned commit on master branch")
+
+    _write(repo2, "src/a.py")
+    _git(repo2, "add", "src/a.py")
+    _git(repo2, "commit", "-q", "-m", "planned main commit")
+    pr2_sha = head_of(repo2)[1]
+    assert pr2_sha is not None
+    PullService(repo2 / ".agentplane").link(tid2, 9, by="dev", head_sha=pr2_sha, state="merged")
+
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/b\.py"):
+        _from(flow2, tid2, own2, ["src/a.py"])

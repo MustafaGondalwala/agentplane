@@ -521,11 +521,11 @@ def check_submission(
     if merged is not None:
         files = set(merged[0])
         commits_checked = merged[1]
-        if head_of(own)[0] not in ("main", "master"):
+        if own != repo_root or head_of(own)[0] not in ("main", "master"):
             own_found = _new_changes(own, baseline)
-            if own_found is not None:
-                files |= own_found[0]
-                commits_checked = commits_checked and own_found[1]
+            if own_found is None or not own_found[1]:
+                raise ValueError(f"cannot check the changed files in {own}; nothing was submitted.")
+            files |= own_found[0]
         seen: dict[Path, tuple[set[str], bool]] = {own: (files, commits_checked)}
         root = own
     else:
