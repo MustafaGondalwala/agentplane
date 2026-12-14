@@ -835,10 +835,11 @@ def test_merged_work_without_a_linked_pull_request_is_refused(tmp_path: Path) ->
     assert "link-pr --id" in _refused(flow, tid, ["src/a.py"])
 
 
-def test_work_in_a_worktree_that_is_not_checked_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("place", ["repo/.worktrees/elsewhere", "sibling"])
+def test_work_in_a_worktree_that_is_not_checked_is_refused(tmp_path: Path, place: str) -> None:
     repo = _project(tmp_path)
     flow, tid = _task(repo)
-    tree = repo / ".worktrees" / "elsewhere"
+    tree = tmp_path / place
     _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
     _write(tree, "src/a.py")
     _write(tree, "src/unplanned.py")
