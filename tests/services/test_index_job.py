@@ -125,7 +125,7 @@ def test_job_refreshes_only_an_existing_changed_index(tmp_path: Path) -> None:
         lock_path=tmp_path / host.LOCK_NAME, clock=lambda: now[0], pressure=lambda: False
     )
     job.refresh(repo)
-    job.wait()
+    job.wait(timeout=30.0)
     assert not (repo / ".agentplane" / "index.db").exists()
 
     sync_index(repo, provider=StubEmbeddingProvider())

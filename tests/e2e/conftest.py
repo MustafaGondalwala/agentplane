@@ -119,5 +119,5 @@ def plane(
 def dead_pid() -> int:
     """The pid of a process that has already exited."""
     proc = subprocess.Popen([sys.executable, "-c", ""])
-    proc.wait()
+    proc.wait(timeout=30.0)
     return proc.pid
