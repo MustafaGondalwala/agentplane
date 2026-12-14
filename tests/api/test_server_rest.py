@@ -665,13 +665,14 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
         assert out["error"]["message"] == f"{flag} must be true or false"
 
     status, out = submit(steps=["free text"])
-    assert (status, out["gate"]) == (200, None)
-    assert any("step must be an object" in e for e in out["validation"]["errors"])
+    assert (status, out["error"]["code"]) == (422, "plan_refused")
+    assert out["error"]["details"]["plan_id"]
+    assert any("step must be an object" in e for e in out["error"]["details"]["errors"])
 
     bad = {"file": "mod.py", "action": "test", "where": "after `gone`", "what": "x"}
     status, out = submit(steps=[{**bad, "how": "mod.py:1-9", "check": "pytest"}])
-    assert out["gate"] is None
-    assert out["validation"]["errors"] == [
+    assert status == 422
+    assert out["error"]["details"]["errors"] == [
         "step 1: where anchor not in the symbol map: gone",
         "step 1: how range 1-9 is outside mod.py (2 lines)",
     ]
