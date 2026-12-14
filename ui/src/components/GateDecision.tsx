@@ -43,6 +43,7 @@ export function GateDecision({
   else if (blockers.length > 0) approveReason = blockers.join("; ");
   else if (notReady) approveReason = "Gate 2 is not ready.";
   const head = expectedHead(records);
+  const reasonId = `gate-${gate}-reason`;
 
   return (
     <section class="stack" aria-labelledby="gate-decision-heading">
@@ -54,7 +55,7 @@ export function GateDecision({
         {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
       </p>
       {noPrs ? <p class="muted">No pull request is linked to this task.</p> : null}
-      {approveReason && gate === 2 ? <p class="banner banner--warn">▲ {approveReason}</p> : null}
+      {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {approveReason}</p> : null}
       <div class="cluster">
         {CHOICES.map((item) => {
           const disabled = unknown || (item.decision === "approved" && approveReason !== null);
@@ -64,6 +65,7 @@ export function GateDecision({
               type="button"
               class={item.tone === "danger" ? "btn btn--danger" : "btn btn--primary"}
               disabled={disabled}
+              aria-describedby={item.decision === "approved" && approveReason && gate === 2 ? reasonId : undefined}
               onClick={() => {
                 setError(null);
                 setChoice(item);

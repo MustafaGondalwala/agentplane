@@ -6,6 +6,11 @@ the CLI prints. It names the actor, not "you": a board is read by every agent.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from agentplane.domain.pulls import is_stale
+
 _ACTION = {
     "intake": "assigns an owner",
     "assigned": "writes the plan",
@@ -49,3 +54,30 @@ def next_action_for(
     if state in ("assigned", "planning", "in_progress") and not worker:
         return ""
     return f"{actor} {_ACTION[state]}"
+
+
+def held_action(records: Sequence[Mapping[str, Any]], *, worker: str, tester: str) -> str:
+    """Who must do what before Gate 2, when a task's pull requests hold it; else empty.
+
+    One thing at a time: a failure the worker fixes, then a test, then marking it ready.
+    """
+    counted = [record for record in records if record["state"] != "closed"]
+    if records and not counted:
+        return f"Waiting for {worker} to link an open pull request."
+    for record in counted:
+        name = f"pull request #{record['number']}"
+        if record["ci_status"] == "fail":
+            return f"Waiting for {worker} to fix the failing CI of {name}."
+        verdict = record.get("qa_verdict")
+        if verdict and not is_stale(record) and verdict != "PASS":
+            return f"Waiting for {worker} to fix {name}: it failed QA."
+    for record in counted:
+        name = f"pull request #{record['number']}"
+        if not record.get("qa_verdict"):
+            return f"Waiting for {tester} to test {name}."
+        if is_stale(record):
+            return f"Waiting for {tester} to test {name} again: it changed after the last test."
+    for record in counted:
+        if record["state"] == "draft":
+            return f"Waiting for {worker} to mark pull request #{record['number']} ready."
+    return ""

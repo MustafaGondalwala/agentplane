@@ -168,6 +168,12 @@ textarea {
   color: var(--text-muted);
 }
 
+/* A blocked main button must not look like the one to press, and its label must stay readable. */
+.btn--primary:disabled {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
 .chip[aria-pressed="true"] {
   background: var(--surface-2);
   font-weight: 600;
