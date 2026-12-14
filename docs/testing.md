@@ -254,6 +254,8 @@ Mac, run it when pressure is normal.
 - Quarantine lasts at most 14 days. After that the test is fixed or deleted.
 - Any ap-qa verdict that relies on a quarantined test names the test and its issue.
 
+- Every test has a time limit (`tests/conftest.py`): 120 seconds, or `AGENTPLANE_TEST_TIMEOUT` seconds. A test that runs longer fails with its name and a stack, so one blocked wait does not hang the whole run. To find a slow or stuck test, run the suite with `AGENTPLANE_TEST_TIMEOUT=2`; every test that takes longer than two seconds is then named. Waits in tests always carry a timeout (`proc.wait(timeout=...)`, `thread.join(timeout=...)`, `barrier.wait(timeout=...)`).
+
 ## 13. CI matrix and required checks for `main`
 
 Every pull request and push to `main` runs one job, `check`, on Linux with Python 3.11: ruff, format check, mypy,

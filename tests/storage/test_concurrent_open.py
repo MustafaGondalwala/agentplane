@@ -23,10 +23,14 @@ def _open_and_write(
     state_dir: Path, key: str, barrier: threading.Barrier, errors: list[str]
 ) -> None:
     try:
-        barrier.wait()
+        barrier.wait(timeout=30.0)
         with write_connection(state_dir) as conn:
             set_setting(conn, key, key, now="t")
-    except (sqlite3.Error, OSError) as exc:  # collected and asserted below, never swallowed
+    except (
+        sqlite3.Error,
+        OSError,
+        threading.BrokenBarrierError,
+    ) as exc:  # collected and asserted below, never swallowed
         errors.append(f"{key}: {type(exc).__name__}: {exc}")
 
 

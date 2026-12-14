@@ -391,7 +391,7 @@ def test_signal_stops_the_foreground_daemon(tmp_path: Path, signum: int) -> None
     finally:
         if proc.poll() is None:
             proc.kill()
-            proc.wait()
+            proc.wait(timeout=5.0)
 
 
 def test_detach_spawn_works_when_the_log_lands_on_fd_3(tmp_path: Path) -> None:
