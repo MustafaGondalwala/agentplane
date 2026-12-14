@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestJson } from "./client";
+import { LOAD_NOT_ANSWERED, SAVE_NOT_ANSWERED, SIGNED_OUT, requestJson } from "./client";
 
 function stubFetch() {
   const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
@@ -44,3 +44,49 @@ describe("requestJson CSRF header", () => {
     expect((fetch.mock.calls[1]?.[1] as { headers: Record<string, string> }).headers["X-AgentPlane-CSRF"]).toBe("token-2");
   });
 });
+
+describe("messages a page shows when the daemon cannot answer", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("does not mention a decision when a page only fails to load", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    for (const init of [{}, { method: "GET" }]) {
+      await expect(requestJson("/v1/projects", init)).rejects.toMatchObject({
+        message: LOAD_NOT_ANSWERED,
+        code: "daemon_unavailable",
+        status: 0,
+      });
+    }
+    expect(LOAD_NOT_ANSWERED).toBe("The daemon is not answering. Start it again, then press Retry.");
+  });
+
+  it("says a decision may not have been saved when sending it gets no answer", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(
+      requestJson("/v1/projects/core/gates/gate_1/actions/decide", { method: "POST", body: {} }),
+    ).rejects.toMatchObject({ message: SAVE_NOT_ANSWERED, code: "daemon_unavailable", status: 0 });
+    expect(SAVE_NOT_ANSWERED).toBe(
+      "The daemon is not answering. Your decision may not have been saved. Reload to check.",
+    );
+  });
+
+  it("tells a signed-out person how to get a new link, not the server's session text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: "unauthorized", message: "invalid or expired session" } }), {
+          status: 401,
+        }),
+      ),
+    );
+    await expect(requestJson("/v1/projects")).rejects.toMatchObject({
+      message: SIGNED_OUT,
+      status: 401,
+    });
+    expect(SIGNED_OUT).toContain("You are signed out because the daemon restarted or the session ended.");
+    expect(SIGNED_OUT).toContain("agentplane serve --detach");
+  });
+});
+

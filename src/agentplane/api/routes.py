@@ -736,6 +736,21 @@ class ApiRouter:
             return {"goal": svc.create_goal(created_by=creator, **fields)}
         raise NotFoundError(f"unknown goals route: {method} /goals")
 
+    def _with_listener_note(self, state_dir: Path, task: dict[str, Any]) -> dict[str, Any]:
+        """Append ``(<assignee> is not listening)`` on in-progress tasks when listener is down."""
+        if task.get("state") != "in_progress":
+            return task
+        assignee = str(task.get("assignee") or "").strip()
+        if not assignee:
+            return task
+        health = self._listener_health(state_dir)
+        if health is None or str(health.state(assignee).get("health") or "down") == "up":
+            return task
+        note = f"({assignee} is not listening)"
+        next_action = str(task.get("next_action") or "").strip()
+        task["next_action"] = f"{next_action} {note}".strip() if next_action else note
+        return task
+
     def _handle_tasks(
         self,
         svc: WorkflowEngine,
@@ -748,13 +763,14 @@ class ApiRouter:
     ) -> dict[str, Any]:
         if tail == ["tasks"]:
             if method == "GET":
+                tasks = svc.list_tasks(
+                    state=_first_qs(qs, "state"),
+                    assignee=_first_qs(qs, "assignee"),
+                    goal_id=_first_qs(qs, "goal_id"),
+                    limit=_clamp_limit(qs),
+                )
                 return {
-                    "tasks": svc.list_tasks(
-                        state=_first_qs(qs, "state"),
-                        assignee=_first_qs(qs, "assignee"),
-                        goal_id=_first_qs(qs, "goal_id"),
-                        limit=_clamp_limit(qs),
-                    ),
+                    "tasks": [self._with_listener_note(svc.state_dir, t) for t in tasks],
                     "next": None,
                 }
             if method == "POST":
@@ -771,7 +787,7 @@ class ApiRouter:
                     )
                 }
         if len(tail) == 2 and method == "GET":
-            task = svc.get_task(tail[1])
+            task = self._with_listener_note(svc.state_dir, svc.get_task(tail[1]))
             task["usage"] = usage.for_task(svc.state_dir, tail[1], clock=self._clock)
             return {"task": task}
         if len(tail) >= 3 and tail[2] == "pulls":

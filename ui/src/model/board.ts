@@ -16,7 +16,7 @@ export const COLUMN_LABEL: Record<(typeof BOARD_COLUMNS)[number], string> = {
   intake: "Intake",
   plan: "Plan",
   gate1: "Gate 1",
-  dev: "Dev",
+  dev: "Approved / in work",
   rev_qa: "Rev/QA",
   gate2: "Gate 2",
   done: "Done",
@@ -48,7 +48,7 @@ export function stageName(state: TaskState): string {
   if (state === "plan_review") return "Gate 1";
   if (state === "final_gate") return "Gate 2";
   if (state === "in_review") return "Rev/QA";
-  if (state === "in_progress") return "Dev";
+  if (state === "in_progress") return "Approved / in work";
   if (state === "planning") return "Plan";
   if (state === "done") return "Done";
   return "Intake";
