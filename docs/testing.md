@@ -33,6 +33,15 @@ Rules of thumb:
   are typed exceptions).
 - The e2e layer stays small. Each scenario must be something a human would notice if it broke.
 
+## The module quiz
+
+A new chat should be able to answer the module quiz from its context pack (release check A2). This repository's
+quiz is a test fixture, so pass it by name; `.agentplane/quiz.toml` is local to one machine and not tracked:
+
+```sh
+agentplane quiz --quiz tests/fixtures/quiz/agentplane.toml
+```
+
 ## 3. Tooling
 
 - Runner: `pytest` with `pytest-cov` (branch coverage on).
