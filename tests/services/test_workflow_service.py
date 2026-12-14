@@ -716,3 +716,116 @@ def test_a_revised_plan_can_add_a_file_inside_the_assigned_paths(tmp_path: Path)
 
     approved = wf.decide_gate(second["gate"]["gate_id"], decision="approved", decided_by="human")
     assert approved["task"]["owned_paths"] == ["src/x.py", "tests/test_x.py"]
+
+
+def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: Path) -> None:
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+
+    # 1) Cancel during Gate 1 closes the pending Gate 1 and refuses later decision
+    t1 = wf.create_task("Gate 1 cancel", "Cancel during plan_review")["task_id"]
+    wf.assign_task(t1, "ap-core", assigned_by="human")
+    p1 = wf.submit_plan(
+        t1,
+        author="ap-core",
+        summary="Plan for t1",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    g1_id = p1["gate"]["gate_id"]
+    wf.cancel_task(t1, "no longer needed", actor="human")
+    assert wf.get_task(t1)["state"] == "cancelled"
+    assert wf.get_task(t1)["gates"][0]["status"] == "cancelled"
+    with pytest.raises(ValueError, match="already decided"):
+        wf.decide_gate(g1_id, decision="approved", decided_by="human")
+    assert wf.get_task(t1)["state"] == "cancelled"
+
+    # 2) Blocking a task with a pending gate refuses gate decision without changing task/gate
+    t2 = wf.create_task("Gate 1 block", "Block during plan_review")["task_id"]
+    wf.assign_task(t2, "ap-core", assigned_by="human")
+    p2 = wf.submit_plan(
+        t2,
+        author="ap-core",
+        summary="Plan for t2",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    g2_id = p2["gate"]["gate_id"]
+    wf.block_task(t2, "waiting on dependency", actor="human")
+    with pytest.raises(ValueError, match="cannot decide Gate 1"):
+        wf.decide_gate(g2_id, decision="approved", decided_by="human")
+    assert wf.get_task(t2)["state"] == "blocked"
+    assert wf.get_task(t2)["gates"][0]["status"] == "pending"
+
+    # 3) Cancel during Gate 2 closes the pending Gate 2
+    t3 = wf.create_task("Gate 2 cancel", "Cancel during final_gate")["task_id"]
+    wf.assign_task(t3, "ap-core", assigned_by="human")
+    p3 = wf.submit_plan(
+        t3,
+        author="ap-core",
+        summary="Plan for t3",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(p3["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        t3,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    wf.submit_review(t3, "human", kind="code_review", verdict="pass", summary="ok")
+    qa_res = wf.submit_review(t3, "human", kind="qa_test", verdict="pass", summary="ok")
+    g3_id = qa_res["gate"]["gate_id"]
+    assert wf.get_task(t3)["state"] == "final_gate"
+    wf.cancel_task(t3, "superseded", actor="human")
+    assert wf.get_task(t3)["state"] == "cancelled"
+    gates_t3 = {g["gate_id"]: g for g in wf.get_task(t3)["gates"]}
+    assert gates_t3[g3_id]["status"] == "cancelled"
+    with pytest.raises(ValueError, match="already decided"):
+        wf.decide_gate(g3_id, decision="approved", decided_by="human")
+    assert wf.get_task(t3)["state"] == "cancelled"
+
+    # 4) Blocking during Gate 2 refuses Gate 2 decision without changing task/gate
+    t4 = wf.create_task("Gate 2 block", "Block during final_gate")["task_id"]
+    wf.assign_task(t4, "ap-core", assigned_by="human")
+    p4 = wf.submit_plan(
+        t4,
+        author="ap-core",
+        summary="Plan for t4",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(p4["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        t4,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    wf.submit_review(t4, "human", kind="code_review", verdict="pass", summary="ok")
+    qa4 = wf.submit_review(t4, "human", kind="qa_test", verdict="pass", summary="ok")
+    g4_id = qa4["gate"]["gate_id"]
+    wf.block_task(t4, "freeze", actor="human")
+    with pytest.raises(ValueError, match="cannot decide Gate 2"):
+        wf.decide_gate(g4_id, decision="approved", decided_by="human")
+    assert wf.get_task(t4)["state"] == "blocked"
+    gates_t4 = {g["gate_id"]: g for g in wf.get_task(t4)["gates"]}
+    assert gates_t4[g4_id]["status"] == "pending"

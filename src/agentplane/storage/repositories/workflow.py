@@ -636,6 +636,24 @@ def decide_gate_row(
     )
 
 
+def close_pending_gates(
+    conn: sqlite3.Connection,
+    task_id: str,
+    *,
+    status: str,
+    decided_by: str,
+    decision_note: str | None,
+    decided_at: str,
+) -> int:
+    """Close any pending gates for ``task_id`` and return the number updated."""
+    cur = conn.execute(
+        "UPDATE gates SET status = ?, decided_by = ?, decision_note = ?, decided_at = ? "
+        "WHERE task_id = ? AND status = 'pending'",
+        (status, decided_by, decision_note, decided_at, task_id),
+    )
+    return int(cur.rowcount)
+
+
 # ---- reviews and review events ---------------------------------------------------------------
 
 
