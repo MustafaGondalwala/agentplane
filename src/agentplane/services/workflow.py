@@ -240,6 +240,17 @@ def latest_verdicts(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
     return latest
 
 
+def latest_qa_test(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
+    """The last ``qa_test`` record since the work was last submitted; empty when none."""
+    seq = repo.ready_for_review_seq(conn, task_id)
+    latest: dict[str, Any] = {}
+    for raw in repo.review_payloads_after(conn, task_id, seq):
+        payload = _loads_dict(raw)
+        if payload.get("kind") == "qa_test":
+            latest = payload
+    return latest
+
+
 _REVIEW_VERBS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
 
 
@@ -1319,7 +1330,14 @@ class WorkflowEngine:
                 summary=f"{kind} {verdict} on {task_id} by {reviewer}: {summary.strip()}",
                 now=now,
                 task_id=task_id,
-                payload={"review_id": rid, "kind": kind, "verdict": verdict},
+                # The head is kept so that a pull request linked later can get the verdict.
+                payload={
+                    "review_id": rid,
+                    "kind": kind,
+                    "verdict": verdict,
+                    "reviewer": reviewer,
+                    "head_sha": (head_sha or "").strip() if kind == "qa_test" else "",
+                },
             )
 
             gate_dict: dict[str, Any] | None = None

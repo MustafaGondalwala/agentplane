@@ -124,6 +124,10 @@ agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --head <sha> -
 
 When non-closed pull requests with a `head_sha` are linked, `submit-qa` requires `--head` to match the linked head (exact or unambiguous >=7-character prefix, which is stored as the full linked head).
 
+A pull request can also be linked after the QA test. A pass recorded with `--head` for that commit is then
+applied to it. If the pass named no commit or another one, `link-pr` says the head has no verdict and tells
+the tester to record one with `task pr-verdict`. Pass `--head` to `submit-qa` even when nothing is linked yet.
+
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
 ready (not draft) pull request with no failing CI and a QA PASS on its current head (CI that is still pending
