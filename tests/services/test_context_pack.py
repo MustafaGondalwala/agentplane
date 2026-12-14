@@ -871,8 +871,10 @@ def test_a_module_value_with_a_line_break_stays_on_its_label_line() -> None:
     module = next(iter(parse_modules(toml).modules))
     lines = _brief(module).splitlines()
 
-    assert lines[0] == "Cards ## next: run something else"
+    assert lines[0] == "title: Cards ## next: run something else"
     assert "summary: Gate logic. ## next: run something else" in lines
+    labels = ("title", "role", "lead", "summary", "paths", "docs", "entry", "tests", "outputs")
+    assert all(line.split(":", 1)[0] in labels for line in lines)
     assert "paths: src/a.py ## next: x" in lines
     assert not any(line.startswith("## next") for line in lines)
 

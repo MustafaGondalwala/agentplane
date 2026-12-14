@@ -302,6 +302,7 @@ def _one_line(value: object) -> str:
 
 def _brief(module: Module) -> str:
     fields = (
+        ("title", module.title),
         ("role", module.role),
         ("lead", module.lead),
         ("summary", module.summary),
@@ -314,9 +315,7 @@ def _brief(module: Module) -> str:
         ("depends_on", ", ".join(module.depends_on)),
     )
     cleaned = ((name, _one_line(value)) for name, value in fields)
-    return "\n".join(
-        [_one_line(module.title), *(f"{name}: {value}" for name, value in cleaned if value)]
-    )
+    return "\n".join(f"{name}: {value}" for name, value in cleaned if value)
 
 
 def _selected(
