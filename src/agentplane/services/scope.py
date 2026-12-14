@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Iterable, Sequence
@@ -21,6 +22,7 @@ from agentplane.services.clock import parse_iso
 from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["approval_baseline", "changed_files", "check_submission"]
@@ -28,6 +30,7 @@ __all__ = ["approval_baseline", "changed_files", "check_submission"]
 log = logging.getLogger(__name__)
 
 _GIT_TIMEOUT_S = 30
+_SHA = re.compile(r"[0-9a-fA-F]{7,64}")
 _ACTIVE = ("in_progress", "plan_review")
 _BASES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 # How the reflog names a commit that was made in this checkout, not fetched into it.
@@ -138,6 +141,61 @@ def _files_of(root: Path, commits: Sequence[str]) -> set[str]:
         "--",
     )
     return {name.removeprefix("\n") for name in (out or "").split("\0")}
+
+
+def _merged_from(root: Path, head: str, since: str | None) -> str | None:
+    """The commit that a merged pull request head is compared with; ``None`` if unknown."""
+    on = next((ref for ref in _BASES if _commit(root, ref) and _behind(root, head, ref)), None)
+    if on is None:
+        # Squashed or rebased: the head still forks from the main branch.
+        return _base(root, head)
+    span = f"{head}..{on}"
+    after = set((_git(root, "rev-list", "--ancestry-path", span, "--") or "").split())
+    chain = (_git(root, "rev-list", "--first-parent", span, "--") or "").split()
+    merges = [commit for commit in chain if commit in after]
+    before = _commit(root, f"{merges[-1]}^1") if merges else None
+    if before is None or before == head:
+        # Fast-forwarded: nothing marks where it started, so take all since Gate 1.
+        before = since
+    fork = _git(root, "merge-base", before, head, allow=(1,)) if before else None
+    return fork.strip() if fork else None
+
+
+def _merged_pulls(
+    root: Path, pulls: Sequence[dict[str, Any]], since: str | None
+) -> dict[int, set[str]]:
+    """The files of each linked pull request that is already merged.
+
+    Merged means reported as merged, or a head that the main branch holds.
+    """
+    if (_read(root, "rev-parse", "--is-inside-work-tree") or "").strip() != "true":
+        return {}
+    found: dict[int, set[str]] = {}
+    for pull in pulls:
+        if pull["state"] == "closed":
+            continue
+        number, sha = int(pull["number"]), str(pull["head_sha"] or "").strip()
+        head = _commit(root, sha) if _SHA.fullmatch(sha) else None
+        reported = pull["state"] == "merged"
+        if head is None:
+            if reported:
+                raise ValueError(
+                    f"cannot check the changed files: the head of merged PR #{number} is not "
+                    f"in this repository. next: git fetch origin pull/{number}/head, or link "
+                    "the pull request with its full head sha, then run submit-work again"
+                )
+            continue
+        if not reported and not any(
+            _commit(root, ref) and _behind(root, head, ref) for ref in _BASES
+        ):
+            continue
+        base = _merged_from(root, head, since)
+        if base is None:
+            continue
+        diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
+        files = (_git(root, *diff, base, head, "--") or "").split("\0")
+        found[number] = {p for p in files if p and not _written_by_the_plane(p)}
+    return found
 
 
 def _written_by_the_plane(path: str) -> bool:
@@ -502,7 +560,8 @@ def check_submission(
     The agent's own checkout is always checked. ``folder`` is where the command was run:
     its worktree is checked as well when it is one of this repository and holds work of
     the task, so no folder to stand in leaves the agent's own unchecked. Returns a warning
-    when something could not be checked, and the folder of the work. A task that is not
+    when something could not be checked, and the folder of the work. A linked pull request
+    that is already merged is checked by the files it changed. A task that is not
     in progress, or has no approved plan, is left to the caller.
     """
     try:
@@ -519,6 +578,7 @@ def check_submission(
             may_see = author == agent_id or is_moderator(conn, author)
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
+            pulls = pulls_repo.list_for_task(conn, task_id)
     except DatabaseNotFoundError:
         return None, None
     entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
@@ -548,7 +608,9 @@ def check_submission(
                 checked = {}
             checked[run] = found
     seen = {tree: found for tree, found in checked.items() if found is not None}
-    if not seen:
+    since = next((c["head"] for c in baseline.get("checkouts", {}).values()), None)
+    merged = _merged_pulls(repo_root, pulls, since)
+    if not seen and not merged:
         if not _without_commit(root):
             return None, root
         return (
@@ -558,9 +620,30 @@ def check_submission(
     outside: set[str] = set()
     unlisted: set[str] = set()
     refused: list[str] = []
-    for tree, (changed, _) in seen.items():
+    found_names: set[str] = set()
+
+    def note_found(tree: Path, changed: set[str]) -> None:
+        found_names.update(
+            n for n in names if any(_planned(p, [_normal(n, tree)]) for p in changed)
+        )
+
+    def compare(tree: Path, mine: set[str], where: str) -> None:
         plan = [_normal(p, tree) for p in entries]
         listed = {_normal(p, tree) for p in names}
+        here_outside = {p for p in mine if not _planned(p, plan)}
+        here_unlisted = {p for p in mine if p not in listed and p not in here_outside}
+        if here_outside or here_unlisted:
+            refused.append(where)
+        outside.update(here_outside)
+        unlisted.update(here_unlisted)
+
+    for number, changed in merged.items():
+        # The pull request is the task's own, so another task's plan excuses nothing.
+        note_found(repo_root, changed)
+        compare(repo_root, changed, f"merged PR #{number}")
+    for tree, (changed, _) in seen.items():
+        note_found(tree, changed)
+        plan = [_normal(p, tree) for p in entries]
         elsewhere = [
             _normal(str(p), tree)
             for o in others
@@ -569,12 +652,7 @@ def check_submission(
             if str(p).strip()
         ]
         mine = {p for p in changed if _planned(p, plan) or not _planned(p, elsewhere)}
-        here_outside = {p for p in mine if not _planned(p, plan)}
-        here_unlisted = {p for p in mine if p not in listed and p not in here_outside}
-        if here_outside or here_unlisted:
-            refused.append(f"{tree} ({head_of(tree)[0] or 'no branch'})")
-        outside |= here_outside
-        unlisted |= here_unlisted
+        compare(tree, mine, f"{tree} ({head_of(tree)[0] or 'no branch'})")
     if refused:
         if not may_see:
             raise PermissionError("only the assignee, a master or the human may submit this work")
@@ -583,10 +661,16 @@ def check_submission(
             f"{refusal}\nChecked: {', '.join(refused)}. To check another folder of this "
             "repository, run submit-work inside it."
         )
-    commits_checked = all(checked_commits for _, checked_commits in seen.values())
-    if commits_checked:
-        return None, root
-    return (
-        "commits were not checked: no origin/HEAD, main or master branch, and no commit "
-        "recorded at approval, to compare with. Only uncommitted files were checked."
-    ), root
+    warnings: list[str] = []
+    if not all(checked_commits for _, checked_commits in seen.values()):
+        warnings.append(
+            "commits were not checked: no origin/HEAD, main or master branch, and no commit "
+            "recorded at approval, to compare with. Only uncommitted files were checked."
+        )
+    missing = sorted(set(names) - found_names)
+    if missing:
+        warnings.append(
+            f"no change was found for these listed files, so they were not checked: "
+            f"{', '.join(missing)}. Merged work is checked through its linked pull request."
+        )
+    return " ".join(warnings) or None, root
