@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestJson } from "./client";
+import { DAEMON_NOT_ANSWERING, SIGNED_OUT, requestJson } from "./client";
 
 function stubFetch() {
   const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
@@ -44,3 +44,37 @@ describe("requestJson CSRF header", () => {
     expect((fetch.mock.calls[1]?.[1] as { headers: Record<string, string> }).headers["X-AgentPlane-CSRF"]).toBe("token-2");
   });
 });
+
+describe("messages a page shows when the daemon cannot answer", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says the daemon is not answering, and that the decision was not saved", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(requestJson("/v1/projects")).rejects.toMatchObject({
+      message: DAEMON_NOT_ANSWERING,
+      code: "daemon_unavailable",
+      status: 0,
+    });
+    expect(DAEMON_NOT_ANSWERING).toBe("The daemon is not answering. Your decision was not saved.");
+  });
+
+  it("tells a signed-out person how to get a new link, not the server's session text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: "unauthorized", message: "invalid or expired session" } }), {
+          status: 401,
+        }),
+      ),
+    );
+    await expect(requestJson("/v1/projects")).rejects.toMatchObject({
+      message: SIGNED_OUT,
+      status: 401,
+    });
+    expect(SIGNED_OUT).toContain("You are signed out because the daemon restarted or the session ended.");
+    expect(SIGNED_OUT).toContain("agentplane serve --detach");
+  });
+});
+

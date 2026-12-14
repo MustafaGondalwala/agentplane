@@ -39,6 +39,7 @@ export function useRead<T>(key: string, load: () => Promise<T>, asOfOf?: (data: 
   const [asOf, setAsOf] = useState<string | null>(null);
   const asOfState = useRef<string | null>(null);
   const [seenKey, setSeenKey] = useState(key);
+  const dataRef = useRef<T | null>(null);
   if (seenKey !== key) {
     setSeenKey(key);
     setData(null);
@@ -48,11 +49,27 @@ export function useRead<T>(key: string, load: () => Promise<T>, asOfOf?: (data: 
     setStatus(null);
     setAsOf(null);
     asOfState.current = null;
+    dataRef.current = null;
   }
+
+  // Every 15 s, and when the window gets focus, read again. The data on screen stays while it loads.
+  useEffect(() => {
+    const refresh = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        setTick((value) => value + 1);
+      }
+    };
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setPhase("loading");
+    if (dataRef.current === null) setPhase("loading");
     setError(null);
     setErrorCode(null);
     loadRef
@@ -60,6 +77,7 @@ export function useRead<T>(key: string, load: () => Promise<T>, asOfOf?: (data: 
       .then((next) => {
         if (cancelled) return;
         const stamp = asOfRef.current?.(next) ?? null;
+        dataRef.current = next;
         setData(next);
         setAsOf(stamp);
         asOfState.current = stamp;
@@ -76,7 +94,7 @@ export function useRead<T>(key: string, load: () => Promise<T>, asOfOf?: (data: 
         setErrorCode(code);
         setStatus(http);
         setPhase("error");
-        if (code === "daemon_unavailable" || http === 0 || http >= 500) {
+        if (code === "daemon_unavailable" || http === 0 || http >= 500 || http === 401 || http === 403) {
           publish("offline", asOfState.current);
         }
       });
