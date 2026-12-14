@@ -4,7 +4,7 @@ A local control plane for teams of AI coding agents. Claude Code, Cursor and Ant
 repository get identities, acknowledged asks and orders with ETAs, QA-gated tickets, SDLC tasks with human
 approval gates, activity monitoring and wake-ups, plus a multi-project dashboard.
 
-> **Status: 1.0.0, released on GitHub.** macOS is the supported platform. Install from this repository, as below.
+> **Status: 1.0.0.** macOS is the supported platform. Install from this repository, as below.
 
 ## Quick start: two chats talking
 
