@@ -30,6 +30,9 @@ log = logging.getLogger(__name__)
 _GIT_TIMEOUT_S = 30
 _ACTIVE = ("in_progress", "plan_review")
 _BASES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+# How the reflog names a commit that was made in this checkout, not fetched into it.
+_MADE_HERE = ("commit", "cherry-pick", "revert", "am:")
+_REBASE_STEPS = ("(pick)", "(reword)", "(edit)", "(squash)", "(fixup)", "(continue)")
 # The plane's state, the agents' worktrees and the file the client writes whenever the
 # human allows a command are not part of anyone's work.
 _SKIP_UNTRACKED = (".agentplane/", ".worktrees/", ".claude/settings.local.json")
@@ -86,6 +89,41 @@ def _behind(root: Path, since: str | None, head: str) -> bool:
 def _on_main(root: Path) -> bool:
     branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD", allow=(1,))
     return (branch or "").strip() in ("main", "master")
+
+
+def _arrived(root: Path, since: str, head: str) -> set[str]:
+    """Commits of ``since..head`` that a pull or merge brought in from origin.
+
+    Such a commit is on an origin branch and the reflog does not show it being made
+    here. Without a reflog none is, so every commit counts.
+    """
+    origin = [ref for ref in _BASES if ref.startswith("origin/") and _commit(root, ref)]
+    reflog = _git(root, "log", "-g", "--format=%H%x09%gs", "HEAD", "--", allow=(128,))
+    if not origin or not reflog:
+        return set()
+    made = {
+        commit
+        for commit, _, what in (line.partition("\t") for line in reflog.splitlines())
+        if what.startswith(_MADE_HERE) or any(step in what for step in _REBASE_STEPS)
+    }
+    span = f"{since}..{head}"
+    every = (_git(root, "rev-list", span, "--") or "").split()
+    local = (_git(root, "rev-list", span, "--not", *origin, "--") or "").split()
+    return set(every) - set(local) - made
+
+
+def _files_of(root: Path, commits: Sequence[str]) -> set[str]:
+    """Files these commits changed; a merge counts only what differs from all parents."""
+    if not commits:
+        return set()
+    out = _git(
+        root,
+        *("log", "--no-walk", "--cc", "--name-only", "--no-renames", "--relative", "-z"),
+        "--format=",
+        *commits,
+        "--",
+    )
+    return {name.removeprefix("\n") for name in (out or "").split("\0")}
 
 
 def _written_by_the_plane(path: str) -> bool:
@@ -145,12 +183,18 @@ def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bo
     if head is None:
         return None
     base = _base(root, head)
-    if _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
+    changed: set[str] = set()
+    if since and _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
         base = since
+        arrived = _arrived(root, since, head)
+        if arrived:
+            # A diff from ``since`` would hold the files of the arrived commits too.
+            every = (_git(root, "rev-list", f"{since}..{head}", "--") or "").split()
+            changed = _files_of(root, [c for c in every if c not in arrived])
+            base = head
     commits_checked = base is not None
     base = base or head
     diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
-    changed: set[str] = set()
     for staged in ((), ("--cached",)):
         changed.update((_git(root, *diff, *staged, base, "--") or "").split("\0"))
     changed.update(_untracked(root))
