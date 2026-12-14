@@ -433,23 +433,41 @@ def _read_exact(path: Path) -> str:
         return handle.read()
 
 
+_OPEN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^`]*)$")
+
+
 def _segments(text: str) -> list[tuple[bool, str]]:
-    """``text`` split into ``(is_code, chunk)``: fenced code blocks, and the text around them."""
-    out: list[tuple[bool, str]] = []
-    fence: str | None = None
-    for line in text.splitlines(keepends=True):
-        stripped = line.lstrip(" ")
-        if fence is None and stripped[:3] in ("```", "~~~"):
-            fence = stripped[:3]
-            out.append((True, line))
-        elif fence is not None:
-            out.append((True, line))
-            if stripped.startswith(fence):
-                fence = None
-        elif out and not out[-1][0]:
-            out[-1] = (False, out[-1][1] + line)
+    """``text`` split into ``(is_code, chunk)``: fenced code blocks, and the text around them.
+
+    A fence opens on a line of its own, with no backtick after the marker (so an inline
+    triple-backtick line is text) and closes on a later line of the same marker character
+    and at least the same length. A fence that never closes is text, not code.
+    """
+    lines = text.splitlines(keepends=True)
+    code = [False] * len(lines)
+    index = 0
+    while index < len(lines):
+        opened = _OPEN_FENCE.match(lines[index].rstrip("\r\n"))
+        close = None
+        if opened:
+            marker = opened.group(1)
+            for later in range(index + 1, len(lines)):
+                stripped = lines[later].strip()
+                if stripped and set(stripped) == {marker[0]} and len(stripped) >= len(marker):
+                    close = later
+                    break
+        if close is not None:
+            for number in range(index, close + 1):
+                code[number] = True
+            index = close + 1
         else:
-            out.append((False, line))
+            index += 1
+    out: list[tuple[bool, str]] = []
+    for is_code, chunk_line in zip(code, lines, strict=True):
+        if out and out[-1][0] == is_code:
+            out[-1] = (is_code, out[-1][1] + chunk_line)
+        else:
+            out.append((is_code, chunk_line))
     return out
 
 

@@ -150,3 +150,20 @@ def test_an_agents_file_empty_before_init_stays_empty_after_uninstall(tmp_path: 
     assert AGENTS_BLOCK in _agents(tmp_path)
     uninstall_client(tmp_path, tmp_path / ".agentplane")
     assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "```inline``` note\nmine\n",
+        "```python\nmine\n",
+    ],
+    ids=["inline triple backticks", "unclosed fence"],
+)
+def test_an_inline_or_unclosed_fence_does_not_hide_our_block(tmp_path: Path, notes: str) -> None:
+    (tmp_path / "AGENTS.md").write_text(notes, encoding="utf-8")
+    _init(tmp_path)
+    _init(tmp_path)
+    assert _agents(tmp_path).count(MARKER_START) == 1
+    uninstall_client(tmp_path, tmp_path / ".agentplane")
+    assert _agents(tmp_path) == notes
