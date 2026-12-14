@@ -56,4 +56,4 @@ Update the status and evidence when a check is run. Link the run, the CI job, or
 | CI builds `ui/`, builds the wheel, and checks that `index.html` and static assets are in the `.whl` | Verified | The `check` job passed on PR 280 (`54d520db`, 2026-12-14). A wheel built by hand from the same commit holds them, `py.typed`, the four role texts, the six skills and both licence files. |
 | `ruff`, `mypy`, and `pytest` pass on the release commit | Verified | Locally on macOS (`54d520db`, 2026-12-14): ruff check and format clean, mypy clean, 1746 passed, 1 xpassed. |
 | Coverage is at least 85% | Verified | 92% locally (`54d520db`, 2026-12-14). |
-| Platform target is macOS only | Unverified | Full matrix run 49282183444 (`54d520db`, 2026-12-14): macOS on Python 3.11 and Ubuntu on 3.11, 3.12 and 3.13 passed; macOS on 3.12 and 3.13 were still waiting for a runner when this was written. |
+| Platform target is macOS only | Verified | Full matrix run 49282183444 (`54d520db`, 2026-12-14): macOS and Ubuntu on Python 3.11, 3.12 and 3.13 all passed. |
