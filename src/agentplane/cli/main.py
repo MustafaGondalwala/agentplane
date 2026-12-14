@@ -2538,6 +2538,13 @@ def main(
                 sys.stdout.flush()
                 sys.stderr.write(footer)
         return rc
+    except KeyboardInterrupt:
+        if args.cmd != "init":
+            raise
+        sys.stderr.write(
+            "\ninit stopped. Nothing more was written. next: run agentplane init again\n"
+        )
+        return 130
     except ProjectRequiredError as err:
         _emit_err(err.code, err.message, details=err.details, resolved=None, as_json=as_json)
         return err.cli_exit
