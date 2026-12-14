@@ -104,6 +104,10 @@ def test_planning_writes_nothing_and_applying_writes_only_the_good_ones(
         ({"summary": "x" * 601}, "600"),
         ({"author": None}, "author"),
         ({"status": "stale"}, "status must be one of"),
+        ({"summary": "cut \ud800"}, "not valid text"),
+        ({"title": "cut \ud800"}, "not valid text"),
+        ({"id": None, "title": "cut \ud800"}, "not valid text"),
+        ({"evidence": ["src/\ud800.py"]}, "not valid text"),
     ],
 )
 def test_a_bad_lesson_is_refused_with_the_reason(

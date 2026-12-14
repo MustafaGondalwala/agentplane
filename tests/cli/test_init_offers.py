@@ -151,7 +151,7 @@ def test_without_a_question_nothing_is_imported(
     assert asked == []
     assert result["index"]["built"] is False
     assert result["lessons"]["imported"] == 0
-    assert "next, in a terminal: agentplane init --lessons" in err
+    assert f"next, in a terminal: agentplane init {repo} --lessons {repo}" in err
     assert not _bank(repo).exists()
 
 
@@ -249,3 +249,21 @@ def test_many_refused_lessons_are_summed_up(
     assert result["lessons"]["refused"] == 23
     assert "and 3 more refused" in err
     assert len(asked) == 1
+
+
+def test_a_lesson_with_broken_text_is_refused_and_the_others_are_imported(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = repo / "knowledge" / "entries.jsonl"
+    good = source.read_text(encoding="utf-8").splitlines()[0]
+    broken = json.dumps({**json.loads(good), "id": "cut", "summary": "bad \ud800"})
+    source.write_text(f"{good}\n{broken}\n", encoding="utf-8")
+
+    result, _, err = _init(tmp_path, repo, capsys, monkeypatch, yes_to=(LESSON_QUESTION,))
+
+    assert result["lessons"]["imported"] == 1
+    assert result["lessons"]["refused"] == 1
+    assert "refused line 2 cut: the lesson holds characters that are not valid text" in err

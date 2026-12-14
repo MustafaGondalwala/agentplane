@@ -11,7 +11,6 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.knowledge import KnowledgeError
 from agentplane.embeddings import get_provider
 from agentplane.embeddings.host import LOCK_NAME, loads_local_model, memory_pressure, model_slot
 from agentplane.services import index as index_service
@@ -100,7 +99,8 @@ def _offer_lessons(
 ) -> dict[str, Any]:
     state_dir = repo / ".agentplane"
     store = KnowledgeStore(state_dir / "knowledge", state_dir, clock=clock)
-    later = f"agentplane init --lessons {_shown(shlex.quote(str(source)))}"
+    # The repository is named: run from another folder, a bare init would set up that folder.
+    later = _shown(f"agentplane init {shlex.quote(str(repo))} --lessons {shlex.quote(str(source))}")
     try:
         plan = plan_import(source, root=repo, store=store, clock=clock)
         _show(source, plan)
@@ -120,7 +120,7 @@ def _offer_lessons(
         else:
             sys.stderr.write(f"lessons not imported. next: {later}\n")
             summary["next"] = later
-    except (OSError, KnowledgeError, sqlite3.Error) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         _log.warning("init could not import lessons from %s: %s", source, exc)
         sys.stderr.write(f"lessons not imported ({_shown(str(exc))})\n")
         return {"source": str(source), "imported": 0, "detail": str(exc)}

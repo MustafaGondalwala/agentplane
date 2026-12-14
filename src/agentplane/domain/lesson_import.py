@@ -47,7 +47,8 @@ def legacy_entry(raw: Mapping[str, Any], *, status: str, now: str) -> dict[str, 
 
 def _content_id(raw: Mapping[str, Any]) -> str:
     text = "\n".join(str(raw.get(key, "")) for key in ("kind", "title", "summary"))
-    return "know_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+    # A lone surrogate must reach the check that refuses it, not fail here.
+    return "know_" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:10]
 
 
 def _evidence(value: object) -> object:

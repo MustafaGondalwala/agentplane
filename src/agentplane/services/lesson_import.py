@@ -75,6 +75,10 @@ def plan_import(
         if entry_id in known:
             present += 1
             continue
+        if not _writable(body):
+            reason = "the lesson holds characters that are not valid text"
+            refused.append(Refused(number, entry_id, reason))
+            continue
         try:
             body["evidence"], hashed = _checked_evidence(root, body["evidence"])
         except KnowledgeError as exc:
@@ -95,6 +99,15 @@ def apply_import(plan: ImportPlan, store: KnowledgeStore) -> int:
     if plan.accepted:
         store.append_entries(plan.accepted)
     return len(plan.accepted)
+
+
+def _writable(body: Mapping[str, Any]) -> bool:
+    """False when the entry could not be written: JSON can hold a lone surrogate, UTF-8 cannot."""
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
 
 
 def _read(source: Path) -> tuple[list[tuple[int, dict[str, Any]]], dict[str, str], list[Refused]]:
