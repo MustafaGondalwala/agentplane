@@ -11,4 +11,4 @@ For each goal:
 `{plane} task submit-review --id <task> --verdict <pass|fail> --summary "<commit, commands run and result>"`
 Then run the submit-qa command if a `next:` line names you for it.
 Wrong? The verdict is fail: say what to change. The worker fixes it, not you.
-6. Tell the human: "Approve Gate 2 for <task> in the dashboard." When it is done, report the result and read its lesson. Sent back once and no lesson came? Ask the worker once for WHEN DO BECAUSE PROOF.
+6. Tell the human: "Approve Gate 2 for <task> in the dashboard." When it is done, report the result, give the human the merge command or pull request from the `next:` line, and read its lesson. Sent back once and no lesson came? Ask the worker once for WHEN DO BECAUSE PROOF.

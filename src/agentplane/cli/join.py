@@ -136,7 +136,7 @@ def _master_setup(plane: str, aid: str) -> str:
     return (
         "2. Unless step 1 shows tier master, ask the human to run this in their own terminal "
         "and wait: "
-        f"`agentplane agent grant {aid} --tier master`\n"
+        f"`agentplane agent grant {aid} --tier master` (or click Allow on the dashboard Home)\n"
         f"3. `{plane} agent list`. No worker there? Ask the human to open a new chat and paste "
         "the output of `agentplane join --role coding --id worker-1`.\n"
     )

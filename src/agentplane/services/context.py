@@ -685,11 +685,11 @@ def _open_work(
 
 
 def _handoffs(root: Path, kind: str, value: str, tasks: Sequence[Mapping[str, Any]]) -> str:
-    """Latest checkpoints for the selected module (or none for a bare role pack)."""
-    module_name = _handoff_module(kind, value, tasks)
-    if module_name is None:
-        return "none"
-    rows = list_checkpoints(root, module=module_name, limit=3)
+    """The latest checkpoints: the selected module's, or the newest of any when there is none.
+
+    A chat joins by role, so it names no module and is shown whatever was left last.
+    """
+    rows = list_checkpoints(root, module=_handoff_module(kind, value, tasks), limit=3)
     if not rows:
         return "none"
     return "\n".join(f"{row.at} {row.module}/{row.agent}: {row.summary}" for row in rows)

@@ -33,7 +33,7 @@ from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import talk as repo
 from agentplane.storage.repositories.settings import get_setting
 
-__all__ = ["Talk", "inbox_items", "waiting_items"]
+__all__ = ["Talk", "as_receiver", "inbox_items", "waiting_items"]
 
 
 def _require_path(state_dir: Path) -> Path:
@@ -45,6 +45,14 @@ def _require_path(state_dir: Path) -> Path:
 
 
 _ALL_THREADS = 100_000
+
+
+def as_receiver(conn: Any, th: dict[str, Any], agent_id: str) -> dict[str, Any]:
+    """``th`` as ``agent_id`` sees it: sent to it when it was sent to an address it answers."""
+    address = repo.receiving_as(conn, agent_id)
+    if address != agent_id and th["to_agent"] == address and th["from_agent"] != agent_id:
+        return {**th, "to_agent": agent_id}
+    return th
 
 
 class Talk:
@@ -213,7 +221,8 @@ class Talk:
                 "and when it will be done"
             )
         with write_connection(self.state_dir) as conn:
-            th = self._thread(conn, thread_id)
+            stored = self._thread(conn, thread_id)
+            th = as_receiver(conn, stored, author)
             if author not in (th["from_agent"], th["to_agent"]):
                 raise PermissionError(
                     f"{author!r} is not a party to {thread_id}; use close/extend to moderate"
@@ -233,6 +242,9 @@ class Talk:
             else:
                 choice = None
             now = self._now()
+            if th["to_agent"] != stored["to_agent"]:
+                # The first master to reply takes the thread over.
+                repo.set_receiver(conn, thread_id, author)
             repo.insert_reply(
                 conn,
                 thread_id=thread_id,
@@ -571,7 +583,8 @@ def inbox_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     rows = repo.inbox_threads(conn, agent_id)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for th in rows:
+    for row in rows:
+        th = as_receiver(conn, row, agent_id)
         action = turn_for(th, repo.last_message(conn, th["thread_id"]), agent_id)
         if action == "moderate" and not is_moderator(conn, agent_id):
             continue
@@ -613,6 +626,8 @@ def _only_an_asker_note(conn: Any, thread_id: str, agent_id: str) -> bool:
     """The asker posted ``working`` on its own thread after ``agent_id`` had answered."""
     messages = repo.messages_after(conn, thread_id)
     thread = repo.get_thread(conn, thread_id)
+    if thread is not None:
+        thread = as_receiver(conn, thread, agent_id)
     if thread is None or thread["to_agent"] != agent_id or not messages:
         return False
     last = messages[-1]
@@ -635,7 +650,8 @@ def wake_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
 def waiting_items(conn: Any, agent_id: str) -> list[dict[str, Any]]:
     """Open threads where ``agent_id`` waits on someone else, with their status and ETA."""
     out: list[dict[str, Any]] = []
-    for th in repo.waiting_threads(conn, agent_id):
+    for row in repo.waiting_threads(conn, agent_id):
+        th = as_receiver(conn, row, agent_id)
         last = repo.last_message(conn, th["thread_id"])
         if turn_for(th, last, agent_id):
             continue

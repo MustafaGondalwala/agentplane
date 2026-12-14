@@ -68,7 +68,8 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 ### 3.1 Home
 
 **`HomeAttention`** (ranked across projects)
-- `items[]`: `{id, project, kind (gate | alert | ticket | thread | mismatch), severity (blocker | warn | info), title, since, link}`
+- `items[]`: `{id, project, kind (gate | alert | ticket | thread | mismatch | permission), severity (blocker | warn | info), title, since, link}`
+- A `permission` item also has `agent_id`: an agent that registered with role `master` and has tier `worker`. Home offers an Allow button that posts `{tier: "master"}` to `POST /v1/projects/{project}/agents/{agent}/actions/grant`, which takes the human only.
 - Refresh: `gate.*`, `alert.*`, `ticket.*`, `thread.escalated`, `listener.*`.
 
 **`ProjectList`**
