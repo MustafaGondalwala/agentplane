@@ -35,9 +35,10 @@ def test_the_default_timeout_is_two_hours() -> None:
     assert build_parser().parse_args(["listen"]).timeout == 7200
 
 
-def test_the_ancestors_start_at_the_parent_and_stop_before_pid_1() -> None:
-    chain = listen._ancestors()
+def test_the_starters_begin_at_the_parent_and_stop_before_pid_1() -> None:
+    chain, adopted = listen._starters()
 
+    assert not adopted
     assert chain[0] == os.getppid()
     assert all(pid > 1 for pid in chain)
     assert len(set(chain)) == len(chain)
@@ -49,7 +50,7 @@ def test_without_ps_only_the_parent_is_watched(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(listen.subprocess, "run", no_ps)
 
-    assert listen._ancestors() == [os.getppid()]
+    assert listen._starters() == ([os.getppid()], False)
 
 
 def test_a_listener_exits_when_the_process_above_its_shell_is_killed(tmp_path: Path) -> None:
@@ -86,3 +87,55 @@ def test_a_listener_exits_when_the_process_above_its_shell_is_killed(tmp_path: P
         "2 [LISTEN agent=worker-1] the chat that started it is gone"
     )
     assert f"process {process.pid} ended" in result.read_text()
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ("{me} 1 python\n1 0 /sbin/launchd", ([], True)),
+        ("{me} 900 python\n900 1 /usr/lib/systemd/systemd\n1 0 systemd", ([900], True)),
+        # In a container the chat's own shell can be pid 1.
+        ("{me} 1 python\n1 0 /bin/sh", ([], False)),
+        ("{me} 900 python\n900 1 zsh\n1 0 launchd", ([900], False)),
+    ],
+)
+def test_a_parent_that_adopts_orphans_means_the_starter_is_gone(
+    monkeypatch: pytest.MonkeyPatch, rows: str, expected: tuple[list[int], bool]
+) -> None:
+    out = rows.format(me=os.getpid())
+    monkeypatch.setattr(
+        listen.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 0, out)
+    )
+
+    assert listen._starters() == expected
+
+
+def test_a_listener_whose_shell_exited_at_once_stops(tmp_path: Path) -> None:
+    """``bash -c "agentplane listen &"``: the shell is gone before the listener looks."""
+    state, result, own = tmp_path / "state", tmp_path / "result", tmp_path / "parent"
+    state.mkdir()
+    late = (
+        "import os, sys, time; time.sleep(0.5); from pathlib import Path; "
+        "Path(sys.argv[3]).write_text(str(os.getppid())); "
+    )
+    shell = '"$1" -c "$2" "$3" "$4" "$5" >/dev/null 2>&1 &'
+    subprocess.run(  # noqa: S603
+        ["/bin/sh", "-c", shell, "sh", sys.executable, late + _LISTENER, state, result, own],
+        check=True,
+    )
+    _until(lambda: own.is_file() and bool(own.read_text()))
+    adopter = subprocess.run(  # noqa: S603
+        ["ps", "-o", "comm=", "-p", own.read_text()],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if adopter.rsplit("/", 1)[-1] not in listen._ADOPTERS:
+        pidfile = listen.listener_pid_path(state, "worker-1")
+        _until(pidfile.is_file)
+        os.kill(int(pidfile.read_text()), signal.SIGKILL)
+        pytest.skip(f"this system hands orphans to {adopter}")
+
+    _until(lambda: result.is_file() and bool(result.read_text()), 30)
+
+    assert result.read_text().startswith("2 [LISTEN agent=worker-1] whatever started it")

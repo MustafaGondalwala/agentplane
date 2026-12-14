@@ -107,7 +107,9 @@ Restarting the listener after every wake is part of the chat's loop (K4, F16). A
 
 At start the listener notes every process above it, up to but not including pid 1, and exits 2 when one of
 them ends, so a dead chat does not stay listening. The direct parent is not enough: a chat often starts
-`listen` through a shell that outlives it. When `ps` cannot be run, only the direct parent is watched. A
+`listen` through a shell that outlives it. When `ps` cannot be run, only the direct parent is watched. A starter that exits before
+the listener has looked, as in `sh -c "agentplane listen &"`, leaves it with a parent that adopts
+orphans (`launchd`, `systemd` or `init`); it then exits 2 after five seconds. A
 listener detached on purpose stops when what started it exits. A client that only runs `listen` in the
 foreground, with a command limit, passes `--timeout` a minute under that limit.
 
