@@ -80,7 +80,9 @@ that one is checked as well, when it holds changes to files of the plan or of `-
 plan is refused in either. What the assignee's checkout already held when the plan was approved does not
 count. A refusal names each folder and branch with a file it refused. A checkout of the assignee that has lost its
 `.git` file is refused, not skipped: `git worktree repair <folder>` restores the file. It looks at what was committed since the branch left main,
-and at staged, unstaged and untracked files; ignored files do not count. It refuses the work when a changed
+and at staged, unstaged and untracked files; ignored files do not count. If the task's linked pull
+request is already `merged`, it checks only that pull request's commit rather than unrelated commits
+that landed on `main`. It refuses the work when a changed
 file is not in the approved plan, or is missing from `--files`, and lists those files. A plan entry may name
 a directory, also as `dir/**`. A deleted file counts as changed, and a rename counts as both paths. A project without git
 is not checked. A repository without a commit is compared with the hashes of all files recorded at Gate 1, or warns when

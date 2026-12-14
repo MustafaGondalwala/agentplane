@@ -12,7 +12,7 @@ import logging
 import os
 import shlex
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ from agentplane.services.clock import parse_iso
 from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["approval_baseline", "changed_files", "check_submission"]
@@ -431,6 +432,49 @@ def _refusal(
     return "\n".join(lines)
 
 
+def _merged_pr_changes(
+    tree: Path, prs: Sequence[Mapping[str, Any]]
+) -> tuple[set[str], bool] | None:
+    """Changed files of linked merged PR commits in ``tree``, plus uncommitted edits."""
+    merged_shas = [
+        str(pr["head_sha"]).strip()
+        for pr in prs
+        if pr.get("state") == "merged" and str(pr.get("head_sha") or "").strip()
+    ]
+    if not merged_shas:
+        return None
+    files: set[str] = set()
+    found_commit = False
+    for sha in merged_shas:
+        if _read(tree, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}") is None:
+            continue
+        found_commit = True
+        if _read(tree, "rev-parse", "--verify", "--quiet", f"{sha}^1") is not None:
+            out = _read(tree, "diff", "--name-only", "-z", "--no-renames", f"{sha}^1", sha)
+        else:
+            out = _read(
+                tree, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha
+            )
+        if out:
+            for p in out.split("\0"):
+                if p and not _skip_path(p):
+                    files.add(p)
+    if not found_commit:
+        return None
+    dirty = uncommitted(tree)
+    if dirty:
+        for p in dirty:
+            if not _skip_path(p):
+                files.add(p)
+    return files, True
+
+
+def _skip_path(path: str) -> bool:
+    return any(path == s.rstrip("/") or path.startswith(s) for s in _SKIP_UNTRACKED) or (
+        is_excluded_path(path)
+    )
+
+
 def check_submission(
     state_dir: Path,
     task_id: str,
@@ -461,6 +505,7 @@ def check_submission(
             may_see = author == agent_id or is_moderator(conn, author)
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
+            linked_prs = pulls_repo.list_for_task(conn, task_id)
     except DatabaseNotFoundError:
         return None, None
     entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
@@ -472,24 +517,29 @@ def check_submission(
         return changes is not None and any(_planned(p, mine) for p in changes[0])
 
     own = _checkout(repo_root, agent_id, _registered_worktree(agent))
-    own_found = _new_changes(own, baseline)
-    if own != repo_root and not (own_found and own_found[0]):
-        # An unused worktree beside work done in the repository: check the repository.
-        there = _new_changes(repo_root, baseline)
-        if holds_work(repo_root, there):
-            own, own_found = repo_root, there
-    checked = {own: own_found}
-    root = own
-    run = _run_tree(repo_root, folder)
-    if run and run != own:
-        found = _new_changes(run, baseline)
-        if holds_work(run, found):
-            root = run
-            # The repository is everyone's: without work of this task it is not the agent's.
-            if own == repo_root and not holds_work(own, own_found):
-                checked = {}
-            checked[run] = found
-    seen = {tree: found for tree, found in checked.items() if found is not None}
+    merged = _merged_pr_changes(own, linked_prs) or _merged_pr_changes(repo_root, linked_prs)
+    if merged is not None:
+        seen: dict[Path, tuple[set[str], bool]] = {own: merged}
+        root = own
+    else:
+        own_found = _new_changes(own, baseline)
+        if own != repo_root and not (own_found and own_found[0]):
+            # An unused worktree beside work done in the repository: check the repository.
+            there = _new_changes(repo_root, baseline)
+            if holds_work(repo_root, there):
+                own, own_found = repo_root, there
+        checked = {own: own_found}
+        root = own
+        run = _run_tree(repo_root, folder)
+        if run and run != own:
+            found = _new_changes(run, baseline)
+            if holds_work(run, found):
+                root = run
+                # The repository is everyone's: without work of this task it is not the agent's.
+                if own == repo_root and not holds_work(own, own_found):
+                    checked = {}
+                checked[run] = found
+        seen = {tree: found for tree, found in checked.items() if found is not None}
     if not seen:
         if not _without_commit(root):
             return None, root

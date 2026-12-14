@@ -623,3 +623,45 @@ def test_an_agents_folder_git_cannot_read_is_refused_not_skipped(
 
     with pytest.raises(ValueError, match=r"has no \.git file"):
         _from(flow, tid, second, ["src/a.py"])
+
+
+def test_merged_pr_scopes_submit_work_to_pr_commit_and_ignores_other_main_commits(
+    tmp_path: Path,
+) -> None:
+    from agentplane.services.pulls import PullService
+    from agentplane.services.scope import head_of
+
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+
+    # Another unrelated commit lands on main after Gate 1
+    _write(repo, "other.py")
+    _git(repo, "add", "other.py")
+    _git(repo, "commit", "-q", "-m", "unrelated main commit")
+
+    # Task's own PR commit lands on main and is linked as merged
+    _write(repo, "src/a.py")
+    _git(repo, "add", "src/a.py")
+    _git(repo, "commit", "-q", "-m", "task commit")
+    pr_sha = head_of(repo)[1]
+    assert pr_sha is not None
+
+    pulls = PullService(repo / ".agentplane")
+    pulls.link(tid, 247, by="dev", head_sha=pr_sha, state="merged")
+
+    # Unplanned file in a merged PR is still refused, while other.py is ignored
+    res = _from(flow, tid, repo, ["src/a.py"])
+    assert res["task"]["state"] == "in_review"
+    assert res["event"]["payload"]["changed_files"] == ["src/a.py"]
+
+    # Also verify an unplanned file inside the merged PR itself is still refused
+    flow2, tid2 = _task(repo)
+    _write(repo, "src/a.py", "changed\n")
+    _write(repo, "src/unplanned.py")
+    _git(repo, "add", "src/a.py", "src/unplanned.py")
+    _git(repo, "commit", "-q", "-m", "task 2 commit")
+    pr2_sha = head_of(repo)[1]
+    assert pr2_sha is not None
+    pulls.link(tid2, 248, by="dev", head_sha=pr2_sha, state="merged")
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/unplanned\.py"):
+        _from(flow2, tid2, repo, ["src/a.py"])
