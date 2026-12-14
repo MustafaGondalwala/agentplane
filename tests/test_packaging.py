@@ -6,8 +6,11 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import agentplane
 from agentplane.api.routes import ApiRouter
+from agentplane.cli.main import main
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,3 +64,8 @@ def test_the_release_version_is_the_same_everywhere() -> None:
     assert agentplane.__version__ == project["version"]
     assert [p["version"] for p in locked if p["name"] == "agentplane"] == [project["version"]]
     assert response.body["version"] == project["version"]
+
+
+def test_the_cli_prints_the_release_version(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out == f"agentplane {agentplane.__version__}\n"

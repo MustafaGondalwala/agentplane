@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agentplane import __version__
 from agentplane.api.auth import AuthManager
 from agentplane.api.errors import ForbiddenError, InvalidStatusError, InvalidTransitionError
 from agentplane.api.routes import ApiRouter
@@ -82,6 +83,7 @@ def test_mcp_http_binding_envelope_and_ack_rules(tmp_path: Path) -> None:
         )
         assert st_init == 200
         assert b_init["result"]["serverInfo"]["name"] == "agentplane"
+        assert b_init["result"]["serverInfo"]["version"] == __version__
 
         st_list, b_list = _post_mcp(
             srv.port, "/mcp/demo", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
