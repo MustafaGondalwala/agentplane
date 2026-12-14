@@ -1299,6 +1299,12 @@ class WorkflowEngine:
                                 "current head or link it first"
                             )
                         matched_prs.append((int(pr["number"]), matched))
+                    if len({m for _, m in matched_prs}) > 1:
+                        heads = ", ".join(f"#{pr['number']}@{pr['head_sha']}" for pr in headed_prs)
+                        raise ValueError(
+                            f"head {head_sha.strip()!r} is ambiguous across linked PRs ({heads}); "
+                            "pass the full head SHA"
+                        )
 
             repo.insert_review(
                 conn,

@@ -827,6 +827,48 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
     assert res["task"]["state"] == "final_gate"
 
 
+def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path) -> None:
+    from agentplane.services.pulls import PullService
+
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+    pulls = PullService(sdir, clock=Clock())
+
+    tid = wf.create_task("Ambiguous SHA QA", "Refuse shared prefix across two PRs")["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        author="ap-core",
+        summary="Plan for testing ambiguous short SHA",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    sha_a = "1234567890abcdef1234567890abcdef12345678"
+    sha_b = "1234567fffffffffffffffffffffffffffffffff"
+    pulls.link(tid, 80, by="ap-core", head_sha=sha_a, state="ready")
+    pulls.link(tid, 81, by="ap-core", head_sha=sha_b, state="ready")
+    wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
+
+    with pytest.raises(ValueError, match="ambiguous across linked PRs"):
+        wf.submit_review(
+            tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="1234567"
+        )
+    assert all(pr["qa"] is None for pr in pulls.records(tid)["prs"])
+
+
 def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: Path) -> None:
     sdir = tmp_path / ".agentplane"
     _setup(sdir)

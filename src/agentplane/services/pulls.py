@@ -130,6 +130,21 @@ class PullService:
                     f"verdict is for head {head_sha!r} but PR #{number} is linked at "
                     f"{row['head_sha']!r}; link the current head first"
                 )
+            if head_sha.strip() != matched:
+                ambiguous = [
+                    f"#{other['number']}@{other['head_sha']}"
+                    for other in pulls_repo.list_for_task(conn, task_id)
+                    if int(other["number"]) != number
+                    and other.get("state") != "closed"
+                    and (resolved := resolve_head_sha(head_sha, str(other.get("head_sha") or "")))
+                    is not None
+                    and resolved != matched
+                ]
+                if ambiguous:
+                    raise ValueError(
+                        f"head {head_sha.strip()!r} is ambiguous across linked PRs "
+                        f"(#{number}@{matched}, {', '.join(ambiguous)}); pass the full head SHA"
+                    )
             pulls_repo.set_verdict(
                 conn, task_id, number, verdict=verdict, head_sha=matched, by=by, now=now
             )
