@@ -129,3 +129,13 @@ def test_untracked_files_count_even_when_git_hides_them_by_config(repo: Path) ->
 
     keep = {row["branch"]: row["keep_reasons"] for row in _report(repo)["keep"]}  # type: ignore[index, union-attr]
     assert keep["untracked"] == ["uncommitted changes"]
+
+
+def test_an_assume_unchanged_file_with_an_edit_keeps_its_worktree(repo: Path) -> None:
+    tmp = repo.parent
+    _git(repo, "worktree", "add", "-q", "-b", "hidden", str(tmp / "hidden"), "origin/main")
+    _git(tmp / "hidden", "update-index", "--assume-unchanged", "a.txt")
+    (tmp / "hidden" / "a.txt").write_text("edited but hidden\n", encoding="utf-8")
+
+    keep = {row["branch"]: row["keep_reasons"] for row in _report(repo)["keep"]}  # type: ignore[index, union-attr]
+    assert "assume-unchanged or skip-worktree files present" in keep["hidden"]

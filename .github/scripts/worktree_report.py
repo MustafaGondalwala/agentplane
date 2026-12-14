@@ -82,6 +82,10 @@ def report(repo: Path, base: str) -> dict[str, Any]:
                 reasons.append("uncommitted changes")
             if any(line.startswith("!!") for line in lines):
                 reasons.append("ignored files present")
+        # git status hides a file marked assume-unchanged or skip-worktree, even when it was edited.
+        _rc, tagged = _git(path, "ls-files", "-v")
+        if any(line[:1] not in ("H", "") for line in tagged.splitlines()):
+            reasons.append("assume-unchanged or skip-worktree files present")
         reasons += _unsaved_reasons(path, base, "HEAD")
         rows.append(
             {
