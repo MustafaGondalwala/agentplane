@@ -60,4 +60,4 @@ def test_the_release_version_is_the_same_everywhere() -> None:
 
     assert agentplane.__version__ == project["version"]
     assert [p["version"] for p in locked if p["name"] == "agentplane"] == [project["version"]]
-    assert response.payload["version"] == project["version"]
+    assert response.body["version"] == project["version"]
