@@ -47,6 +47,7 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "attention": [],
         "in_progress": [],
         "tickets_open": None,
+        "tickets_deferred": None,
         "threads_open": None,
     }
 
@@ -83,6 +84,7 @@ def project_overview(
             gates = workflow_repo.pending_gates(conn, gate_type=None)
             threads = talk_repo.open_threads(conn)
             tickets_open = _tickets_open(conn)
+            tickets_deferred = _tickets_deferred(conn)
             last_at = _last_event_at(conn)
     except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
@@ -126,6 +128,7 @@ def project_overview(
         "attention": attention,
         "in_progress": in_progress,
         "tickets_open": tickets_open,
+        "tickets_deferred": tickets_deferred,
         "threads_open": len(threads),
     }
 
@@ -159,6 +162,7 @@ def home_overview(
     coordination = {
         "agents_active": sum(int(row["agents_active"] or 0) for row in rows),
         "tickets_open": sum(int(row["tickets_open"] or 0) for row in rows),
+        "tickets_deferred": sum(int(row["tickets_deferred"] or 0) for row in rows),
         "threads_open": sum(int(row["threads_open"] or 0) for row in rows),
     }
     return {
@@ -180,8 +184,16 @@ def _task_title(titles: Mapping[str, str], gate: Mapping[str, Any]) -> str:
 
 
 def _tickets_open(conn: sqlite3.Connection) -> int:
+    """Open tickets: not closed, not parked. A deferred ticket is counted by _tickets_deferred."""
     counts, _concerns = ticket_repo.ticket_counts(conn)
-    return sum(n for state, n in counts.items() if state not in TERMINAL_STATES)
+    return sum(
+        n for state, n in counts.items() if state not in TERMINAL_STATES and state != "deferred"
+    )
+
+
+def _tickets_deferred(conn: sqlite3.Connection) -> int:
+    counts, _concerns = ticket_repo.ticket_counts(conn)
+    return int(counts.get("deferred", 0))
 
 
 def _last_event_at(conn: sqlite3.Connection) -> str | None:

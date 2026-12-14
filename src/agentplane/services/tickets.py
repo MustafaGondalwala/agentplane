@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.modules import ModuleMap, ModuleMapError, parse_modules
+from agentplane.domain.modules import (
+    ModuleMap,
+    ModuleMapError,
+    parse_modules,
+    strip_line_suffix,
+)
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.tickets import SEVERITIES, TERMINAL_STATES, TICKET_STATES
 from agentplane.services import bus
@@ -33,6 +38,14 @@ from agentplane.storage.repositories.settings import get_setting
 __all__ = ["TicketDesk", "follow_task", "inbox_items", "waiting_items"]
 
 _OPEN_STATES: tuple[str, ...] = tuple(s for s in TICKET_STATES if s not in TERMINAL_STATES)
+# What an owner leaves behind: no owner, no ETA, no pending nudge.
+_NO_OWNER: dict[str, Any] = {
+    "owner": None,
+    "assigned_at": None,
+    "eta_at": None,
+    "nudged_ack": 0,
+    "nudged_eta": 0,
+}
 _ENDED_TASK_STATES: tuple[str, ...] = ("done", "cancelled")
 _WORKING_TASK_STATES: tuple[str, ...] = ("in_progress", "in_review", "final_gate")
 _PLANNING_TASK_STATES: tuple[str, ...] = ("assigned", "planning", "plan_review")
@@ -216,7 +229,7 @@ class TicketDesk:
                 "next: use a name from that file, or general"
             )
         for path in evidence:
-            found = module_map.primary(path)
+            found = module_map.primary(strip_line_suffix(path))
             if found:
                 return found
         return "general"
@@ -341,6 +354,9 @@ class TicketDesk:
             raise ValueError("raised_by and title are required")
         if severity_hint and severity_hint not in SEVERITIES:
             raise ValueError(f"severity_hint must be one of {SEVERITIES}")
+        if module:
+            # Refuse an unknown module now, the same way triage does, not when QA accepts it.
+            module = self._resolve_module(module, [])
         concern_id = new_id("cnc")
         with write_connection(self.state_dir) as conn:
             repo.insert_concern(
@@ -519,7 +535,7 @@ class TicketDesk:
                 actor,
                 "triaged",
                 note or "triaged",
-                allowed_from=("reported", "triaged"),
+                allowed_from=("reported", "triaged", "deferred"),
                 sets=sets,
             )
             if owner:
@@ -531,6 +547,42 @@ class TicketDesk:
             self._require_moderator(conn, actor, "assign a ticket")
             tk = self._ticket(conn, ticket_id)
             self._assign_in_conn(conn, tk, actor, owner, note)
+            return self._ticket(conn, ticket_id)
+
+    def unassign(self, ticket_id: str, actor: str, *, note: str = "") -> dict[str, Any]:
+        """Return an assigned or fixing ticket to triaged with no owner (its owner has left)."""
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "unassign a ticket")
+            tk = self._ticket(conn, ticket_id)
+            self._refuse_while_task_open(conn, tk, "unassign")
+            self._move(
+                conn,
+                tk,
+                actor,
+                "triaged",
+                note or "unassigned",
+                allowed_from=("assigned", "fixing"),
+                sets=dict(_NO_OWNER),
+            )
+            return self._ticket(conn, ticket_id)
+
+    def defer(self, ticket_id: str, actor: str, *, reason: str) -> dict[str, Any]:
+        """Park a ticket until a later release, with no owner; the reason stays in its history."""
+        if not (reason or "").strip():
+            raise ValueError("reason is required: say why the ticket waits")
+        with write_connection(self.state_dir) as conn:
+            self._require_moderator(conn, actor, "defer a ticket")
+            tk = self._ticket(conn, ticket_id)
+            self._refuse_while_task_open(conn, tk, "defer")
+            self._move(
+                conn,
+                tk,
+                actor,
+                "deferred",
+                reason.strip(),
+                allowed_from=("reported", "triaged", "assigned", "fixing"),
+                sets=dict(_NO_OWNER),
+            )
             return self._ticket(conn, ticket_id)
 
     def start(

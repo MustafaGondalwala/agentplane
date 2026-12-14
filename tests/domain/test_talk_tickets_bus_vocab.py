@@ -17,6 +17,7 @@ def test_ticket_vocabulary() -> None:
     assert tickets.TICKET_STATES == (
         "reported",
         "triaged",
+        "deferred",
         "assigned",
         "fixing",
         "fixed",

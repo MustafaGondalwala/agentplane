@@ -10,6 +10,7 @@ from typing import Final
 TICKET_STATES: Final[tuple[str, ...]] = (
     "reported",
     "triaged",
+    "deferred",
     "assigned",
     "fixing",
     "fixed",
