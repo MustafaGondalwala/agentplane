@@ -1095,3 +1095,50 @@ describe("Join page title", () => {
     expect(PAGE_TITLES.join).toBe("Join");
   });
 });
+
+describe("Board Done column cap", () => {
+  it("shows the 10 latest finished tasks with a Show all button", async () => {
+    const cards: TaskCard[] = Array.from({ length: 12 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, "0");
+      return {
+        task_id: `task_done_${n}`,
+        goal_id: null,
+        module: "general",
+        title: `Finished task ${n}`,
+        state: "done",
+        prev_state: "final_gate",
+        priority: 2,
+        assignee: "worker-1",
+        reviewer: "master-1",
+        qa_agent: "qa-1",
+        next_action: "",
+        blocked_reason: null,
+        updated_at: `2026-12-14T10:${n}:00Z`,
+      };
+    });
+    const el = mount(
+      <BoardView
+        projectId="demo"
+        projectName="Demo"
+        phase="ready"
+        cards={cards}
+        error={null}
+        asOf={null}
+        onRetry={() => {}}
+      />,
+    );
+    const doneCol = el.querySelector('section[aria-labelledby="col-done"]');
+    expect(doneCol).not.toBeNull();
+    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(10);
+    expect(doneCol?.textContent).toContain("Finished task 12");
+    expect(doneCol?.textContent).not.toContain("Finished task 01");
+    const btn = [...(doneCol?.querySelectorAll("button") ?? [])].find((b) =>
+      b.textContent?.includes("Show all (12)"),
+    );
+    expect(btn).toBeDefined();
+    btn?.click();
+    await Promise.resolve();
+    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(12);
+    expect(doneCol?.textContent).toContain("Finished task 01");
+  });
+});

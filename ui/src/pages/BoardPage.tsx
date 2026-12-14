@@ -43,6 +43,7 @@ export function BoardView({
 }) {
   const [asTable, setAsTable] = useState(false);
   const [showCancelled, setShowCancelled] = useState(false);
+  const [showAllDone, setShowAllDone] = useState(false);
   const visible = (cards ?? []).filter((card) => showCancelled || card.state !== "cancelled");
   const cancelled = (cards ?? []).filter((card) => card.state === "cancelled");
   const unplaced = visible.filter((card) => columnForCard(card) === null);
@@ -127,17 +128,34 @@ export function BoardView({
             <div class="board">
               {BOARD_COLUMNS.map((column: BoardColumnId) => {
                 const inColumn = visible.filter((card) => columnForCard(card) === column);
+                const ordered =
+                  column === "done"
+                    ? [...inColumn].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+                    : inColumn;
+                const shown =
+                  column === "done" && !showAllDone && ordered.length > 10
+                    ? ordered.slice(0, 10)
+                    : ordered;
                 return (
                   <section key={column} class="board-col" aria-labelledby={`col-${column}`}>
                     <h2 id={`col-${column}`}>
                       {COLUMN_LABEL[column]} ({inColumn.length})
                     </h2>
                     {inColumn.length === 0 ? <p class="muted">None</p> : null}
-                    {inColumn.map((card) => (
+                    {shown.map((card) => (
                       <article key={card.task_id} class="task-card">
                         <CardBody projectId={projectId} card={card} />
                       </article>
                     ))}
+                    {column === "done" && ordered.length > 10 ? (
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => setShowAllDone((value) => !value)}
+                      >
+                        {showAllDone ? "Show latest 10" : `Show all (${ordered.length})`}
+                      </button>
+                    ) : null}
                   </section>
                 );
               })}
