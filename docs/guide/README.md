@@ -16,5 +16,6 @@ Read in this order:
 8. [Team skills](skills.md)
 9. [Apps that sandbox their terminal](sandboxed-apps.md)
 10. [Token use](usage.md)
+11. [Lessons set aside for review](knowledge.md)
 
 Every command accepts `--help`. The guide was checked on macOS with Claude Code; Linux was not checked.

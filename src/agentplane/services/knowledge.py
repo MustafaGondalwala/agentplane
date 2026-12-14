@@ -16,9 +16,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from agentplane.domain.modules import parse_modules
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.ports import SuggestionOutcome
+from agentplane.services.roles import is_moderator
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import knowledge as repo
@@ -55,6 +57,7 @@ _CANDIDATES = "candidates.jsonl"
 # Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
 _USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
+_LINE_REF = re.compile(r"(?P<path>.+):(?P<start>[0-9]+)-(?P<end>[0-9]+)")
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
 
@@ -229,6 +232,48 @@ class KnowledgeStore:
             raise KnowledgeError("; ".join(event.errors))
         self._append_both(_ENTRIES, _dumps(entry.as_dict()), _dumps(event.event.as_dict()))
         return entry
+
+    def restore(
+        self, entry_id: str, *, by: str, root: Path, evidence: Sequence[str] = ()
+    ) -> KnowledgeEntry:
+        """Confirm a ``needs_review`` entry again, with evidence as it reads now.
+
+        Appends a copy that supersedes the old entry. ``evidence`` is ``path`` or
+        ``path:start-end``; without it the old references are read again, where the
+        cited lines are now when they only moved. Only a master, the knowledge agent
+        or the human may do this.
+        """
+        with read_connection(self.state_dir) as conn:
+            if not (
+                is_moderator(conn, by) or by == settings_repo.get_setting(conn, "knowledge_agent")
+            ):
+                raise PermissionError(
+                    "only a master, the knowledge agent or the human can restore a lesson"
+                )
+        waiting = {str(row["record_id"]) for row in self.needs_review_queue()}
+        if entry_id not in waiting:
+            raise KnowledgeError(
+                f"{entry_id} is not in needs_review; list them with 'knowledge needs-review'"
+            )
+        old = next(
+            line
+            for line in _objects(self._file(self.entries_path))
+            if line.get("type") != "status" and str(line.get("id", "")).strip() == entry_id
+        )
+        root = _require_path(root, "root")
+        refs = [str(ref) for ref in evidence] or _old_references(root, old.get("evidence"))
+        keep = ("kind", "scopes", "title", "summary", "author", "subject")
+        return self.supersede(
+            {
+                **{key: old[key] for key in keep if key in old},
+                "status": "active",
+                "verified_at": iso(self._clock()),
+                "supersedes": entry_id,
+                "evidence": [_read_evidence(root, ref) for ref in refs],
+            },
+            by=by,
+            reason="restored: confirmed again with the evidence as it reads now",
+        )
 
     def append_candidate(self, raw: Mapping[str, Any]) -> None:
         """Append one candidate line. This does not rewrite ``entries.jsonl``."""
@@ -682,6 +727,65 @@ def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
     return read
 
 
+def _read_evidence(root: Path, ref: str) -> dict[str, Any]:
+    """One reference with the hash of what it cites now; the file must be in the repository."""
+    match = _LINE_REF.fullmatch(ref.strip())
+    path = match["path"] if match else ref.strip()
+    start = int(match["start"]) if match else None
+    end = int(match["end"]) if match else None
+    target = root / path
+    if not path or not target.is_file() or not is_inside(root, target):
+        raise KnowledgeError(f"evidence is not a file of the repository: {ref}")
+    text = target.read_text(encoding="utf-8", errors="replace")
+    item: dict[str, Any] = {"path": path, "line_hash": evidence_line_hash(text, start, end)}
+    if start is not None:
+        item.update(start_line=start, end_line=end)
+    return item
+
+
+def _moved_to(text: str, start: int, end: int, expected: str) -> int | None:
+    """The first line where the cited block is now, when it is still in the file unchanged."""
+    lines, size = text.splitlines(), end - start + 1
+    if start < 1 or size < 1:
+        return None
+    for index in range(len(lines) - size + 1):
+        block = "\n".join(lines[index : index + size]).encode("utf-8")
+        if hashlib.sha256(block).hexdigest() == expected:
+            return index + 1
+    return None
+
+
+def _old_references(root: Path, evidence: object) -> list[str]:
+    """An entry's own references, with line numbers moved to where the lines are now."""
+    refs: list[str] = []
+    for item in evidence if isinstance(evidence, list) else []:
+        if isinstance(item, str):
+            if file_reference(item):
+                refs.append(item)
+            continue
+        if not isinstance(item, Mapping):
+            continue
+        path, start, end = item.get("path"), item.get("start_line"), item.get("end_line")
+        if not isinstance(path, str):
+            ref = str(item.get("ref", ""))
+            if file_reference(ref):
+                refs.append(ref)
+            continue
+        if not (isinstance(start, int) and isinstance(end, int)):
+            refs.append(path)
+            continue
+        target = root / path
+        if target.is_file() and is_inside(root, target):
+            text = target.read_text(encoding="utf-8", errors="replace")
+            found = _moved_to(text, start, end, str(item.get("line_hash", "")).lower())
+            if found is not None:
+                start, end = found, found + end - start
+        refs.append(f"{path}:{start}-{end}")
+    if not refs:
+        raise KnowledgeError("the entry cites no file; give --evidence path:start-end")
+    return refs
+
+
 def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | None]) -> str | None:
     """Return a reason when any evidence file is missing or its hash no longer matches.
 
@@ -717,6 +821,13 @@ def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | No
                 if (root / path_text).exists() and is_inside(root, root / path_text):
                     continue
                 return f"evidence file missing: {path_text}"
+            if (
+                expected is not None
+                and start is not None
+                and end is not None
+                and _moved_to(text, start, end, expected) is not None
+            ):
+                continue  # the cited lines are unchanged, here or further up or down
             actual = None if expected is None else evidence_line_hash(text, start, end)
         except (OSError, KnowledgeError) as exc:
             return f"evidence unreadable: {path_text} ({exc})"
