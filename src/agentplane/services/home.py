@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.pulls import gate2_blockers
 from agentplane.domain.tickets import TERMINAL_STATES
 from agentplane.services import monitor
 from agentplane.services.clock import Clock, iso, utc_now
@@ -19,6 +20,7 @@ from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -82,6 +84,12 @@ def project_overview(
                 conn, state=None, assignee=None, goal_id=None, limit=10_000
             )
             gates = workflow_repo.pending_gates(conn, gate_type=None)
+            held = {
+                str(g["gate_id"])
+                for g in gates
+                if g["gate_type"] == "final_go_ahead"
+                and gate2_blockers(pulls_repo.list_for_task(conn, str(g["task_id"])))
+            }
             threads = talk_repo.open_threads(conn)
             tickets_open = _tickets_open(conn)
             tickets_deferred = _tickets_deferred(conn)
@@ -108,7 +116,11 @@ def project_overview(
             "project": project_id,
             "kind": "gate",
             "severity": "warn",
-            "title": f"{_gate_words(g)}: {_task_title(titles, g)}",
+            "title": (
+                f"{_gate_words(g)}{' not ready' if str(g['gate_id']) in held else ''}: "
+                f"{_task_title(titles, g)}"
+            ),
+            "held": str(g["gate_id"]) in held,
             "since": str(g.get("created_at") or iso(now)),
             "link": f"/p/{project_id}/tasks/{g['task_id']}",
         }
@@ -156,7 +168,8 @@ def home_overview(
         )
     attention = sorted(
         (item for row in rows for item in row.pop("attention")),
-        key=lambda item: str(item["since"]),
+        # What the human can decide now comes before what waits for someone else.
+        key=lambda item: (bool(item.get("held")), str(item["since"])),
     )
     in_progress = [item for row in rows for item in row.pop("in_progress")]
     coordination = {

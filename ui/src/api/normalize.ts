@@ -795,6 +795,7 @@ function mapPlan(row: Record<string, unknown>): TaskPlan | null {
     summary: str(row.summary),
     steps: arr(row.steps).map(stepText).filter(Boolean),
     test_plan: testPlan,
+    files: arr(row.files_to_touch).map((item) => str(item)).filter(Boolean),
     validation: mapValidation(row.validation),
   };
 }
@@ -881,6 +882,7 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     ...meta(row),
     usage: mapUsage(taskRow.usage),
     task,
+    description: str(taskRow.description),
     plans,
     decisions,
     pending_gates: pendingGates,
