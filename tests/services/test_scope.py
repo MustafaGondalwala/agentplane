@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 
 from agentplane.services import roles, scope
+from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -652,3 +654,212 @@ def test_an_agents_folder_git_cannot_read_is_refused_not_skipped(
 
     with pytest.raises(ValueError, match=r"has no \.git file"):
         _from(flow, tid, second, ["src/a.py"])
+
+
+def _clone(tmp_path: Path, bare: Path) -> Path:
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True, capture_output=True)  # noqa: S603, S607
+    return other
+
+
+def _with_origin(tmp_path: Path) -> tuple[Path, Path]:
+    """A project with an origin, and someone else's clone of it."""
+    repo = _project(tmp_path)
+    bare = tmp_path / "origin.git"
+    _git(repo, "clone", "-q", "--bare", ".", str(bare))
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "fetch", "-q", "origin")
+    _git(repo, "config", "user.email", "t@t.local")
+    return repo, _clone(tmp_path, bare)
+
+
+def _their_push(other: Path, *names: str, email: str = "them@t.local") -> None:
+    _git(other, "pull", "-q", "--ff-only")
+    for name in names:
+        _write(other, name, "theirs\n")
+    _git(other, "add", "-A")
+    _git(other, "-c", f"user.email={email}", "commit", "-q", "-m", "theirs")
+    _git(other, "push", "-q")
+
+
+def _commit_all(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+@pytest.mark.parametrize("how", ["pull", "pull --rebase", "merge"])
+def test_commits_pulled_into_the_main_checkout_do_not_count(tmp_path: Path, how: str) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(tree, "src/a.py")
+    _commit_all(tree, "mine")
+    _their_push(other, "src/b.py", "docs/x.md")
+    if how == "merge":
+        _git(repo, "fetch", "-q", "origin")
+        _git(repo, "merge", "-q", "--ff-only", "origin/main")
+    else:
+        _git(repo, *how.split(), "-q", "origin", "main")
+    # Run from the main checkout, where the pulled commits are.
+    assert _from(flow, tid, repo, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_work_in_the_main_checkout_is_counted_without_what_was_pulled(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _their_push(other, "src/b.py")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    _write(repo, "src/a.py")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+@pytest.mark.parametrize("pushed", [False, True], ids=["local", "pushed"])
+def test_a_commit_made_on_main_still_counts_after_a_pull(tmp_path: Path, pushed: bool) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/mine.py")
+    _commit_all(repo, "straight to main")
+    if pushed:
+        _git(repo, "push", "-q", "origin", "main")
+    _their_push(other, "src/b.py")
+    _git(repo, "pull", "-q", "--no-rebase", "--no-edit", "origin", "main")
+    message = _refused(flow, tid, [])
+    assert "not in the approved plan: src/mine.py\n" in message
+    assert "src/b.py" not in message
+
+
+def test_a_commit_pushed_from_main_counts_without_any_pull(tmp_path: Path) -> None:
+    repo, _ = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    _commit_all(repo, "straight to main")
+    _git(repo, "push", "-q", "origin", "main")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_without_a_reflog_pulled_commits_still_count(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    _git(repo, "config", "core.logAllRefUpdates", "false")
+    shutil.rmtree(repo / ".git" / "logs")
+    flow, tid = _task(repo)
+    _their_push(other, "src/b.py")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    assert "not in the approved plan: src/b.py" in _refused(flow, tid, [])
+
+
+def test_an_own_commit_pushed_from_another_clone_counts_after_a_pull(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _their_push(other, "src/evil.py", email="T@t.local")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    _write(repo, "src/a.py")
+    message = _refused(flow, tid, ["src/a.py"])
+    assert "not in the approved plan: src/evil.py\n" in message
+
+
+def test_a_merged_branch_does_not_count_whoever_committed_it(tmp_path: Path) -> None:
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _git(other, "checkout", "-q", "-b", "feature")
+    _write(other, "src/b.py")
+    _commit_all(other, "another task")
+    _git(other, "checkout", "-q", "main")
+    _git(other, "merge", "-q", "--no-ff", "--no-edit", "feature")
+    _git(other, "push", "-q")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def _merged_work(tmp_path: Path, *names: str, how: str = "merge") -> tuple[Any, ...]:
+    """A branch with ``names`` changed, merged into origin beside someone else's commit."""
+    repo, other = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    for name in names:
+        _write(tree, name, "mine\n")
+    _commit_all(tree, "mine")
+    head = scope.head_of(tree)[1]
+    assert head
+    _git(tree, "push", "-q", "origin", "work")
+    _their_push(other, "src/b.py")
+    _git(other, "fetch", "-q")
+    if how == "merge":
+        _git(other, "merge", "-q", "--no-ff", "--no-edit", "origin/work")
+    elif how == "squash":
+        _git(other, "merge", "-q", "--squash", "origin/work")
+        _git(other, "commit", "-q", "-m", "squashed")
+    else:
+        _git(other, "reset", "-q", "--hard", "origin/work")
+        _git(other, "push", "-q", "--force")
+    if how != "fast-forward":
+        _git(other, "push", "-q")
+    _git(repo, "pull", "-q", "--ff-only", "origin", "main")
+    return repo, flow, tid, head
+
+
+def _link(repo: Path, tid: str, head: str, state: str = "merged") -> None:
+    PullService(repo / ".agentplane").link(tid, 7, by="dev", head_sha=head, state=state)
+
+
+@pytest.mark.parametrize("how", ["merge", "squash", "fast-forward"])
+def test_merged_work_is_handed_in_by_the_files_of_its_pull_request(
+    tmp_path: Path, how: str
+) -> None:
+    repo, flow, tid, head = _merged_work(tmp_path, "src/a.py", how=how)
+    _link(repo, tid, head)
+    done = _submit(flow, tid, ["src/a.py"])
+    assert done["task"]["state"] == "in_review"
+    assert "warnings" not in done
+
+
+@pytest.mark.parametrize("how", ["merge", "squash", "fast-forward"])
+def test_a_merged_file_outside_the_plan_is_refused(tmp_path: Path, how: str) -> None:
+    repo, flow, tid, head = _merged_work(tmp_path, "src/a.py", "src/extra.py", how=how)
+    _link(repo, tid, head)
+    message = _refused(flow, tid, ["src/a.py"])
+    assert "not in the approved plan: src/extra.py\n" in message
+    assert "src/b.py" not in message
+    assert "merged PR #7" in message
+
+
+def test_a_merged_file_left_out_of_files_is_refused(tmp_path: Path) -> None:
+    repo, flow, tid, head = _merged_work(tmp_path, "src/a.py", "docs/x.md")
+    _link(repo, tid, head[:12])
+    assert "missing from --files: docs/x.md" in _refused(flow, tid, ["src/a.py"])
+
+
+def test_a_head_on_main_counts_as_merged_before_the_link_says_so(tmp_path: Path) -> None:
+    repo, flow, tid, head = _merged_work(tmp_path, "src/extra.py")
+    _link(repo, tid, head, state="ready")
+    assert "not in the approved plan: src/extra.py" in _refused(flow, tid, [])
+
+
+def test_an_open_pull_request_changes_nothing(tmp_path: Path) -> None:
+    repo, _ = _with_origin(tmp_path)
+    flow, tid = _task(repo)
+    _link(repo, tid, "0" * 40, state="ready")
+    _write(repo, "src/a.py")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_a_closed_pull_request_is_not_checked(tmp_path: Path) -> None:
+    repo, flow, tid, head = _merged_work(tmp_path, "src/extra.py")
+    _link(repo, tid, head, state="closed")
+    assert _submit(flow, tid, [])["task"]["state"] == "in_review"
+
+
+def test_a_merged_head_that_was_not_fetched_is_refused(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _link(repo, tid, "0" * 40)
+    with pytest.raises(ValueError, match=r"git fetch origin pull/7/head"):
+        _submit(flow, tid, ["src/a.py"])
+    assert flow.get_task(tid)["state"] == "in_progress"
+
+
+def test_merged_work_without_a_linked_pull_request_warns(tmp_path: Path) -> None:
+    _, flow, tid, _ = _merged_work(tmp_path, "src/a.py")
+    done = _submit(flow, tid, ["src/a.py"])
+    assert "were not checked: src/a.py" in done["warnings"][0]

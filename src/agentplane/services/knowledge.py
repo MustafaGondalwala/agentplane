@@ -208,6 +208,17 @@ class KnowledgeStore:
         self._append_both(_ENTRIES, _dumps(entry.as_dict()))
         return entry
 
+    def append_entries(self, raws: Sequence[Mapping[str, Any]]) -> None:
+        """Validate and append several new entries at once: all of them or none."""
+        entries = [self._require_entry(raw) for raw in raws]
+        lines = [_dumps(replace(e, id=e.id or new_id("know")).as_dict()) for e in entries]
+        self._append_both(_ENTRIES, *lines)
+
+    def entry_ids(self) -> set[str]:
+        """The ids already in ``entries.jsonl``."""
+        lines = _objects(self._file(self.entries_path))
+        return {str(line.get("id", "")).strip() for line in lines if line.get("type") != "status"}
+
     def supersede(self, raw: Mapping[str, Any], *, by: str, reason: str) -> KnowledgeEntry:
         """Append a replacement entry and a status event for the entry it replaces.
 

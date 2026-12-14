@@ -99,6 +99,13 @@ instead. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
 A project in a subfolder of a repository is checked within that folder only.
 
+In a checkout on `main`, a commit that `git pull` or a merge brought in from origin does not count, so a
+normal pull does not block a hand-in. This has a limit: an unplanned commit under another committer email,
+or one that arrived through a merged branch, is not counted, also when the worker made it. Review and QA
+still see it. A commit the reflog shows was made in that checkout counts, and so does one with the
+checkout's `user.email` that sits straight on the origin branch, not merged into it. Without a reflog every
+commit counts.
+
 Some changes are not counted against the worker:
 
 - A file that was already changed when Gate 1 was first approved, while its content stays the same. The

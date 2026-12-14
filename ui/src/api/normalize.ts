@@ -236,7 +236,7 @@ export function normalizeProject(body: unknown, fallbackId: string): ProjectSumm
 function mapAttention(row: Record<string, unknown>): AttentionItem | null {
   const id = str(row.id);
   if (!id) return null;
-  const kind = oneOf<AttentionKind>(row.kind, ["gate", "alert", "ticket", "thread", "mismatch"], "alert");
+  const kind = oneOf<AttentionKind>(row.kind, ["gate", "alert", "ticket", "thread", "mismatch", "permission"], "alert");
   const severity = oneOf<Severity>(row.severity, ["blocker", "warn", "info"], "info");
   return {
     id,
@@ -246,6 +246,7 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     title: str(row.title, id),
     since: str(row.since),
     link: str(row.link),
+    ...(row.agent_id ? { agent_id: str(row.agent_id) } : {}),
   };
 }
 

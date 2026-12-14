@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -548,7 +549,11 @@ class WorkflowEngine:
         now = self._now()
         with write_connection(self.state_dir) as conn:
             if not is_moderator(conn, by):
-                raise PermissionError("only a master or the human can assign a task")
+                raise PermissionError(
+                    "only a master or the human can assign a task. next: the human runs "
+                    f"`agentplane agent grant {shlex.quote(by or '<agent>')} --tier master` "
+                    "in their own terminal, or clicks Allow on the dashboard Home"
+                )
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")

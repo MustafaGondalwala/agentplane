@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agentplane.cli.main import main
+from agentplane.embeddings import get_provider
 from agentplane.services.scan import promote_modules, run_scan
 
 
@@ -137,10 +138,15 @@ def test_interactive_init_asks_once_for_client_files_and_the_map(
     prompts: list[str] = []
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda p: prompts.append(p) or "y")
+    # The later index offer must not reach a real model.
+    monkeypatch.setattr(
+        "agentplane.cli.init_offers.get_provider", lambda _name: get_provider("none")
+    )
     repo = _project(tmp_path)
     (repo / ".claude").mkdir()
     result = _run(["init", "--no-autostart", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
-    assert len(prompts) == 1 and "modules.toml" in prompts[0]
+    asked = [prompt for prompt in prompts if "search index" not in prompt]
+    assert len(asked) == 1 and "modules.toml" in asked[0]
     assert result["modules"]["written"] is True
 
 
