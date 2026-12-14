@@ -547,6 +547,26 @@ def _refusal(
     return "\n".join(lines)
 
 
+def _countable(root: Path, name: str) -> bool:
+    """True for a listed file that would show as changed if it had been changed."""
+    path = _normal(name, root)
+    if path.startswith(".worktrees/"):
+        return True
+    if path.startswith(_SKIP_UNTRACKED) or _generated(path) or _written_by_the_plane(path):
+        return False
+    return _read(root, "check-ignore", "-q", "--", path) is None
+
+
+def _unseen_refusal(task_id: str, names: Sequence[str], checked: Sequence[str]) -> str:
+    return (
+        f"work refused: none of the listed files shows as changed: {', '.join(names)}\n"
+        f"Checked: {', '.join(checked)}. next: run submit-work inside the worktree that holds "
+        f"the work. If it is already merged, link its pull request: agentplane task link-pr "
+        f"--id {shlex.quote(task_id)} --number <number> --head <sha> --state merged. If the "
+        "task changed no file, leave --files out."
+    )
+
+
 def check_submission(
     state_dir: Path,
     task_id: str,
@@ -561,7 +581,9 @@ def check_submission(
     its worktree is checked as well when it is one of this repository and holds work of
     the task, so no folder to stand in leaves the agent's own unchecked. Returns a warning
     when something could not be checked, and the folder of the work. A linked pull request
-    that is already merged is checked by the files it changed. A task that is not
+    that is already merged is checked by the files it changed. Listed files of which not
+    one shows as changed are refused: the work is somewhere that was not looked at. A task
+    that is not
     in progress, or has no approved plan, is left to the caller.
     """
     try:
@@ -661,13 +683,19 @@ def check_submission(
             f"{refusal}\nChecked: {', '.join(refused)}. To check another folder of this "
             "repository, run submit-work inside it."
         )
+    missing = sorted(set(names) - found_names)
+    if not found_names and any(_countable(repo_root, name) for name in missing):
+        if not may_see:
+            raise PermissionError("only the assignee, a master or the human may submit this work")
+        looked = [f"{tree} ({head_of(tree)[0] or 'no branch'})" for tree in seen]
+        looked += [f"merged PR #{number}" for number in merged]
+        raise ValueError(_unseen_refusal(task_id, missing, looked))
     warnings: list[str] = []
     if not all(checked_commits for _, checked_commits in seen.values()):
         warnings.append(
             "commits were not checked: no origin/HEAD, main or master branch, and no commit "
             "recorded at approval, to compare with. Only uncommitted files were checked."
         )
-    missing = sorted(set(names) - found_names)
     if missing:
         warnings.append(
             f"no change was found for these listed files, so they were not checked: "
