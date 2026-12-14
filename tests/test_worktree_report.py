@@ -97,3 +97,35 @@ def test_a_branch_with_no_worktree_is_reported(repo: Path) -> None:
     _git(repo, "branch", "spare", "origin/main")
     result = _report(repo)
     assert _named(result["removable"], "spare")["kind"] == "branch"  # type: ignore[arg-type]
+
+
+def test_an_ignored_file_keeps_its_worktree(repo: Path) -> None:
+    tmp = repo.parent
+    _git(repo, "worktree", "add", "-q", "-b", "ignored", str(tmp / "ignored"), "origin/main")
+    (tmp / "ignored" / ".gitignore").write_text(".env\n", encoding="utf-8")
+    _git(tmp / "ignored", "add", ".gitignore")
+    _git(tmp / "ignored", "commit", "-q", "-m", "ignore env")
+    _git(tmp / "ignored", "push", "-q", "origin", "ignored")
+    (tmp / "ignored" / ".env").write_text("SECRET=1\n", encoding="utf-8")
+
+    keep = {row["branch"]: row["keep_reasons"] for row in _report(repo)["keep"]}  # type: ignore[index, union-attr]
+    assert "ignored files present" in keep["ignored"]
+
+
+def test_a_locked_worktree_is_kept(repo: Path) -> None:
+    tmp = repo.parent
+    _git(repo, "worktree", "add", "-q", "-b", "locked", str(tmp / "locked"), "origin/main")
+    _git(repo, "worktree", "lock", str(tmp / "locked"))
+
+    keep = {row["branch"]: row["keep_reasons"] for row in _report(repo)["keep"]}  # type: ignore[index, union-attr]
+    assert keep["locked"] == ["locked worktree"]
+
+
+def test_untracked_files_count_even_when_git_hides_them_by_config(repo: Path) -> None:
+    tmp = repo.parent
+    _git(repo, "config", "status.showUntrackedFiles", "no")
+    _git(repo, "worktree", "add", "-q", "-b", "untracked", str(tmp / "untracked"), "origin/main")
+    (tmp / "untracked" / "new.txt").write_text("draft\n", encoding="utf-8")
+
+    keep = {row["branch"]: row["keep_reasons"] for row in _report(repo)["keep"]}  # type: ignore[index, union-attr]
+    assert keep["untracked"] == ["uncommitted changes"]

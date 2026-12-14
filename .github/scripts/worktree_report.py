@@ -70,11 +70,18 @@ def report(repo: Path, base: str) -> dict[str, Any]:
         if index == 0 or path.resolve() == main_path:
             continue
         reasons: list[str] = []
-        rc, status = _git(path, "status", "--porcelain")
+        if "locked" in entry:
+            # git refuses to remove a locked worktree without --force; the report keeps it.
+            reasons.append("locked worktree")
+        rc, status = _git(path, "status", "--porcelain", "--ignored", "--untracked-files=all")
         if rc != 0:
             reasons.append("folder cannot be read")
-        elif status.strip():
-            reasons.append("uncommitted changes")
+        else:
+            lines = [line for line in status.splitlines() if line.strip()]
+            if any(not line.startswith("!!") for line in lines):
+                reasons.append("uncommitted changes")
+            if any(line.startswith("!!") for line in lines):
+                reasons.append("ignored files present")
         reasons += _unsaved_reasons(path, base, "HEAD")
         rows.append(
             {
