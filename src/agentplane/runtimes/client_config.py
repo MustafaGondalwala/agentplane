@@ -21,7 +21,7 @@ import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from agentplane.runtimes.hook_events import EVENT_MAP
 from agentplane.services.clock import Clock, iso
@@ -35,9 +35,7 @@ __all__ = [
     "MARKER_START",
     "ClaudeCodeWriter",
     "ClientConfigError",
-    "ClientWriter",
     "PlannedFile",
-    "fallback_paths",
     "has_static_token",
     "render_diff",
     "uninstall_client",
@@ -91,16 +89,6 @@ class ClientConfigError(Exception):
         super().__init__(message)
         self.written = written
         self.resolved: Any = None
-
-
-class ClientWriter(Protocol):
-    """One runtime's detect/plan/apply surface. Cursor and Antigravity will implement this."""
-
-    runtime: str
-
-    def detect(self, repo: Path) -> bool: ...
-
-    def plan(self, repo: Path, *, project_id: str, port: int) -> list[PlannedFile]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,11 +187,6 @@ def _masked(text: str | None, shown: frozenset[str]) -> str:
         return "***"
 
     return json.dumps(mask(data), indent=2) + "\n"
-
-
-def fallback_paths() -> tuple[Path, ...]:
-    """Files ``uninstall`` still inspects when ``client.json`` is missing."""
-    return _FALLBACK
 
 
 class ClaudeCodeWriter:

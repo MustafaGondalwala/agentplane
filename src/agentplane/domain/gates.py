@@ -15,7 +15,6 @@ from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
 
 __all__ = [
     "heading_slugs",
-    "normalize_path",
     "render_plan_markdown",
     "render_review_markdown",
     "step_paths",
@@ -84,11 +83,6 @@ def _norm_path(p: str) -> str:
     while s.startswith("./"):
         s = s[2:]
     return s.rstrip("/")
-
-
-def normalize_path(p: str) -> str:
-    """The form in which ``validate_plan`` compares step, ``how`` and map paths."""
-    return _norm_path(p)
 
 
 def step_paths(raw: Mapping[str, Any]) -> tuple[str | None, str | None]:

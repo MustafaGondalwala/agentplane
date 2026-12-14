@@ -24,10 +24,7 @@ __all__ = [
     "last_author",
     "last_message",
     "list_threads",
-    "max_msg_id",
     "messages_after",
-    "open_asks_to",
-    "open_orders_to",
     "open_threads",
     "open_threads_past_deadline",
     "reopen_thread",
@@ -161,14 +158,6 @@ def last_author(conn: sqlite3.Connection, thread_id: str) -> str | None:
         (thread_id,),
     ).fetchone()
     return str(row["author"]) if row else None
-
-
-def max_msg_id(conn: sqlite3.Connection, thread_id: str) -> int:
-    row = conn.execute(
-        "SELECT COALESCE(MAX(msg_id), 0) AS m FROM thread_messages WHERE thread_id = ?",
-        (thread_id,),
-    ).fetchone()
-    return int(row["m"]) if row else 0
 
 
 def has_message_by(conn: sqlite3.Connection, thread_id: str, author: str) -> bool:
@@ -319,20 +308,3 @@ def list_threads(
         (agent_id, agent_id, agent_id, status, status, kind, kind, max(1, int(limit))),
     ).fetchall()
     return [row_to_thread(row) for row in rows]
-
-
-def open_orders_to(conn: sqlite3.Connection, agent_id: str) -> int:
-    row = conn.execute(
-        "SELECT COUNT(*) AS c FROM threads WHERE to_agent = ? AND kind = 'order' "
-        "AND status IN ('open','escalated')",
-        (agent_id,),
-    ).fetchone()
-    return int(row["c"]) if row else 0
-
-
-def open_asks_to(conn: sqlite3.Connection, agent_id: str) -> int:
-    row = conn.execute(
-        "SELECT COUNT(*) AS c FROM threads WHERE to_agent = ? AND kind = 'ask' AND status = 'open'",
-        (agent_id,),
-    ).fetchone()
-    return int(row["c"]) if row else 0
