@@ -95,7 +95,7 @@ Every unit of work ends with a **knowledge report**: either up to three candidat
 |---|---|
 | Task `submit-work`, ticket `fixed`, work item close (lane F) | The service refuses the call without a `knowledge` field. Setting `knowledge.require_report` (default `on`; `warn` or `off` per project) |
 | Subagent finishes | The dispatch packet's stop rules make the report its last output; the subagent stop hook (where the client has one) records it against the subagent's id |
-| Chat stops or unregisters | The stop hook blocks once if the chat closed work since its last report, and names the command: `agentplane knowledge report` |
+| Chat stops or unregisters | The stop hook blocks once if the chat closed work since its last report, and names a report command that is planned, not yet built |
 | Checkpoint (lane B) | `checkpoint` asks for the report in the same call, so a handoff and its lessons are written together |
 
 A report also confirms knowledge, not only adds it. It lists the entries the agent **used** and whether each one held (`held`, `wrong`, `outdated`). `wrong` or `outdated` moves the entry to `needs_review` at once and wakes the curator.
