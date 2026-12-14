@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.pulls import gate2_blockers, is_stale
 from agentplane.services import talk
 from agentplane.services.roles import is_moderator, qa_agent, registered_master
 from agentplane.services.task_next import actor_for
@@ -22,6 +23,7 @@ from agentplane.services.workflow import latest_verdicts, pending_reviews
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as repo
 
@@ -253,6 +255,57 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 f"{_verdict_command(who, verb, task_id)}",
             )
         )
+    if not lines:
+        return _gate2_blocker_lines(conn, task, master)
+    return lines
+
+
+def _gate2_blocker_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
+    """Who must run which command to clear Gate 2 blockers on linked pull requests."""
+    task_id = str(task["task_id"])
+    rows = pulls_repo.list_for_task(conn, task_id)
+    if not gate2_blockers(rows):
+        return []
+    worker = str(task.get("assignee") or master)
+    qa = str(task.get("qa_agent") or qa_agent(conn) or master)
+    counted = [row for row in rows if row.get("state") != "closed"]
+    if not counted:
+        cmd = f"task link-pr --id {task_id} --number <number> --head <sha> --state ready"
+        return [
+            (
+                worker,
+                "every linked pull request is closed; link an open or merged PR before Gate 2: "
+                f"{_cmd(worker, cmd)}",
+            )
+        ]
+    lines: list[Line] = []
+    for pr in counted:
+        num = int(pr["number"])
+        sha = str(pr.get("head_sha") or "").strip() or "<sha>"
+        if pr.get("state") == "draft":
+            lines.append(
+                (
+                    worker,
+                    f"PR #{num} is a draft; mark it ready before Gate 2: "
+                    f"{_cmd(worker, f'task link-pr --id {task_id} --number {num} --state ready')}",
+                )
+            )
+        if pr.get("ci_status") == "fail":
+            lines.append(
+                (
+                    worker,
+                    f"PR #{num} has failing CI; fix CI and update the link: "
+                    f"{_cmd(worker, f'task link-pr --id {task_id} --number {num} --ci pass')}",
+                )
+            )
+        if not pr.get("qa_verdict") or is_stale(pr) or pr.get("qa_verdict") != "PASS":
+            cmd = f"task pr-verdict --id {task_id} --number {num} --verdict PASS --head {sha}"
+            lines.append(
+                (
+                    qa,
+                    f"PR #{num} needs a QA PASS verdict on head {sha}: {_cmd(qa, cmd)}",
+                )
+            )
     return lines
 
 
@@ -327,6 +380,9 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     if state == "in_review":
         return _review_lines(conn, task, master)
     if state == "final_gate":
+        blocker_lines = _gate2_blocker_lines(conn, task, master)
+        if blocker_lines:
+            return blocker_lines
         return [
             (
                 actor_for(state, worker=worker, master=master),

@@ -1292,6 +1292,20 @@ class WorkflowEngine:
             rev_dict = repo.get_review(conn, rid)
             if rev_dict is None:
                 raise KeyError(f"unknown review: {rid}")
+            if kind == "qa_test":
+                pr_verdict = "PASS" if verdict == "pass" else "FAIL"
+                for pr in pulls_repo.list_for_task(conn, task_id):
+                    pr_head = str(pr.get("head_sha") or "").strip()
+                    if pr.get("state") != "closed" and pr_head:
+                        pulls_repo.set_verdict(
+                            conn,
+                            task_id,
+                            int(pr["number"]),
+                            verdict=pr_verdict,
+                            head_sha=pr_head,
+                            by=reviewer,
+                            now=now,
+                        )
             art_path = _write_artifact(
                 self.state_dir,
                 self._artifacts_dir_for(task_id),
@@ -1314,6 +1328,7 @@ class WorkflowEngine:
             )
 
             gate_dict: dict[str, Any] | None = None
+            blockers: list[str] = []
             assignee = task["assignee"] or master
             if verdict != "pass":
                 repo.set_task_state(conn, task_id, "in_progress", now=now)
@@ -1337,49 +1352,15 @@ class WorkflowEngine:
                     },
                 )
             else:
-                latest_by_kind = latest_verdicts(conn, task_id)
-
-                if (
-                    latest_by_kind.get("code_review") == "pass"
-                    and latest_by_kind.get("qa_test") == "pass"
-                ):
-                    repo.set_task_state(conn, task_id, "final_gate", now=now)
-                    gid = new_id("gate")
-                    repo.insert_gate(
-                        conn,
-                        gate_id=gid,
-                        task_id=task_id,
-                        gate_type="final_go_ahead",
-                        requested_by=reviewer,
-                        payload_json=_dumps(
-                            {
-                                "code_review": "pass",
-                                "qa_test": "pass",
-                                "last_review_id": rid,
-                            }
-                        ),
-                        now=now,
-                    )
-                    gate_dict = repo.get_gate(conn, gid)
-                    bus.publish(
-                        conn,
-                        channel="gate",
-                        from_agent=master,
-                        to_agent="human",
-                        kind="gate.requested",
-                        summary=(
-                            f"Gate 2 (Final Go-Ahead) ready for {task_id} "
-                            f"(Review+QA PASS): {task['title']}"
-                        ),
-                        now=now,
-                        task_id=task_id,
-                        payload={"gate_id": gid, "gate_type": "final_go_ahead"},
-                    )
+                gate_dict, blockers = maybe_open_gate2(
+                    conn, task, requested_by=reviewer, last_review_id=rid, now=now
+                )
 
             return {
                 "task": repo.get_task(conn, task_id),
                 "review": rev_dict,
                 "gate": gate_dict,
+                "gate2_blockers": blockers,
                 "artifact_path": str(art_path),
             }
 
@@ -1642,3 +1623,57 @@ class WorkflowEngine:
         delta["inbox"] = inbox
         delta["waiting"] = waiting
         return delta
+
+
+def maybe_open_gate2(
+    conn: sqlite3.Connection,
+    task: dict[str, Any],
+    *,
+    requested_by: str,
+    last_review_id: str | None,
+    now: str,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Open Gate 2 when both reviews passed and no PR blocker remains."""
+    task_id = str(task["task_id"])
+    latest_by_kind = latest_verdicts(conn, task_id)
+    if latest_by_kind.get("code_review") != "pass" or latest_by_kind.get("qa_test") != "pass":
+        return None, []
+    blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
+    if blockers:
+        return None, blockers
+    if any(
+        g["gate_type"] == "final_go_ahead" and g["status"] == "pending"
+        for g in repo.gates_for_task(conn, task_id)
+    ):
+        return None, []
+    master = master_address(conn)
+    repo.set_task_state(conn, task_id, "final_gate", now=now)
+    gid = new_id("gate")
+    repo.insert_gate(
+        conn,
+        gate_id=gid,
+        task_id=task_id,
+        gate_type="final_go_ahead",
+        requested_by=requested_by,
+        payload_json=_dumps(
+            {
+                "code_review": "pass",
+                "qa_test": "pass",
+                "last_review_id": last_review_id,
+            }
+        ),
+        now=now,
+    )
+    gate_dict = repo.get_gate(conn, gid)
+    bus.publish(
+        conn,
+        channel="gate",
+        from_agent=master,
+        to_agent="human",
+        kind="gate.requested",
+        summary=f"Gate 2 (Final Go-Ahead) ready for {task_id} (Review+QA PASS): {task['title']}",
+        now=now,
+        task_id=task_id,
+        payload={"gate_id": gid, "gate_type": "final_go_ahead"},
+    )
+    return gate_dict, []
