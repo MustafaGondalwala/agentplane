@@ -54,7 +54,13 @@ class Board:
         return str(self.wf.submit_plan(task_id, who, **_valid_plan_kwargs())["gate"]["gate_id"])
 
     def submit(self, task_id: str) -> None:
-        self.wf.submit_work(task_id, "ap-core", summary="done", knowledge=_none_knowledge())
+        self.wf.submit_work(
+            task_id,
+            "ap-core",
+            summary="done",
+            knowledge=_none_knowledge(),
+            test_summary="pytest: passed",
+        )
 
     def to_gate2(self, task_id: str) -> str:
         self.wf.decide_gate(self.plan(task_id), decision="approved")

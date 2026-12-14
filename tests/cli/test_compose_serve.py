@@ -488,7 +488,12 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
         )["gate"]["gate_id"]
         flow.decide_gate(gate, decision="approved", decided_by="human")
         path = f"tasks/{item}/actions/submit-work"
-        payload = {"author": "worker", "summary": "done", "knowledge": _REPORT}
+        payload = {
+            "author": "worker",
+            "summary": "done",
+            "test_summary": "pytest: passed",
+            "knowledge": _REPORT,
+        }
 
     rt = build_daemon(port=0, config_path=cfg, interval_s=60.0)
     token = read_bearer_token(cfg)

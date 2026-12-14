@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agentplane.cli.compose import build_daemon
-from agentplane.cli.main import main
+from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
@@ -124,6 +124,8 @@ def test_task_runs_from_create_to_final_gate(
         "done",
         "--files",
         "src/a.py",
+        "--tests",
+        "pytest: passed",
         "--knowledge-json",
         json.dumps({"candidates": [], "none_reason": "nothing new was learned"}),
     )
@@ -231,3 +233,17 @@ def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
         assert out["gate"]["status"] == "pending"
     finally:
         runtime.stop()
+
+
+@pytest.mark.parametrize(
+    ("flags", "lines"),
+    [
+        (["--tests", "a: ok", "b: ok"], "a: ok\nb: ok"),
+        (["--tests", "a: ok", "--tests", "b: ok"], "a: ok\nb: ok"),
+        ([], ""),
+    ],
+)
+def test_tests_takes_one_value_per_item(flags: list[str], lines: str) -> None:
+    args = build_parser().parse_args(["task", "submit-work", "--id", "t", "--summary", "s", *flags])
+
+    assert "\n".join(args.tests) == lines

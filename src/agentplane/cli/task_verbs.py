@@ -51,7 +51,13 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp.add_argument("--id", required=True)
     sp.add_argument("--summary", required=True)
     sp.add_argument("--files", nargs="*", default=[])
-    sp.add_argument("--tests", default="", help="Test summary")
+    sp.add_argument(
+        "--tests",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="One value per test plan item: the command and what it showed",
+    )
     sp.add_argument("--knowledge-json", type=json_object, default=None)
 
     for name in _REVIEW_KIND:
@@ -201,7 +207,7 @@ def run(
             actor,
             summary=args.summary,
             changed_files=list(args.files),
-            test_summary=args.tests,
+            test_summary="\n".join(args.tests),
             knowledge=args.knowledge_json,
             folder=folder,
         )
