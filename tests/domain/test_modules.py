@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from agentplane.domain.modules import ModuleMapError, parse_modules, path_matches
+from agentplane.domain.modules import (
+    ModuleMapError,
+    parse_modules,
+    path_matches,
+    strip_line_suffix,
+)
 
 
 def test_missing_fields_take_origin_defaults() -> None:
@@ -162,3 +167,11 @@ def test_bare_directory_pattern_covers_files_inside_it() -> None:
     parsed = parse_modules('[modules.docs]\ndocs = ["docs"]\n')
     assert parsed.resolve("docs/architecture.md") == ("docs",)
     assert parsed.primary("docs/architecture.md") == "docs"
+
+
+def test_strip_line_suffix_removes_a_line_or_a_range_only() -> None:
+    assert strip_line_suffix("src/agentplane/domain/gates.py:5") == "src/agentplane/domain/gates.py"
+    assert strip_line_suffix("src/x.py:5-9") == "src/x.py"
+    assert strip_line_suffix("src/x.py") == "src/x.py"
+    assert strip_line_suffix(" src/x.py:12 ") == "src/x.py"
+    assert strip_line_suffix("cnc_2c6fd05d18") == "cnc_2c6fd05d18"
