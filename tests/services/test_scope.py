@@ -830,7 +830,39 @@ def test_a_merged_head_that_was_not_fetched_is_refused(tmp_path: Path) -> None:
     assert flow.get_task(tid)["state"] == "in_progress"
 
 
-def test_merged_work_without_a_linked_pull_request_warns(tmp_path: Path) -> None:
+def test_merged_work_without_a_linked_pull_request_is_refused(tmp_path: Path) -> None:
     _, flow, tid, _ = _merged_work(tmp_path, "src/a.py")
-    done = _submit(flow, tid, ["src/a.py"])
-    assert "were not checked: src/a.py" in done["warnings"][0]
+    assert "link-pr --id" in _refused(flow, tid, ["src/a.py"])
+
+
+@pytest.mark.parametrize("place", ["repo/.worktrees/elsewhere", "sibling"])
+def test_work_in_a_worktree_that_is_not_checked_is_refused(tmp_path: Path, place: str) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    tree = tmp_path / place
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(tree, "src/a.py")
+    _write(tree, "src/unplanned.py")
+    for listed in (["src/a.py"], [str(tree / "src" / "a.py")]):
+        with pytest.raises(ValueError, match="none of the listed files shows as changed"):
+            _from(flow, tid, repo, listed)
+    with pytest.raises(ValueError, match=r"not in the approved plan: src/unplanned\.py"):
+        _from(flow, tid, tree, ["src/a.py"])
+    (tree / "src" / "unplanned.py").unlink()
+    assert _from(flow, tid, tree, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+@pytest.mark.parametrize("listed", [["debug.log"], []], ids=["ignored", "none"])
+def test_a_hand_in_with_nothing_git_would_show_passes(tmp_path: Path, listed: list[str]) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "debug.log")
+    assert _submit(flow, tid, listed)["task"]["state"] == "in_review"
+
+
+def test_one_listed_file_without_a_change_only_warns(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/a.py")
+    done = _submit(flow, tid, ["src/a.py", "docs/x.md"])
+    assert "were not checked: docs/x.md" in done["warnings"][0]

@@ -94,8 +94,9 @@ git tracks it. Where no `origin/HEAD`, `main` or `master` branch
 shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
 commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
 `.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived
-branch, such as `develop`, is compared with `main`. Submit the work before its branch is merged; afterwards the repository root may be checked
-instead. Undo only changes you made yourself; if you did not make one,
+branch, such as `develop`, is compared with `main`. Work that is already merged is checked by the files of
+its pull request: link it with `task link-pr` first. When `--files` is given and not one of those files
+shows as changed, the work is refused: run `submit-work` inside the worktree that holds it. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
 A project in a subfolder of a repository is checked within that folder only.
 
