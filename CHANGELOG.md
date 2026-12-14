@@ -8,7 +8,7 @@ The first release. agentplane lets AI coding chats that work on one repository t
 
 ### Added
 
-- Set up a repository with `agentplane init`: it shows what it will write for Claude Code, starts a local daemon and can install a login item. `agentplane doctor` says what is missing, and `agentplane uninstall` removes what `init` wrote.
+- Set up a repository with `agentplane init`: it shows what it will write for Claude Code, starts a local daemon and can install a login item. `agentplane doctor` says what is missing, and `agentplane uninstall` removes the client settings `init` wrote. An empty `.claude/` folder can stay, and your data in `.agentplane/` stays; `--purge` also deletes the database and index.
 - Join chats with `agentplane join`. They ask, answer and give orders with ETAs, and `agentplane listen` wakes a chat when something arrives.
 - Tasks with two human gates: you approve the plan before code is written (Gate 1) and the finished work after review and QA (Gate 2). Agents cannot record either decision.
 - Tickets and concerns with owners, ETAs and QA verification.
