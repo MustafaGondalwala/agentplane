@@ -21,6 +21,7 @@ __all__ = [
     "StubEmbeddingProvider",
     "get_provider",
     "ollama_ready",
+    "query_provider",
 ]
 
 _STUB_DIM = 32
@@ -233,6 +234,31 @@ def get_provider(
             allow_remote=allow_remote,
         )
     raise ValueError(f"unknown embedding provider: {name}")
+
+
+def query_provider(
+    stored: set[str],
+    *,
+    allow_remote: bool = False,
+    openai_base_url: str = "",
+    openai_api_key: str = "",
+) -> Any | None:
+    """The provider that can embed a query for this index, or None for keywords only.
+
+    ``stored`` names the providers that made the vectors in the index.
+    """
+    if "ollama" in stored and ollama_ready():
+        return get_provider("ollama")
+    if "openai-compatible" in stored and openai_base_url:
+        return get_provider(
+            "openai-compatible",
+            allow_remote=allow_remote,
+            openai_base_url=openai_base_url,
+            openai_api_key=openai_api_key,
+        )
+    if "stub" in stored:
+        return get_provider("stub")
+    return None
 
 
 def _error_detail(exc: urllib.error.HTTPError) -> str:

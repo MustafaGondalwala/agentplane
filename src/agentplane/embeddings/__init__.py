@@ -9,6 +9,7 @@ from agentplane.embeddings.providers import (
     StubEmbeddingProvider,
     get_provider,
     ollama_ready,
+    query_provider,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "StubEmbeddingProvider",
     "get_provider",
     "ollama_ready",
+    "query_provider",
 ]
