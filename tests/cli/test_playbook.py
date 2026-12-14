@@ -385,17 +385,32 @@ def test_a_question_answered_working_stays_on_the_list(
     assert "--status answered" in plane.next(synced, _M, "reply")
 
 
-def test_an_agent_id_with_a_space_is_quoted_in_every_command(
+def test_a_legacy_agent_id_with_a_space_is_quoted_in_every_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plane = _Plane(tmp_path, capsys, monkeypatch)
-    prompt = build_join_prompt(project_id="demo", role="coding", agent_id="my worker")
-    register, sync = (
-        next(c for c in _SPAN.findall(prompt) if part in c) for part in ("register", " sync")
-    )
-    plane.run(register)
+    from agentplane.storage.db import write_connection
+    from agentplane.storage.repositories.agents import upsert_agent
 
-    assert "--as 'my worker' listen" in " ".join(plane.result(sync)["next"])
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    with pytest.raises(ValueError, match="invalid agent id"):
+        build_join_prompt(project_id="demo", role="coding", agent_id="my worker")
+    with write_connection(plane.repo / ".agentplane") as conn:
+        upsert_agent(
+            conn,
+            agent_id="my worker",
+            role="coding",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now="2026-01-01T00:00:00Z",
+        )
+    assert "--as 'my worker' listen" in " ".join(
+        plane.result("agentplane --as 'my worker' sync")["next"]
+    )
 
 
 @pytest.mark.parametrize(

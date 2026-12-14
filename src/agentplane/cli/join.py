@@ -5,10 +5,14 @@ from __future__ import annotations
 import re
 import shlex
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from agentplane.cli.next_step import plan_command, work_command
 from agentplane.cli.skill_verbs import skill_lines
+from agentplane.domain.agents import validate_agent_id
+from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.repositories import agents as agents_repo
 
 __all__ = ["build_join_prompt", "join_payload"]
 
@@ -22,6 +26,7 @@ def build_join_prompt(
     role: str,
     agent_id: str | None = None,
     module: str | None = None,
+    allow_existing: bool = False,
 ) -> str:
     """Return the text a human pastes into a new chat so it can join the plane.
 
@@ -30,7 +35,8 @@ def build_join_prompt(
     role in ``agentplane/roles``; an unknown role gets the worker text. Sentences are
     short so a small model follows them.
     """
-    aid = (agent_id or "").strip() or f"{role}-1"
+    raw_id = agent_id if agent_id is not None and agent_id != "" else f"{role}-1"
+    aid = raw_id if allow_existing else validate_agent_id(raw_id)
     quoted = shlex.quote(aid)
     plane = f"agentplane --as {quoted}"
     register = f"{plane} agent register --id {quoted} --role {shlex.quote(role)}"
@@ -139,14 +145,21 @@ def join_payload(
     role: str,
     agent_id: str | None = None,
     module: str | None = None,
+    state_dir: Path | None = None,
 ) -> dict[str, Any]:
     """JSON shape for ``agentplane --json join``."""
-    aid = (agent_id or "").strip() or f"{role}-1"
+    raw_id = agent_id if agent_id is not None and agent_id != "" else f"{role}-1"
+    allow_existing = False
+    if state_dir is not None and database_file(state_dir).exists():
+        with read_connection(state_dir) as conn:
+            allow_existing = agents_repo.get_agent(conn, raw_id) is not None
+    aid = raw_id if allow_existing else validate_agent_id(raw_id)
     prompt = build_join_prompt(
         project_id=project_id,
         role=role,
         agent_id=aid,
         module=module,
+        allow_existing=allow_existing,
     )
     return {
         "project_id": project_id,

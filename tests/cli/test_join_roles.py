@@ -92,10 +92,9 @@ def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) 
             git(*shlex.split(command)[1:])
 
 
-def test_an_agent_id_with_a_space_or_semicolon_gives_a_safe_folder_name() -> None:
-    prompt = build_join_prompt(project_id="demo", role="worker", agent_id="a b;c")
-    assert ".worktrees/a-b-c" in prompt
-    assert ".worktrees/a b" not in prompt
+def test_an_agent_id_with_a_space_or_semicolon_is_refused() -> None:
+    with pytest.raises(ValueError, match="invalid agent id"):
+        build_join_prompt(project_id="demo", role="worker", agent_id="a b;c")
 
 
 @pytest.mark.parametrize("role", _ROLES)
@@ -105,7 +104,6 @@ def test_no_role_text_holds_a_ready_verdict(role: str) -> None:
 
 
 @pytest.mark.parametrize("agent", [".", "..", "..."])
-def test_an_agent_id_of_only_dots_does_not_name_a_parent_folder(agent: str) -> None:
-    prompt = build_join_prompt(project_id="demo", role="worker", agent_id=agent)
-    assert ".worktrees/-" in prompt
-    assert f".worktrees/{agent}" not in prompt
+def test_an_agent_id_of_only_dots_is_refused(agent: str) -> None:
+    with pytest.raises(ValueError, match="invalid agent id"):
+        build_join_prompt(project_id="demo", role="worker", agent_id=agent)

@@ -1180,6 +1180,7 @@ def _run_command(
                 role=role,
                 agent_id=args.join_agent_id,
                 module=args.module,
+                state_dir=sdir,
             ),
             resolved,
         )
