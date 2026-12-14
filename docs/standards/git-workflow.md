@@ -18,3 +18,13 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - **QA gate:** `ap-qa` verifies the full diff and CI checks, posts `QA PASS on <full-sha> … FULL DIFF covered: <files>`, and runs `gh pr ready <n>` (K15, K16).
 - **Master merge:** only the master merges (via `.agentplane/merge_pr.sh <n>`), using a merge commit after QA PASS and green CI (K16).
 - **Stacked PRs:** when a base PR merges, retarget the stacked PR to `main` (`gh pr edit <n> --base main`) and rebase if needed before final QA PASS.
+
+## 4. Cleaning up worktrees and branches
+
+A worktree or branch is removed only after its work is merged and its owner confirms.
+
+1. Run the report from the main checkout: `python3 .github/scripts/worktree_report.py --base origin/main`. It deletes nothing. It lists what is removable (merged, clean, every commit on a remote) and what to keep, with the reason.
+2. Send the list to the master. Each owner confirms their own items.
+3. The owner removes its worktree by hand: `git worktree remove <path>`, then `git branch -d <branch>` for a merged branch.
+
+Never remove a worktree with uncommitted changes or unpushed commits, and never force a removal. A branch that is not merged stays until its pull request is merged or closed.
