@@ -20,6 +20,11 @@ __all__ = ["ADMIN_VERBS", "add_parsers", "admin_fields", "plan_fields", "refusal
 _REVIEW_KIND = {"submit-review": "code_review", "submit-qa": "qa_test"}
 
 
+def evidence_lines(values: list[str]) -> str:
+    """The ``--tests`` values as one line each, so a value that holds line breaks stays one item."""
+    return "\n".join(" ".join(value.split()) for value in values)
+
+
 def add_parsers(add: AddParser, sub: Any) -> None:
     """Register the write verbs on the ``task`` subparsers."""
     sp = add(sub, "create", help="Create a task")
@@ -207,7 +212,7 @@ def run(
             actor,
             summary=args.summary,
             changed_files=list(args.files),
-            test_summary="\n".join(args.tests),
+            test_summary=evidence_lines(args.tests),
             knowledge=args.knowledge_json,
             folder=folder,
         )

@@ -13,6 +13,8 @@ import pytest
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.cli.task_verbs import evidence_lines
+from agentplane.domain.workflow import evidence_refusal
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, settings
@@ -247,3 +249,14 @@ def test_tests_takes_one_value_per_item(flags: list[str], lines: str) -> None:
     args = build_parser().parse_args(["task", "submit-work", "--id", "t", "--summary", "s", *flags])
 
     assert "\n".join(args.tests) == lines
+
+
+def test_a_value_with_line_breaks_stays_one_item() -> None:
+    folded = evidence_lines(["pytest: 3 passed\n  in 0.1s\nwarnings: none"])
+    blank = evidence_lines(["pytest:\n\n3 passed", "init: ok", "fuzz: ok"])
+
+    assert folded.count("\n") == 0
+    assert evidence_refusal(["a", "b", "c"], folded) is not None
+    assert blank == "pytest: 3 passed\ninit: ok\nfuzz: ok"
+    assert evidence_refusal(["a", "b", "c"], blank) is None
+    assert evidence_lines(["a: ok", "", "c: ok"]) == "a: ok\n\nc: ok"
