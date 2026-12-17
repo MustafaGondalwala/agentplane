@@ -52,10 +52,16 @@ agentplane --as core-1 listen
 
 It exits when something needing this agent arrives (an ask, order, thread reply, actionable task/gate/review/ticket, an alert for it, or a `--wake` broadcast from a human or master). Other events such as broadcasts (`task.done`, `goal.*`), `*.closed`, and `*.extended` do not wake `listen` and stay visible in `sync --json` and on the dashboard. That exit is what wakes the chat.
 
+`listen` also stops when any process above it ends, such as the chat or its app, so a closed chat does
+not show as listening. A listener detached on purpose stops when what started it exits. A client that can
+only run a command in the foreground, with a time limit of its own, passes `--timeout` with about a
+minute less than that limit and starts it again on exit 2. A command the client kills leaves the agent
+shown as not listening.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | Something arrived; the report is on stdout |
-| 2 | Timed out (`--timeout` seconds, default 600) |
+| 2 | Timed out (`--timeout` seconds, default 7200, two hours), or a process that started it is gone |
 | 3 | A newer listener for the same agent took over |
 
 After a wake, mark the events read **before** you restart the listener, or it exits again at once:
