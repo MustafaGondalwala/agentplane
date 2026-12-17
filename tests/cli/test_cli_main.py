@@ -25,6 +25,7 @@ from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_lis
 from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.migrations import LATEST_VERSION
@@ -243,6 +244,32 @@ def test_cli_end_to_end_commands(
     assert rc_bind == 0
     assert "text" in bind_out["result"]["pack"]
     assert "tokens" in bind_out["result"]["pack"]
+
+    # A session that ends with work open leaves a handover; an unknown session does not.
+    assert (
+        _run_json(
+            [
+                *["--config", str(cfg), "--as", "master"],
+                *["ask", "--to", "ap-core", "--question", "Which parser?"],
+            ],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    for session in ("nobody", "s1"):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session})))
+        rc_end, _ = _run_json(
+            ["--config", str(cfg), "hook", "claude", "SessionEnd"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc_end == 0
+    handovers = list_checkpoints(repo, agent="ap-core")
+    assert len(handovers) == 1
+    assert any("Which parser?" in item for item in handovers[0].next)
     assert (
         _run_json(["--config", str(cfg), "thread", "list"], env=env, cwd=repo, capsys=capsys)[0]
         == 0
