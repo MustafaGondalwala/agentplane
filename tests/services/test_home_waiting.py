@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from agentplane.services import bus
 from agentplane.services.home import home_overview
 from agentplane.services.talk import Talk
 from agentplane.services.workflow import WorkflowEngine
@@ -70,6 +71,17 @@ def test_expired_questions_stuck_tasks_and_deaf_chats_are_listed(tmp_path: Path)
     stuck = engine.create_task("Stuck", "cannot go on")["task_id"]
     with write_connection(tmp_path) as conn:
         workflow_repo.set_task_state(conn, stuck, "blocked", now=_START.isoformat())
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent="worker-1",
+            to_agent="all",
+            kind="task.blocked",
+            summary="blocked",
+            now=_START.isoformat(),
+            task_id=stuck,
+            payload={"reason": "the schema is missing"},
+        )
 
     items = {item["id"]: item for item in _attention(tmp_path, listeners=_Down())}
 
@@ -79,7 +91,9 @@ def test_expired_questions_stuck_tasks_and_deaf_chats_are_listed(tmp_path: Path)
     assert items[f"task:demo:{free}"]["title"] == (
         "Task without an owner: Free. You: give a master its rights first"
     )
-    assert "A master unblocks it" in items[f"task:demo:{stuck}"]["title"]
+    blocked = items[f"task:demo:{stuck}"]["title"]
+    assert "(the schema is missing)" in blocked
+    assert "A master unblocks it" in blocked
     deaf = items["deaf:demo:worker-1"]["title"]
     assert "You: tell that chat to run agentplane --as worker-1 listen again" in deaf
 

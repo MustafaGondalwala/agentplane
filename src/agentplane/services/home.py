@@ -98,6 +98,9 @@ def project_overview(
             tickets_deferred = _tickets_deferred(conn)
             last_at = _last_event_at(conn)
             registered = agents_repo.list_agents(conn)
+            reasons = events_repo.latest_block_reasons(
+                conn, [str(t["task_id"]) for t in tasks if t.get("state") == "blocked"]
+            )
             expired = talk_repo.list_threads(
                 conn, agent_id=None, status="escalated", kind=None, limit=1000
             )
@@ -156,7 +159,10 @@ def project_overview(
     attention += _waiting_masters(project_id, registered, hidden=hidden)
     attention += _expired_questions(project_id, expired)
     attention += _stuck_tasks(
-        project_id, open_tasks, has_master=any(a["tier"] == "master" for a in registered)
+        project_id,
+        open_tasks,
+        has_master=any(a["tier"] == "master" for a in registered),
+        reasons=reasons,
     )
     attention += _deaf_chats(
         project_id, {agent: n for agent, n in deaf.items() if agent not in hidden}, now=iso(now)
@@ -288,7 +294,11 @@ def _expired_questions(
 
 
 def _stuck_tasks(
-    project_id: str, open_tasks: Iterable[Mapping[str, Any]], *, has_master: bool
+    project_id: str,
+    open_tasks: Iterable[Mapping[str, Any]],
+    *,
+    has_master: bool,
+    reasons: Mapping[str, str],
 ) -> list[dict[str, Any]]:
     """Blocked tasks and tasks nobody owns."""
     assigns = "A master assigns it" if has_master else "You: give a master its rights first"
@@ -297,7 +307,7 @@ def _stuck_tasks(
         task_id, title = str(task["task_id"]), str(task.get("title") or task["task_id"])
         owner = task.get("assignee")
         if task.get("state") == "blocked":
-            reason = task.get("blocked_reason") or "no reason recorded"
+            reason = reasons.get(task_id) or "no reason recorded"
             waits = f"{owner} waits" if owner else "nobody is on it"
             what = f"Blocked task: {title} ({reason}). A master unblocks it; {waits}"
         elif task.get("state") == "intake" and not owner:
