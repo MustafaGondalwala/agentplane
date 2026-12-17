@@ -63,7 +63,14 @@ def _task(repo: Path, plan: list[str] = PLAN) -> tuple[WorkflowEngine, str]:
 
 
 def _submit(flow: WorkflowEngine, tid: str, files: list[str]) -> dict[str, Any]:
-    return flow.submit_work(tid, "dev", summary="done", changed_files=files, knowledge=REPORT)
+    return flow.submit_work(
+        tid,
+        "dev",
+        summary="done",
+        changed_files=files,
+        knowledge=REPORT,
+        test_summary="pytest: passed",
+    )
 
 
 def _refused(flow: WorkflowEngine, tid: str, files: list[str]) -> str:
@@ -462,7 +469,9 @@ def test_another_agent_is_not_shown_the_file_list(tmp_path: Path) -> None:
     flow, tid = _task(repo)
     _write(repo, "src/b.py")
     with pytest.raises(PermissionError) as caught:
-        flow.submit_work(tid, "other", summary="done", knowledge=REPORT)
+        flow.submit_work(
+            tid, "other", summary="done", knowledge=REPORT, test_summary="pytest: passed"
+        )
     assert "src/b.py" not in str(caught.value)
 
 
@@ -540,7 +549,13 @@ def test_without_a_commit_and_without_a_record_the_result_warns(tmp_path: Path) 
 
 def _from(flow: WorkflowEngine, tid: str, folder: Path, files: list[str]) -> dict[str, Any]:
     return flow.submit_work(
-        tid, "dev", summary="done", changed_files=files, knowledge=REPORT, folder=folder
+        tid,
+        "dev",
+        summary="done",
+        changed_files=files,
+        knowledge=REPORT,
+        folder=folder,
+        test_summary="pytest: passed",
     )
 
 

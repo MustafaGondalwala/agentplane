@@ -27,6 +27,7 @@ _VALUES = {
     "check": "python app.py",
     "summary": "add a greet function",
     "tests": "python app.py passed",
+    "one line per test plan item": "python app.py: greeted",
     "reason": "nothing new",
     "knowledge": '{"candidates": [], "none_reason": "nothing new", "used": []}',
     "minutes": "5",
@@ -501,6 +502,7 @@ def test_a_failed_verdict_stays_open_until_the_work_is_handed_in_again(
             summary="again",
             changed_files=["app.py"],
             knowledge={"candidates": [], "none_reason": "test"},
+            test_summary="pytest: passed",
         )
 
     def fail(reason: str) -> None:
@@ -574,6 +576,7 @@ def test_a_later_failed_review_replaces_an_earlier_decision_of_the_human(
         summary="again",
         changed_files=["app.py"],
         knowledge={"candidates": [], "none_reason": "test"},
+        test_summary="pytest: passed",
     )
     engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="still")
 
@@ -606,7 +609,7 @@ def test_the_hand_in_command_holds_no_filled_in_lesson_list(
     assert "WHEN <what you meet>" in asked
     engine.submit_work(
         plane.task, _W, summary="done", changed_files=["app.py"],
-        knowledge={"candidates": [], "none_reason": "test"},
+        knowledge={"candidates": [], "none_reason": "test"}, test_summary="pytest: passed",
     )  # fmt: skip
     engine.submit_review(plane.task, _M, kind="code_review", verdict="fail", summary="no test")
     assert "Write down what you learned" in _worker_line(plane)

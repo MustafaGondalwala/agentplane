@@ -28,7 +28,7 @@ agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" -
 Send at most three candidates. List every changed file after --files, separated by spaces. Without candidates, send an empty list and a none_reason:
 
 ```sh
-agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<tests>" --knowledge-json '{"candidates": [{"kind": "gotcha", "title": "<short title>", "summary": "<what to do and why>", "scopes": ["<module or general>"], "evidence": ["<file>:<first line>-<last line>"]}], "used": []}'
+agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<one line per test plan item>" --knowledge-json '{"candidates": [{"kind": "gotcha", "title": "<short title>", "summary": "<what to do and why>", "scopes": ["<module or general>"], "evidence": ["<file>:<first line>-<last line>"]}], "used": []}'
 ```
 
 3. Check the latest checkpoint for your module:
