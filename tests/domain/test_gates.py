@@ -449,3 +449,13 @@ def test_heading_slugs_match_github_anchors_and_skip_code_fences() -> None:
         "2-public-repository-hygiene-k10",
         "validate_plan-rules",
     ]
+
+
+def test_joined_file_entries_fail_the_files_check() -> None:
+    result = validate_plan(_plan(), joined_entries=["a.py b.py"])
+    assert not result["valid"]
+    assert result["checks_passed"] == result["checks_total"] - 1
+    assert result["errors"] == [
+        "files_to_touch entry is several paths in one: 'a.py b.py'; pass each path as its "
+        "own entry, or list the folder if it is one name"
+    ]
