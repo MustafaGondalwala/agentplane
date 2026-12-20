@@ -70,6 +70,8 @@ _RECORD_ID_RE = re.compile(
 )
 _TITLE_MAX: Final = 200
 _LESSON_RE = re.compile(r"\s*(?P<title>WHEN .+? DO .+?) (?P<summary>BECAUSE .+?)\s*")
+# The words of the printed template, or a part that is nothing but a "<...>".
+_UNFILLED_RE = re.compile(r"<(?:what|why)>|(?:WHEN|DO|BECAUSE) <[^<>]*>(?= DO | BECAUSE |$)")
 _AT_RE = re.compile(r"(?P<path>.+?):(?P<start>[1-9][0-9]{0,8})(?:-(?P<end>[1-9][0-9]{0,8}))?")
 
 
@@ -405,6 +407,11 @@ def parse_lesson(text: str) -> tuple[str, str]:
     if found is None:
         raise KnowledgeError('a lesson reads "WHEN <what> DO <what> BECAUSE <why>"')
     title, summary = found["title"], found["summary"]
+    if any("\ud800" <= char <= "\udfff" for char in title + summary):
+        # JSON over REST can carry one; it could not be written to the file.
+        raise KnowledgeError("the lesson holds characters that are not valid text")
+    if _UNFILLED_RE.search(f"{title} {summary}"):
+        raise KnowledgeError("the lesson still holds a <...> of the template; write it out")
     if len(title) > _TITLE_MAX:
         raise KnowledgeError(f"WHEN and DO together must be at most {_TITLE_MAX} characters")
     if len(summary) > SUMMARY_MAX:

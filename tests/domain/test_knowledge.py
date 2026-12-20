@@ -337,7 +337,19 @@ def test_a_lesson_splits_into_title_and_summary() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["", "do it", "WHEN x DO y", "WHEN x BECAUSE z", f"WHEN x DO {'y' * 200} BECAUSE z"],
+    [
+        "",
+        "do it",
+        "WHEN x DO y",
+        "WHEN x BECAUSE z",
+        f"WHEN x DO {'y' * 200} BECAUSE z",
+        "WHEN <what> DO <what> BECAUSE <why>",
+        "WHEN you add a guard DO <what> BECAUSE <why>",
+        "WHEN you add a guard DO try it BECAUSE <why>",
+        "WHEN <what you meet> DO try it BECAUSE y",
+        "WHEN x DO rename <what> to y BECAUSE z",
+        "WHEN x DO y BECAUSE \ud800",
+    ],
 )
 def test_a_lesson_without_its_parts_is_refused(text: str) -> None:
     with pytest.raises(KnowledgeError):
@@ -353,3 +365,8 @@ def test_a_line_reference_names_a_file_and_lines() -> None:
 def test_a_bad_line_reference_is_refused(ref: str) -> None:
     with pytest.raises(KnowledgeError):
         parse_line_ref(ref)
+
+
+def test_a_lesson_may_name_a_placeholder_inside_a_part() -> None:
+    title, _ = parse_lesson("WHEN you run git show <sha> DO quote it BECAUSE the shell reads <")
+    assert title == "WHEN you run git show <sha> DO quote it"
