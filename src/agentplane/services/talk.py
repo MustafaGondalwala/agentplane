@@ -358,18 +358,6 @@ class Talk:
                     payload={"thread_id": thread_id, "decision": decision},
                     now=now,
                 )
-            if decision:
-                self._knowledge.propose(
-                    conn,
-                    source="thread",
-                    ref_id=thread_id,
-                    author=actor,
-                    title=th["subject"],
-                    summary=decision,
-                    kind_hint="decision",
-                    evidence=[thread_id],
-                    now=now,
-                )
             return self._thread(conn, thread_id)
 
     def extend(

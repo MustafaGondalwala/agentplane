@@ -215,7 +215,7 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
 
     g2 = wf.decide_gate(gate2_id, decision="approved", decided_by="human", note="ship it")
     assert g2["task"]["state"] == "done"
-    assert knowledge.proposed[0]["kind_hint"] == "decision"
+    assert knowledge.proposed == []
     assert wf.list_goals(status="done")[0]["progress_pct"] == 100.0
 
     full = wf.get_task(task["task_id"])
