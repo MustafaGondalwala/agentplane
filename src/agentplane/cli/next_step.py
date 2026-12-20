@@ -16,6 +16,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.gates import SHARED_FILES
 from agentplane.domain.pulls import gate2_blockers, is_stale
 from agentplane.services import talk
 from agentplane.services.roles import (
@@ -380,6 +381,14 @@ def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
     )
 
 
+def _shared_files(conn: sqlite3.Connection, task_id: str) -> str:
+    """What to tell the human when the waiting plan names files of other open plans."""
+    waiting = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "pending_approval"]
+    warnings = waiting[-1]["validation"].get("warnings", []) if waiting else []
+    shared = [_quoted(_clean(w)) for w in warnings if str(w).startswith(SHARED_FILES)]
+    return f" Tell them too: {'; '.join(shared)}." if shared else ""
+
+
 def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     """What each agent does for ``task_id`` in its current state."""
     task = repo.get_task(conn, task_id)
@@ -414,7 +423,8 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
             (
                 master,
                 f"check the plan: {master_show} then tell the "
-                f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it.",
+                f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it."
+                f"{_shared_files(conn, task_id)}",
             ),
             (worker, f"write no code yet. Wait for Gate 1: {_cmd(worker, 'listen')}"),
         ]

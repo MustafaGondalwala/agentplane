@@ -231,3 +231,20 @@ def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
         assert out["gate"]["status"] == "pending"
     finally:
         runtime.stop()
+
+
+def test_the_next_line_tells_the_master_about_a_shared_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _planned_task(repo, capsys)
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "Second")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid))
+    assert rc == 0, out
+    (line,) = [entry for entry in out["next"] if "approve Gate 1" in entry]
+    assert f'Tell them too: "also in the open plan of {first} (T): src/a.py"' in line
