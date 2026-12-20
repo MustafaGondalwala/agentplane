@@ -224,6 +224,35 @@ def test_an_invalid_wider_plan_leaves_the_task_in_progress(tmp_path: Path) -> No
     assert result["task"]["state"] == "in_progress"
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "src/a.py src/b.py docs/new.md",
+        "src/new.py src/other.py",
+        "new.py, other.py",
+        "src/new.py,src/other.py",
+        "src/newdir tests/newdir",
+        "docs/x.md docs",
+    ],
+)
+def test_a_plan_with_several_paths_in_one_entry_is_refused(tmp_path: Path, entry: str) -> None:
+    flow, tid = _task(_project(tmp_path))
+    result = _plan(flow, tid, [entry])
+    assert result["gate"] is None
+    assert result["task"]["state"] == "in_progress"
+    assert "several paths in one" in result["validation"]["errors"][0]
+
+
+@pytest.mark.parametrize(
+    "entry", ["docs/my notes.md", "docs/new notes v2.md", "docs/to do.md", "docs/a, b.md"]
+)
+def test_a_name_with_spaces_is_kept(tmp_path: Path, entry: str) -> None:
+    repo = _project(tmp_path)
+    _write(repo, "docs/my notes.md")
+    flow, tid = _task(repo)
+    assert _plan(flow, tid, [entry])["gate"] is not None
+
+
 def test_only_the_assignee_widens_a_plan(tmp_path: Path) -> None:
     flow, tid = _task(_project(tmp_path))
     with pytest.raises(ValueError, match="cannot submit plan"):

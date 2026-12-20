@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import shlex
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -164,6 +166,34 @@ def _read_anchors(root: Path, steps: Sequence[Any]) -> dict[str, Any]:
         "existing_files": sorted(existing),
         "outside_root": sorted(outside),
     }
+
+
+_EXTENSION = re.compile(r"[^/.]\.[A-Za-z0-9]{1,8}$")
+
+
+def _joined_entries(root: Path, entries: Sequence[Any]) -> list[str]:
+    """File entries that are several paths in one string, which no changed file matches.
+
+    Spaces and commas separate them. An entry that exists is a real name. One that does
+    not is joined when every part has a file extension, or every part has a slash, or
+    every part has either and one of them exists.
+    """
+    joined: list[str] = []
+    for entry in entries:
+        text = str(entry).strip()
+        parts = [part for part in re.split(r"[\s,]+", text) if part]
+        if len(parts) < 2 or os.path.exists(root / text):
+            continue
+        if (
+            all(_EXTENSION.search(part) for part in parts)
+            or all("/" in part for part in parts)
+            or (
+                all("/" in part or "." in part or os.path.isdir(root / part) for part in parts)
+                and any(os.path.exists(root / part) for part in parts)
+            )
+        ):
+            joined.append(text)
+    return joined
 
 
 def _dumps(value: Any) -> str:
@@ -681,7 +711,8 @@ class WorkflowEngine:
 
         With ``require_spec``, the repository under ``repo_root`` is read: standards
         refs must resolve under ``docs/standards``, ``how`` ranges must exist, and
-        symbols named in ``where`` must be in the step's Python file. The root
+        symbols named in ``where`` must be in the step's Python file. A file entry
+        that is several paths joined by spaces is refused under the same root. The root
         defaults to the repository that holds the state directory.
         """
         plan_input = {
@@ -699,8 +730,8 @@ class WorkflowEngine:
         if require_spec and paths is None:
             paths = self._owned_paths(task_id)
         anchors: dict[str, Any] = {}
+        root = repo_root or self.state_dir.resolve().parent
         if require_spec:
-            root = repo_root or self.state_dir.resolve().parent
             anchors = _read_anchors(root, steps)
             anchors["standards_sections"] = _standards_catalog(root)
         validation = validate_plan(
@@ -710,6 +741,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
+            joined_entries=_joined_entries(root, files_to_touch),
             **anchors,
         )
         now = self._now()
