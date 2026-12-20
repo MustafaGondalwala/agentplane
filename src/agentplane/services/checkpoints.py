@@ -15,11 +15,19 @@ from pathlib import Path
 from agentplane.services.clock import Clock, utc_now
 from agentplane.storage.repo_paths import is_inside, require_inside
 
-__all__ = ["Checkpoint", "CheckpointError", "list_checkpoints", "write_checkpoint"]
+__all__ = [
+    "Checkpoint",
+    "CheckpointError",
+    "list_checkpoints",
+    "next_steps_of",
+    "write_checkpoint",
+]
 
 _log = logging.getLogger(__name__)
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 _REL = Path(".agentplane") / "knowledge" / "checkpoints"
+# Handovers agentplane writes itself. Git ignores them, so ``git add -A`` cannot commit one.
+_AUTO = _REL / "auto"
 
 
 class CheckpointError(ValueError):
@@ -52,9 +60,13 @@ def write_checkpoint(
     failed: Sequence[str] | None = None,
     decisions: Sequence[str] | None = None,
     files: Sequence[str] | None = None,
+    automatic: bool = False,
     clock: Clock = utc_now,
 ) -> Checkpoint:
-    """Write one markdown handoff and return its record."""
+    """Write one markdown handoff and return its record.
+
+    An ``automatic`` one goes to a folder git ignores; the others can be committed.
+    """
     root = _require_path(root, "root")
     agent = _token(agent, "agent")
     module = _token(module, "module")
@@ -62,8 +74,6 @@ def write_checkpoint(
     stamp = now.strftime("%Y%m%d-%H%M%S")
     safe_module = _SAFE.sub("-", module)
     safe_agent = _SAFE.sub("-", agent)
-    name = f"{stamp}-{safe_module}-{safe_agent}.md"
-    rel = _REL / name
     done_list = _clean(done)
     next_list = _clean(next_steps)
     failed_list = _clean(failed)
@@ -98,12 +108,15 @@ def write_checkpoint(
             "",
         ]
     )
-    path = require_inside(root, root / rel)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    folder = _AUTO if automatic else _REL
+    require_inside(root, root / folder).mkdir(parents=True, exist_ok=True)
+    if automatic:
+        _ignore_in_git(root)
+    stem, path = _write_new(root, folder, f"{stamp}-{safe_module}-{safe_agent}", text)
+    rel = path.relative_to(root)
     summary = "; ".join(done_list) or "; ".join(next_list) or "(empty)"
     return Checkpoint(
-        id=f"{stamp}-{safe_module}-{safe_agent}",
+        id=stem,
         path=rel.as_posix(),
         at=at,
         agent=agent,
@@ -112,6 +125,38 @@ def write_checkpoint(
         next=tuple(_one_line(item, 200) for item in next_list[:5]),
         failed=tuple(_one_line(item, 200) for item in failed_list[:5]),
     )
+
+
+def _ignore_in_git(root: Path) -> None:
+    path = require_inside(root, root / _AUTO / ".gitignore")
+    if not path.exists():
+        path.write_text("*\n", encoding="utf-8")
+
+
+def _write_new(root: Path, folder: Path, stem: str, text: str) -> tuple[str, Path]:
+    """Write a new file and never over an older one of the same second.
+
+    A later one gets ``~2``, ``~3``: it sorts after the first, as the newer of the two.
+    The text is encoded first, so text that cannot be written leaves no empty file.
+    """
+    data = text.encode("utf-8")
+    number = 1
+    while True:
+        name = stem if number == 1 else f"{stem}~{number}"
+        number += 1
+        if any((root / other / f"{name}.md").exists() for other in (_REL, _AUTO)):
+            continue
+        path = require_inside(root, root / folder / f"{name}.md")
+        try:
+            with path.open("xb") as handle:
+                handle.write(data)
+        except FileExistsError:
+            _log.debug("checkpoint %s was taken meanwhile; trying the next name", name)
+            continue
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+        return name, path
 
 
 def list_checkpoints(
@@ -131,7 +176,8 @@ def list_checkpoints(
     want_module = module.strip() if isinstance(module, str) and module.strip() else None
     want_agent = agent.strip() if isinstance(agent, str) and agent.strip() else None
     found: list[Checkpoint] = []
-    for path in sorted(folder.glob("*.md"), key=lambda item: item.name, reverse=True):
+    paths = [*folder.glob("*.md"), *(root / _AUTO).glob("*.md")]
+    for path in sorted(paths, key=lambda item: item.stem, reverse=True):
         if not is_inside(root, path):
             _log.warning("checkpoint at %s leads outside the repository; not read", path)
             continue
@@ -146,6 +192,16 @@ def list_checkpoints(
         if len(found) >= limit:
             break
     return found
+
+
+def next_steps_of(root: Path, checkpoint: Checkpoint) -> list[str]:
+    """Every next step of ``checkpoint`` as written; its record keeps five, shortened."""
+    try:
+        text = (root / checkpoint.path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        _log.warning("checkpoint unreadable at %s: %s", checkpoint.path, exc)
+        return []
+    return _section(text, "Next steps")
 
 
 def _parse(path: Path, root: Path) -> Checkpoint | None:

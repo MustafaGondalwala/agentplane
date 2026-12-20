@@ -35,7 +35,7 @@ from agentplane.domain.workflow import (
     REVIEW_VERDICTS,
     TASK_STATES,
 )
-from agentplane.services import bus, talk, tickets
+from agentplane.services import bus, signoff, talk, tickets
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
@@ -1255,7 +1255,17 @@ class WorkflowEngine:
             result: dict[str, Any] = {"task": repo.get_task(conn, task_id), "event": ev_rev}
             if warning:
                 result["warnings"] = [warning]
-            return result
+        signoff.after_task(
+            self.state_dir,
+            author,
+            task_id,
+            done=summary,
+            tests=test_summary,
+            open_items=report.open if report else (),
+            files=changed_files or [],
+            clock=self._clock,
+        )
+        return result
 
     def submit_review(
         self,
@@ -1406,13 +1416,21 @@ class WorkflowEngine:
                     conn, task, requested_by=reviewer, last_review_id=rid, now=now
                 )
 
-            return {
+            result = {
                 "task": repo.get_task(conn, task_id),
                 "review": rev_dict,
                 "gate": gate_dict,
                 "gate2_blockers": blockers,
                 "artifact_path": str(art_path),
             }
+        signoff.after_task(
+            self.state_dir,
+            reviewer,
+            task_id,
+            done=f"{kind} {verdict}: {summary}",
+            clock=self._clock,
+        )
+        return result
 
     def block_task(self, task_id: str, reason: str, *, actor: str | None = None) -> dict[str, Any]:
         """Master/human: stop a task. Its state is remembered for unblock."""
