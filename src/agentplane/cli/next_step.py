@@ -394,7 +394,9 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         # A per-task QA agent beats the qa_agent setting, which only the human sets.
         assign = f"task assign --id {task_id} --assignee <agent> --reviewer {shlex.quote(master)}"
         if qa_agent(conn) is None:
-            assign += f" --qa {shlex.quote(master)}"
+            # A registered tester, so the master is not both reviewer and tester.
+            testers = [str(a["agent_id"]) for a in agents_repo.list_agents(conn, role="qa")]
+            assign += f" --qa {shlex.quote(testers[-1] if testers else master)}"
         return [
             (
                 actor_for(state, worker=worker, master=master),

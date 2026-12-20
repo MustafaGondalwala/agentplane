@@ -123,7 +123,7 @@ def test_a_lone_marker_is_reported_unchanged_and_doctor_names_a_human_edit(tmp_p
         db_path=tmp_path / ".agentplane" / "plane.db",
         source="test",
     )
-    check = _doctor_client(resolved)
+    check = _doctor_client(resolved, tmp_path / "c.toml")
     assert check["ok"] is False
     assert "a person deletes that marker line by hand" in check["detail"]
     assert check["next"] is None

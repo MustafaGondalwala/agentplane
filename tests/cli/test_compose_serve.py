@@ -274,7 +274,7 @@ def test_init_doctor_reports_a_live_daemon(
     repo = tmp_path / "demo"
     repo.mkdir()
     rc = main(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
     )
@@ -305,7 +305,11 @@ def test_mcp_over_http_with_the_mcp_headers_token(
     ensure_bearer_token(cfg, port=port)
     repo = tmp_path / "demo"
     repo.mkdir()
-    rc = main(["--config", str(cfg), "init", str(repo), "--id", "demo"], env={}, cwd=tmp_path)
+    rc = main(
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+    )
     pid = read_daemon_pid(cfg)
     try:
         assert rc == 0
