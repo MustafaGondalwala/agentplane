@@ -370,3 +370,37 @@ def test_a_bad_line_reference_is_refused(ref: str) -> None:
 def test_a_lesson_may_name_a_placeholder_inside_a_part() -> None:
     title, _ = parse_lesson("WHEN you run git show <sha> DO quote it BECAUSE the shell reads <")
     assert title == "WHEN you run git show <sha> DO quote it"
+
+
+def test_a_report_may_list_what_is_still_open() -> None:
+    base: dict[str, object] = {"candidates": [], "none_reason": "nothing new", "used": []}
+
+    without = validate_report(base)
+    listed = validate_report({**base, "open": [" Wire the CLI "]})
+
+    assert without.report is not None
+    assert "open" not in without.report.as_dict()
+    assert listed.report is not None
+    assert listed.report.as_dict()["open"] == ["Wire the CLI"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "text",
+        ["x"] * 11,
+        [""],
+        ["two\nlines"],
+        ["<what is left>"],
+        ["x" * 601],
+        [3],
+        ["cut \ud800"],
+    ],
+)
+def test_a_bad_open_list_is_refused(value: object) -> None:
+    checked = validate_report(
+        {"candidates": [], "none_reason": "nothing new", "used": [], "open": value}
+    )
+
+    assert not checked.ok
+    assert any(error.startswith("open") for error in checked.errors)

@@ -13,6 +13,7 @@ import pytest
 
 from agentplane.domain.gates import validate_plan
 from agentplane.services import bus
+from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
@@ -1111,3 +1112,27 @@ def _prepared(store: KnowledgeStore) -> Any:
     entry, unmerged = store.prepare_lesson(LESSON, "src/a.py:1", author="master")
     assert not unmerged
     return entry
+
+
+def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
+    state = tmp_path / ".agentplane"
+    _setup(state)
+    wf = WorkflowEngine(state, clock=Clock())
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human")
+    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+
+    wf.submit_work(
+        tid,
+        "ap-core",
+        summary="built it",
+        knowledge={**_none_knowledge(), "open": ["Write the guide"]},
+    )
+    _review(wf, tid, "ap-architect", "code_review")
+
+    rows = list_checkpoints(tmp_path)
+    by_agent = {row.agent: row for row in rows}
+    assert by_agent["ap-core"].summary == f"{tid}: built it"
+    assert by_agent["ap-core"].next == ("Write the guide",)
+    assert by_agent["ap-architect"].summary == f"{tid}: code_review pass: ok"

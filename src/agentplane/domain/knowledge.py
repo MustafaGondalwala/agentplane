@@ -23,11 +23,13 @@ KINDS: Final[tuple[str, ...]] = ("gotcha", "invariant", "decision", "contract", 
 STATUSES: Final[tuple[str, ...]] = ("proposed", "active", "needs_review", "superseded")
 VERDICTS: Final[tuple[str, ...]] = ("held", "wrong", "outdated")
 MAX_CANDIDATES: Final = 3
+MAX_OPEN: Final = 10
 
 __all__ = [
     "CHANNEL",
     "KINDS",
     "MAX_CANDIDATES",
+    "MAX_OPEN",
     "STATUSES",
     "SUMMARY_MAX",
     "VERDICTS",
@@ -173,14 +175,18 @@ class KnowledgeReport:
     candidates: tuple[KnowledgeCandidate, ...]
     none_reason: str | None
     used: tuple[UsedEntry, ...]
+    open: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         """JSON shape from ADR-0005. ``none_reason`` is null when candidates were sent."""
-        return {
+        body: dict[str, Any] = {
             "candidates": [item.as_dict() for item in self.candidates],
             "none_reason": self.none_reason,
             "used": [item.as_dict() for item in self.used],
         }
+        if self.open:
+            body["open"] = list(self.open)
+        return body
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,6 +344,8 @@ def validate_status_event(raw: Mapping[str, Any]) -> StatusEventValidation:
 def validate_report(raw: Mapping[str, Any]) -> ReportValidation:
     """Check a knowledge report. Bad input returns errors and does not raise.
 
+    ``open`` is optional: at most ten lines saying what is still to do.
+
     ``candidates`` holds at most three entries. When it is empty, ``none_reason``
     is a required one-line reason. ``used`` lists entries the agent relied on,
     each ``held``, ``wrong`` or ``outdated``. Candidate evidence may omit the
@@ -349,10 +357,11 @@ def validate_report(raw: Mapping[str, Any]) -> ReportValidation:
     candidates = _candidates(raw.get("candidates"), errors)
     none_reason = _none_reason(raw, candidates, errors)
     used = _used(raw.get("used", []), errors)
+    still_open = _open_items(raw.get("open"), errors)
     if errors:
         return ReportValidation(None, tuple(errors))
     return ReportValidation(
-        KnowledgeReport(candidates=candidates, none_reason=none_reason, used=used),
+        KnowledgeReport(candidates=candidates, none_reason=none_reason, used=used, open=still_open),
         (),
     )
 
@@ -742,6 +751,28 @@ def _none_reason(
         errors.append(f"none_reason must be at most {SUMMARY_MAX} characters")
         return None
     return text
+
+
+def _open_items(value: object, errors: list[str]) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > MAX_OPEN:
+        errors.append(f"open must be an array of at most {MAX_OPEN} lines")
+        return ()
+    found: list[str] = []
+    for index, item in enumerate(value, start=1):
+        line = _line(item, f"open[{index}]", errors)
+        if line is None:
+            continue
+        if any("\ud800" <= char <= "\udfff" for char in line):
+            errors.append(f"open[{index}] holds characters that are not valid text")
+        elif _is_placeholder(line):
+            errors.append(f"open[{index}] is still the placeholder {line}")
+        elif len(line) > SUMMARY_MAX:
+            errors.append(f"open[{index}] must be at most {SUMMARY_MAX} characters")
+        else:
+            found.append(line)
+    return tuple(found)
 
 
 def _used(value: object, errors: list[str]) -> tuple[UsedEntry, ...]:
