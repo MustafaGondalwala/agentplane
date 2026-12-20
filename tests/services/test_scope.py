@@ -895,3 +895,36 @@ def test_one_listed_file_without_a_change_only_warns(tmp_path: Path) -> None:
     _write(repo, "src/a.py")
     done = _submit(flow, tid, ["src/a.py", "docs/x.md"])
     assert "were not checked: docs/x.md" in done["warnings"][0]
+
+
+def _on_develop(tmp_path: Path) -> Path:
+    """A project that works on develop, far ahead of main."""
+    repo = _project(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "develop")
+    for number in range(5):
+        _write(repo, f"lib/{number}.py")
+    _commit_all(repo, "long history")
+    return repo
+
+
+def test_a_worktree_cut_from_develop_is_compared_with_develop(tmp_path: Path) -> None:
+    repo = _on_develop(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(tree, "src/a.py")
+    _write(tree, "src/b.py")
+    _commit_all(tree, "mine")
+    message = _refused(flow, tid, ["src/a.py"])
+    assert "not in the approved plan: src/b.py\n" in message
+    assert "lib/" not in message
+    _git(tree, "checkout", "-q", "develop", "--", "src/b.py")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_work_committed_on_develop_in_the_repository_is_counted(tmp_path: Path) -> None:
+    repo = _on_develop(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    _commit_all(repo, "straight to develop")
+    assert "src/b.py" in _refused(flow, tid, [])
