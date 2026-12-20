@@ -1816,7 +1816,7 @@ def _doctor_token(config_path: Path | None) -> dict[str, Any]:
     return _check("token", True, "bearer token is configured", None)
 
 
-def _doctor_client(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+def _doctor_client(resolved: ResolvedProject, config_path: Path | None = None) -> dict[str, Any]:
     again = _init_yes_command(config_path)
     if not _CLAUDE.detect(resolved.repo_path):
         return _check("client", True, "Claude Code was not detected", None)
