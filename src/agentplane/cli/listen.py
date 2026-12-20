@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -20,9 +21,14 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
-__all__ = ["FileListenerHealth", "listener_pid_path", "run_listener"]
+__all__ = ["DEFAULT_TIMEOUT_S", "FileListenerHealth", "listener_pid_path", "run_listener"]
 
 log = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT_S = 7200.0
+# The processes that take over a child whose parent has exited.
+_ADOPTERS = frozenset({"launchd", "systemd", "init"})
+_ORPHAN_GRACE_S = 5.0
 
 
 def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
@@ -40,6 +46,40 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _starters() -> tuple[list[int], bool]:
+    """``(processes above this one, whether whatever started it is already gone)``.
+
+    The list is nearest first, up to but not including pid 1. A chat often starts
+    ``listen`` through a shell that outlives it, so the direct parent alone does not
+    say whether the chat is still there. A starter that exited before this ran is
+    not in the list; then the parent is the system process that adopted this one.
+    Without ``ps`` only the direct parent is known.
+    """
+    table: dict[int, tuple[int, str]] = {}
+    try:
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid=,comm="],  # noqa: S607
+            check=True,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        ).stdout
+        for row in out.splitlines():
+            pid_text, ppid_text, command = [*row.split(None, 2), ""][:3]
+            table[int(pid_text)] = (int(ppid_text), command.strip().rsplit("/", 1)[-1])
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("could not list processes, watching the parent only: %s", exc)
+    parent = table.get(os.getpid(), (os.getppid(), ""))[0]
+    adopted = table.get(parent, (0, ""))[1] in _ADOPTERS if table else parent <= 1
+    chain: list[int] = []
+    pid = parent
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = table.get(pid, (0, ""))[0]
+    return chain, adopted
 
 
 class FileListenerHealth:
@@ -67,14 +107,15 @@ def run_listener(
     state_dir: Path,
     agent_id: str,
     *,
-    timeout_s: float = 600.0,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
     poll_s: float = 1.0,
     clock: Clock | None = None,
 ) -> tuple[int, str]:
-    """Block until a wake event arrives for ``agent_id``, timeout, or supersession.
+    """Block until a wake event for ``agent_id``, timeout, supersession, or a lost chat.
 
     Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
-    0 = wake arrived, 2 = timeout, 3 = superseded.
+    0 = wake arrived, 2 = timeout or a process that started this one is gone,
+    3 = superseded.
     """
     pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
     pidfile.parent.mkdir(parents=True, exist_ok=True)
@@ -171,6 +212,9 @@ def _wait_for_wake(
     my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
     local_seen_seq = 0
+    starters, adopted = _starters()
+    # A wake that is already waiting is still reported before an orphan gives up.
+    orphan_at = time.monotonic() + _ORPHAN_GRACE_S if adopted else None
     while True:
         # Check supersession
         try:
@@ -179,6 +223,13 @@ def _wait_for_wake(
                 return 3, f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
         except (OSError, ValueError):
             return 3, f"[LISTEN agent={agent_id}] pidfile removed"
+
+        gone = next((pid for pid in starters if not _pid_alive(pid)), None)
+        if gone is not None:
+            return 2, (
+                f"[LISTEN agent={agent_id}] the chat that started it is gone "
+                f"(process {gone} ended); if you are still there, start listen again"
+            )
 
         if database_file(state_dir).exists():
             try:
@@ -212,6 +263,11 @@ def _wait_for_wake(
                     )
                 return 0, "\n".join(lines)
 
+        if orphan_at is not None and time.monotonic() >= orphan_at:
+            return 2, (
+                f"[LISTEN agent={agent_id}] whatever started it had already exited; "
+                "if you are still there, start listen again as a background task"
+            )
         if time.monotonic() >= deadline:
             return 2, f"[LISTEN agent={agent_id}] timeout after {int(timeout_s)}s"
         time.sleep(min(poll_s, max(0.01, deadline - time.monotonic())))

@@ -99,9 +99,12 @@ def work_command(agent: str, task_id: str) -> str:
     command = _cmd(
         agent,
         f'task submit-work --id {task_id} --summary "<summary>" --files <file> '
-        "--tests \"<one line per test plan item>\" --knowledge-json '<knowledge>'",
+        "--tests \"<line per plan item>\" --knowledge-json '<knowledge>'",
     )
-    return f"{command} (<knowledge>: your lesson (skill hand-over-knowledge) or {NO_LESSON})"
+    return (
+        f"{command} (<knowledge>: your lesson (skill hand-over-knowledge) or {NO_LESSON}"
+        '; "open": ["<left>"] if any)'
+    )
 
 
 def _verdict_command(agent: str, verb: str, task_id: str, *, head_sha: str | None = None) -> str:

@@ -27,7 +27,7 @@ _VALUES = {
     "check": "python app.py",
     "summary": "add a greet function",
     "tests": "python app.py passed",
-    "one line per test plan item": "python app.py: greeted",
+    "line per plan item": "python app.py: greeted",
     "reason": "nothing new",
     "knowledge": '{"candidates": [], "none_reason": "nothing new", "used": []}',
     "minutes": "5",

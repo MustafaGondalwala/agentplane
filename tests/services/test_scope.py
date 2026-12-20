@@ -231,6 +231,35 @@ def test_an_invalid_wider_plan_leaves_the_task_in_progress(tmp_path: Path) -> No
     assert result["task"]["state"] == "in_progress"
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "src/a.py src/b.py docs/new.md",
+        "src/new.py src/other.py",
+        "new.py, other.py",
+        "src/new.py,src/other.py",
+        "src/newdir tests/newdir",
+        "docs/x.md docs",
+    ],
+)
+def test_a_plan_with_several_paths_in_one_entry_is_refused(tmp_path: Path, entry: str) -> None:
+    flow, tid = _task(_project(tmp_path))
+    result = _plan(flow, tid, [entry])
+    assert result["gate"] is None
+    assert result["task"]["state"] == "in_progress"
+    assert "several paths in one" in result["validation"]["errors"][0]
+
+
+@pytest.mark.parametrize(
+    "entry", ["docs/my notes.md", "docs/new notes v2.md", "docs/to do.md", "docs/a, b.md"]
+)
+def test_a_name_with_spaces_is_kept(tmp_path: Path, entry: str) -> None:
+    repo = _project(tmp_path)
+    _write(repo, "docs/my notes.md")
+    flow, tid = _task(repo)
+    assert _plan(flow, tid, [entry])["gate"] is not None
+
+
 def test_only_the_assignee_widens_a_plan(tmp_path: Path) -> None:
     flow, tid = _task(_project(tmp_path))
     with pytest.raises(ValueError, match="cannot submit plan"):
@@ -881,3 +910,36 @@ def test_one_listed_file_without_a_change_only_warns(tmp_path: Path) -> None:
     _write(repo, "src/a.py")
     done = _submit(flow, tid, ["src/a.py", "docs/x.md"])
     assert "were not checked: docs/x.md" in done["warnings"][0]
+
+
+def _on_develop(tmp_path: Path) -> Path:
+    """A project that works on develop, far ahead of main."""
+    repo = _project(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "develop")
+    for number in range(5):
+        _write(repo, f"lib/{number}.py")
+    _commit_all(repo, "long history")
+    return repo
+
+
+def test_a_worktree_cut_from_develop_is_compared_with_develop(tmp_path: Path) -> None:
+    repo = _on_develop(tmp_path)
+    flow, tid = _task(repo)
+    tree = repo / ".worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "work", str(tree))
+    _write(tree, "src/a.py")
+    _write(tree, "src/b.py")
+    _commit_all(tree, "mine")
+    message = _refused(flow, tid, ["src/a.py"])
+    assert "not in the approved plan: src/b.py\n" in message
+    assert "lib/" not in message
+    _git(tree, "checkout", "-q", "develop", "--", "src/b.py")
+    assert _submit(flow, tid, ["src/a.py"])["task"]["state"] == "in_review"
+
+
+def test_work_committed_on_develop_in_the_repository_is_counted(tmp_path: Path) -> None:
+    repo = _on_develop(tmp_path)
+    flow, tid = _task(repo)
+    _write(repo, "src/b.py")
+    _commit_all(repo, "straight to develop")
+    assert "src/b.py" in _refused(flow, tid, [])

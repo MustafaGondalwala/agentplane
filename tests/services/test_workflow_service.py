@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agentplane.domain.gates import validate_plan
+from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
@@ -1022,3 +1023,28 @@ def test_a_hand_in_without_a_line_for_every_test_plan_item_is_refused(
     )
     assert handed["task"]["state"] == "in_review"
     assert handed["event"]["payload"]["test_summary"] == "ruff: ok\npytest: 3 passed"
+
+
+def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
+    state = tmp_path / ".agentplane"
+    _setup(state)
+    wf = WorkflowEngine(state, clock=Clock())
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human")
+    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+
+    wf.submit_work(
+        tid,
+        "ap-core",
+        summary="built it",
+        test_summary="pytest: passed",
+        knowledge={**_none_knowledge(), "open": ["Write the guide"]},
+    )
+    _review(wf, tid, "ap-architect", "code_review")
+
+    rows = list_checkpoints(tmp_path)
+    by_agent = {row.agent: row for row in rows}
+    assert by_agent["ap-core"].summary == f"{tid}: built it"
+    assert by_agent["ap-core"].next == ("Write the guide",)
+    assert by_agent["ap-architect"].summary == f"{tid}: code_review pass: ok"

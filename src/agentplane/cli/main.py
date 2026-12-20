@@ -50,7 +50,7 @@ from agentplane.cli.autostart import (
 )
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
-from agentplane.cli.listen import FileListenerHealth, run_listener
+from agentplane.cli.listen import DEFAULT_TIMEOUT_S, FileListenerHealth, run_listener
 from agentplane.cli.project import (
     STATE_IGNORES,
     ResolvedProject,
@@ -107,7 +107,16 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, handover, monitor, roster, search_eval, usage
+from agentplane.services import (
+    bus,
+    controller,
+    handover,
+    monitor,
+    roster,
+    search_eval,
+    signoff,
+    usage,
+)
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -777,7 +786,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_sync.add_argument("--limit", type=int, default=20)
 
     sp_listen = add(sub, "listen", help="Block until a wake arrives for --as")
-    sp_listen.add_argument("--timeout", type=float, default=600.0)
+    sp_listen.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_S,
+        help="Seconds to wait (default 7200, two hours)",
+    )
 
     sp_status = add(sub, "status", help="Show agent declared status and observed activity")
     sp_status.add_argument("--all", action="store_true", help="Also list old, hidden agents")
@@ -1253,6 +1267,11 @@ def _run_command(
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
         hook_out: dict[str, Any] = {"recorded": ok}
         mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
+        if mapped == "session_end" and database_file(sdir).exists():
+            with read_connection(sdir) as conn:
+                leaving = sessions_repo.resolve_session(conn, _session_id(payload))
+            if leaving:
+                signoff.at_session_end(sdir, leaving, clock=clock)
         if mapped == "session_start":
             start_pack = for_session_start(
                 _session_id(payload),

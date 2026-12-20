@@ -58,9 +58,9 @@ def build_join_prompt(
         f"{module_line}"
         + (_master_setup(plane, quoted) if master else "")
         + f"{4 if master else 2}. Run `{plane} listen` as a background task, "
-        "so this chat stays free.\n"
+        "so this chat stays free. Foreground only? Add `--timeout` under its time limit.\n"
         "\n"
-        "ALWAYS do what a `next:` line says when it names you. Commands print them.\n"
+        "ALWAYS do what a `next:` line says when it names you.\n"
         "Replace every <word> in a command. Use no apostrophes inside '...'.\n"
         "Talk to other agents only through agentplane. Ask and never guess. A command that "
         "fails twice: stop and tell the human.\n"
@@ -69,11 +69,11 @@ def build_join_prompt(
         f"{skills}"
         "\n"
         "Each time `listen` exits:\n"
-        f"- Exit 0, something arrived: first run `{plane} sync --advance` (without it the same "
+        f"- Exit 0, something arrived: first run `{plane} sync --advance` (or the same "
         "events wake you again), follow its `next:` lines, then start `listen` again.\n"
         "- Exit 2, timeout: start it again. Exit 3: a newer listener took over; start none.\n"
-        "- If it returns at once with `0 new`, an item in your inbox still waits: reply to it or "
-        "close it. It stays? Ask the master which command closes it; do not loop.\n"
+        "- Back at once with `0 new`: an inbox item still waits; reply or close it. It stays? "
+        "Ask the master how; do not loop.\n"
         "\n"
         "Messages:\n"
         f"- Acknowledge: `{plane} reply --thread <id> --status working --eta <minutes> "
@@ -86,7 +86,9 @@ def build_join_prompt(
         "Lessons: something that would have saved you time goes to the master as one line: "
         "WHEN <what you meet> DO <what> BECAUSE <why>; PROOF <file:line or output>. "
         "None is fine. Earlier lessons: the context pack, or context --section knowledge.\n"
-        "\n" + _closing(master, f" (module {module})" if module else "")
+        + _sign_off(plane, skills)
+        + "\n"
+        + _closing(master, f" (module {module})" if module else "")
     )
 
 
@@ -105,6 +107,16 @@ def _role_text(role: str, plane: str, aid: str, agent: str) -> str:
     for mark, value in fills.items():
         text = text.replace(mark, value)
     return text
+
+
+def _sign_off(plane: str, skills: str) -> str:
+    """Ask for a handover before the chat ends. A worker has the skill that says how."""
+    if skills:
+        return "Before you sign off: skill hand-over-knowledge.\n"
+    return (
+        "Before you sign off or stop, hand over so the next chat can continue: "
+        f"{plane} checkpoint --module general --done '<what is done>' --next '<what is open>'\n"
+    )
 
 
 def _closing(master: bool, suffix: str) -> str:

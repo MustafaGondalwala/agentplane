@@ -20,7 +20,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence|restore` and `hook` exist and are not listed below. `handover --task ID` prints what the records and git say about one task and writes nothing.
+This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence|restore` and `hook` exist and are not listed below. agentplane also writes a checkpoint itself after `task submit-work`, `submit-review` and `submit-qa`, and on a session-end hook when the agent has work open. `handover --task ID` prints what the records and git say about one task and writes nothing.
 
 | Command | Purpose | Feature |
 |---|---|---|
@@ -102,10 +102,18 @@ Subcommand names for `task` follow F26's rename; the mapping is in the storage s
 | Exit | Meaning |
 |---|---|
 | 0 | A wake arrived; the report is on stdout. The chat reads it and restarts the listener |
-| 2 | Timeout with no wake (`--timeout`) |
+| 2 | Timeout with no wake (`--timeout`, default 7200 s), or a process above the listener is gone |
 | 3 | Superseded: a newer listener for the same agent took over |
 
 Restarting the listener after every wake is part of the chat's loop (K4, F16). A listener that is down is visible to the monitor as `offline` (ADR-0004).
+
+At start the listener notes every process above it, up to but not including pid 1, and exits 2 when one of
+them ends, so a dead chat does not stay listening. The direct parent is not enough: a chat often starts
+`listen` through a shell that outlives it. When `ps` cannot be run, only the direct parent is watched. A starter that exits before
+the listener has looked, as in `sh -c "agentplane listen &"`, leaves it with a parent that adopts
+orphans (`launchd`, `systemd` or `init`); it then exits 2 after five seconds. A
+listener detached on purpose stops when what started it exits. A client that only runs `listen` in the
+foreground, with a command limit, passes `--timeout` a minute under that limit.
 
 ## 6. JSON output
 
