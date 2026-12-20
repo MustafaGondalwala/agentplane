@@ -145,6 +145,11 @@ to the approve button.
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
 
+Reassigning a task to a different assignee records the previous owner's folder, branch, last commit and
+uncommitted files on the `task.reassigned` event without moving or deleting the old folder.
+`agentplane handover --task <task_id>` displays those details, and the new owner's `next:` line points
+to them so work can continue where it left off.
+
 ## When a task waits for a reviewer
 
 The daemon sweeps every project every 10 seconds (`agentplane serve --interval`). When a task is in `in_review` and still lacks a code review or a QA test, the controller adds an item `<task>:code_review` or `<task>:qa_test` to its plan. It names the agent that may record that verdict, using the same rules as `task submit-review` and `task submit-qa`. QA by the code reviewer waits until the review has passed.

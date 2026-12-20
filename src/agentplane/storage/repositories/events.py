@@ -191,3 +191,20 @@ def latest_block_reasons(conn: sqlite3.Connection, task_ids: list[str]) -> dict[
             payload = {}
         reasons[str(row["task_id"])] = str(payload.get("reason") or "")
     return reasons
+
+
+def latest_reassignment(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
+    """The payload of the newest ``task.reassigned`` event for ``task_id``, or None."""
+    row = conn.execute(
+        "SELECT payload_json FROM events "
+        "WHERE kind = 'task.reassigned' AND task_id = ? "
+        "ORDER BY seq DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row["payload_json"] or "{}")
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None

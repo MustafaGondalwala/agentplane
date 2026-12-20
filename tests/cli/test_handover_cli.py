@@ -35,3 +35,78 @@ def test_the_command_prints_text_and_json(
     assert rc == 0 and json.loads(text[text.index("{") :])["result"]["task"]["task_id"] == tid
     rc, text = run("handover", "--task", "task_missing")
     assert rc != 0 and "unknown task" in text and "Traceback" not in text
+
+
+def test_reassign_records_old_work_in_handover_and_next_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    from agentplane.services import roles
+    from agentplane.storage.repositories import events as events_repo
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True, capture_output=True)  # noqa: S603, S607
+
+    repo = tmp_path / "repo"
+    (repo / ".agentplane").mkdir(parents=True)
+    git("init", "-b", "main", str(repo))
+    git("-C", str(repo), "config", "user.email", "t@example.com")
+    git("-C", str(repo), "config", "user.name", "Test")
+    (repo / "README.md").write_text("hi\n", encoding="utf-8")
+    git("-C", str(repo), "add", "README.md")
+    git("-C", str(repo), "commit", "-m", "init")
+
+    old_wt = repo / ".worktrees" / "worker-old"
+    git("-C", str(repo), "worktree", "add", str(old_wt), "-b", "feat/old-work")
+    (old_wt / "notes.txt").write_text("draft\n", encoding="utf-8")
+
+    with write_connection(repo / ".agentplane") as conn:
+        for aid in ("worker-old", "worker-new"):
+            roles.register_agent(
+                conn,
+                agent_id=aid,
+                role="coding",
+                tier="worker",
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                human_via=None,
+                now="2026-12-20T00:00:00+00:00",
+            )
+    config = tmp_path / "config.toml"
+    add_project(repo, project_id="demo", config_path=config)
+    wf = WorkflowEngine(repo / ".agentplane")
+    tid = wf.create_task("Move task", "Carry on")["task_id"]
+    wf.assign_task(tid, "worker-old", assigned_by="human")
+    wf.reassign_task(tid, "human", assignee="worker-new")
+
+    # Old folder is never moved or deleted.
+    assert old_wt.is_dir()
+    assert (old_wt / "notes.txt").read_text(encoding="utf-8") == "draft\n"
+
+    with write_connection(repo / ".agentplane") as conn:
+        payload = events_repo.latest_reassignment(conn, tid)
+    assert payload is not None
+    old_work = payload["old_work"]
+    assert old_work["agent"] == "worker-old"
+    assert old_work["folder"] == str(old_wt)
+    assert old_work["branch"] == "feat/old-work"
+    assert old_work["last_commit"]
+    assert "notes.txt" in old_work["uncommitted"]
+
+    rc = main(["handover", "--task", tid, "--config", str(config)], env={}, cwd=repo)
+    out = capsys.readouterr()
+    assert rc == 0
+    assert "Previous owner work (reassigned from" in out.out
+    assert "feat/old-work" in out.out
+    assert "notes.txt" in out.out
+
+    rc = main(["--as", "worker-new", "sync", "--config", str(config)], env={}, cwd=repo)
+    sync_out = capsys.readouterr()
+    assert rc == 0
+    assert "feat/old-work" in sync_out.out
+    assert f"handover --task {tid}" in sync_out.out

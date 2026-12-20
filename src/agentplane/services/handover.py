@@ -16,6 +16,7 @@ from agentplane.services import scope
 from agentplane.services.checkpoints import CheckpointError, list_checkpoints
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import agents as agents_repo
+from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as repo
@@ -99,6 +100,12 @@ def gather(state_dir: Path, task_id: str) -> dict[str, Any]:
         threads = _threads(conn, task_id)
         pulls = pulls_repo.list_for_task(conn, task_id)
         recorded = _submitted(conn, task_id)
+        reassigned = events_repo.latest_reassignment(conn, task_id)
+    reassigned_from = (
+        reassigned.get("old_work")
+        if isinstance(reassigned, dict) and isinstance(reassigned.get("old_work"), dict)
+        else None
+    )
     repo_root = state_dir.absolute().parent
     checkpoint = None
     if assignee:
@@ -130,6 +137,7 @@ def gather(state_dir: Path, task_id: str) -> dict[str, Any]:
         "threads": threads,
         "pulls": pulls,
         "submitted": recorded,
+        "reassigned_from": reassigned_from,
         "git": _git_facts(repo_root, assignee, agent, recorded),
         "claims": checkpoint,
     }

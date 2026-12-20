@@ -73,6 +73,27 @@ def _verdicts(data: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def _previous_work(data: Mapping[str, Any]) -> list[str]:
+    old = data.get("reassigned_from")
+    if not isinstance(old, Mapping):
+        return []
+    out = [
+        f"Previous owner work (reassigned from {_quoted(old.get('agent'), 40)}; "
+        "folder not moved or deleted):",
+        f"  folder: {_known(old.get('folder'))}",
+        f"  branch: {_known(old.get('branch'))}",
+        f"  last commit: {_known(old.get('last_commit'))}",
+    ]
+    files = old.get("uncommitted")
+    if files is None:
+        out.append("  uncommitted files: unknown")
+    else:
+        names = ", ".join(_quoted(name, 60) for name in files[:5])
+        more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+        out.append(f"  uncommitted files: {len(files)} {names}{more}".rstrip())
+    return out
+
+
 def _work(data: Mapping[str, Any]) -> list[str]:
     git = data["git"]
     out = ["Work, read from git:"]
@@ -144,7 +165,14 @@ def _claims(data: Mapping[str, Any]) -> list[str]:
 def render(data: Mapping[str, Any]) -> str:
     """At most ``LIMIT`` characters. The description is cut first, then the lists."""
     fixed = [*_head(data), *_verdicts(data)]
-    rest = [*_work(data), *_pulls(data), *_plan(data), *_threads(data), *_claims(data)]
+    rest = [
+        *_previous_work(data),
+        *_work(data),
+        *_pulls(data),
+        *_plan(data),
+        *_threads(data),
+        *_claims(data),
+    ]
     used = sum(len(line) + 1 for line in fixed)
     kept: list[str] = []
     cut = "(cut to fit; --json shows everything)"
