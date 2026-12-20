@@ -246,3 +246,37 @@ def test_an_old_link_with_an_eta_is_cleared_by_the_sweep(board: Board) -> None:
     board.desk.sweep_nudges()
     assert board.show(ticket) == ("fixing", "ap-core")
     assert _overdue(board, ticket) == []
+
+
+def test_a_deferred_ticket_with_a_task_follows_it_and_without_stays_deferred(board: Board) -> None:
+    linked_done = board.ticket()
+    board.desk.defer(linked_done, MASTER, reason="later")
+    task_done = board.promote(linked_done)
+    board.assign(task_done)
+    assert board.show(linked_done) == ("assigned", "ap-core")
+    board.wf.decide_gate(board.to_gate2(task_done), decision="approved")
+    assert board.show(linked_done) == ("fixed", "ap-core")
+
+    linked_cancelled = board.ticket()
+    board.desk.defer(linked_cancelled, MASTER, reason="later")
+    task_cancelled = board.promote(linked_cancelled)
+    board.wf.cancel_task(task_cancelled, "dropped")
+    assert board.show(linked_cancelled) == ("triaged", None)
+    assert board.desk.show(linked_cancelled)["task_id"] is None
+
+    # A deferred ticket already pointing at a task is picked up by following().
+    retro = board.ticket()
+    board.desk.defer(retro, MASTER, reason="later")
+    task_retro = str(board.wf.create_task("Retro fix", "Desc")["task_id"])
+    board.assign(task_retro)
+    board.wf.decide_gate(board.plan(task_retro), decision="approved")
+    with write_connection(board.state) as conn:
+        tickets_repo.update_ticket_fields(conn, retro, {"task_id": task_retro})
+    board.desk.sweep_nudges()
+    assert board.show(retro) == ("fixing", "ap-core")
+
+    # A deferred ticket without a task stays deferred.
+    parked = board.ticket()
+    board.desk.defer(parked, MASTER, reason="after 1.1")
+    board.desk.sweep_nudges()
+    assert board.show(parked) == ("deferred", None)
