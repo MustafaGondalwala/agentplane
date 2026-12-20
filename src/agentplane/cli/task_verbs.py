@@ -6,6 +6,9 @@ Gate decisions are deliberately not here: the CLI cannot prove who runs it.
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +21,64 @@ from agentplane.services.workflow import WorkflowEngine
 __all__ = ["ADMIN_VERBS", "add_parsers", "admin_fields", "plan_fields", "refusal", "run"]
 
 _REVIEW_KIND = {"submit-review": "code_review", "submit-qa": "qa_test"}
+_GH_FAIL_CONCLUSIONS = frozenset(
+    {
+        "FAILURE",
+        "ERROR",
+        "TIMED_OUT",
+        "CANCELLED",
+        "ACTION_REQUIRED",
+        "STARTUP_FAILURE",
+        "STALE",
+    }
+)
+_GH_PASS_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+
+def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
+    """Read CI status for PR ``number`` with ``gh`` when installed; None if unavailable."""
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [gh, "pr", "view", str(number), "--json", "statusCheckRollup"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=str(cwd) if cwd else None,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+    if not isinstance(rollup, list) or not rollup:
+        return None
+    saw_pending = False
+    saw_pass = False
+    for item in rollup:
+        if not isinstance(item, dict):
+            continue
+        state = str(item.get("state") or "").upper()
+        conclusion = str(item.get("conclusion") or "").upper()
+        status = str(item.get("status") or "").upper()
+        if state in ("FAILURE", "ERROR") or conclusion in _GH_FAIL_CONCLUSIONS:
+            return "fail"
+        if state in ("PENDING", "EXPECTED") or (status and status != "COMPLETED"):
+            saw_pending = True
+        elif state == "SUCCESS" or conclusion in _GH_PASS_CONCLUSIONS:
+            saw_pass = True
+        elif not state and not conclusion:
+            saw_pending = True
+    if saw_pending:
+        return "pending"
+    return "pass" if saw_pass else None
 
 
 def add_parsers(add: AddParser, sub: Any) -> None:
@@ -150,6 +211,7 @@ def run(
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
     if verb == "link-pr":
+        ci = args.ci if args.ci is not None else _gh_ci_status(args.number, cwd=folder)
         return pulls.link(
             args.id,
             args.number,
@@ -157,7 +219,7 @@ def run(
             title=args.title,
             head_sha=args.head,
             state=args.state,
-            ci=args.ci,
+            ci=ci,
         )
     if verb == "pr-verdict":
         return pulls.verdict(

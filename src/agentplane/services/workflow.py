@@ -25,7 +25,7 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.pulls import gate2_blockers, head_moved, resolve_head_sha
+from agentplane.domain.pulls import ci_is_required, gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
@@ -277,11 +277,13 @@ def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[di
         )
         if held:
             # Every verdict is in: what stands in the way is on the pull requests.
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             task["next_action"] = (
                 held_action(
                     pulls_repo.list_for_task(conn, str(task["task_id"])),
                     worker=str(task.get("assignee") or "") or master,
                     tester=str(task.get("qa_agent") or "") or master,
+                    ci_required=require_ci,
                 )
                 or task["next_action"]
             )
@@ -1066,7 +1068,8 @@ class WorkflowEngine:
                     "Gate 2 cannot be approved: the pull request head changed after this "
                     "page was loaded. Reload the page and review the new commit."
                 )
-            blockers = gate2_blockers(pulls)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+            blockers = gate2_blockers(pulls, ci_required=require_ci)
             if blockers:
                 raise ValueError(f"Gate 2 cannot be approved: {'; '.join(blockers)}")
             repo.set_task_state_and_lease(
@@ -1531,9 +1534,13 @@ class WorkflowEngine:
             return []
         with read_connection(self.state_dir) as conn:
             gates = repo.pending_gates(conn, gate_type=gate_type)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             for gate in gates:
                 gate["blockers"] = (
-                    gate2_blockers(pulls_repo.list_for_task(conn, gate["task_id"]))
+                    gate2_blockers(
+                        pulls_repo.list_for_task(conn, gate["task_id"]),
+                        ci_required=require_ci,
+                    )
                     if gate["gate_type"] == "final_go_ahead"
                     else []
                 )
@@ -1663,7 +1670,8 @@ def maybe_open_gate2(
     latest_by_kind = latest_verdicts(conn, task_id)
     if latest_by_kind.get("code_review") != "pass" or latest_by_kind.get("qa_test") != "pass":
         return None, []
-    blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
+    require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+    blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id), ci_required=require_ci)
     if blockers:
         return None, blockers
     if any(

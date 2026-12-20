@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.pulls import gate2_blockers, is_stale
+from agentplane.domain.pulls import ci_is_required, gate2_blockers, is_stale
 from agentplane.services import talk
 from agentplane.services.roles import (
     is_moderator,
@@ -30,6 +30,7 @@ from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events
 from agentplane.storage.repositories import pulls as pulls_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as repo
 
@@ -282,7 +283,8 @@ def _gate2_blocker_lines(conn: sqlite3.Connection, task: dict[str, Any], master:
     """Who must run which command to clear Gate 2 blockers on linked pull requests."""
     task_id = str(task["task_id"])
     rows = pulls_repo.list_for_task(conn, task_id)
-    if not gate2_blockers(rows):
+    require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+    if not gate2_blockers(rows, ci_required=require_ci):
         return []
     worker = str(task.get("assignee") or master)
     qa = str(task.get("qa_agent") or qa_agent(conn) or master)
@@ -313,6 +315,15 @@ def _gate2_blocker_lines(conn: sqlite3.Connection, task: dict[str, Any], master:
                 (
                     worker,
                     f"PR #{num} has failing CI; fix CI and update the link: "
+                    f"{_cmd(worker, f'task link-pr --id {task_id} --number {num} --ci pass')}",
+                )
+            )
+        elif require_ci and pr.get("ci_status") != "pass":
+            status = "pending" if pr.get("ci_status") == "pending" else "unknown"
+            lines.append(
+                (
+                    worker,
+                    f"PR #{num} has {status} CI; wait for CI and update the link: "
                     f"{_cmd(worker, f'task link-pr --id {task_id} --number {num} --ci pass')}",
                 )
             )

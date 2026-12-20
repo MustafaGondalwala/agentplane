@@ -115,7 +115,11 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     # What the dashboard sends: only the number. It is a draft until someone says more.
     linked = call("POST", base, number=20, task_id=task)
     assert linked["prs"][0]["state"] == "draft"
-    assert linked["gate2_blockers"] == ["#20 is a draft", "#20 has no QA verdict"]
+    assert linked["gate2_blockers"] == [
+        "#20 is a draft",
+        "#20 has pending CI",
+        "#20 has no QA verdict",
+    ]
     status, refused = _decide_in_dashboard(router, decide)
     assert status == 409
     assert "#20 is a draft" in refused["error"]["message"]
@@ -125,14 +129,15 @@ def test_human_approves_gate2_once_the_linked_pr_is_cleared(tmp_path: Path) -> N
     assert cleared["gate2_ready"] is True
     assert cleared["prs"][0]["title"] == "Core"
 
-    # The head moves: the verdict is stale and the gate closes again.
+    # The head moves: the verdict is stale, CI resets to pending, and the gate closes again.
     same = call("POST", base, number=20, head_sha=HEAD)
     assert same["prs"][0]["ci"]["status"] == "pass"
     moved = call("POST", base, number=20, head_sha="8e0d1b3")
     assert moved["prs"][0]["stale"] is True
     assert moved["prs"][0]["ci"]["status"] == "pending"
-    assert moved["gate2_blockers"] == ["#20 has a stale QA verdict"]
+    assert moved["gate2_blockers"] == ["#20 has pending CI", "#20 has a stale QA verdict"]
     call("POST", f"{base}/20/actions/verdict", verdict="PASS", head_sha="8e0d1b3", actor="qa")
+    call("POST", base, number=20, head_sha="8e0d1b3", ci="pass")
 
     status, approved = _decide_in_dashboard(router, decide)
     assert status == 200
@@ -144,10 +149,10 @@ def test_gate2_refuses_a_head_that_moved_after_the_page_was_loaded(tmp_path: Pat
     router = ApiRouter(config_path=cfg, clock=lambda: START)
     decide = f"/v1/projects/demo/gates/{gate2}/actions/decide"
     service = PullService(repo / ".agentplane", clock=lambda: START)
-    service.link(task, 20, by="worker", head_sha=HEAD, state="ready")
+    service.link(task, 20, by="worker", head_sha=HEAD, state="ready", ci="pass")
     service.verdict(task, 20, verdict="PASS", head_sha=HEAD, by="qa")
-    # A new commit lands and passes QA while the human still looks at the old one.
-    service.link(task, 20, by="worker", head_sha="8e0d1b3")
+    # A new commit lands and passes QA and CI while the human still looks at the old one.
+    service.link(task, 20, by="worker", head_sha="8e0d1b3", ci="pass")
     service.verdict(task, 20, verdict="PASS", head_sha="8e0d1b3", by="qa")
 
     status, refused = _decide_in_dashboard(router, decide, expected_head_sha=HEAD)
@@ -299,7 +304,20 @@ def test_cli_links_a_pull_request_and_records_the_verdict(
         full = ["--json", "--config", str(cfg), "--as", actor, "task", *argv]
         assert main(full, env={}, cwd=repo, clock=lambda: START) == 0
 
-    run("worker", "link-pr", "--id", task, "--number", "20", "--head", HEAD, "--state", "ready")
+    run(
+        "worker",
+        "link-pr",
+        "--id",
+        task,
+        "--number",
+        "20",
+        "--head",
+        HEAD,
+        "--state",
+        "ready",
+        "--ci",
+        "pass",
+    )
     run("qa", "pr-verdict", "--id", task, "--number", "20", "--verdict", "PASS", "--head", HEAD)
     capsys.readouterr()
     assert PullService(repo / ".agentplane").records(task)["gate2_ready"] is True
@@ -326,8 +344,109 @@ def test_a_held_gate2_names_who_must_act_and_lists_after_ready_ones(tmp_path: Pa
     )
 
     [listed] = get(f"{project}/gates")["gates"]
-    assert listed["blockers"] == ["#20 is a draft", "#20 has no QA verdict"]
+    assert listed["blockers"] == ["#20 is a draft", "#20 has pending CI", "#20 has no QA verdict"]
     [held] = get("/v1/projects")["attention"]
     assert (held["held"], held["title"]) == (True, "Final approval not ready: Ship it")
     [row] = [t for t in get(f"{project}/tasks")["tasks"] if t["task_id"] == task]
     assert row["next_action"] == "Waiting for qa to test pull request #20."
+
+
+def test_pending_and_unknown_ci_block_unless_ci_is_disabled(tmp_path: Path) -> None:
+    from agentplane.storage.repositories import settings as settings_repo
+
+    pending = {
+        "number": 7,
+        "state": "ready",
+        "ci_status": "pending",
+        "head_sha": HEAD,
+        "qa_verdict": "PASS",
+        "qa_head_sha": HEAD,
+    }
+    unknown = {**pending, "ci_status": "unknown"}
+    failing = {**pending, "ci_status": "fail"}
+
+    assert gate2_blockers([pending]) == ["#7 has pending CI"]
+    assert gate2_blockers([unknown]) == ["#7 has unknown CI"]
+    assert gate2_blockers([pending], ci_required=False) == []
+    assert gate2_blockers([unknown], ci_required=False) == []
+    assert gate2_blockers([failing], ci_required=False) == ["#7 has failing CI"]
+
+    _, repo, task, _ = _task_at_gate2(tmp_path)
+    state = repo / ".agentplane"
+    pulls = PullService(state, clock=lambda: START)
+    pulls.link(task, 7, by="worker", head_sha=HEAD, state="ready", ci="pending")
+    pulls.verdict(task, 7, verdict="PASS", head_sha=HEAD, by="qa")
+    assert pulls.records(task)["gate2_blockers"] == ["#7 has pending CI"]
+
+    with write_connection(state) as conn:
+        settings_repo.set_setting(conn, "ci.enabled", "false", now=START.isoformat())
+    assert pulls.records(task)["gate2_ready"] is True
+
+    pulls.link(task, 7, by="worker", head_sha=HEAD, ci="fail")
+    assert pulls.records(task)["gate2_blockers"] == ["#7 has failing CI"]
+
+
+def test_link_pr_reads_ci_from_gh_when_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    from agentplane.cli import task_verbs
+
+    cfg, repo, task, _ = _task_at_gate2(tmp_path)
+    monkeypatch.setattr(task_verbs.shutil, "which", lambda name: "/usr/bin/gh")
+
+    def fake_run(checks: list[dict[str, str]], rc: int = 0) -> Any:
+        def _runner(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(
+                args=[], returncode=rc, stdout=json.dumps({"statusCheckRollup": checks}), stderr=""
+            )
+
+        return _runner
+
+    def link() -> str:
+        full = [
+            "--json",
+            "--config",
+            str(cfg),
+            "--as",
+            "worker",
+            "task",
+            "link-pr",
+            "--id",
+            task,
+            "--number",
+            "25",
+            "--head",
+            HEAD,
+            "--state",
+            "ready",
+        ]
+        assert main(full, env={}, cwd=repo, clock=lambda: START) == 0
+        capsys.readouterr()
+        return str(PullService(repo / ".agentplane").records(task)["prs"][0]["ci"]["status"])
+
+    monkeypatch.setattr(
+        task_verbs.subprocess,
+        "run",
+        fake_run([{"status": "COMPLETED", "conclusion": "SUCCESS"}]),
+    )
+    assert link() == "pass"
+
+    monkeypatch.setattr(
+        task_verbs.subprocess,
+        "run",
+        fake_run([{"status": "IN_PROGRESS", "conclusion": ""}]),
+    )
+    assert link() == "pending"
+
+    monkeypatch.setattr(
+        task_verbs.subprocess,
+        "run",
+        fake_run([{"state": "FAILURE"}]),
+    )
+    assert link() == "fail"
+
+    # When gh fails, keep the existing value (or fall back to pending on a new link).
+    monkeypatch.setattr(task_verbs.subprocess, "run", fake_run([], rc=1))
+    assert link() == "fail"
