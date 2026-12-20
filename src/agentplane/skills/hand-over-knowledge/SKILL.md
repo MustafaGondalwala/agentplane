@@ -1,6 +1,6 @@
 ---
 name: hand-over-knowledge
-description: Use when you stop before a task is done, or finish one and must record what the next agent should know.
+description: Use before you sign off or stop, and after a task.
 ---
 
 # Hand over knowledge
@@ -8,6 +8,7 @@ description: Use when you stop before a task is done, or finish one and must rec
 ## When to use
 
 - You must stop before the task is done.
+- You are about to sign off, whether or not work is left.
 - You finished a task and learned something the next agent needs.
 
 ## Steps
@@ -24,6 +25,10 @@ agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" -
 - title: one line
 - summary: what the next agent should know
 - evidence: at least one file that shows the point, as a list of paths
+
+Add "open": ["<what is left>"] to the report when something is still to do, at most ten lines.
+
+agentplane also writes a short handover itself after each accepted submit-work or verdict, and when a session ends with work open. It knows only what the board knows, so still write your own.
 
 Send at most three candidates. List every changed file after --files, separated by spaces. Without candidates, send an empty list and a none_reason:
 

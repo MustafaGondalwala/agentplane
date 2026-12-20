@@ -53,6 +53,7 @@ Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a sub
 ```
 
 - `candidates` holds at most three entries; when it is empty, `none_reason` is required.
+- `open` is optional: at most ten lines saying what is still to do. After an accepted `submit-work`, review or QA verdict, and when a bound session ends with work open, `services/signoff.py` writes a checkpoint from these lines and the board. A runtime with no session-end hook writes only the first kind. These automatic checkpoints go to `knowledge/checkpoints/auto/`, which holds its own `.gitignore`: they stay on one machine, and only checkpoints an agent writes itself can be committed.
 - `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
 - Amendment (task_2dcc68f773): every verdict in `used` is written to `local/knowledge-use.jsonl`, which is git-ignored. `held` changes no entry; `entries.jsonl` stays tracked.
 - `candidates.jsonl` can hold text copied from messages, so `init` ignores `knowledge/candidates.jsonl`. `init` adds the line to older projects on rerun. If git already tracks the file, `init` prints the one `git rm --cached` command for the human and does not change git.
