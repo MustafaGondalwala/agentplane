@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,13 @@ from agentplane.services.home import home_overview
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
+
+# Every reader gets the time the agents joined: after 7 days one counts as old and is hidden.
+_NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
+
+
+def _clock() -> datetime:
+    return _NOW
 
 
 def _agent(state: Path, agent_id: str, *, role: str, tier: str, status: str = "idle") -> None:
@@ -28,7 +36,7 @@ def _agent(state: Path, agent_id: str, *, role: str, tier: str, status: str = "i
             status=status,
             owned_paths=[],
             metadata={},
-            now="2026-12-14T10:00:00+00:00",
+            now=_NOW.isoformat(),
         )
 
 
@@ -43,6 +51,7 @@ def test_only_a_master_without_rights_is_listed(tmp_path: Path) -> None:
         [("demo", "Demo", tmp_path)],
         listener_health_for=lambda _state: None,
         background_jobs=None,
+        clock=_clock,
     )
 
     [item] = home["attention"]
@@ -61,7 +70,7 @@ def test_allow_on_home_lets_the_master_assign(tmp_path: Path) -> None:
     _agent(state, "worker-1", role="coding", tier="worker")
     config = tmp_path / "config.toml"
     add_project(repo, project_id="demo", config_path=config)
-    router = ApiRouter(config_path=config)
+    router = ApiRouter(config_path=config, clock=_clock)
     engine = WorkflowEngine(state)
     task_id = engine.create_task("Greet", "greet")["task_id"]
     [item] = router.handle("GET", "/v1/projects", auth="session").body["attention"]
