@@ -61,6 +61,13 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         sp.add_argument("--summary", required=True)
         sp.add_argument("--findings-json", type=json_list, default=[])
         sp.add_argument("--tests-json", type=json_list, default=[])
+        if name == "submit-review":
+            sp.add_argument(
+                "--lesson",
+                default=None,
+                help='With a pass: keep one lesson, "WHEN ... DO ... BECAUSE ..."',
+            )
+            sp.add_argument("--at", default=None, help="With --lesson: file:line it is about")
         if name == "submit-qa":
             sp.add_argument(
                 "--head",
@@ -214,4 +221,6 @@ def run(
         findings=args.findings_json,
         test_results=args.tests_json,
         head_sha=getattr(args, "head", None),
+        lesson=getattr(args, "lesson", None),
+        at=getattr(args, "at", None),
     )

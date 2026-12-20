@@ -118,6 +118,13 @@ def test_a_bearer_call_is_never_human(plane: _Plane, path: str, body: dict[str, 
     assert (status, reply["error"]["code"]) == (403, "forbidden")
 
 
+def test_the_review_route_takes_a_lesson(plane: _Plane) -> None:
+    body = {"reviewer": "lead", "verdict": "fail", "lesson": "WHEN a DO b BECAUSE c"}
+    status, reply = plane.post(f"{BASE}/tasks/t/actions/submit-review", body, plane.bearer)
+    assert status == 409, reply
+    assert "passing submit-review" in reply["error"]["message"]
+
+
 def test_a_dashboard_session_is_the_human(plane: _Plane) -> None:
     asked = {"from_agent": "human", "to_agent": "worker", "question": "q"}
     assert plane.post(f"{BASE}/threads", asked, plane.session)[0] == 200

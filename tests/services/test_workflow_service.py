@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,6 +12,8 @@ from typing import Any
 import pytest
 
 from agentplane.domain.gates import validate_plan
+from agentplane.services import bus
+from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
@@ -980,3 +985,129 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert wf.get_task(t4)["state"] == "blocked"
     gates_t4 = {g["gate_id"]: g for g in wf.get_task(t4)["gates"]}
     assert gates_t4[g4_id]["status"] == "pending"
+
+
+LESSON = "WHEN you change a guard DO try the bypass BECAUSE QA tries it first"
+
+
+def _git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.local", "-c", "commit.gpgsign=false"]
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *identity, *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+    )
+    return done.stdout.decode().strip()
+
+
+def _reviewable(tmp_path: Path) -> tuple[WorkflowEngine, KnowledgeStore, str, Path]:
+    """A task in review whose work is a commit on a branch that main does not have."""
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "a.py").write_text("old = 1\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(".agentplane/\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    state = repo / ".agentplane"
+    _setup(state)
+    store = KnowledgeStore(state / "knowledge", state)
+    wf = WorkflowEngine(state, knowledge=store)
+    tid = _in_review(wf, reviewer="master", qa_agent="qa")
+    _git(repo, "checkout", "-q", "-b", "work")
+    (repo / "src" / "a.py").write_text("new = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "fix")
+    commit = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    with write_connection(state) as conn:
+        bus.publish(
+            conn,
+            channel="review",
+            from_agent="dev",
+            to_agent="master",
+            kind="task.ready_for_review",
+            summary="Work ready for review",
+            now=START.isoformat(),
+            task_id=tid,
+            payload={"commit": commit},
+        )
+    return wf, store, tid, repo
+
+
+def _pass(wf: WorkflowEngine, tid: str, **more: Any) -> dict[str, Any]:
+    return wf.submit_review(tid, "master", kind="code_review", verdict="pass", summary="ok", **more)
+
+
+def _entries(store: KnowledgeStore) -> list[dict[str, Any]]:
+    if not store.entries_path.is_file():
+        return []
+    return [json.loads(line) for line in store.entries_path.read_text("utf-8").splitlines()]
+
+
+def test_a_pass_with_a_lesson_publishes_it(tmp_path: Path) -> None:
+    wf, store, tid, repo = _reviewable(tmp_path)
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+    (entry,) = _entries(store)
+    assert entry["id"] == done["lesson"]
+    assert (entry["status"], entry["author"]) == ("active", "master")
+    assert entry["title"] == "WHEN you change a guard DO try the bypass"
+    # The hash is of the reviewed lines, which main does not hold yet.
+    assert entry["evidence"][0]["line_hash"] == hashlib.sha256(b"new = 2").hexdigest()
+    assert store.sweep_evidence(repo) == []
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "work")
+    assert store.sweep_evidence(repo) == []
+    (repo / "src" / "a.py").write_text("newer = 3\n", encoding="utf-8")
+    assert [row["id"] for row in store.sweep_evidence(repo)] == [done["lesson"]]
+
+
+def test_a_pass_without_a_lesson_keeps_nothing(tmp_path: Path) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    assert "lesson" not in _pass(wf, tid)
+    assert _entries(store) == []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"lesson": LESSON},
+        {"at": "src/a.py:1"},
+        {"lesson": "remember this", "at": "src/a.py:1"},
+        {"lesson": LESSON, "at": "src/a.py:9"},
+        {"lesson": LESSON, "at": "src/none.py:1"},
+    ],
+)
+def test_a_bad_lesson_records_no_verdict(tmp_path: Path, more: dict[str, str]) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    with pytest.raises(ValueError):
+        _pass(wf, tid, **more)
+    assert wf.get_task(tid)["state"] == "in_review"
+    assert _entries(store) == []
+    assert _pass(wf, tid)["review"]["verdict"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("kind", "verdict", "by"), [("code_review", "fail", "master"), ("qa_test", "pass", "qa")]
+)
+def test_only_a_passing_review_keeps_a_lesson(
+    tmp_path: Path, kind: str, verdict: str, by: str
+) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    with pytest.raises(ValueError, match="passing submit-review"):
+        wf.submit_review(
+            tid, by, kind=kind, verdict=verdict, summary="s", lesson=LESSON, at="src/a.py:1"
+        )
+    assert _entries(store) == []
+
+
+def test_the_same_lesson_is_kept_once(tmp_path: Path) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    store.keep_lesson(_prepared(store), unmerged=False)
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+    assert "already kept" in done["warnings"][0]
+    assert len(_entries(store)) == 1
+
+
+def _prepared(store: KnowledgeStore) -> Any:
+    entry, unmerged = store.prepare_lesson(LESSON, "src/a.py:1", author="master")
+    assert not unmerged
+    return entry

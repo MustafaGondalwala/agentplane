@@ -29,7 +29,7 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 
 `POST …/tasks/{id}/actions/assign` takes `{assignee, reviewer?, qa_agent?, assigned_by}`. `assigned_by` must name the human or a master-tier agent; any other value, or none, is `403 forbidden`.
 
-`POST …/tasks/{id}/actions/submit-review` takes `{reviewer, kind, verdict, summary}`. For `qa_test` the reviewer must be the task's `qa_agent`, or the project's `qa_agent` when the task names none. For `code_review` it must be the task's `reviewer` when one is set. Either way it must be a registered agent and not the assignee, or the human from a browser session; anything else is `403 forbidden`.
+`POST …/tasks/{id}/actions/submit-review` takes `{reviewer, kind, verdict, summary}`, and with a passing `code_review` the optional pair `lesson` and `at`, which publishes one lesson. For `qa_test` the reviewer must be the task's `qa_agent`, or the project's `qa_agent` when the task names none. For `code_review` it must be the task's `reviewer` when one is set. Either way it must be a registered agent and not the assignee, or the human from a browser session; anything else is `403 forbidden`.
 
 ## 2. Authentication
 

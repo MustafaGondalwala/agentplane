@@ -13,6 +13,8 @@ from agentplane.domain.knowledge import (
     evidence_line_hash,
     fold_jsonl,
     match_contract,
+    parse_lesson,
+    parse_line_ref,
     rel_path,
     validate_entry,
     validate_report,
@@ -325,3 +327,29 @@ def test_a_placeholder_candidate_title_or_summary_is_refused() -> None:
 
     assert any("title is still the placeholder <short title>" in error for error in errors)
     assert any("summary is still the placeholder <what to do and why>" in error for error in errors)
+
+
+def test_a_lesson_splits_into_title_and_summary() -> None:
+    title, summary = parse_lesson("  WHEN you add a guard\nDO try the bypass BECAUSE QA will ")
+    assert title == "WHEN you add a guard DO try the bypass"
+    assert summary == "BECAUSE QA will"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "do it", "WHEN x DO y", "WHEN x BECAUSE z", f"WHEN x DO {'y' * 200} BECAUSE z"],
+)
+def test_a_lesson_without_its_parts_is_refused(text: str) -> None:
+    with pytest.raises(KnowledgeError):
+        parse_lesson(text)
+
+
+def test_a_line_reference_names_a_file_and_lines() -> None:
+    assert parse_line_ref("src/a.py:3") == ("src/a.py", 3, 3)
+    assert parse_line_ref("./src/a.py:3-5") == ("src/a.py", 3, 5)
+
+
+@pytest.mark.parametrize("ref", ["src/a.py", "src/a.py:0", "src/a.py:5-3", "../x:1", "/etc/x:1"])
+def test_a_bad_line_reference_is_refused(ref: str) -> None:
+    with pytest.raises(KnowledgeError):
+        parse_line_ref(ref)

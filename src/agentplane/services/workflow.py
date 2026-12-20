@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from agentplane.domain.gates import (
     heading_slugs,
@@ -61,6 +61,19 @@ from agentplane.storage.repositories import workflow as repo
 __all__ = ["WorkflowEngine", "pending_reviews"]
 
 log = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class _LessonSink(Protocol):
+    """A knowledge sink that can publish a reviewer's lesson."""
+
+    def prepare_lesson(
+        self, text: str, at: str, *, author: str, commit: str | None = None
+    ) -> tuple[Mapping[str, Any], bool]:
+        """The entry, and whether its lines are unmerged. Writes nothing."""
+
+    def keep_lesson(self, entry: Mapping[str, Any], *, unmerged: bool) -> str | None:
+        """Publish it and return its id; ``None`` when it is already kept."""
 
 
 class _NullKnowledge:
@@ -1237,7 +1250,10 @@ class WorkflowEngine:
         test_results: list[Any] | None = None,
         allow_self_review: bool = False,
         head_sha: str | None = None,
+        lesson: str | None = None,
+        at: str | None = None,
     ) -> dict[str, Any]:
+        """Record a verdict. A passing code review may keep one lesson, citing ``at``."""
         if kind not in REVIEW_KINDS:
             raise ValueError(f"invalid review kind: {kind!r}; expected {REVIEW_KINDS}")
         if verdict not in REVIEW_VERDICTS:
@@ -1246,6 +1262,8 @@ class WorkflowEngine:
             raise ValueError("reviewer is required")
         now = self._now()
         rid = new_id("rev")
+        # Checked before anything is recorded: a bad lesson must not cost the verdict.
+        prepared = self._prepare_lesson(task_id, reviewer, kind, verdict, lesson, at)
 
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1374,13 +1392,55 @@ class WorkflowEngine:
                     conn, task, requested_by=reviewer, last_review_id=rid, now=now
                 )
 
-            return {
+            result: dict[str, Any] = {
                 "task": repo.get_task(conn, task_id),
                 "review": rev_dict,
                 "gate": gate_dict,
                 "gate2_blockers": blockers,
                 "artifact_path": str(art_path),
             }
+        # Outside the transaction: the store opens its own.
+        if prepared:
+            result.update(self._keep_lesson(*prepared))
+        return result
+
+    def _prepare_lesson(
+        self,
+        task_id: str,
+        reviewer: str,
+        kind: str,
+        verdict: str,
+        lesson: str | None,
+        at: str | None,
+    ) -> tuple[_LessonSink, Mapping[str, Any], bool] | None:
+        if lesson is None and at is None:
+            return None
+        if kind != "code_review" or verdict != "pass":
+            raise ValueError("a lesson is kept only with a passing submit-review")
+        if not lesson or not at:
+            raise ValueError("a lesson needs both --lesson and --at file:line")
+        store = self._knowledge
+        if not isinstance(store, _LessonSink):
+            raise ValueError("this project has no knowledge store to keep a lesson in")
+        with read_connection(self.state_dir) as conn:
+            work = repo.latest_ready_for_review(conn, task_id)
+        commit = _loads_dict(work["payload_json"]).get("commit") if work else None
+        entry, unmerged = store.prepare_lesson(
+            lesson, at, author=reviewer, commit=str(commit) if commit else None
+        )
+        return store, entry, unmerged
+
+    def _keep_lesson(
+        self, store: _LessonSink, entry: Mapping[str, Any], unmerged: bool
+    ) -> dict[str, Any]:
+        try:
+            kept = store.keep_lesson(entry, unmerged=unmerged)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            log.warning("the lesson was not kept: %s", exc)
+            return {"warnings": [f"the verdict is recorded, the lesson was not kept: {exc}"]}
+        if kept is None:
+            return {"warnings": ["a lesson with this WHEN and DO is already kept"]}
+        return {"lesson": kept}
 
     def block_task(self, task_id: str, reason: str, *, actor: str | None = None) -> dict[str, Any]:
         """Master/human: stop a task. Its state is remembered for unblock."""
