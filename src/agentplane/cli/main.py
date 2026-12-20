@@ -107,7 +107,16 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, handover, monitor, roster, search_eval, usage
+from agentplane.services import (
+    bus,
+    controller,
+    handover,
+    monitor,
+    roster,
+    search_eval,
+    signoff,
+    usage,
+)
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -1258,6 +1267,11 @@ def _run_command(
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
         hook_out: dict[str, Any] = {"recorded": ok}
         mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
+        if mapped == "session_end" and database_file(sdir).exists():
+            with read_connection(sdir) as conn:
+                leaving = sessions_repo.resolve_session(conn, _session_id(payload))
+            if leaving:
+                signoff.at_session_end(sdir, leaving, clock=clock)
         if mapped == "session_start":
             start_pack = for_session_start(
                 _session_id(payload),

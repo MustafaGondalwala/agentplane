@@ -386,6 +386,7 @@ def validate_plan(
     existing_files: Sequence[str] | None = None,
     outside_root: Sequence[str] | None = None,
     open_plans: Sequence[Mapping[str, Any]] | None = None,
+    joined_entries: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
@@ -400,6 +401,7 @@ def validate_plan(
     ``outside_root`` lists paths that leave the repository; they are refused.
     ``open_plans`` are ``{task_id, title, files}`` of other unfinished tasks; a file
     they also name is a warning, never a refusal.
+    ``joined_entries`` lists file entries that hold several paths; they are refused.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -439,7 +441,13 @@ def validate_plan(
 
     no_code_changes = bool(plan.get("no_code_changes", False))
     files_to_touch = _as_nonempty_items(plan.get("files_to_touch"))
-    if files_to_touch or no_code_changes:
+    if joined_entries:
+        errors.extend(
+            f"files_to_touch entry is several paths in one: '{entry}'; pass each path as its "
+            "own entry, or list the folder if it is one name"
+            for entry in joined_entries
+        )
+    elif files_to_touch or no_code_changes:
         checks_passed += 1
     else:
         errors.append("files_to_touch must list target paths (or set no_code_changes=true)")
