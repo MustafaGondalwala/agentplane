@@ -35,6 +35,28 @@ _GH_FAIL_CONCLUSIONS = frozenset(
 _GH_PASS_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 
 
+def _newest_runs(rollup: list[Any]) -> list[dict[str, Any]]:
+    """The newest item of each check in a ``statusCheckRollup``.
+
+    GitHub keeps every run of a check, so an old failure stays next to a newer pass. A check
+    is its workflow and name (a status context: its context; an unnamed item stands alone).
+    Newest is the latest start, then the latest end; a run that has not started yet is newer
+    than any run that has.
+    """
+    newest: dict[tuple[str, str], tuple[tuple[int, str, str], dict[str, Any]]] = {}
+    for index, item in enumerate(rollup):
+        if not isinstance(item, dict):
+            continue
+        check = str(item.get("name") or item.get("context") or f"#{index}")
+        key = (str(item.get("workflowName") or ""), check)
+        started = str(item.get("startedAt") or "")
+        unstarted = 1 if not started or started.startswith("0001-") else 0
+        order = (unstarted, started, str(item.get("completedAt") or ""))
+        if key not in newest or order >= newest[key][0]:
+            newest[key] = (order, item)
+    return [item for _, item in newest.values()]
+
+
 def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
     """Read CI status for PR ``number`` with ``gh`` when installed; None if unavailable."""
     gh = shutil.which("gh")
@@ -62,9 +84,7 @@ def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
         return None
     saw_pending = False
     saw_pass = False
-    for item in rollup:
-        if not isinstance(item, dict):
-            continue
+    for item in _newest_runs(rollup):
         state = str(item.get("state") or "").upper()
         conclusion = str(item.get("conclusion") or "").upper()
         status = str(item.get("status") or "").upper()

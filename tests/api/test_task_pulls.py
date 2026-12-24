@@ -450,3 +450,65 @@ def test_link_pr_reads_ci_from_gh_when_omitted(
     # When gh fails, keep the existing value (or fall back to pending on a new link).
     monkeypatch.setattr(task_verbs.subprocess, "run", fake_run([], rc=1))
     assert link() == "fail"
+
+
+def _run(workflow: str, name: str, conclusion: str, started: str) -> dict[str, str]:
+    status = "COMPLETED" if conclusion else "IN_PROGRESS"
+    return {
+        "__typename": "CheckRun",
+        "workflowName": workflow,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "startedAt": f"2026-12-24T{started}:00Z",
+    }
+
+
+@pytest.mark.parametrize(
+    ("checks", "expected"),
+    [
+        (
+            [_run("CI", "check", "FAILURE", "11:14"), _run("CI", "check", "SUCCESS", "11:23")],
+            "pass",
+        ),
+        (
+            [_run("CI", "check", "SUCCESS", "11:23"), _run("CI", "check", "FAILURE", "11:14")],
+            "pass",
+        ),
+        (
+            [_run("CI", "check", "SUCCESS", "11:14"), _run("CI", "check", "FAILURE", "11:23")],
+            "fail",
+        ),
+        ([_run("CI", "check", "SUCCESS", "11:14"), _run("CI", "check", "", "11:23")], "pending"),
+        (
+            [_run("CI", "check", "SUCCESS", "11:23"), _run("Docs", "check", "FAILURE", "11:14")],
+            "fail",
+        ),
+    ],
+    ids=["old-fail-new-pass", "unordered", "old-pass-new-fail", "newer-running", "two-workflows"],
+)
+def test_link_pr_judges_only_the_newest_run_of_each_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    checks: list[dict[str, str]],
+    expected: str,
+) -> None:
+    import subprocess
+
+    from agentplane.cli import task_verbs
+
+    cfg, repo, task, _ = _task_at_gate2(tmp_path)
+    monkeypatch.setattr(task_verbs.shutil, "which", lambda name: "/usr/bin/gh")
+    rollup = json.dumps({"statusCheckRollup": checks})
+    monkeypatch.setattr(
+        task_verbs.subprocess,
+        "run",
+        lambda *_a, **_k: subprocess.CompletedProcess(args=[], returncode=0, stdout=rollup),
+    )
+    full = ["--json", "--config", str(cfg), "--as", "worker", "task", "link-pr", "--id", task]
+    full += ["--number", "25", "--head", HEAD, "--state", "ready"]
+    assert main(full, env={}, cwd=repo, clock=lambda: START) == 0
+    capsys.readouterr()
+
+    assert PullService(repo / ".agentplane").records(task)["prs"][0]["ci"]["status"] == expected
