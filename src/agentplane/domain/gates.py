@@ -14,6 +14,7 @@ from typing import Any
 from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
 
 __all__ = [
+    "SHARED_FILES",
     "heading_slugs",
     "render_plan_markdown",
     "render_review_markdown",
@@ -23,6 +24,8 @@ __all__ = [
 
 _MIN_SUMMARY_CHARS = 10
 _BASE_CHECKS = 7
+# How the warning about a file of another open plan begins.
+SHARED_FILES = "also in the open plan of"
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
 _WHERE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _BACKTICKED = re.compile(r"`([^`]*)`")
@@ -382,6 +385,7 @@ def validate_plan(
     mapped_files: Sequence[str] | None = None,
     existing_files: Sequence[str] | None = None,
     outside_root: Sequence[str] | None = None,
+    open_plans: Sequence[Mapping[str, Any]] | None = None,
     joined_entries: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
@@ -395,6 +399,8 @@ def validate_plan(
     ``mapped_files`` limits the symbol check to the files the caller read symbols
     from. ``existing_files`` turns on the refusal of changes to missing files.
     ``outside_root`` lists paths that leave the repository; they are refused.
+    ``open_plans`` are ``{task_id, title, files}`` of other unfinished tasks; a file
+    they also name is a warning, never a refusal.
     ``joined_entries`` lists file entries that hold several paths; they are refused.
     """
     errors: list[str] = []
@@ -457,6 +463,18 @@ def validate_plan(
         errors.append(f"path lock overlap: {desc}")
     else:
         checks_passed += 1
+
+    for other in open_plans or []:
+        theirs = [str(path) for path in other.get("files") or []]
+        shared = [
+            str(path)
+            for path in files_to_touch
+            if any(_paths_overlap(str(path), taken) for taken in theirs)
+        ]
+        if shared:
+            warnings.append(
+                f"{SHARED_FILES} {other['task_id']} ({other['title']}): {', '.join(shared)}"
+            )
 
     if allowed_paths:
         checks_total += 1

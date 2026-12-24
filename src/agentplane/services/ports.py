@@ -78,21 +78,6 @@ class KnowledgeSink(Protocol):
     ) -> None:
         """Record that files changed for a reason (for example a ticket fix)."""
 
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Sequence[str],
-        now: str,
-    ) -> None:
-        """Propose a knowledge entry (for example the lesson from a verified fix)."""
-
     def accept_report(
         self,
         conn: sqlite3.Connection,

@@ -81,21 +81,6 @@ class _NullKnowledge:
     ) -> None:
         return None
 
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
-        now: str,
-    ) -> None:
-        return None
-
     def accept_report(
         self,
         conn: sqlite3.Connection,
@@ -735,6 +720,8 @@ class WorkflowEngine:
         if require_spec:
             anchors = _read_anchors(root, steps)
             anchors["standards_sections"] = _standards_catalog(root)
+        with read_connection(self.state_dir) as conn:
+            open_plans = repo.open_plans_of_other_tasks(conn, task_id)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -742,6 +729,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
+            open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
             **anchors,
         )
@@ -1116,20 +1104,6 @@ class WorkflowEngine:
                 now=now,
                 task_id=task_id,
                 payload={"gate_id": gate_id, "gate_type": "final_go_ahead", "note": note},
-            )
-            work = repo.latest_ready_for_review(conn, task_id)
-            work_files = _loads_dict(work["payload_json"]).get("changed_files", []) if work else []
-            summary_prefix = str(work["summary"]) if work else str(task["title"])
-            self._knowledge.propose(
-                conn,
-                source="task",
-                ref_id=task_id,
-                author=assignee or decided_by,
-                title=task["title"],
-                summary=summary_prefix + (f" | Gate 2 note: {note}" if note else ""),
-                kind_hint="decision",
-                evidence=[task_id, *work_files],
-                now=now,
             )
         elif decision == "changes_requested":
             repo.set_task_state(conn, task_id, "in_progress", now=now)

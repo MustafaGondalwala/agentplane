@@ -94,6 +94,14 @@ export function TaskView({
           {plan.validation.scope_violations.length > 0 ? (
             <p class="banner banner--warn">Scope: {plan.validation.scope_violations.join("; ")}</p>
           ) : null}
+          {plan.validation.warnings
+            // The scope warning has its own line above.
+            .filter((warning) => !warning.startsWith("files outside allowed module scope"))
+            .map((warning) => (
+              <p key={warning} class="banner banner--warn">
+                Warning: {warning}
+              </p>
+            ))}
           {plan.steps.length > 0 ? (
             <ol>
               {plan.steps.map((step) => (
