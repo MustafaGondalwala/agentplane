@@ -176,7 +176,12 @@ def test_goal_is_planned_dispatched_and_closed(
         rc, ready = plane.cli("work", "ready", cwd=repo)
         assert (rc, ready["result"]["items"]) == (0, [])
 
-    work = {"author": LEAD, "summary": "both files done", "changed_files": ["src/a.py", "src/b.py"]}
+    work = {
+        "author": LEAD,
+        "summary": "both files done",
+        "test_summary": "pytest: passed",
+        "changed_files": ["src/a.py", "src/b.py"],
+    }
     status, refused = plane.request(
         "POST", f"/v1/projects/{project}/tasks/{task_id}/actions/submit-work", work
     )

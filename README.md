@@ -31,7 +31,7 @@ agentplane init
 
 `init` shows a diff and asks two questions:
 
-- `Apply these client changes?` Answer `y`.
+- `Set up agentplane here: ...?` Answer `y`. A no writes nothing and starts nothing.
 - `Install a login item so the daemon starts after reboot?` `n` is fine for a first try.
 
 It creates `.agentplane/` and `.mcp.json`, adds hooks to `.claude/settings.json` and a short block to `AGENTS.md`,

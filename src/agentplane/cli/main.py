@@ -9,6 +9,7 @@ import logging
 import os
 import platform
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -65,6 +66,7 @@ from agentplane.cli.project import (
     list_projects,
     load_user_config,
     modules_toml_text,
+    preview_project_id,
     read_bearer_token,
     refuse_symlinked_state_dir,
     remove_project,
@@ -83,7 +85,7 @@ from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.bus import is_reserved_event
-from agentplane.domain.scan import ScanError
+from agentplane.domain.scan import ScanError, ScanResult
 from agentplane.embeddings import get_provider, query_provider
 from agentplane.embeddings.host import (
     LOCK_NAME,
@@ -99,6 +101,7 @@ from agentplane.runtimes.client_config import (
     MARKER_START,
     ClaudeCodeWriter,
     ClientConfigError,
+    PlannedFile,
     agents_doubt,
     apply_planned,
     has_static_token,
@@ -107,7 +110,16 @@ from agentplane.runtimes.client_config import (
     uninstall_client,
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
-from agentplane.services import bus, controller, handover, monitor, roster, search_eval, usage
+from agentplane.services import (
+    bus,
+    controller,
+    handover,
+    monitor,
+    roster,
+    search_eval,
+    signoff,
+    usage,
+)
 from agentplane.services import index as index_service
 from agentplane.services import scan as scan_service
 from agentplane.services.activity import record_activity
@@ -949,12 +961,19 @@ def _run_command(
         lessons = init_offers.lessons_source(repo, args.lessons, cwd)
         sdir = repo / ".agentplane"
         refuse_symlinked_state_dir(sdir)
+        pid = preview_project_id(repo, args.project_id, cfg)
+        scan_info, scanned = _init_scan(repo, sdir, skip=bool(args.no_scan))
+        planned = _init_plan(repo, project_id=pid, port=port)
+        if not _init_consent(planned, map_offered=bool(scan_info["offered"]), yes=bool(args.yes)):
+            command = _init_yes_command(cfg, None if repo == cwd.resolve() else repo)
+            note = "" if command.endswith(" --yes") else " (--autostart adds a login item)"
+            return 1, {"setup": {"ok": False, "next": command, "note": note}}, None
         sdir.mkdir(parents=True, exist_ok=True)
         # Before the database exists, so it is never visible to ``git add``.
         ensure_state_gitignore(sdir)
         with write_connection(sdir) as conn:
             settings_repo.set_setting(conn, "project_name", repo.name, now=now)
-        rec = add_project(repo, project_id=args.project_id, name=args.name, config_path=cfg)
+        rec = add_project(repo, project_id=pid, name=args.name, config_path=cfg)
         ensure_bearer_token(cfg, port=args.port)
         resolved = resolve_project(project_arg=rec.id, env={}, cwd=cwd, config_path=cfg)
         summary: dict[str, Any] = dict(rec.to_summary())
@@ -962,21 +981,14 @@ def _run_command(
         if notice is not None:
             # git already tracks candidates.jsonl: init does not touch git; the human runs this.
             summary["knowledge_git"] = f"candidates.jsonl is tracked by git; you run: {notice}"
-        scan_info = _init_scan(repo, sdir, skip=bool(args.no_scan))
+        _init_write_map(sdir, scan_info, scanned)
         try:
-            summary["client"] = _init_claude(
-                repo,
-                state_dir=sdir,
-                project_id=rec.id,
-                port=port,
-                yes=bool(args.yes),
-                clock=clock,
-                map_offered=bool(scan_info["offered"]),
+            summary["client"] = _init_apply(
+                repo, planned, state_dir=sdir, project_id=rec.id, clock=clock
             )
         except ClientConfigError as err:
             err.resolved = resolved
             raise
-        _init_accept_map(sdir, scan_info, summary["client"].pop("map_accepted"), bool(args.yes))
         summary["modules"] = scan_info
         # The link is held back so that it can be the last thing on screen.
         link = _HeldLink()
@@ -1258,6 +1270,11 @@ def _run_command(
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
         hook_out: dict[str, Any] = {"recorded": ok}
         mapped = EVENT_MAP.get(args.runtime, {}).get(args.event)
+        if mapped == "session_end" and database_file(sdir).exists():
+            with read_connection(sdir) as conn:
+                leaving = sessions_repo.resolve_session(conn, _session_id(payload))
+            if leaving:
+                signoff.at_session_end(sdir, leaving, clock=clock)
         if mapped == "session_start":
             start_pack = for_session_start(
                 _session_id(payload),
@@ -1700,11 +1717,20 @@ def _run_command(
 
 _POLICY_HEALTH = ("wrong_worktree", "wrong_project", "pr_not_draft", "unowned_paths")
 _CLAUDE = ClaudeCodeWriter()
-_CLIENT_NEXT = "agentplane init --yes"
 _NEXT_DETACH = "agentplane serve --detach"
 _NEXT_UPGRADE = "agentplane upgrade"
 _NEXT_LISTEN = "agentplane listen --as"
 _NEXT_AUTOSTART = "agentplane init --autostart"
+
+
+def _init_yes_command(config_path: Path | None, repo: Path | None = None) -> str:
+    """``init`` without questions, leaving the login item as the human has chosen it.
+
+    ``--yes`` alone installs one, so ``--no-autostart`` is added unless one is wanted.
+    """
+    wanted = bool((load_user_config(config_path).get("daemon") or {}).get("autostart"))
+    target = "" if repo is None else f" {shlex.quote(str(repo))}"
+    return f"agentplane init{target} --yes" + ("" if wanted else " --no-autostart")
 
 
 def _check(name: str, ok: bool, detail: str, next_cmd: str | None) -> dict[str, Any]:
@@ -1730,12 +1756,12 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
         _doctor_daemon(config_path),
         _doctor_port(config_path),
         _doctor_token(config_path),
-        _doctor_client(resolved),
-        _doctor_hooks(resolved),
+        _doctor_client(resolved, config_path),
+        _doctor_hooks(resolved, config_path),
         _doctor_autostart(config_path),
         _doctor_dashboard(config_path),
         _doctor_listeners(resolved),
-        _doctor_schema(resolved),
+        _doctor_schema(resolved, config_path),
         _doctor_roles(resolved),
     ]
     failed = [item for item in checks if not item["ok"]]
@@ -1784,26 +1810,28 @@ def _doctor_port(config_path: Path | None) -> dict[str, Any]:
 
 
 def _doctor_token(config_path: Path | None) -> dict[str, Any]:
+    again = _init_yes_command(config_path)
     path = config_path or default_config_path()
     if read_bearer_token(config_path) is None:
         return _check(
             "token",
             False,
-            f"bearer token is missing. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"bearer token is missing. next: {again}",
+            again,
         )
     mode = path.stat().st_mode & 0o777
     if mode != 0o600:
         return _check(
             "token",
             False,
-            f"bearer token file mode is {mode:04o}. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"bearer token file mode is {mode:04o}. next: {again}",
+            again,
         )
     return _check("token", True, "bearer token is configured", None)
 
 
-def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
+def _doctor_client(resolved: ResolvedProject, config_path: Path | None = None) -> dict[str, Any]:
+    again = _init_yes_command(config_path)
     if not _CLAUDE.detect(resolved.repo_path):
         return _check("client", True, "Claude Code was not detected", None)
     mcp_path = resolved.repo_path / ".mcp.json"
@@ -1813,8 +1841,8 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
         return _check(
             "client",
             False,
-            f".mcp.json holds the daemon token. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f".mcp.json holds the daemon token. next: {again}",
+            again,
         )
     if readable:
         try:
@@ -1851,12 +1879,13 @@ def _doctor_client(resolved: ResolvedProject) -> dict[str, Any]:
     return _check(
         "client",
         False,
-        f"client config incomplete ({', '.join(missing)}). next: {_CLIENT_NEXT}",
-        _CLIENT_NEXT,
+        f"client config incomplete ({', '.join(missing)}). next: {again}",
+        again,
     )
 
 
-def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
+def _doctor_hooks(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    again = _init_yes_command(config_path)
     settings = resolved.repo_path / ".claude" / "settings.json"
     detected = _CLAUDE.detect(resolved.repo_path)
     if not settings.is_file() or not is_inside(resolved.repo_path, settings):
@@ -1865,8 +1894,8 @@ def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
         return _check(
             "hooks",
             False,
-            f"hook config was not written. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"hook config was not written. next: {again}",
+            again,
         )
     try:
         loaded = json.loads(settings.read_text(encoding="utf-8"))
@@ -1874,8 +1903,8 @@ def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
         return _check(
             "hooks",
             False,
-            f"hook config is not valid JSON. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"hook config is not valid JSON. next: {again}",
+            again,
         )
     hooks = loaded.get("hooks") if isinstance(loaded, dict) else None
     missing = []
@@ -1891,8 +1920,8 @@ def _doctor_hooks(resolved: ResolvedProject) -> dict[str, Any]:
         return _check(
             "hooks",
             False,
-            f"hook commands are missing ({', '.join(missing)}). next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"hook commands are missing ({', '.join(missing)}). next: {again}",
+            again,
         )
     return _check("hooks", True, "hook commands match the current events", None)
 
@@ -1937,13 +1966,14 @@ def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
     return _check("listeners", False, f"listeners down: {', '.join(down)}. next: {nxt}", nxt)
 
 
-def _doctor_schema(resolved: ResolvedProject) -> dict[str, Any]:
+def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    again = _init_yes_command(config_path)
     if not database_file(resolved.state_dir).exists():
         return _check(
             "schema",
             False,
-            f"project database is missing. next: {_CLIENT_NEXT}",
-            _CLIENT_NEXT,
+            f"project database is missing. next: {again}",
+            again,
         )
     try:
         with read_connection(resolved.state_dir) as conn:
@@ -2043,7 +2073,7 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
         sys.stderr.write(f"mcp-headers: {url!r} is not the local daemon; no token printed\n")
         return 1
     if not token:
-        sys.stderr.write(f"mcp-headers: no daemon token. next: {_CLIENT_NEXT}\n")
+        sys.stderr.write(f"mcp-headers: no daemon token. next: {_init_yes_command(config_path)}\n")
         return 1
     # A foreground `serve` writes no pidfile, so a live pid or an answering port both count.
     if read_daemon_pid(config_path) is None and not port_open(parts.port or 0):
@@ -2055,7 +2085,6 @@ def _mcp_headers(config_path: Path | None, env: Mapping[str, str]) -> int:
 
 _FOOTER = "_footer"
 _ACCEPTED_HEADER = "# Accepted from agentplane scan. Edit freely; scan never overwrites this file."
-_LOGIN_ITEM_NOTE = "(--yes also installs a login item; add --no-autostart to leave it out)"
 
 
 class _HeldLink(io.StringIO):
@@ -2172,6 +2201,7 @@ def _init_next_steps(
         )
     lines.append("Next, in the chat that leads the work: agentplane join --role master")
     lines.append("Then in each worker chat:            agentplane join --role worker")
+    lines.append("And in one more chat, the tester:    agentplane join --role qa")
     if daemon.get("already"):
         lines.append(f"Dashboard: {daemon['detail']}")
     elif link:
@@ -2188,58 +2218,43 @@ def _answer(prompt: str) -> str:
         return ""
 
 
-def _init_claude(
-    repo: Path,
-    *,
-    state_dir: Path,
-    project_id: str,
-    port: int,
-    yes: bool,
-    clock: Clock,
-    map_offered: bool = False,
-) -> dict[str, Any]:
-    """Show the Claude Code diff and write it only after a yes (or ``--yes``).
-
-    ``map_offered`` means a module map was shown above; the same answer accepts it,
-    and the result says so in ``map_accepted``.
-    """
-    detected = _CLAUDE.detect(repo)
-    if not detected:
-        sys.stderr.write("Claude Code was not detected. Client files were not written.\n")
-        return {
-            "detected": False,
-            "applied": [],
-            "skipped": True,
-            "next": None,
-            "map_accepted": None,
-        }
+def _init_plan(repo: Path, *, project_id: str, port: int) -> list[PlannedFile] | None:
+    """The Claude Code changes, shown as a diff; ``None`` when it was not detected."""
+    if not _CLAUDE.detect(repo):
+        sys.stderr.write("Claude Code was not detected. Client files are not written.\n")
+        return None
     planned = _CLAUDE.plan(repo, project_id=project_id, port=port)
     diff = render_diff(planned)
     if diff:
-        sys.stderr.write(diff)
-        if not diff.endswith("\n"):
-            sys.stderr.write("\n")
-    if not yes:
-        if not sys.stdin.isatty():
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
-            return {
-                "detected": True,
-                "applied": [],
-                "skipped": True,
-                "next": _CLIENT_NEXT,
-                "map_accepted": False,
-            }
-        question = "Apply these client changes" + (" and write modules.toml" if map_offered else "")
-        answer = _answer(f"{question}? [y/N] ")
-        if answer not in {"y", "yes"}:
-            sys.stderr.write(f"client files not written. next: {_CLIENT_NEXT} {_LOGIN_ITEM_NOTE}\n")
-            return {
-                "detected": True,
-                "applied": [],
-                "skipped": True,
-                "next": _CLIENT_NEXT,
-                "map_accepted": False,
-            }
+        sys.stderr.write(diff if diff.endswith("\n") else diff + "\n")
+    return planned
+
+
+def _init_consent(planned: list[PlannedFile] | None, *, map_offered: bool, yes: bool) -> bool:
+    """One question for the whole setup. No answer, and no terminal to ask at, are a no."""
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        return False
+    parts = ["apply these client changes"] if planned is not None else []
+    if map_offered:
+        parts.append("write modules.toml")
+    parts += ["register the project", "start the daemon"]
+    question = f"Set up agentplane here: {', '.join(parts[:-1])} and {parts[-1]}? [y/N] "
+    return _answer(question) in {"y", "yes"}
+
+
+def _init_apply(
+    repo: Path,
+    planned: list[PlannedFile] | None,
+    *,
+    state_dir: Path,
+    project_id: str,
+    clock: Clock,
+) -> dict[str, Any]:
+    """Write the client changes the human agreed to."""
+    if planned is None:
+        return {"detected": False, "applied": [], "skipped": True, "next": None}
     had_token = any(item.kind == "mcp" and has_static_token(item.before) for item in planned)
     applied = apply_planned(repo, planned, state_dir=state_dir, project_id=project_id, clock=clock)
     if had_token:
@@ -2249,26 +2264,27 @@ def _init_claude(
         "applied": applied,
         "skipped": False,
         "next": "agentplane serve --rotate" if had_token else None,
-        "map_accepted": True,
     }
 
 
 _INIT_SCAN_MAX_FILES = 20000
 
 
-def _init_scan(repo: Path, state_dir: Path, *, skip: bool = False) -> dict[str, Any]:
-    """Scan the repository for init. A failed or skipped scan never fails init."""
+def _init_scan(
+    repo: Path, state_dir: Path, *, skip: bool = False
+) -> tuple[dict[str, Any], ScanResult | None]:
+    """Scan the repository for init, writing nothing. A failed scan never fails init."""
+    none: dict[str, Any] = {"ok": False, "modules": [], "offered": False, "written": False}
     if skip:
-        return {"ok": False, "modules": [], "offered": False, "written": False, "skipped": True}
+        return {**none, "skipped": True}, None
     sys.stderr.write("scanning the repository (init --no-scan skips this)...\n")
     try:
         result = scan_service.run_scan(repo, max_files=_INIT_SCAN_MAX_FILES)
-        for warning in result.warnings:
-            sys.stderr.write(f"scan {warning}; agentplane scan covers the rest\n")
-        scan_service.write_scan_outputs(result, state_dir)
     except Exception as exc:  # noqa: BLE001 - init must not fail because of the scan
         sys.stderr.write(f"scan skipped ({exc}). next: agentplane scan --accept\n")
-        return {"ok": False, "modules": [], "offered": False, "written": False, "detail": str(exc)}
+        return {**none, "detail": str(exc)}, None
+    for warning in result.warnings:
+        sys.stderr.write(f"scan {warning}; agentplane scan covers the rest\n")
     names = [m.name for m in result.modules]
     offered = bool(names) and not (state_dir / "modules.toml").exists()
     if offered:
@@ -2277,23 +2293,22 @@ def _init_scan(repo: Path, state_dir: Path, *, skip: bool = False) -> dict[str, 
             sys.stderr.write(f"  {m.name}: {', '.join(m.paths)}\n")
     elif not names:
         sys.stderr.write("scan found no modules; .agentplane/modules.toml can be written by hand\n")
-    return {"ok": True, "modules": names, "offered": offered, "written": False}
+    return {"ok": True, "modules": names, "offered": offered, "written": False}, result
 
 
-def _init_accept_map(
-    state_dir: Path, scan: dict[str, Any], accepted: bool | None, yes: bool
-) -> None:
-    """Write the offered map when the user accepted it (the client prompt, or ``--yes``)."""
-    if not scan.get("offered"):
+def _init_write_map(state_dir: Path, scan: dict[str, Any], result: ScanResult | None) -> None:
+    """Save the scan, and the module map when one was offered and agreed to."""
+    if result is None:
         return
-    if accepted is None:
-        # No client prompt happened (Claude Code absent): ask for the map alone.
-        accepted = yes
-        if not yes and sys.stdin.isatty():
-            accepted = _answer("Write modules.toml from this map? [y/N] ") in {"y", "yes"}
-    if accepted and scan_service.promote_modules(state_dir):
-        scan["written"] = True
-        return
+    try:
+        scan_service.write_scan_outputs(result, state_dir)
+        if not scan["offered"]:
+            return
+        if scan_service.promote_modules(state_dir):
+            scan["written"] = True
+            return
+    except Exception as exc:  # noqa: BLE001 - init must not fail because of the scan
+        sys.stderr.write(f"scan not saved ({exc}).\n")
     scan["next"] = "agentplane scan --accept"
     sys.stderr.write(f"modules.toml not written. next: {scan['next']}\n")
 
@@ -2504,6 +2519,16 @@ def main(
                 str(result["daemon"].get("detail") or "daemon did not start"),
                 details={"daemon": result["daemon"]},
                 resolved=resolved,
+                as_json=as_json,
+            )
+            return rc
+        if args.cmd == "init" and isinstance(result, dict) and "setup" in result:
+            _emit_err(
+                "not_set_up",
+                "nothing was written and no daemon was started. "
+                f"next: {result['setup']['next']}{result['setup']['note']}",
+                details=result["setup"],
+                resolved=None,
                 as_json=as_json,
             )
             return rc

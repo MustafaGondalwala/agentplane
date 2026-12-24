@@ -51,7 +51,9 @@ def _in_review(state: Path, *, qa: str | None = "qa") -> tuple[WorkflowEngine, P
         files_to_touch=["src/a.py"],
     )["gate"]["gate_id"]
     flow.decide_gate(gate1, decision="approved", decided_by="human")
-    flow.submit_work(task, "worker", summary="done", knowledge=NO_REPORT)
+    flow.submit_work(
+        task, "worker", summary="done", knowledge=NO_REPORT, test_summary="pytest: passed"
+    )
     return flow, PullService(state, clock=lambda: NOW), task
 
 
@@ -139,7 +141,9 @@ def test_a_new_submission_forgets_the_old_pass(tmp_path: Path) -> None:
     flow, pulls, task = _in_review(tmp_path)
     flow.submit_review(task, "qa", kind="qa_test", verdict="pass", summary="ok", head_sha=HEAD)
     flow.submit_review(task, "arch", kind="code_review", verdict="fail", summary="no")
-    flow.submit_work(task, "worker", summary="again", knowledge=NO_REPORT)
+    flow.submit_work(
+        task, "worker", summary="again", knowledge=NO_REPORT, test_summary="pytest: passed"
+    )
 
     assert _link(pulls, task, HEAD)["prs"][0]["qa"] is None
 

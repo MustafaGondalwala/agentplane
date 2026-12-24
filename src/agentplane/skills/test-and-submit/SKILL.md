@@ -20,7 +20,7 @@ agentplane --as <your-id> task show --id <task>
 
 2. Run the check command from each step of your plan. Fix every failure. Then run the test command of this project. If you do not know that command, ask the master.
 
-3. Hand the work in. List every changed file after --files, separated by spaces. If you learned something, do not use this command: use the lesson command in hand-over-knowledge instead.
+3. Hand the work in. List every changed file after --files, separated by spaces. After --tests give one value per test plan item, in the plan order: the command and what it showed. If you learned something, do not use this command: use the lesson command in hand-over-knowledge instead.
 
 Only when you have no lesson, use the empty form below, and replace `<reason>` with one line saying why there is no lesson. The lesson report refuses `<reason>` left as it is. The other `<...>` values in the command are yours to fill in; submit-work does not check them. You can submit only once.
 
@@ -29,7 +29,7 @@ Empty form, for a task with no lesson only: `{"candidates": [], "none_reason": "
 The command, with that form in `--knowledge-json`:
 
 ```sh
-agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<tests>" --knowledge-json '{"candidates": [], "none_reason": "<reason>", "used": []}'
+agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<command: result>" "<command: result>" --knowledge-json '{"candidates": [], "none_reason": "<reason>", "used": []}'
 ```
 
 4. Report the result to the master:

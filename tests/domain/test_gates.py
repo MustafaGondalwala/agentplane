@@ -449,3 +449,26 @@ def test_heading_slugs_match_github_anchors_and_skip_code_fences() -> None:
         "2-public-repository-hygiene-k10",
         "validate_plan-rules",
     ]
+
+
+def test_a_file_of_another_open_plan_warns_and_refuses_nothing() -> None:
+    others = [
+        {"task_id": "task_2", "title": "Add export", "files": ["src/agentplane/domain"]},
+        {"task_id": "task_3", "title": "Other", "files": ["docs/x.md"]},
+    ]
+    result = validate_plan(_plan(), open_plans=others)
+    assert result["valid"]
+    assert result["checks_passed"] == result["checks_total"]
+    assert result["warnings"] == [
+        "also in the open plan of task_2 (Add export): src/agentplane/domain/talk.py"
+    ]
+
+
+def test_joined_file_entries_fail_the_files_check() -> None:
+    result = validate_plan(_plan(), joined_entries=["a.py b.py"])
+    assert not result["valid"]
+    assert result["checks_passed"] == result["checks_total"] - 1
+    assert result["errors"] == [
+        "files_to_touch entry is several paths in one: 'a.py b.py'; pass each path as its "
+        "own entry, or list the folder if it is one name"
+    ]

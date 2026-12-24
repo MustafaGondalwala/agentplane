@@ -103,6 +103,17 @@ def project_overview(
             tickets_deferred = _tickets_deferred(conn)
             last_at = _last_event_at(conn)
             registered = agents_repo.list_agents(conn)
+            reasons = events_repo.latest_block_reasons(
+                conn, [str(t["task_id"]) for t in tasks if t.get("state") == "blocked"]
+            )
+            expired = talk_repo.list_threads(
+                conn, agent_id=None, status="escalated", kind=None, limit=1000
+            )
+            deaf = (
+                {}
+                if listener_health is None
+                else monitor.deaf_agents(conn, listener_health=listener_health, now=now)
+            )
     except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
@@ -149,8 +160,17 @@ def project_overview(
         for t in threads
         if t.get("to_agent") == "human"
     ]
-    attention += _waiting_masters(
-        project_id, registered, hidden={str(a["agent_id"]) for a in everyone if a.get("hidden")}
+    hidden = {str(a["agent_id"]) for a in everyone if a.get("hidden")}
+    attention += _waiting_masters(project_id, registered, hidden=hidden)
+    attention += _expired_questions(project_id, expired)
+    attention += _stuck_tasks(
+        project_id,
+        open_tasks,
+        has_master=any(a["tier"] == "master" for a in registered),
+        reasons=reasons,
+    )
+    attention += _deaf_chats(
+        project_id, {agent: n for agent, n in deaf.items() if agent not in hidden}, now=iso(now)
     )
     return {
         "id": project_id,
@@ -237,6 +257,95 @@ def _waiting_masters(
         and a["tier"] == "worker"
         and a["status"] != "quarantined"
         and str(a["agent_id"]) not in hidden
+    ]
+
+
+def _item(
+    project_id: str, item_id: str, kind: str, title: str, *, since: str, link: str
+) -> dict[str, Any]:
+    return {
+        "id": item_id,
+        "project": project_id,
+        "kind": kind,
+        "severity": "warn",
+        "title": title,
+        "since": since,
+        "link": link,
+    }
+
+
+def _expired_questions(
+    project_id: str, threads: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Questions that ran out of time or rounds. Nobody else moves them on."""
+    out = []
+    for t in threads:
+        asker, asked, tid = t["from_agent"], t["to_agent"], str(t["thread_id"])
+        if asker == "human":
+            what = f"Your {t['kind']} to {asked} expired. You: extend or close it"
+        else:
+            what = f"Expired {t['kind']} from {asker} to {asked}. You: answer it"
+        out.append(
+            _item(
+                project_id,
+                tid,
+                "thread",
+                f"{what}: {t['subject']}",
+                since=str(t["updated_at"]),
+                link=f"/p/{project_id}/talk/{tid}",
+            )
+        )
+    return out
+
+
+def _stuck_tasks(
+    project_id: str,
+    open_tasks: Iterable[Mapping[str, Any]],
+    *,
+    has_master: bool,
+    reasons: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    """Blocked tasks and tasks nobody owns."""
+    assigns = "A master assigns it" if has_master else "You: give a master its rights first"
+    out = []
+    for task in open_tasks:
+        task_id, title = str(task["task_id"]), str(task.get("title") or task["task_id"])
+        owner = task.get("assignee")
+        if task.get("state") == "blocked":
+            reason = reasons.get(task_id) or "no reason recorded"
+            waits = f"{owner} waits" if owner else "nobody is on it"
+            what = f"Blocked task: {title} ({reason}). A master unblocks it; {waits}"
+        elif task.get("state") == "intake" and not owner:
+            # Only a new task waits for an owner; every later state was given one.
+            what = f"Task without an owner: {title}. {assigns}"
+        else:
+            continue
+        out.append(
+            _item(
+                project_id,
+                f"task:{project_id}:{task_id}",
+                "alert",
+                what,
+                since=str(task.get("updated_at") or ""),
+                link=f"/p/{project_id}/tasks/{task_id}",
+            )
+        )
+    return out
+
+
+def _deaf_chats(project_id: str, deaf: Mapping[str, int], *, now: str) -> list[dict[str, Any]]:
+    """Chats that stopped listening while something waits for them."""
+    return [
+        _item(
+            project_id,
+            f"deaf:{project_id}:{agent}",
+            "alert",
+            f"{agent} stopped listening with {waiting} waiting. You: tell that chat to run "
+            f"agentplane --as {agent} listen again",
+            since=now,
+            link=f"/p/{project_id}/listeners",
+        )
+        for agent, waiting in sorted(deaf.items())
     ]
 
 

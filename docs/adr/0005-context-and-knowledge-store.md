@@ -53,11 +53,13 @@ Work that closes (a task's `submit-work`, a ticket's `fixed`, a work item, a sub
 ```
 
 - `candidates` holds at most three entries; when it is empty, `none_reason` is required.
+- `open` is optional: at most ten lines saying what is still to do. After an accepted `submit-work`, review or QA verdict, and when a bound session ends with work open, `services/signoff.py` writes a checkpoint from these lines and the board. A runtime with no session-end hook writes only the first kind. These automatic checkpoints go to `knowledge/checkpoints/auto/`, which holds its own `.gitignore`: they stay on one machine, and only checkpoints an agent writes itself can be committed.
 - `used` lists entries the agent relied on, each `held`, `wrong` or `outdated`. `wrong` and `outdated` move the entry to `needs_review` at once.
 - Amendment (task_2dcc68f773): every verdict in `used` is written to `local/knowledge-use.jsonl`, which is git-ignored. `held` changes no entry; `entries.jsonl` stays tracked.
 - `candidates.jsonl` can hold text copied from messages, so `init` ignores `knowledge/candidates.jsonl`. `init` adds the line to older projects on rerun. If git already tracks the file, `init` prints the one `git rm --cached` command for the human and does not change git.
 - MCP `plane_knowledge` `propose` saves a candidate (source `mcp`) and keeps the bus event. It needs a title, a summary and at least one evidence path that looks like a repository file (such as `src/x.py:10-12`); `kind` is optional. The result field `candidate` is `saved`, `known` or `not_saved`; `not_saved` is an error. `propose` on the services side keeps no outcome; `suggest` reports it.
 - The project setting `knowledge.require_report` is `on` (refuse the call), `warn` (accept and alert) or `off`. Default `on`.
+- Closing a thread, verifying a ticket and approving Gate 2 copy nothing into `candidates.jsonl`; old automatic copies stay in the file and are not shown.
 - Candidates go to `candidates.jsonl` with the reporting agent, its parent (for subagents) and the task or ticket id.
 - Context packs (`services/context.py`) read knowledge entries straight from `entries.jsonl` and modules from the module map. They do not go through the database index, which holds no title or summary, so a pack is never behind the file and building one never writes the database. They never read raw chat exports.
 - A pack shows the three newest checkpoints of its module. A pack with no module (a chat that joins by role) shows the three newest of any module.

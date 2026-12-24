@@ -68,6 +68,7 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
         "worker",
         summary="done",
         knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+        test_summary="pytest: passed",
     )
     flow.submit_review(task, "arch", kind="code_review", verdict="pass", summary="ok")
     flow.submit_review(task, "qa", kind="qa_test", verdict="pass", summary="ok")

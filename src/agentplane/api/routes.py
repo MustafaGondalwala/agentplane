@@ -107,10 +107,14 @@ def _translate_service_error(exc: Exception) -> ApiError:
     return ApiError("internal server error")
 
 
-def _clamp_limit(query: Mapping[str, list[str]], default: int = 50) -> int:
+# The task list shows every match up to this many rows, then says it was cut (T-66).
+TASK_LIST_LIMIT = 1000
+
+
+def _clamp_limit(query: Mapping[str, list[str]], default: int = 50, cap: int = 200) -> int:
     raw = (query.get("limit") or [str(default)])[0]
     try:
-        return max(1, min(200, int(raw)))
+        return max(1, min(cap, int(raw)))
     except ValueError:
         return default
 
@@ -790,15 +794,17 @@ class ApiRouter:
     ) -> dict[str, Any]:
         if tail == ["tasks"]:
             if method == "GET":
+                limit = _clamp_limit(qs, default=TASK_LIST_LIMIT, cap=TASK_LIST_LIMIT)
                 tasks = svc.list_tasks(
                     state=_first_qs(qs, "state"),
                     assignee=_first_qs(qs, "assignee"),
                     goal_id=_first_qs(qs, "goal_id"),
-                    limit=_clamp_limit(qs),
+                    limit=limit + 1,
                 )
                 return {
-                    "tasks": [self._with_listener_note(svc.state_dir, t) for t in tasks],
+                    "tasks": [self._with_listener_note(svc.state_dir, t) for t in tasks[:limit]],
                     "next": None,
+                    "truncated": len(tasks) > limit,
                 }
             if method == "POST":
                 return {

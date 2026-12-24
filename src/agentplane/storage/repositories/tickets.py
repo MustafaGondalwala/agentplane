@@ -340,7 +340,7 @@ def following(conn: sqlite3.Connection, task_id: str | None = None) -> list[dict
     """Tickets that still mirror a task: linked, and not yet handed to QA or ended."""
     sql = (
         "SELECT * FROM tickets WHERE task_id IS NOT NULL "
-        "AND state IN ('reported', 'triaged', 'assigned', 'fixing')"
+        "AND state IN ('reported', 'triaged', 'assigned', 'fixing', 'deferred')"
     )
     if task_id is None:
         rows = conn.execute(sql).fetchall()

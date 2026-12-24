@@ -17,6 +17,8 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - **Architect review:** structural/ADR PRs receive `REVIEW PASS on <full-sha> (FULL DIFF: <files>)`.
 - **QA gate:** `ap-qa` verifies the full diff and CI checks, posts `QA PASS on <full-sha> … FULL DIFF covered: <files>`, and runs `gh pr ready <n>` (K15, K16).
 - **Master merge:** only the master merges (via `.agentplane/merge_pr.sh <n>`), using a merge commit after QA PASS and green CI (K16).
+- **Combined test:** before it merges, the guard runs every step of the CI `check` job on current `main` merged with the PR head, in a scratch worktree with a temporary `HOME` (`.agentplane/run_gates.sh`): lint, format, types, tests with coverage, the UI checks and build with `src/agentplane/web/` unchanged by it, and the wheel contents. It refuses when that fails, or when `main` moved during the run; then run it again.
+- **A branch behind `main`** is merged as it is: the combined test covers it. Merge `main` into the branch only when the two conflict.
 - **Stacked PRs:** when a base PR merges, retarget the stacked PR to `main` (`gh pr edit <n> --base main`) and rebase if needed before final QA PASS.
 
 ## 4. Cleaning up worktrees and branches
