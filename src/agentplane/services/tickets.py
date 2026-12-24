@@ -10,6 +10,7 @@ Ported from the origin ``tickets.TicketDesk``. Three deliberate changes:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from datetime import timedelta
@@ -51,6 +52,7 @@ _ENDED_TASK_STATES: tuple[str, ...] = ("done", "cancelled")
 _WORKING_TASK_STATES: tuple[str, ...] = ("in_progress", "in_review", "final_gate")
 _PLANNING_TASK_STATES: tuple[str, ...] = ("assigned", "planning", "plan_review")
 _LINK_NOTE = "promoted to task {}"
+_SHORT_ID = re.compile(r"^T-(\d+)$", re.IGNORECASE)
 
 
 def _norm_list(items: Sequence[Any] | None) -> list[str]:
@@ -124,7 +126,15 @@ class TicketDesk:
 
     @staticmethod
     def _ticket(conn: sqlite3.Connection, ticket_id: str) -> dict[str, Any]:
-        row = repo.get_ticket(conn, ticket_id)
+        """Find a ticket by its long id (tkt_...) or its short id (T-12, any case)."""
+        key = str(ticket_id).strip()
+        short = _SHORT_ID.match(key)
+        if short:
+            row = repo.get_ticket_by_short_n(conn, int(short.group(1)))
+            if row is None:
+                raise KeyError(f"unknown ticket: {key} (no ticket has that short id)")
+            return row
+        row = repo.get_ticket(conn, key)
         if row is None:
             raise KeyError(f"unknown ticket: {ticket_id}")
         return row
@@ -929,7 +939,10 @@ class TicketDesk:
     def show(self, ticket_id: str) -> dict[str, Any]:
         with read_connection(self.state_dir) as conn:
             tk = self._ticket(conn, ticket_id)
-            tk["history"] = repo.ticket_events(conn, ticket_id)
+            tk["history"] = repo.ticket_events(conn, tk["ticket_id"])
+            task_id = tk.get("task_id")
+            task = workflow_repo.get_task(conn, task_id) if task_id else None
+            tk["task_state"] = task["state"] if task is not None else None
             return tk
 
     def list(

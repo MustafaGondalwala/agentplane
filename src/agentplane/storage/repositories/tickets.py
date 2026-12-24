@@ -99,6 +99,11 @@ def get_ticket(conn: sqlite3.Connection, ticket_id: str) -> dict[str, Any] | Non
     return row_to_ticket(row) if row else None
 
 
+def get_ticket_by_short_n(conn: sqlite3.Connection, short_n: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM tickets WHERE short_n = ?", (short_n,)).fetchone()
+    return row_to_ticket(row) if row else None
+
+
 def get_concern(conn: sqlite3.Connection, concern_id: str) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM concerns WHERE concern_id = ?", (concern_id,)).fetchone()
     return row_to_concern(row) if row else None

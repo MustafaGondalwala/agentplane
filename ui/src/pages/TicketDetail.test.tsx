@@ -96,3 +96,58 @@ describe("TicketView deferred", () => {
     expect(container.textContent).toContain("sends no reminders");
   });
 });
+
+describe("TicketView task", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("shows the linked task and its state", () => {
+    const detail = normalizeTicketDetail({
+      ticket: { ticket_id: "tkt_7de40b5fac", short_id: "T-66", state: "assigned", task_id: "task_af4542dbab", task_state: "planning" },
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <LocationProvider>
+        <TicketView
+          projectId="core"
+          projectName="Core"
+          phase="ready"
+          detail={detail}
+          error={null}
+          asOf={null}
+          onRetry={() => {}}
+          onClose={() => Promise.resolve()}
+          onReject={() => Promise.resolve()}
+          onVerify={() => Promise.resolve()}
+        />
+      </LocationProvider>,
+      container,
+    );
+    expect(container.textContent).toContain("Task task_af4542dbab · planning");
+    expect(container.querySelector('a[href*="task_af4542dbab"]')).not.toBeNull();
+  });
+
+  it("shows no task line for a ticket without a task", () => {
+    const detail = normalizeTicketDetail({ ticket: { ticket_id: "tkt_1", short_id: "T-5", state: "reported" } });
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <LocationProvider>
+        <TicketView
+          projectId="core"
+          projectName="Core"
+          phase="ready"
+          detail={detail}
+          error={null}
+          asOf={null}
+          onRetry={() => {}}
+          onClose={() => Promise.resolve()}
+          onReject={() => Promise.resolve()}
+          onVerify={() => Promise.resolve()}
+        />
+      </LocationProvider>,
+      container,
+    );
+    expect(container.textContent).not.toContain("Task ");
+  });
+});
