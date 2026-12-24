@@ -116,6 +116,7 @@ def row_to_plan(row: sqlite3.Row) -> dict[str, Any]:
         "test_plan": _loads(row["test_plan_json"], []),
         "files_to_touch": _loads(row["files_to_touch_json"], []),
         "risks": _loads(row["risks_json"], []),
+        "parts": _loads(row["parts_json"], {}),
         "validation": _loads(row["validation_json"], {}),
         "require_spec": bool(row["require_spec"]),
         "status": row["status"],
@@ -456,14 +457,15 @@ def insert_plan(
     status: str,
     now: str,
     require_spec: bool = False,
+    parts_json: str = "{}",
 ) -> None:
     conn.execute(
         """
         INSERT INTO plans (
             plan_id, task_id, version, author, summary, steps_json, inputs_json, outputs_json,
             test_plan_json, files_to_touch_json, risks_json, validation_json, status, created_at,
-            require_spec
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            require_spec, parts_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             plan_id,
@@ -481,6 +483,7 @@ def insert_plan(
             status,
             now,
             1 if require_spec else 0,
+            parts_json,
         ),
     )
 

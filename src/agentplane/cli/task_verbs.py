@@ -48,6 +48,12 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     for flag in ("--steps-json", "--inputs-json", "--outputs-json", "--test-plan-json"):
         sp.add_argument(flag, type=json_list, default=[])
     sp.add_argument("--risks-json", type=json_list, default=[])
+    sp.add_argument(
+        "--parts-json",
+        type=json_object,
+        default={},
+        help="The five plain parts: for_you, notice, risk_and_undo, proof, not_included",
+    )
     sp.add_argument("--files", nargs="*", default=[])
     sp.add_argument("--require-spec", action="store_true")
     sp.add_argument("--no-code-changes", action="store_true")
@@ -119,6 +125,7 @@ def plan_fields(args: argparse.Namespace) -> dict[str, Any]:
         "test_plan": args.test_plan_json,
         "files_to_touch": list(args.files),
         "risks": args.risks_json,
+        "parts": args.parts_json,
         "require_spec": args.require_spec,
         "no_code_changes": args.no_code_changes,
     }

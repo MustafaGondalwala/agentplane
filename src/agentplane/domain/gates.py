@@ -23,7 +23,16 @@ __all__ = [
 ]
 
 _MIN_SUMMARY_CHARS = 10
-_BASE_CHECKS = 7
+# The seven checks every plan has, plus one per plain part and one for the risk list.
+_BASE_CHECKS = 13
+# The five plain parts every plan opens with: key in the plan's "parts", and the label.
+PLAIN_PARTS: tuple[tuple[str, str], ...] = (
+    ("for_you", "what changes for you and why"),
+    ("notice", "what you will notice"),
+    ("risk_and_undo", "the risk and how to undo it"),
+    ("proof", "how we prove it"),
+    ("not_included", "what is not included"),
+)
 # How the warning about a file of another open plan begins.
 SHARED_FILES = "also in the open plan of"
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
@@ -415,6 +424,19 @@ def validate_plan(
     else:
         errors.append("summary must be at least 10 characters describing what will change")
 
+    raw_parts = plan.get("parts")
+    parts: Mapping[str, Any] = raw_parts if isinstance(raw_parts, Mapping) else {}
+    for key, label in PLAIN_PARTS:
+        if str(parts.get(key) or "").strip():
+            checks_passed += 1
+        else:
+            errors.append(f"plan part missing: {key} ({label}); give one plain sentence for it")
+
+    if _as_nonempty_items(plan.get("risks")):
+        checks_passed += 1
+    else:
+        errors.append("risks must name at least one risk; risk_and_undo says how to undo it")
+
     steps = _as_nonempty_items(plan.get("steps"))
     if steps:
         checks_passed += 1
@@ -538,6 +560,8 @@ def _fmt_list(items: Sequence[Any], *, numbered: bool = False) -> list[str]:
 def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> str:
     """Render a task execution plan, its I/O contract and its test contract as Markdown."""
     val = plan.get("validation") or {}
+    raw_parts = plan.get("parts")
+    parts: Mapping[str, Any] = raw_parts if isinstance(raw_parts, Mapping) else {}
     lines = [
         f"# Plan v{plan['version']} — {task['title']} (`{task['task_id']}`)",
         "",
@@ -548,6 +572,21 @@ def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> st
         f"- **Validation:** {'PASS' if val.get('valid') else 'FAIL'} "
         f"({val.get('checks_passed', 0)}/{val.get('checks_total', 0)} checks)",
         f"- **Created:** {plan['created_at']}",
+        "",
+        "## For you",
+        str(parts.get("for_you") or "_missing_"),
+        "",
+        "## What you will notice",
+        str(parts.get("notice") or "_missing_"),
+        "",
+        "## Risk and undo",
+        str(parts.get("risk_and_undo") or "_missing_"),
+        "",
+        "## How we prove it",
+        str(parts.get("proof") or "_missing_"),
+        "",
+        "## What is not included",
+        str(parts.get("not_included") or "_missing_"),
         "",
         "## Summary",
         plan["summary"],

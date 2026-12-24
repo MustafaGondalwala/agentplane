@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import listener_pid_path
@@ -483,6 +484,8 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
         gate = flow.submit_plan(
             item,
             "worker",
+            risks=plain_risks(),
+            parts=plain_parts(),
             summary="Make the one change the task asks for",
             steps=["Edit src/a.py"],
             inputs=["src/a.py"],

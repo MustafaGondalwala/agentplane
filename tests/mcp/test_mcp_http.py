@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane import __version__
 from agentplane.api.auth import AuthManager
@@ -311,6 +312,8 @@ def test_mcp_submit_plan_enforces_require_spec_as_the_calling_agent(tmp_path: Pa
             "test_plan": ["pytest"],
             "files_to_touch": ["mod.py"],
             "require_spec": True,
+            "parts": plain_parts(),
+            "risks": plain_risks(),
         }
         args.update(overrides)
         call = {"name": "plane_task", "arguments": args}

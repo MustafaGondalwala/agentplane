@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.errors import ForbiddenError, InvalidTransitionError
@@ -55,6 +56,8 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
     gate1 = flow.submit_plan(
         task,
         "worker",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit src/a.py"],
         inputs=["src/a.py"],

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts
 
 from agentplane.domain.gates import (
     _matches_any_glob,
@@ -24,17 +25,19 @@ def _plan(**overrides: Any) -> dict[str, Any]:
         "outputs": ["src/agentplane/domain/talk.py"],
         "test_plan": ["pytest tests/domain"],
         "files_to_touch": ["src/agentplane/domain/talk.py"],
+        "parts": plain_parts(),
+        "risks": ["the talk service may drop a message; undo by reverting the commit"],
     }
     base.update(overrides)
     return base
 
 
-def test_complete_plan_passes_all_seven_checks() -> None:
+def test_complete_plan_passes_all_thirteen_checks() -> None:
     result = validate_plan(_plan())
     assert result["valid"] is True
     assert result["errors"] == []
-    assert result["checks_passed"] == 7
-    assert result["checks_total"] == 7
+    assert result["checks_passed"] == 13
+    assert result["checks_total"] == 13
 
 
 def test_short_summary_is_an_error() -> None:
@@ -46,7 +49,7 @@ def test_short_summary_is_an_error() -> None:
 def test_missing_steps_inputs_outputs_and_tests_are_errors() -> None:
     result = validate_plan(_plan(steps=[], inputs=[], outputs=[], test_plan=[]))
     assert result["valid"] is False
-    assert result["checks_passed"] == 3
+    assert result["checks_passed"] == 9
     assert len(result["errors"]) == 4
 
 
@@ -69,7 +72,7 @@ def test_scope_violation_is_a_warning_when_not_strict() -> None:
     assert result["valid"] is True
     assert result["scope_violations"] == ["src/agentplane/domain/talk.py"]
     assert result["warnings"] and "outside allowed module scope" in result["warnings"][0]
-    assert result["checks_total"] == 8
+    assert result["checks_total"] == 14
 
 
 def test_scope_violation_is_an_error_when_strict() -> None:
@@ -81,7 +84,7 @@ def test_scope_violation_is_an_error_when_strict() -> None:
 def test_scope_check_passes_inside_allowed_glob() -> None:
     result = validate_plan(_plan(), allowed_paths=["src/agentplane/**"], strict_scope=True)
     assert result["valid"] is True
-    assert result["checks_passed"] == 8
+    assert result["checks_passed"] == 14
 
 
 def _spec_step(**overrides: Any) -> dict[str, Any]:
@@ -129,8 +132,8 @@ def test_a_stored_require_spec_flag_is_what_the_check_reads() -> None:
 def test_free_text_plan_stays_valid_when_require_spec_is_off() -> None:
     result = validate_plan(_plan())
     assert result["valid"] is True
-    assert result["checks_passed"] == 7
-    assert result["checks_total"] == 7
+    assert result["checks_passed"] == 13
+    assert result["checks_total"] == 13
 
 
 def test_require_spec_accepts_a_structured_plan() -> None:
@@ -141,8 +144,8 @@ def test_require_spec_accepts_a_structured_plan() -> None:
     )
     assert result["valid"] is True
     assert result["errors"] == []
-    assert result["checks_passed"] == 8
-    assert result["checks_total"] == 8
+    assert result["checks_passed"] == 14
+    assert result["checks_total"] == 14
 
 
 def test_require_spec_refuses_free_text_steps() -> None:
@@ -472,3 +475,51 @@ def test_joined_file_entries_fail_the_files_check() -> None:
         "files_to_touch entry is several paths in one: 'a.py b.py'; pass each path as its "
         "own entry, or list the folder if it is one name"
     ]
+
+
+@pytest.mark.parametrize("key", ["for_you", "notice", "risk_and_undo", "proof", "not_included"])
+def test_a_plan_missing_one_plain_part_is_refused_and_the_part_is_named(key: str) -> None:
+    parts = plain_parts()
+    del parts[key]
+    result = validate_plan(_plan(parts=parts))
+    assert result["valid"] is False
+    assert any(f"plan part missing: {key}" in error for error in result["errors"])
+    assert result["checks_passed"] == 13 - 1
+
+
+def test_a_blank_plain_part_counts_as_missing() -> None:
+    result = validate_plan(_plan(parts=plain_parts(notice="   ")))
+    assert result["valid"] is False
+    assert any("plan part missing: notice" in error for error in result["errors"])
+
+
+def test_a_plan_with_no_risk_is_refused() -> None:
+    result = validate_plan(_plan(risks=[]))
+    assert result["valid"] is False
+    assert any("risks must name at least one risk" in error for error in result["errors"])
+
+
+def test_rendered_plan_shows_the_five_parts_before_the_summary() -> None:
+    task = {"title": "Plans in five parts", "task_id": "task_18afcd8d70", "role": "coding"}
+    result = validate_plan(_plan())
+    plan = {
+        "version": 1,
+        "author": "ap-core",
+        "status": "pending_approval",
+        "created_at": "2026-12-24T10:00:00Z",
+        "summary": "Port the talk service to the new layout",
+        "steps": ["read source"],
+        "inputs": ["talk module source"],
+        "outputs": ["src/agentplane/domain/talk.py"],
+        "test_plan": ["pytest tests/domain"],
+        "files_to_touch": ["src/agentplane/domain/talk.py"],
+        "risks": ["the talk service may drop a message"],
+        "parts": plain_parts(),
+        "validation": result,
+    }
+    text = render_plan_markdown(task, plan)
+    headings = ["## For you", "## What you will notice", "## Risk and undo", "## How we prove it"]
+    positions = [text.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+    assert text.index("## What is not included") < text.index("## Summary")
+    assert "Validation:** PASS (13/13 checks)" in text

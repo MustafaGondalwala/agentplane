@@ -18,6 +18,7 @@ import pytest
 
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.workflow import WorkflowEngine
+from tests.plan_parts import plain_parts, plain_risks
 
 from .harness import Plane
 
@@ -123,6 +124,8 @@ def test_goal_is_planned_dispatched_and_closed(
             "outputs": ["two files"],
             "test_plan": ["pytest"],
             "files_to_touch": ["src/a.py", "src/b.py"],
+            "risks": plain_risks(),
+            "parts": plain_parts(),
         },
     )
     assert submitted["validation"]["valid"], submitted["validation"]

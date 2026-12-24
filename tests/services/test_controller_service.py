@@ -13,6 +13,7 @@ from agentplane.services import controller, monitor, pulls, talk, tickets, workf
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
+from tests.plan_parts import plain_parts
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -122,6 +123,7 @@ def test_reconcile_detects_mismatches_overdue_etas_and_dedupes_nudges(tmp_path: 
     wf_svc.submit_plan(
         task["task_id"],
         "ap-core",
+        parts=plain_parts(),
         summary="Implement controller service",
         steps=["Step 1", "Step 2"],
         inputs=["in"],
