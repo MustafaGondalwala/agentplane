@@ -38,6 +38,7 @@ from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = [
     "activity_dir",
+    "deaf_agents",
     "format_status",
     "inbox_items",
     "record",
@@ -274,6 +275,75 @@ def _apply(
         repo.increment_hourly(conn, agent_id, ts[:13], col)
 
 
+def _unheard(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    *,
+    down_since: object,
+    state: str,
+    presence: Mapping[str, Any] | None,
+    last_seen: str | None,
+    deaf_m: float,
+    now: datetime,
+) -> int:
+    """How many things wait for an agent that is deaf; 0 when it is not deaf.
+
+    Deaf means: its listener has been down for ``deaf_m`` and something for it alone
+    is that old (tkt_11df7bb9a9). An agent in the middle of a command or a turn is
+    not deaf, however long that takes, until it counts as stale; nor is one that was
+    active within ``deaf_m``.
+    """
+    if state in ("busy", "in_tool"):
+        return 0
+    if not isinstance(down_since, str) or _age_min(down_since, now) < deaf_m:
+        return 0
+    active = [presence["last_event_at"] if presence else None, last_seen]
+    if any(_age_min(raw, now) < deaf_m for raw in active):
+        return 0
+    personal = personal_items(
+        talk.inbox_items(conn, agent_id) + tickets.inbox_items(conn, agent_id)
+    )
+    if not personal:
+        return 0
+    oldest = repo.oldest_updated_at(
+        conn,
+        thread_ids=[str(it["id"]) for it in personal if it.get("kind") != "ticket"],
+        ticket_ids=[str(it["id"]) for it in personal if it.get("kind") == "ticket"],
+    )
+    return len(personal) if oldest and _age_min(oldest, now) >= deaf_m else 0
+
+
+def deaf_agents(
+    conn: sqlite3.Connection, *, listener_health: ListenerHealth, now: datetime
+) -> dict[str, int]:
+    """``{agent: things waiting}`` for every agent the ``deaf`` rule names right now."""
+    deaf_m = _setting_minutes(conn, "stuck_deaf_minutes")
+    stale_m = _setting_minutes(conn, "stuck_stale_minutes")
+    presence = repo.all_presence(conn)
+    found: dict[str, int] = {}
+    for agent_id, row in repo.active_agents(conn).items():
+        health = listener_health.state(agent_id)
+        if health.get("health") == "up" or agent_id == master_address(conn):
+            continue
+        p = presence.get(agent_id)
+        state = str(p["state"]) if p else "unknown"
+        if p and state != "offline" and _age_min(p["last_event_at"], now) >= stale_m:
+            state = "stale"
+        waiting = _unheard(
+            conn,
+            agent_id,
+            down_since=health.get("down_since"),
+            state=state,
+            presence=p,
+            last_seen=row["last_seen"],
+            deaf_m=deaf_m,
+            now=now,
+        )
+        if waiting:
+            found[agent_id] = waiting
+    return found
+
+
 def _conditions(
     conn: sqlite3.Connection,
     now: datetime,
@@ -322,26 +392,22 @@ def _conditions(
         if listener == "up":
             listeners_up.add(aid)
         down_since = l_state.get("down_since")
-        # tkt_11df7bb9a9: deaf requires listener down >= stuck_deaf_minutes (from pidfile
-        # exit/mtime) AND oldest personal inbox item older than stuck_deaf_minutes; never
-        # alert an agent about itself.
+        # tkt_11df7bb9a9: never alert the master address about itself.
         if (
             listener != "up"
             and aid != master
-            and isinstance(down_since, str)
-            and _age_min(down_since, now) >= deaf_m
+            and _unheard(
+                conn,
+                aid,
+                down_since=down_since,
+                state=state,
+                presence=p,
+                last_seen=agents[aid]["last_seen"],
+                deaf_m=deaf_m,
+                now=now,
+            )
         ):
-            personal = personal_items(talk.inbox_items(conn, aid) + tickets.inbox_items(conn, aid))
-            if personal:
-                thread_ids = [str(it["id"]) for it in personal if it.get("kind") != "ticket"]
-                ticket_ids = [str(it["id"]) for it in personal if it.get("kind") == "ticket"]
-                oldest_inbox = repo.oldest_updated_at(
-                    conn, thread_ids=thread_ids, ticket_ids=ticket_ids
-                )
-                if oldest_inbox and _age_min(oldest_inbox, now) >= deaf_m:
-                    hits[(aid, "deaf")] = (
-                        f"listener {listener} >= {int(deaf_m)}m with unhandled inbox"
-                    )
+            hits[(aid, "deaf")] = f"listener {listener} >= {int(deaf_m)}m with unhandled inbox"
 
         last = p["last_event_at"] if p else agents[aid]["last_seen"]
         # An agent with no open work that went quiet has simply finished; do not flag it.
