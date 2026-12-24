@@ -40,14 +40,29 @@ jobs:
           pnpm typecheck
           pnpm test:coverage
           pnpm build
-      - name: Committed dashboard matches ui/
+      # web-guard:begin
+      # A pull request may not change the built dashboard; main gets one rebuild after each merge.
+      - name: Built dashboard files stay out of pull requests
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'chore/rebuild-dashboard-')
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          git cat-file -e "$BASE_SHA" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
+          touched="$(git diff --name-only "$BASE_SHA" HEAD -- src/agentplane/web)"
+          if [ -n "$touched" ]; then
+            echo "$touched"
+            echo "::error::This pull request changes src/agentplane/web. Leave the built files out; they are rebuilt after the merge."
+            exit 1
+          fi
+      - name: Rebuild branch is a fresh build of ui/
+        if: startsWith(github.head_ref, 'chore/rebuild-dashboard-')
         run: |
           changed="$(git status --porcelain -- src/agentplane/web)"
           if [ -n "$changed" ]; then
             echo "$changed"
-            echo "::error::src/agentplane/web is stale. Run 'pnpm build' in ui/ and commit the result."
+            echo "::error::The rebuild differs from a fresh build of ui/. Rebuild with pnpm build in ui/."
             exit 1
           fi
+      # web-guard:end
       - name: Build wheel and check contents
         run: |
           # Without --wheel, so the wheel is built from the sdist, as a release is.
