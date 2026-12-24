@@ -93,7 +93,7 @@ The owner can post a new ETA with the `eta` action. `reject` takes a `reason`.
 
 A `master` or a human can take a ticket back from its owner with `unassign` (from `assigned` or `fixing`). The ticket returns to `triaged` with no owner, so no one is shown as working on it.
 
-`defer` parks a ticket until a later release. It needs a `reason`, which is kept in the ticket's history. A deferred ticket has no owner, sends no reminders, and is counted apart from open tickets on Home (`tickets_deferred`). To bring it back, `triage` it again: it returns to `triaged`.
+`defer` parks a ticket until a later release. It needs a `reason`, which is kept in the ticket's history. A deferred ticket has no owner, sends no reminders, and is counted apart from open tickets on Home (`tickets_deferred`). A deferred ticket that is linked to a task still follows its task. To bring it back, `triage` it again: it returns to `triaged`.
 
 Both actions are refused while the ticket follows a task that is still open; work on the task instead.
 

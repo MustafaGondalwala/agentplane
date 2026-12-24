@@ -398,9 +398,6 @@ class _NoKnowledge:
     def note_changed(self, conn: Any, **kwargs: Any) -> None:
         """Ignore file-change notes."""
 
-    def propose(self, conn: Any, **kwargs: Any) -> None:
-        """Ignore knowledge proposals."""
-
     def accept_report(self, conn: Any, **kwargs: Any) -> None:
         """Ignore closing knowledge reports."""
 

@@ -206,7 +206,8 @@ def test_the_cli_the_route_and_the_sweep(
     router = ApiRouter(config_path=config, clock=_clock)
     body = router.handle("GET", "/v1/projects/demo/usage", auth="bearer").body
     assert body["usage"]["rows"][0]["output"] == 5
-    assert main(["--json", "--config", str(config), "usage", "--days", "2"], env={}, cwd=repo) == 0
+    argv = ["--json", "--config", str(config), "usage", "--days", "2"]
+    assert main(argv, env={}, cwd=repo, clock=_clock) == 0
     shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["result"]
     assert shown["rows"][0]["answers"] == 1
     assert usage.report(tmp_path / "nothing", clock=_clock)["rows"] == []

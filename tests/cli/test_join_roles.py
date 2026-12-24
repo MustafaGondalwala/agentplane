@@ -33,7 +33,7 @@ def test_every_printed_command_is_one_the_cli_accepts(role: str) -> None:
 @pytest.mark.parametrize("role", _ROLES)
 def test_a_prompt_is_short_and_names_nothing_of_this_repository(role: str) -> None:
     prompt = _prompt(role)
-    assert len(prompt) < 4000
+    assert len(prompt) < 4400
     for word in ("uv run", "8766", "ap-master"):
         assert word not in prompt
     for shared in ("ready", "never guess", "fails twice", "WHEN <what you meet>"):
@@ -107,3 +107,12 @@ def test_no_role_text_holds_a_ready_verdict(role: str) -> None:
 def test_an_agent_id_of_only_dots_is_refused(agent: str) -> None:
     with pytest.raises(ValueError, match="invalid agent id"):
         build_join_prompt(project_id="demo", role="worker", agent_id=agent)
+
+
+@pytest.mark.parametrize("role", ["master", "worker", "qa", "research", "docs"])
+def test_every_role_is_asked_to_hand_over_before_signing_off(role: str) -> None:
+    text = build_join_prompt(project_id="demo", role=role, agent_id="alice")
+
+    asked = [line for line in text.splitlines() if line.startswith("Before you sign off")]
+    assert len(asked) == 1
+    assert "hand-over-knowledge" in asked[0] or "agentplane --as alice checkpoint" in asked[0]

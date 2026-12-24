@@ -62,7 +62,9 @@ def test_init_and_uninstall_print_no_secret(
     config = ["--config", str(tmp_path / "c.toml")]
     flags = ["--yes"] if yes else []
 
-    assert main([*config, "init", *flags, "--id", "app", str(repo)], env={}, cwd=repo) == 0
+    # With no terminal and no --yes nothing is set up, and still nothing secret is printed.
+    expected = 0 if yes else 1
+    assert main([*config, "init", *flags, "--id", "app", str(repo)], env={}, cwd=repo) == expected
     init = capsys.readouterr()
 
     shown = init.out + init.err

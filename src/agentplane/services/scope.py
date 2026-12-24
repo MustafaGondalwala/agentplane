@@ -68,10 +68,13 @@ def _commit(root: Path, ref: str) -> str | None:
     return out.strip() if out else None
 
 
-def _base(root: Path, head: str) -> str | None:
-    """Where the branch left the main branch: the candidate merge base nearest to HEAD."""
+def _base(root: Path, head: str, more: Sequence[str] = ()) -> str | None:
+    """Where the branch left the main branch: the candidate merge base nearest to HEAD.
+
+    ``more`` names further branches it may have left.
+    """
     found: list[tuple[int, str]] = []
-    for ref in _BASES:
+    for ref in (*_BASES, *more):
         tip = _commit(root, ref)
         if tip is None:
             continue
@@ -234,8 +237,10 @@ def _without_commit(root: Path) -> bool:
     return (inside or "").strip() == "true" and _commit(root, "HEAD") is None
 
 
-def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bool] | None:
-    """Files under ``root`` that differ from where the branch left main.
+def changed_files(
+    root: Path, *, since: str | None = None, more: Sequence[str] = ()
+) -> tuple[set[str], bool] | None:
+    """Files under ``root`` that differ from where the branch left main, or one of ``more``.
 
     Committed, staged, unstaged and untracked files count; ignored ones do not. A rename
     counts as both paths. ``None`` means there is nothing to compare with. ``since`` is
@@ -254,7 +259,7 @@ def changed_files(root: Path, *, since: str | None = None) -> tuple[set[str], bo
     head = _commit(root, "HEAD")
     if head is None:
         return None
-    base = _base(root, head)
+    base = _base(root, head, more)
     changed: set[str] = set()
     if since and _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
         base = since
@@ -454,6 +459,8 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
     repo_root = state_dir.absolute().parent
     checkouts: dict[str, Any] = {}
     try:
+        # A project may work on a long-lived branch of its own, such as develop.
+        branch = head_of(repo_root)[0]
         tree = _checkout(repo_root, agent_id, _registered_worktree(agent))
         # The repository too: the work may turn out to be done there.
         for root in dict.fromkeys((repo_root, tree)):
@@ -469,7 +476,7 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
     except (OSError, ValueError) as exc:
         log.warning("no baseline for %s: %s", gate["task_id"], exc)
         return None
-    return {"checkouts": checkouts} if checkouts else None
+    return {"checkouts": checkouts, "branch": branch} if checkouts else None
 
 
 def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] | None:
@@ -488,7 +495,10 @@ def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] 
         return new, True
     # A worktree made after approval still has the commit recorded for the repository.
     since = record.get("head") or next((c["head"] for c in checkouts.values()), None)
-    found = changed_files(root, since=since)
+    # For a checkout on that branch itself it would hide the work committed there.
+    branch = baseline.get("branch")
+    more = (branch, f"origin/{branch}") if branch and head_of(root)[0] != branch else ()
+    found = changed_files(root, since=since, more=more)
     if found is None:
         return None
     before = record.get("files", {})

@@ -1,6 +1,6 @@
 ---
 name: hand-over-knowledge
-description: Use when you stop before a task is done, or finish one and must record what the next agent should know.
+description: Use before you sign off or stop, and after a task.
 ---
 
 # Hand over knowledge
@@ -8,6 +8,7 @@ description: Use when you stop before a task is done, or finish one and must rec
 ## When to use
 
 - You must stop before the task is done.
+- You are about to sign off, whether or not work is left.
 - You finished a task and learned something the next agent needs.
 
 ## Steps
@@ -25,10 +26,14 @@ agentplane --as <your-id> checkpoint --module <module> --done "<what is done>" -
 - summary: what the next agent should know
 - evidence: at least one file that shows the point, as a list of paths
 
+Add "open": ["<what is left>"] to the report when something is still to do, at most ten lines.
+
+agentplane also writes a short handover itself after each accepted submit-work or verdict, and when a session ends with work open. It knows only what the board knows, so still write your own.
+
 Send at most three candidates. List every changed file after --files, separated by spaces. Without candidates, send an empty list and a none_reason:
 
 ```sh
-agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<tests>" --knowledge-json '{"candidates": [{"kind": "gotcha", "title": "<short title>", "summary": "<what to do and why>", "scopes": ["<module or general>"], "evidence": ["<file>:<first line>-<last line>"]}], "used": []}'
+agentplane --as <your-id> task submit-work --id <task> --summary "<summary>" --files <file> <file2> --tests "<line per plan item>" --knowledge-json '{"candidates": [{"kind": "gotcha", "title": "<short title>", "summary": "<what to do and why>", "scopes": ["<module or general>"], "evidence": ["<file>:<first line>-<last line>"]}], "used": []}'
 ```
 
 3. Check the latest checkpoint for your module:

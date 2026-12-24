@@ -1,4 +1,7 @@
-"""Automatic candidates from a closed thread, a verified ticket and a Gate 2 approval."""
+"""Closing a thread, verifying a ticket and approving Gate 2 copy no title into the candidates.
+
+What an agent suggests itself is still saved, and old automatic copies are not shown.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -62,56 +65,25 @@ def _decision(state: Path, store: KnowledgeStore, subject: str = "Which store wi
     return thread_id
 
 
-def test_closed_decision_thread_writes_one_candidate(tmp_path: Path) -> None:
+def test_a_closed_thread_writes_no_candidate(tmp_path: Path) -> None:
     state, store = _setup(tmp_path)
-    thread_id = _decision(state, store)
-    [line] = _lines(store)
-    assert line["kind"] == "decision"
-    assert (line["source"], line["ref_id"], line["auto"]) == ("thread", thread_id, True)
-    assert line["scopes"] == ["general"]
-    assert line["evidence"] == []
-    assert _announced(state) == 1
-    assert store.active() == []
-
-    _decision(state, store, "WHICH store wins?")
-    assert len(_lines(store)) == 1
-    assert _announced(state) == 1
+    _decision(state, store)
+    assert not store.candidates_path.exists()
+    assert _announced(state) == 0
 
 
-def test_verified_ticket_writes_one_candidate_with_file_evidence(tmp_path: Path) -> None:
+def test_a_verified_ticket_writes_no_candidate(tmp_path: Path) -> None:
     state, store = _setup(tmp_path)
     desk = TicketDesk(state, knowledge=store)
     ticket = desk.report(
-        "ap-qa",
-        "Route drops the body",
-        "steps",
-        severity="major",
-        evidence=["src/api/routes.py:10-12", "log 1", "src/api/routes.py:10-12"],
+        "ap-qa", "Route drops the body", "steps", severity="major", evidence=["src/api/routes.py"]
     )
     ticket_id = str(ticket["ticket_id"])
     desk.triage(ticket_id, "master", owner="worker", root_cause="no read", acceptance="passes")
     desk.mark_fixed(ticket_id, "worker", note="read it", knowledge=_NONE)
     desk.verify(ticket_id, "ap-qa", passed=True, note="re-ran the steps")
 
-    [line] = _lines(store)
-    assert line["kind"] == "gotcha"
-    assert line["author"] == "worker"
-    assert line["scopes"] == ["api"]
-    assert line["evidence"] == [{"path": "src/api/routes.py", "start_line": 10, "end_line": 12}]
-    assert "Root cause: no read" in line["summary"]
-    with write_connection(state) as conn:
-        store.propose(
-            conn,
-            source="ticket",
-            ref_id=ticket_id,
-            author="worker",
-            title="Another title",
-            summary="retry",
-            kind_hint="gotcha",
-            evidence=[],
-            now=_NOW,
-        )
-    assert len(_lines(store)) == 1
+    assert not store.candidates_path.exists()
 
 
 def _final_gate(state: Path, engine: WorkflowEngine) -> str:
@@ -131,25 +103,73 @@ def _final_gate(state: Path, engine: WorkflowEngine) -> str:
     assert plan["validation"]["valid"], plan["validation"]
     engine.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
     engine.submit_work(
-        task_id, "worker", summary="Route added", changed_files=["src/x.py"], knowledge=_NONE
+        task_id,
+        "worker",
+        summary="Route added",
+        changed_files=["src/x.py"],
+        knowledge=_NONE,
+        test_summary="pytest: passed",
     )
     engine.submit_review(task_id, "master", kind="code_review", verdict="pass", summary="ok")
     passed = engine.submit_review(task_id, "ap-qa", kind="qa_test", verdict="pass", summary="ok")
     return str(passed["gate"]["gate_id"])
 
 
-def test_gate_two_approval_writes_one_candidate(tmp_path: Path) -> None:
+def test_a_gate_two_approval_writes_no_candidate(tmp_path: Path) -> None:
     state, store = _setup(tmp_path)
     engine = WorkflowEngine(state, knowledge=store)
     engine.decide_gate(_final_gate(state, engine), decision="approved", decided_by="human")
+
+    assert not store.candidates_path.exists()
+
+
+def _suggest(state: Path, store: KnowledgeStore, **changes: Any) -> str:
+    body: dict[str, Any] = {
+        "source": "mcp",
+        "ref_id": "s1",
+        "author": "worker",
+        "title": "Which store wins?",
+        "summary": "The JSONL files win.",
+        "kind_hint": "gotcha",
+        "evidence": ["src/api/routes.py:10-12"],
+        "now": _NOW,
+        **changes,
+    }
+    with write_connection(state) as conn:
+        return str(store.suggest(conn, **body))
+
+
+def test_what_an_agent_suggests_is_saved_once_and_announced(tmp_path: Path) -> None:
+    state, store = _setup(tmp_path)
+
+    assert _suggest(state, store) == "saved"
+    assert _suggest(state, store, ref_id="s2", title="WHICH store wins?") == "known"
     [line] = _lines(store)
-    assert line["source"] == "task"
-    assert line["scopes"] == ["core"]
-    assert line["evidence"] == [{"path": "src/x.py"}]
+    assert line["scopes"] == ["api"]
+    assert _announced(state) == 1
+
+
+def test_old_automatic_copies_are_not_shown_and_stay_in_the_file(tmp_path: Path) -> None:
+    state, _ = _setup(tmp_path)
+    root = state.parent
+    bank = KnowledgeStore(root / ".agentplane" / "knowledge", state)
+    for source in ("thread", "ticket", "task"):
+        bank.append_candidate({"title": f"copy of a {source}", "source": source, "auto": True})
+    bank.append_candidate({"title": "from a report", "source": "task"})
+    bank.append_candidate({"title": "from a chat", "source": "mcp", "auto": True})
+    before = bank.candidates_path.read_bytes()
+
+    shown = read_bank(root)
+
+    assert sorted(row["title"] for row in shown["candidates"]) == ["from a chat", "from a report"]
+    assert shown["total_candidates"] == 2
+    assert bank.candidates_path.read_bytes() == before
+    # A copy of a title does not stop an agent from suggesting the lesson itself.
+    assert _suggest(state, bank, title="copy of a thread") == "saved"
 
 
 @pytest.mark.parametrize("broken", ["knowledge folder", "modules.toml"])
-def test_capture_failure_never_blocks_the_action(
+def test_a_suggestion_that_cannot_be_saved_is_reported(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, broken: str
 ) -> None:
     state, store = _setup(tmp_path)
@@ -157,26 +177,16 @@ def test_capture_failure_never_blocks_the_action(
         store.knowledge_dir.write_text("not a folder", encoding="utf-8")
     else:
         (state / "modules.toml").write_text("[modules", encoding="utf-8")
-    _decision(state, store)
-    assert "no knowledge candidate for thread" in caplog.text
-    assert not store.candidates_path.exists()
+
+    assert _suggest(state, store) == "not_saved"
+    assert "no knowledge candidate for mcp" in caplog.text
     assert _announced(state) == 0
 
 
 def test_nothing_to_say_writes_nothing(tmp_path: Path) -> None:
     state, store = _setup(tmp_path)
-    with write_connection(state) as conn:
-        store.propose(
-            conn,
-            source="thread",
-            ref_id="ask_1",
-            author="worker",
-            title="  ",
-            summary="x",
-            kind_hint="decision",
-            evidence=[],
-            now=_NOW,
-        )
+
+    assert _suggest(state, store, title="  ") == "not_saved"
     assert not store.candidates_path.exists()
 
 

@@ -25,6 +25,7 @@ from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_lis
 from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.runtimes.hook_events import handle_hook
+from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.migrations import LATEST_VERSION
@@ -121,7 +122,7 @@ def test_cli_end_to_end_commands(
     env: dict[str, str] = {}
 
     rc, init_out = _run_json(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env=env,
         cwd=tmp_path,
         capsys=capsys,
@@ -243,6 +244,32 @@ def test_cli_end_to_end_commands(
     assert rc_bind == 0
     assert "text" in bind_out["result"]["pack"]
     assert "tokens" in bind_out["result"]["pack"]
+
+    # A session that ends with work open leaves a handover; an unknown session does not.
+    assert (
+        _run_json(
+            [
+                *["--config", str(cfg), "--as", "master"],
+                *["ask", "--to", "ap-core", "--question", "Which parser?"],
+            ],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )[0]
+        == 0
+    )
+    for session in ("nobody", "s1"):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": session})))
+        rc_end, _ = _run_json(
+            ["--config", str(cfg), "hook", "claude", "SessionEnd"],
+            env=env,
+            cwd=repo,
+            capsys=capsys,
+        )
+        assert rc_end == 0
+    handovers = list_checkpoints(repo, agent="ap-core")
+    assert len(handovers) == 1
+    assert any("Which parser?" in item for item in handovers[0].next)
     assert (
         _run_json(["--config", str(cfg), "thread", "list"], env=env, cwd=repo, capsys=capsys)[0]
         == 0
@@ -344,7 +371,7 @@ def test_register_pack_session_start_and_checkpoint(
     env: dict[str, str] = {}
     assert (
         _run_json(
-            ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+            ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
             env=env,
             cwd=tmp_path,
             capsys=capsys,
@@ -511,12 +538,15 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
     repo.mkdir()
-    rc, _init = _run_json(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
-        env={},
-        cwd=tmp_path,
-        capsys=capsys,
-    )
+    # No client files here: the uninstall below removes only what this test writes.
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        rc, _init = _run_json(
+            ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
+            env={},
+            cwd=tmp_path,
+            capsys=capsys,
+        )
     assert rc == 0
     rc_up, upgraded = _run_json(["--config", str(cfg), "upgrade"], env={}, cwd=repo, capsys=capsys)
     assert rc_up == 0
@@ -530,7 +560,7 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     mcp.parent.mkdir(parents=True)
     mcp.write_text('{"mcpServers": {"agentplane": {}}}\n', encoding="utf-8")
     unrelated = repo / ".claude" / "settings.json"
-    unrelated.parent.mkdir(parents=True)
+    unrelated.parent.mkdir(parents=True, exist_ok=True)
     unrelated.write_text('{"hooks": {}}\n', encoding="utf-8")
     rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
     assert rc_un == 0
@@ -557,7 +587,7 @@ def test_no_fallback_exits_67_when_daemon_is_down(
     repo.mkdir()
     assert (
         _run_json(
-            ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+            ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
             env={},
             cwd=tmp_path,
             capsys=capsys,
@@ -661,7 +691,10 @@ def test_http_first_client_uses_daemon_when_it_is_up(
         repo.mkdir()
         assert (
             _run_json(
-                ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+                [
+                    *["--config", str(cfg), "init", "--yes", "--no-autostart"],
+                    *[str(repo), "--id", "demo"],
+                ],
                 env={},
                 cwd=tmp_path,
                 capsys=capsys,
@@ -847,7 +880,7 @@ def test_sync_as_before_or_after_subcommand(
     repo.mkdir()
     env: dict[str, str] = {}
     rc_init = main(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env=env,
         cwd=tmp_path,
         clock=lambda: START,
@@ -949,9 +982,9 @@ def test_init_prompt_decline_names_next_command(
         cwd=tmp_path,
         capsys=capsys,
     )
-    assert rc == 0
-    assert body["result"]["client"]["skipped"] is True
-    assert body["result"]["client"]["next"] == "agentplane init --yes"
+    assert rc == 1
+    assert body["error"]["code"] == "not_set_up"
+    assert f"agentplane init {repo} --yes --no-autostart" in body["error"]["message"]
     assert not (repo / ".mcp.json").exists()
 
 
@@ -967,9 +1000,9 @@ def test_init_without_yes_on_non_tty_names_next_command(
         cwd=tmp_path,
         capsys=capsys,
     )
-    assert rc == 0
-    assert body["result"]["client"]["skipped"] is True
-    assert body["result"]["client"]["next"] == "agentplane init --yes"
+    assert rc == 1
+    assert body["error"]["code"] == "not_set_up"
+    assert f"agentplane init {repo} --yes --no-autostart" in body["error"]["message"]
     assert not (repo / ".mcp.json").exists()
 
 
@@ -1079,7 +1112,7 @@ def _init_demo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[Path
     repo = tmp_path / "demo"
     repo.mkdir()
     rc, _body = _run_json(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -1101,21 +1134,23 @@ def test_doctor_names_detach_when_daemon_and_port_are_down(
 
 
 def test_doctor_names_init_when_token_or_hooks_are_missing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cfg, repo = _init_demo(tmp_path, capsys)
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        cfg, repo = _init_demo(tmp_path, capsys)
     kept = [
         line for line in cfg.read_text(encoding="utf-8").splitlines() if "bearer_token" not in line
     ]
     cfg.write_text("\n".join(kept) + "\n", encoding="utf-8")
-    (repo / ".claude").mkdir()
+    (repo / ".claude").mkdir(exist_ok=True)
     (repo / ".claude" / "settings.json").write_text('{"hooks": {}}\n', encoding="utf-8")
     rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
     checks = _checks(body)
     assert rc == 1
-    assert checks["token"]["next"] == "agentplane init --yes"
-    assert checks["hooks"]["next"] == "agentplane init --yes"
-    assert checks["client"]["next"] == "agentplane init --yes"
+    assert checks["token"]["next"] == "agentplane init --yes --no-autostart"
+    assert checks["hooks"]["next"] == "agentplane init --yes --no-autostart"
+    assert checks["client"]["next"] == "agentplane init --yes --no-autostart"
 
 
 def test_doctor_names_upgrade_and_listen(
@@ -1149,7 +1184,7 @@ def test_doctor_rejects_a_world_readable_token_file(
     cfg.chmod(0o644)
     rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
     assert rc == 1
-    assert _checks(body)["token"]["next"] == "agentplane init --yes"
+    assert _checks(body)["token"]["next"] == "agentplane init --yes --no-autostart"
 
 
 def test_doctor_names_init_when_agents_block_is_missing(
@@ -1241,7 +1276,7 @@ def test_init_keeps_the_database_out_of_git_and_is_idempotent(
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
-    argv = ["--config", str(cfg), "init", str(repo), "--id", "demo"]
+    argv = ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"]
 
     rc, _ = _run_json(argv, env={}, cwd=tmp_path, capsys=capsys)
     assert rc == 0
@@ -1767,7 +1802,7 @@ def _init_with_login_item(
     repo = tmp_path / name
     repo.mkdir()
     rc, _body = _run_json(
-        ["--config", str(cfg), "init", "--autostart", str(repo), "--id", name],
+        ["--config", str(cfg), "init", "--yes", "--autostart", str(repo), "--id", name],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -1806,7 +1841,7 @@ def test_uninstall_keeps_a_login_item_of_another_config(
     repo = tmp_path / "scratch"
     repo.mkdir()
     rc, _body = _run_json(
-        ["--config", str(other), "init", "--no-autostart", str(repo), "--id", "scratch"],
+        ["--config", str(other), "init", "--yes", "--no-autostart", str(repo), "--id", "scratch"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -1850,7 +1885,7 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     repo = tmp_path / "repo"
     repo.mkdir()
     rc, _ = _run_json(
-        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -2097,7 +2132,7 @@ def test_bus_publish_wake_broadcast_permissions_and_delivery(
     repo = tmp_path / "repo"
     repo.mkdir()
     rc, _ = _run_json(
-        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -2184,7 +2219,7 @@ def test_cli_agent_register_refuses_invalid_agent_id(
     repo = tmp_path / "repo"
     repo.mkdir()
     rc, _ = _run_json(
-        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -2210,7 +2245,7 @@ def test_cli_register_and_join_allow_legacy_agent_id_already_on_board(
     repo = tmp_path / "repo"
     repo.mkdir()
     rc, _ = _run_json(
-        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -2260,7 +2295,7 @@ def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
     repo = tmp_path / "repo"
     repo.mkdir()
     rc, _ = _run_json(
-        ["--config", str(cfg), "init", "--no-autostart", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,

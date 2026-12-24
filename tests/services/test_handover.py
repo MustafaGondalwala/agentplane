@@ -80,7 +80,14 @@ class Project:
 
     def submit(self, tid: str) -> None:
         report = {"candidates": [], "none_reason": "nothing new in this test", "used": []}
-        self.wf.submit_work(tid, "dev", summary="done", changed_files=["a.py"], knowledge=report)
+        self.wf.submit_work(
+            tid,
+            "dev",
+            summary="done",
+            changed_files=["a.py"],
+            knowledge=report,
+            test_summary="pytest: passed",
+        )
 
     def text(self, tid: str) -> str:
         return render(gather(self.state, tid))

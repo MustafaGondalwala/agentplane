@@ -342,6 +342,7 @@ export interface PlanValidation {
   total: number;
   scope_violations: string[];
   lock_conflicts: string[];
+  warnings: string[];
 }
 
 export interface TaskPlan {

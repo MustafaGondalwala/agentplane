@@ -123,9 +123,7 @@ def test_receiver_answers_and_the_asker_closes_with_the_decision(tmp_path: Path)
     assert answered["decision"] == "yes, merged"
     closed = talk.close(thread_id, "ap-core", note="thanks")
     assert closed["status"] == "closed"
-    assert len(knowledge.proposed) == 1
-    assert knowledge.proposed[0]["kind_hint"] == "decision"
-    assert knowledge.proposed[0]["ref_id"] == thread_id
+    assert knowledge.proposed == []
 
 
 def test_settling_fix_asker_done_closes_an_answered_thread(tmp_path: Path) -> None:

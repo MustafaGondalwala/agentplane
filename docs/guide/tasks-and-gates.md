@@ -93,8 +93,9 @@ none were recorded. Untracked files that tools generate do not count: `__pycache
 git tracks it. Where no `origin/HEAD`, `main` or `master` branch
 shares history with `HEAD`, the commit recorded at Gate 1 is used; without one, the result warns that
 commits were not checked. An untracked `.claude/settings.local.json` never counts, and neither do the
-`.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A branch cut from another long-lived
-branch, such as `develop`, is compared with `main`. Work that is already merged is checked by the files of
+`.agentplane/knowledge/*.jsonl` files, which the plane writes itself. A project that works on another
+long-lived branch, such as `develop`, has the repository on it when Gate 1 is approved: a checkout on a
+different branch is then compared with that one too. Work that is already merged is checked by the files of
 its pull request: link it with `task link-pr` first. When `--files` is given and not one of those files
 shows as changed, the work is refused: run `submit-work` inside the worktree that holds it. Undo only changes you made yourself; if you did not make one,
 do not touch it, ask the master.
@@ -118,6 +119,10 @@ For work committed directly on `main` or `master`, the comparison starts at the 
 
 To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
 Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+
+When a plan names a file that another unfinished task also plans, approved or waiting at Gate 1, the plan
+carries a warning that names that task. It is not refused. You see it on the task page and in the plan file.
+It is worked out when the plan is submitted, so of two plans the later one carries it.
 
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
