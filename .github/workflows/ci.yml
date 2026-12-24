@@ -46,8 +46,11 @@ jobs:
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'chore/rebuild-dashboard-')
         run: |
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          git cat-file -e "$BASE_SHA" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
-          touched="$(git diff --name-only "$BASE_SHA" HEAD -- src/agentplane/web)"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          git cat-file -e "$BASE_SHA" 2>/dev/null && git cat-file -e "$HEAD_SHA" 2>/dev/null || git fetch -q --no-tags --unshallow origin
+          # Compare the branch with the point it forked from, so a rebuild on main is not counted.
+          fork="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          touched="$(git diff --name-only "$fork" "$HEAD_SHA" -- src/agentplane/web)"
           if [ -n "$touched" ]; then
             echo "$touched"
             echo "::error::This pull request changes src/agentplane/web. Leave the built files out; they are rebuilt after the merge."

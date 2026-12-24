@@ -59,7 +59,10 @@ def _repo(tmp_path: Path) -> tuple[Path, str]:
 
 
 def _pr_guard(repo: Path, base: str) -> subprocess.CompletedProcess[str]:
-    script = _step_script(_PR_GUARD).replace("${{ github.event.pull_request.base.sha }}", base)
+    head = _git(repo, "rev-parse", "HEAD")
+    script = _step_script(_PR_GUARD)
+    script = script.replace("${{ github.event.pull_request.base.sha }}", base)
+    script = script.replace("${{ github.event.pull_request.head.sha }}", head)
     return _run(["bash", "-c", script], repo)
 
 
@@ -82,6 +85,21 @@ def test_a_pull_request_without_built_files_passes(tmp_path: Path) -> None:
     _git(repo, "commit", "-q", "-am", "edit the readme")
 
     assert _pr_guard(repo, base).returncode == 0
+
+
+def test_a_rebuild_on_main_does_not_refuse_an_older_branch(tmp_path: Path) -> None:
+    repo, fork = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "README.md").write_text("changed", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "edit the readme")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "src" / "agentplane" / "web" / "index.html").write_text("rebuilt", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "rebuild the dashboard on main")
+    main_tip = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+
+    assert fork != main_tip
+    assert _pr_guard(repo, main_tip).returncode == 0
 
 
 def test_a_rebuild_must_match_a_fresh_build(tmp_path: Path) -> None:
