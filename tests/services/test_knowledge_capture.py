@@ -131,7 +131,12 @@ def _final_gate(state: Path, engine: WorkflowEngine) -> str:
     assert plan["validation"]["valid"], plan["validation"]
     engine.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
     engine.submit_work(
-        task_id, "worker", summary="Route added", changed_files=["src/x.py"], knowledge=_NONE
+        task_id,
+        "worker",
+        summary="Route added",
+        changed_files=["src/x.py"],
+        knowledge=_NONE,
+        test_summary="pytest: passed",
     )
     engine.submit_review(task_id, "master", kind="code_review", verdict="pass", summary="ok")
     passed = engine.submit_review(task_id, "ap-qa", kind="qa_test", verdict="pass", summary="ok")

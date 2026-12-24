@@ -112,7 +112,9 @@ def test_submit_work_records_a_wrong_entry(tmp_path: Path) -> None:
         )
         workflow.set_task_state(conn, "task_1", "in_progress", now=_NOW)
     engine = WorkflowEngine(state, knowledge=store)
-    result = engine.submit_work("task_1", "worker", summary="done", knowledge=_REPORT)
+    result = engine.submit_work(
+        "task_1", "worker", summary="done", knowledge=_REPORT, test_summary="pytest: passed"
+    )
     assert result["task"]["state"] == "in_review"
     _assert_recorded_once(store)
 

@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from agentplane.cli.compose import build_daemon
-from agentplane.cli.main import main
+from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.cli.task_verbs import evidence_lines
+from agentplane.domain.workflow import evidence_refusal
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, settings
@@ -124,6 +126,8 @@ def test_task_runs_from_create_to_final_gate(
         "done",
         "--files",
         "src/a.py",
+        "--tests",
+        "pytest: passed",
         "--knowledge-json",
         json.dumps({"candidates": [], "none_reason": "nothing new was learned"}),
     )
@@ -248,3 +252,28 @@ def test_the_next_line_tells_the_master_about_a_shared_file(
     assert rc == 0, out
     (line,) = [entry for entry in out["next"] if "approve Gate 1" in entry]
     assert f'Tell them too: "also in the open plan of {first} (T): src/a.py"' in line
+
+
+@pytest.mark.parametrize(
+    ("flags", "lines"),
+    [
+        (["--tests", "a: ok", "b: ok"], "a: ok\nb: ok"),
+        (["--tests", "a: ok", "--tests", "b: ok"], "a: ok\nb: ok"),
+        ([], ""),
+    ],
+)
+def test_tests_takes_one_value_per_item(flags: list[str], lines: str) -> None:
+    args = build_parser().parse_args(["task", "submit-work", "--id", "t", "--summary", "s", *flags])
+
+    assert "\n".join(args.tests) == lines
+
+
+def test_a_value_with_line_breaks_stays_one_item() -> None:
+    folded = evidence_lines(["pytest: 3 passed\n  in 0.1s\nwarnings: none"])
+    blank = evidence_lines(["pytest:\n\n3 passed", "init: ok", "fuzz: ok"])
+
+    assert folded.count("\n") == 0
+    assert evidence_refusal(["a", "b", "c"], folded) is not None
+    assert blank == "pytest: 3 passed\ninit: ok\nfuzz: ok"
+    assert evidence_refusal(["a", "b", "c"], blank) is None
+    assert evidence_lines(["a: ok", "", "c: ok"]) == "a: ok\n\nc: ok"

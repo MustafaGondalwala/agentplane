@@ -55,6 +55,7 @@ __all__ = [
     "list_projects",
     "load_user_config",
     "modules_toml_text",
+    "preview_project_id",
     "read_bearer_token",
     "refuse_symlinked_state_dir",
     "remove_project",
@@ -404,6 +405,39 @@ class ProjectIdInUseError(ValueError):
     """The requested project id belongs to another repository."""
 
 
+def preview_project_id(
+    repo_path: Path, project_id: str | None = None, config_path: Path | None = None
+) -> str:
+    """The id :func:`add_project` would give ``repo_path``, refused as it would refuse it.
+
+    Writes nothing, so ``init`` can show its changes before it is allowed to make them.
+    """
+    repo = repo_path.resolve()
+    projects = dict(load_user_config(config_path).get("projects") or {})
+    return _choose_id(repo, repo / ".agentplane", projects, project_id)
+
+
+def _choose_id(
+    repo: Path, state_dir: Path, projects: Mapping[str, Any], project_id: str | None
+) -> str:
+    if project_id:
+        pid = project_id.strip()
+        other = projects.get(pid)
+        if isinstance(other, Mapping):
+            holder = _record_from_entry(pid, other)
+            if holder.state_dir != state_dir and holder.repo_path.is_dir():
+                raise ProjectIdInUseError(
+                    f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
+                    f"or run: agentplane project remove {pid}"
+                )
+    else:
+        registered = _state_dir_record(state_dir, projects)
+        pid = registered.id if registered else _unused_id(repo, projects)
+    if not _ID_RE.match(pid):
+        raise ValueError(f"invalid project id: {pid!r}")
+    return pid
+
+
 def add_project(
     repo_path: Path | str,
     *,
@@ -428,20 +462,7 @@ def add_project(
         doc = load_user_config(config_path)
         projects = dict(doc.get("projects") or {})
         registered = _state_dir_record(state_dir, projects)
-        if project_id:
-            pid = project_id.strip()
-            other = projects.get(pid)
-            if isinstance(other, Mapping):
-                holder = _record_from_entry(pid, other)
-                if holder.state_dir != state_dir and holder.repo_path.is_dir():
-                    raise ProjectIdInUseError(
-                        f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
-                        f"or run: agentplane project remove {pid}"
-                    )
-        else:
-            pid = registered.id if registered else _unused_id(repo, projects)
-        if not _ID_RE.match(pid):
-            raise ValueError(f"invalid project id: {pid!r}")
+        pid = _choose_id(repo, state_dir, projects, project_id)
         kept = registered.name if registered and registered.id == pid else None
         display = (name or kept or repo.name or pid).strip()
         db_path = state_dir / "plane.db"
