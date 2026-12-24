@@ -720,6 +720,8 @@ class WorkflowEngine:
         if require_spec:
             anchors = _read_anchors(root, steps)
             anchors["standards_sections"] = _standards_catalog(root)
+        with read_connection(self.state_dir) as conn:
+            open_plans = repo.open_plans_of_other_tasks(conn, task_id)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -727,6 +729,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
+            open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
             **anchors,
         )

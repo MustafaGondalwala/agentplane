@@ -13,6 +13,7 @@ from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import workflow as workflow_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -991,6 +992,35 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert wf.get_task(t4)["state"] == "blocked"
     gates_t4 = {g["gate_id"]: g for g in wf.get_task(t4)["gates"]}
     assert gates_t4[g4_id]["status"] == "pending"
+
+
+def _planned(wf: WorkflowEngine, title: str, files: list[str]) -> tuple[str, dict[str, Any]]:
+    tid = str(wf.create_task(title, "d")["task_id"])
+    wf.assign_task(tid, "dev", assigned_by="human")
+    result = wf.submit_plan(tid, "dev", **{**_valid_plan_kwargs(), "files_to_touch": files})
+    return tid, result
+
+
+@pytest.mark.parametrize("stage", ["waiting", "approved", "done", "cancelled"])
+def test_gate_1_names_another_open_task_that_plans_the_same_file(
+    tmp_path: Path, stage: str
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    first, planned = _planned(wf, "First", ["src/a.py"])
+    if stage != "waiting":
+        wf.decide_gate(planned["gate"]["gate_id"], decision="approved")
+    if stage in ("done", "cancelled"):
+        with write_connection(tmp_path) as conn:
+            workflow_repo.set_task_state(conn, first, stage, now=START.isoformat())
+
+    _, second = _planned(wf, "Second", ["src"])
+
+    assert second["gate"] is not None
+    expected = [f"also in the open plan of {first} (First): src"]
+    assert second["validation"]["warnings"] == (
+        expected if stage in ("waiting", "approved") else []
+    )
 
 
 @pytest.mark.parametrize(
