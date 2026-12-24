@@ -16,6 +16,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.gates import SHARED_FILES
 from agentplane.domain.pulls import gate2_blockers, is_stale
 from agentplane.services import talk
 from agentplane.services.roles import (
@@ -99,11 +100,11 @@ def work_command(agent: str, task_id: str) -> str:
     command = _cmd(
         agent,
         f'task submit-work --id {task_id} --summary "<summary>" --files <file> '
-        "--tests \"<tests>\" --knowledge-json '<knowledge>'",
+        "--tests \"<line per plan item>\" --knowledge-json '<knowledge>'",
     )
     return (
         f"{command} (<knowledge>: your lesson (skill hand-over-knowledge) or {NO_LESSON}"
-        '; "open": ["<left>"] if work is left)'
+        '; "open": ["<left>"] if any)'
     )
 
 
@@ -272,7 +273,8 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 who,
                 "read the work (in its worktree when there is one): git status, open every new "
                 "file it lists, then git diff (a diff does not show new files). Run the checks, "
-                "do not edit any file, then record pass or fail: "
+                "do not edit any file, rerun two evidence lines "
+                f"({_cmd(who, f'handover --task {task_id}')}), then record pass or fail: "
                 f"{_verdict_command(who, verb, task_id, head_sha=qa_head)}",
             )
         )
@@ -383,6 +385,14 @@ def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
     )
 
 
+def _shared_files(conn: sqlite3.Connection, task_id: str) -> str:
+    """What to tell the human when the waiting plan names files of other open plans."""
+    waiting = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "pending_approval"]
+    warnings = waiting[-1]["validation"].get("warnings", []) if waiting else []
+    shared = [_quoted(_clean(w)) for w in warnings if str(w).startswith(SHARED_FILES)]
+    return f" Tell them too: {'; '.join(shared)}." if shared else ""
+
+
 def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     """What each agent does for ``task_id`` in its current state."""
     task = repo.get_task(conn, task_id)
@@ -397,7 +407,9 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         # A per-task QA agent beats the qa_agent setting, which only the human sets.
         assign = f"task assign --id {task_id} --assignee <agent> --reviewer {shlex.quote(master)}"
         if qa_agent(conn) is None:
-            assign += f" --qa {shlex.quote(master)}"
+            # A registered tester, so the master is not both reviewer and tester.
+            testers = [str(a["agent_id"]) for a in agents_repo.list_agents(conn, role="qa")]
+            assign += f" --qa {shlex.quote(testers[-1] if testers else master)}"
         return [
             (
                 actor_for(state, worker=worker, master=master),
@@ -417,7 +429,8 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
             (
                 master,
                 f"check the plan: {master_show} then tell the "
-                f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it.",
+                f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it."
+                f"{_shared_files(conn, task_id)}",
             ),
             (worker, f"write no code yet. Wait for Gate 1: {_cmd(worker, 'listen')}"),
         ]

@@ -775,6 +775,7 @@ function mapValidation(value: unknown): PlanValidation {
     total: numOrNull(row.total) ?? numOrNull(row.checks_total) ?? 0,
     scope_violations: arr(row.scope_violations).map((item) => str(item)).filter(Boolean),
     lock_conflicts: arr(row.lock_conflicts).map((item) => str(item)).filter(Boolean),
+    warnings: arr(row.warnings).map((item) => str(item)).filter(Boolean),
   };
 }
 

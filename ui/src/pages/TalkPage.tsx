@@ -30,6 +30,7 @@ const FILTERS: Array<{ id: ThreadStatus; label: string }> = [
 ];
 
 const REPLIES: ReplyStatus[] = ["working", "blocked", "done", "answered", "declined"];
+const ANSWERS: ReplyStatus[] = ["answered", "done", "declined"];
 
 function roundLabel(thread: ThreadSummary): string {
   return `Round ${thread.round} of ${thread.max_rounds || "—"}`;
@@ -261,8 +262,12 @@ export function ThreadView({
   onExtend: (note: string, request_id: string) => Promise<void>;
 }) {
   const thread = detail?.thread ?? null;
-  // The daemon takes replies only from the two parties; anyone else moderates with close and extend.
-  const canReply = thread !== null && (thread.from_agent === "human" || thread.to_agent === "human");
+  // The daemon takes replies from the two parties, and the human's answer to an expired question.
+  // Anyone else moderates with close and extend.
+  const expired = thread !== null && thread.status === "escalated";
+  const canReply =
+    thread !== null &&
+    (expired ? thread.from_agent !== "human" : thread.from_agent === "human" || thread.to_agent === "human");
   const [status, setStatus] = useState<ReplyStatus>("answered");
   const [body, setBody] = useState("");
   const [eta, setEta] = useState("");
@@ -343,13 +348,14 @@ export function ThreadView({
               {canReply ? (
                 <>
                 <h2>Reply as human</h2>
+                {expired ? <p>This {thread.kind} expired. Your answer goes to {thread.from_agent}.</p> : null}
                 <label class="field">
                   <span>Status</span>
                   <select
                     value={status}
                     onChange={(event) => setStatus(event.currentTarget.value as ReplyStatus)}
                   >
-                    {REPLIES.map((item) => (
+                    {(expired ? ANSWERS : REPLIES).map((item) => (
                       <option key={item} value={item}>
                         {item}
                       </option>

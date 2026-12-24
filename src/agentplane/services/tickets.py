@@ -754,21 +754,6 @@ class TicketDesk:
                     f"verified, close it: {tk['title']}",
                     wake=True,
                 )
-                fixed_note = repo.latest_fixed_note(conn, ticket_id)
-                self._knowledge.propose(
-                    conn,
-                    source="ticket",
-                    ref_id=ticket_id,
-                    author=tk.get("owner") or actor,
-                    title=tk["title"],
-                    summary=(
-                        f"Root cause: {tk.get('root_cause') or '-'} | "
-                        f"Fix: {fixed_note or '-'} | QA: {note}"
-                    ),
-                    kind_hint="gotcha",
-                    evidence=[ticket_id, *(tk.get("evidence") or [])],
-                    now=self._now(),
-                )
             else:
                 self._move(
                     conn,

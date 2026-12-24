@@ -54,6 +54,12 @@ _ARGPARSE_ADD = re.compile(
 _MAX_READ_BYTES = 1024 * 1024
 
 
+_CODE_LANGUAGES = frozenset(
+    {"c", "cpp", "csharp", "go", "java", "javascript", "kotlin", "php", "python"}
+    | {"ruby", "rust", "shell", "sql", "swift", "typescript"}
+)
+
+
 def run_scan(
     root: Path,
     *,
@@ -742,10 +748,12 @@ def _propose_modules(
 
     # Top-level areas with enough files
     area_counts: Counter[str] = Counter(f.area for f in files if f.area != ".")
+    code_areas = {f.area for f in files if f.language in _CODE_LANGUAGES and not f.excluded}
     for area, count in sorted(area_counts.items()):
         if area in {"src", "tests", "docs", "ui", "node_modules"}:
             continue
-        if count < 3:
+        # A folder that holds code counts whatever its size; other folders need a few files.
+        if count < 3 and area not in code_areas:
             continue
         name = _slug(area)
         if name in proposals:

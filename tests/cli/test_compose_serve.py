@@ -274,7 +274,7 @@ def test_init_doctor_reports_a_live_daemon(
     repo = tmp_path / "demo"
     repo.mkdir()
     rc = main(
-        ["--config", str(cfg), "init", str(repo), "--id", "demo"],
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
     )
@@ -305,7 +305,11 @@ def test_mcp_over_http_with_the_mcp_headers_token(
     ensure_bearer_token(cfg, port=port)
     repo = tmp_path / "demo"
     repo.mkdir()
-    rc = main(["--config", str(cfg), "init", str(repo), "--id", "demo"], env={}, cwd=tmp_path)
+    rc = main(
+        ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+    )
     pid = read_daemon_pid(cfg)
     try:
         assert rc == 0
@@ -488,7 +492,12 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
         )["gate"]["gate_id"]
         flow.decide_gate(gate, decision="approved", decided_by="human")
         path = f"tasks/{item}/actions/submit-work"
-        payload = {"author": "worker", "summary": "done", "knowledge": _REPORT}
+        payload = {
+            "author": "worker",
+            "summary": "done",
+            "test_summary": "pytest: passed",
+            "knowledge": _REPORT,
+        }
 
     rt = build_daemon(port=0, config_path=cfg, interval_s=60.0)
     token = read_bearer_token(cfg)
