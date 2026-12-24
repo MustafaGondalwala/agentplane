@@ -55,7 +55,8 @@ _PAIR_HTML = """<!doctype html>
     localStorage.setItem("ap_csrf", data.csrf_token || "");
     window.location.replace("/");
   } else {
-    el.textContent = "Invalid or expired link. In a terminal, run agentplane serve --detach.";
+    el.textContent = "This link is invalid or has expired. "
+      + "In a terminal, run agentplane serve --detach, then open the link it prints.";
   }
 })();
 </script>

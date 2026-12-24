@@ -85,8 +85,25 @@ describe("messages a page shows when the daemon cannot answer", () => {
       message: SIGNED_OUT,
       status: 401,
     });
-    expect(SIGNED_OUT).toContain("You are signed out because the daemon restarted or the session ended.");
+    expect(SIGNED_OUT).toContain("You are signed out.");
     expect(SIGNED_OUT).toContain("agentplane serve --detach");
+    expect(SIGNED_OUT).not.toMatch(/kill|daemon\.pid/);
+    expect(SIGNED_OUT).not.toContain("\n");
+  });
+
+  it("never shows the raw authentication text of a 401 answer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: "unauthorized", message: "authentication required" } }), {
+          status: 401,
+        }),
+      ),
+    );
+    const err = await requestJson("/v1/projects").catch((caught: unknown) => caught);
+    expect(err).toMatchObject({ message: SIGNED_OUT, status: 401 });
+    expect((err as Error).message).not.toContain("authentication required");
+    expect((err as Error).message).not.toContain("{");
   });
 });
 

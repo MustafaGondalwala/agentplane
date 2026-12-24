@@ -89,7 +89,11 @@ def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
         resp = conn.getresponse()
         assert resp.status == 200
         assert resp.getheader("Referrer-Policy") == "no-referrer"
-        assert "history.replaceState" in resp.read().decode("utf-8")
+        page = resp.read().decode("utf-8")
+        assert "history.replaceState" in page
+        # The expired-link line gives the one command for a new link, and no kill command.
+        assert "run agentplane serve --detach" in page
+        assert "kill" not in page
     finally:
         conn.close()
 
