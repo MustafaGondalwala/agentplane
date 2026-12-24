@@ -59,7 +59,7 @@ def test_the_last_lines_say_what_to_do_next(
 
     lines = err.getvalue().rstrip().splitlines()
     assert "_footer" not in out.getvalue()
-    tail = "\n".join(lines[-4:])
+    tail = "\n".join(lines[-5:])
     assert "agentplane join --role master" in tail
     assert "agentplane join --role worker" in tail
     assert "Commit these files: .agentplane/.gitignore .claude/settings.json .mcp.json" in tail
@@ -83,8 +83,9 @@ def test_help_and_the_next_hint_name_the_login_item(
     monkeypatch.setattr(sys, "stdin", io.StringIO())
     assert main(["init", "--help"]) == 0
     assert "login item" in " ".join(capsys.readouterr().out.split())
-    assert _init(tmp_path) == 0
-    assert "--yes also installs a login item" in capsys.readouterr().err
+    assert _init(tmp_path) == 1
+    assert "(--autostart adds a login item)" in capsys.readouterr().err
+    assert _init(tmp_path, "--yes", "--no-autostart") == 0
     assert "modules.proposed.toml" in (tmp_path / "app/.agentplane/.gitignore").read_text()
 
 
@@ -153,8 +154,10 @@ def test_ignored_files_and_files_init_did_not_write_are_left_out(
     (tmp_path / "app").mkdir()
     (tmp_path / "app" / ".mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
 
-    # No terminal and no --yes: the client files are not written.
-    footer = _footer(tmp_path, capsys)
+    # Claude Code is not detected: the client files are not written.
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        footer = _footer(tmp_path, capsys, "--yes")
     assert ".mcp.json" not in _listed(footer, "Commit these files")
     assert ".mcp.json" not in _listed(footer, "Check these for secrets")
 

@@ -404,6 +404,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 body={
                     "author": "ap-core",
                     "summary": "done",
+                    "test_summary": "pytest: passed",
                     "changed_files": ["src/a.py"],
                     "knowledge": {
                         "candidates": [],

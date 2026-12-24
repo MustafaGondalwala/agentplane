@@ -223,13 +223,19 @@ class Talk:
         with write_connection(self.state_dir) as conn:
             stored = self._thread(conn, thread_id)
             th = as_receiver(conn, stored, author)
-            if author not in (th["from_agent"], th["to_agent"]):
+            # An expired question waits for nobody else, so the human may answer it.
+            rescue = th["status"] == "escalated" and author == HUMAN != th["from_agent"]
+            if not rescue and author not in (th["from_agent"], th["to_agent"]):
                 raise PermissionError(
                     f"{author!r} is not a party to {thread_id}; use close/extend to moderate"
                 )
             if th["status"] == "closed":
                 raise ValueError(f"{thread_id} is closed; open a new ask")
-            if th["status"] == "escalated":
+            if rescue and status not in SETTLING_STATUSES:
+                raise ValueError(
+                    f"{thread_id} expired: it takes an answer (status answered, done or declined)"
+                )
+            if th["status"] == "escalated" and not rescue:
                 raise ValueError(
                     f"{thread_id} paused after {th['rounds']} rounds (safety stop); "
                     "a master or human must extend or close it"
@@ -242,7 +248,7 @@ class Talk:
             else:
                 choice = None
             now = self._now()
-            if th["to_agent"] != stored["to_agent"]:
+            if th["to_agent"] != stored["to_agent"] and not rescue:
                 # The first master to reply takes the thread over.
                 repo.set_receiver(conn, thread_id, author)
             repo.insert_reply(
@@ -256,7 +262,7 @@ class Talk:
                 eta_at=eta_at,
             )
             rounds = int(th["rounds"]) + 1
-            is_receiver = author == th["to_agent"]
+            is_receiver = rescue or author == th["to_agent"]
             is_asker = author == th["from_agent"]
             # Settling fix (tkt_9c8485d4b6): the asker closes an answered thread by settling it.
             asker_settles = is_asker and th["status"] == "answered" and status in SETTLING_STATUSES
