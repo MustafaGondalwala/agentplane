@@ -870,7 +870,11 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     const decision = str(gate.decision, str(gate.status));
     const pending = decision === "pending" || decision === "" || !decided;
     if (pending && gateId) {
-      pendingGates.push({ gate: gateNum, gate_id: gateId });
+      pendingGates.push({
+        gate: gateNum,
+        gate_id: gateId,
+        requested_at: strOrNull(gate.requested_at) ?? strOrNull(gate.created_at),
+      });
       continue;
     }
     if (!decided || decision === "pending") continue;

@@ -365,6 +365,8 @@ export interface GateDecisionRecord {
 export interface PendingGate {
   gate: 1 | 2;
   gate_id: string;
+  /** When the decision was requested (the gate row's created_at); null when the server sent none. */
+  requested_at: string | null;
 }
 
 /** One agent's counts in one app over the days asked for. null: the app gives no number. */

@@ -5,7 +5,7 @@ import { useRead } from "../api/useRead";
 import { GateDecision } from "../components/GateDecision";
 import { PrTable } from "../components/PrTable";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
-import { formatTime, projectHref, requestId } from "../format";
+import { formatTime, oldestFirst, projectHref, requestId, waitingFor } from "../format";
 import { useProject } from "../project-context";
 
 function GateRows({
@@ -22,6 +22,7 @@ function GateRows({
   pullsAsOf,
   onRetryPulls,
   onDecide,
+  now,
 }: {
   projectId: string;
   projectName: string;
@@ -36,8 +37,13 @@ function GateRows({
   pullsAsOf: string | null;
   onRetryPulls: () => void;
   onDecide: (gateId: string, decision: GateDecisionName, note: string, head: string | null) => Promise<void>;
+  now: number;
 }) {
-  const rows = items.filter((item) => (item.blockers.length > 0) === (group === "held"));
+  // The decision that has waited longest comes first in each group.
+  const rows = oldestFirst(
+    items.filter((item) => (item.blockers.length > 0) === (group === "held")),
+    (item) => item.requested_at,
+  );
   if (rows.length === 0 && group === "held") return null;
   return (
     <section class="stack" aria-labelledby={`gates-${group}-heading`}>
@@ -46,14 +52,22 @@ function GateRows({
       {rows.map((item) => {
         const gate = item.gate;
         const open = gate === 2 && expandedId === item.gate_id;
+        const waiting = waitingFor(item.requested_at, now);
         return (
           <article key={item.gate_id} class="card">
             <h3>
               <a href={projectHref(projectId, "tasks", item.task_id)}>{item.title}</a>
             </h3>
             <p class="muted">
-              Gate {gate} · {item.gate_id} · task {item.task_id} · requested {formatTime(item.requested_at)} · age {item.age}
+              Gate {gate}
+              {waiting ? ` · ${waiting}` : ""}
             </p>
+            <details>
+              <summary>Details</summary>
+              <p class="muted mono">
+                gate {item.gate_id} · task {item.task_id} · requested {formatTime(item.requested_at)}
+              </p>
+            </details>
             {item.blockers.length > 0 ? <p class="banner banner--warn">▲ {item.blockers.join("; ")}</p> : null}
             {gate === 1 ? (
               <p>
@@ -106,6 +120,7 @@ export function GatesView({
   pullsAsOf,
   onRetryPulls,
   onDecide,
+  now = Date.now(),
 }: {
   projectId: string;
   projectName: string;
@@ -122,6 +137,8 @@ export function GatesView({
   pullsAsOf: string | null;
   onRetryPulls: () => void;
   onDecide: (gateId: string, decision: GateDecisionName, note: string, head: string | null) => Promise<void>;
+  /** The clock the waiting times count from; tests pass one. */
+  now?: number;
 }) {
   return (
     <>
@@ -153,6 +170,7 @@ export function GatesView({
             pullsAsOf={pullsAsOf}
             onRetryPulls={onRetryPulls}
             onDecide={onDecide}
+            now={now}
           />
           <GateRows
             projectId={projectId}
@@ -168,6 +186,7 @@ export function GatesView({
             pullsAsOf={pullsAsOf}
             onRetryPulls={onRetryPulls}
             onDecide={onDecide}
+            now={now}
           />
         </div>
       ) : null}

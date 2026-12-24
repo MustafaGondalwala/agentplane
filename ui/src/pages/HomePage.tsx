@@ -4,7 +4,7 @@ import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
-import { formatTime, projectHref } from "../format";
+import { formatTime, projectHref, waitingFor } from "../format";
 
 function count(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -63,11 +63,14 @@ export function HomeView({
   model,
   error,
   onRetry,
+  now = Date.now(),
 }: {
   phase: LoadPhase;
   model: HomeModel | null;
   error: string | null;
   onRetry: () => void;
+  /** The clock the waiting times count from; tests pass one. */
+  now?: number;
 }) {
   const projects = model?.projects ?? [];
   const [showAll, setShowAll] = useState(false);
@@ -101,17 +104,22 @@ export function HomeView({
               projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
             ) : (
               <ul class="stack">
-                {model.attention.map((item) => (
-                  <li key={item.id}>
-                    <span>
-                      {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
-                    </span>{" "}
-                    {item.link ? <a href={item.link}>Open</a> : null}
-                    {item.kind === "permission" && item.agent_id ? (
-                      <AllowButton item={item} onDone={onRetry} />
-                    ) : null}
-                  </li>
-                ))}
+                {/* The server's order: what you can decide now first, then what waits on others, oldest first in each. */}
+                {model.attention.map((item) => {
+                  const waiting = waitingFor(item.since, now);
+                  return (
+                    <li key={item.id}>
+                      <span>
+                        {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
+                        {waiting ? ` · ${waiting}` : ""}
+                      </span>{" "}
+                      {item.link ? <a href={item.link}>Open</a> : null}
+                      {item.kind === "permission" && item.agent_id ? (
+                        <AllowButton item={item} onDone={onRetry} />
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
