@@ -74,7 +74,7 @@ def _init(
 
     def answer(prompt: str) -> str:
         asked.append(prompt)
-        return "y" if prompt.startswith(yes_to or ("never",)) else "n"
+        return "y" if prompt.startswith(("Set up", *yes_to)) else "n"
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
     monkeypatch.setattr("builtins.input", answer)
@@ -137,7 +137,10 @@ def test_a_yes_builds_the_index_and_imports_the_good_lesson_once(
     assert again["lessons"]["already_present"] == 1
 
 
-@pytest.mark.parametrize(("flags", "tty"), [(("--yes", "--no-autostart"), True), ((), False)])
+@pytest.mark.parametrize(
+    ("flags", "tty"),
+    [(("--yes", "--no-autostart"), True), (("--yes", "--no-autostart"), False)],
+)
 def test_without_a_question_nothing_is_imported(
     flags: tuple[str, ...],
     tty: bool,
@@ -165,7 +168,12 @@ def test_index_flag_builds_without_asking_and_lessons_names_another_file(
     (repo / "knowledge" / "entries.jsonl").rename(other)
 
     result, asked, _ = _init(
-        tmp_path, repo, capsys, monkeypatch, "--index", "--lessons", "old.jsonl", tty=False
+        tmp_path,
+        repo,
+        capsys,
+        monkeypatch,
+        *["--yes", "--no-autostart", "--index", "--lessons", "old.jsonl"],
+        tty=False,
     )
 
     assert asked == []

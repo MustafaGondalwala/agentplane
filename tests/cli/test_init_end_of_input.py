@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -65,20 +64,17 @@ def test_ctrl_d_at_the_client_question_is_a_no_with_no_traceback(
     )
     captured = capsys.readouterr()
 
-    assert rc == 0
+    assert rc == 1
     assert "Traceback" not in captured.err
     assert "EOFError" not in captured.err
-    body = json.loads(captured.out.strip().splitlines()[-1])
-    assert body["result"]["client"]["skipped"] is True
-    assert body["result"]["client"]["next"] == "agentplane init --yes"
+    assert f"agentplane init {repo} --yes --no-autostart" in captured.err + captured.out
     assert not (repo / ".mcp.json").exists()
 
 
 @pytest.mark.parametrize(
     "question",
     [
-        "Apply these client changes? [y/N] ",
-        "Write modules.toml from this map? [y/N] ",
+        "Set up agentplane here: register the project and start the daemon? [y/N] ",
         "Install a login item so the daemon starts after reboot? [y/N] ",
     ],
 )
@@ -100,8 +96,7 @@ def test_an_answer_is_stripped_and_lower_cased(monkeypatch: pytest.MonkeyPatch) 
 @pytest.mark.parametrize(
     ("asked", "written"),
     [
-        ("Apply these client changes", []),
-        ("Write modules.toml", []),
+        ("Set up agentplane here", []),
         ("Install a login item", [".mcp.json"]),
     ],
 )
@@ -135,11 +130,7 @@ def test_ctrl_c_at_an_init_question_stops_with_a_short_message(
     )
     for cmd in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", "-C", str(repo), *cmd], check=True)  # noqa: S603, S607
-    # The module map question is asked on its own only when Claude Code is absent.
-    if asked == "Write modules.toml":
-        monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
-    else:
-        (repo / ".claude").mkdir()
+    (repo / ".claude").mkdir()
 
     rc = main(
         ["--config", str(tmp_path / "config.toml"), "init", str(repo), "--id", "demo"],
@@ -156,7 +147,7 @@ def test_ctrl_c_at_an_init_question_stops_with_a_short_message(
     )
     assert "Traceback" not in captured.err
     assert [name for name in (".mcp.json",) if (repo / name).exists()] == written
-    assert not (repo / ".agentplane" / "modules.toml").exists() or asked == "Install a login item"
+    assert (repo / ".agentplane").exists() == (asked == "Install a login item")
     assert installed == []
 
 
