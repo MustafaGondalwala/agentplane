@@ -247,14 +247,15 @@ def _master_hears(
 
 
 def _lesson_offer(conn: sqlite3.Connection, task_id: str) -> str:
-    """For work that was sent back before: why, and how the reviewer keeps the lesson."""
+    """For work that was sent back before: why, and how the reviewer proposes the lesson."""
     failed = [r for r in repo.reviews_for_task(conn, task_id) if r["verdict"] != "pass"]
     if not failed:
         return ""
     reason = _sentence(_clean(failed[-1]["summary"])) or "no reason given"
     return (
         f" It was sent back before: {_quoted(reason)}. If another task should learn from "
-        'that, add to a pass: --lesson "WHEN <what> DO <what> BECAUSE <why>" --at <file:line>'
+        "that, add to a pass to propose a lesson (the master keeps it after checks): "
+        '--lesson "WHEN <what> DO <what> BECAUSE <why>" --at <file:line>'
     )
 
 

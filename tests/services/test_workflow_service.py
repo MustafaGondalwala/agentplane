@@ -14,6 +14,7 @@ import pytest
 from agentplane.domain.gates import validate_plan
 from agentplane.services import bus
 from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.context import pack
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
@@ -1049,32 +1050,47 @@ def _pass(wf: WorkflowEngine, tid: str, **more: Any) -> dict[str, Any]:
     return wf.submit_review(tid, "master", kind="code_review", verdict="pass", summary="ok", **more)
 
 
-def _entries(store: KnowledgeStore) -> list[dict[str, Any]]:
-    if not store.entries_path.is_file():
+def _lines(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
         return []
-    return [json.loads(line) for line in store.entries_path.read_text("utf-8").splitlines()]
+    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line.strip()]
 
 
-def test_a_pass_with_a_lesson_publishes_it(tmp_path: Path) -> None:
+def _entries(store: KnowledgeStore) -> list[dict[str, Any]]:
+    return _lines(store.entries_path)
+
+
+def _proposals(store: KnowledgeStore) -> list[dict[str, Any]]:
+    return [row for row in _lines(store.candidates_path) if row.get("source") == "review"]
+
+
+def test_a_pass_with_a_lesson_proposes_it_and_keeps_nothing(tmp_path: Path) -> None:
     wf, store, tid, repo = _reviewable(tmp_path)
     done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
-    (entry,) = _entries(store)
-    assert entry["id"] == done["lesson"]
-    assert (entry["status"], entry["author"]) == ("active", "master")
-    assert entry["title"] == "WHEN you change a guard DO try the bypass"
+
+    assert done["review"]["verdict"] == "pass"
+    (proposal,) = _proposals(store)
+    assert proposal["id"] == done["lesson_proposed"]
+    assert (proposal["author"], proposal["ref_id"], proposal["auto"]) == ("master", tid, False)
+    assert proposal["title"] == "WHEN you change a guard DO try the bypass"
+    assert proposal["summary"] == "BECAUSE QA tries it first"
+    (cited,) = proposal["evidence"]
+    assert (cited["path"], cited["start_line"], cited["end_line"]) == ("src/a.py", 1, 1)
     # The hash is of the reviewed lines, which main does not hold yet.
-    assert entry["evidence"][0]["line_hash"] == hashlib.sha256(b"new = 2").hexdigest()
-    assert store.sweep_evidence(repo) == []
-    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "work")
-    assert store.sweep_evidence(repo) == []
-    (repo / "src" / "a.py").write_text("newer = 3\n", encoding="utf-8")
-    assert [row["id"] for row in store.sweep_evidence(repo)] == [done["lesson"]]
-
-
-def test_a_pass_without_a_lesson_keeps_nothing(tmp_path: Path) -> None:
-    wf, store, tid, _ = _reviewable(tmp_path)
-    assert "lesson" not in _pass(wf, tid)
+    assert cited["line_hash"] == hashlib.sha256(b"new = 2").hexdigest()
+    # A proposal is not a kept lesson: no entry, nothing active, nothing in a pack.
     assert _entries(store) == []
+    assert store.active() == []
+    packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
+    assert "try the bypass" not in packed.text
+
+
+def test_a_pass_without_a_lesson_proposes_nothing(tmp_path: Path) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    done = _pass(wf, tid)
+    assert "lesson_proposed" not in done
+    assert _entries(store) == []
+    assert _proposals(store) == []
 
 
 @pytest.mark.parametrize(
@@ -1083,6 +1099,8 @@ def test_a_pass_without_a_lesson_keeps_nothing(tmp_path: Path) -> None:
         {"lesson": LESSON},
         {"at": "src/a.py:1"},
         {"lesson": "remember this", "at": "src/a.py:1"},
+        {"lesson": "WHEN <what> DO <what> BECAUSE <why>", "at": "src/a.py:1"},
+        {"lesson": f"WHEN {'x' * 200} DO y BECAUSE z", "at": "src/a.py:1"},
         {"lesson": LESSON, "at": "src/a.py:9"},
         {"lesson": LESSON, "at": "src/none.py:1"},
     ],
@@ -1092,14 +1110,16 @@ def test_a_bad_lesson_records_no_verdict(tmp_path: Path, more: dict[str, str]) -
     with pytest.raises(ValueError):
         _pass(wf, tid, **more)
     assert wf.get_task(tid)["state"] == "in_review"
+    assert wf.get_task(tid)["reviews"] == []
     assert _entries(store) == []
+    assert _proposals(store) == []
     assert _pass(wf, tid)["review"]["verdict"] == "pass"
 
 
 @pytest.mark.parametrize(
     ("kind", "verdict", "by"), [("code_review", "fail", "master"), ("qa_test", "pass", "qa")]
 )
-def test_only_a_passing_review_keeps_a_lesson(
+def test_only_a_passing_review_proposes_a_lesson(
     tmp_path: Path, kind: str, verdict: str, by: str
 ) -> None:
     wf, store, tid, _ = _reviewable(tmp_path)
@@ -1107,21 +1127,34 @@ def test_only_a_passing_review_keeps_a_lesson(
         wf.submit_review(
             tid, by, kind=kind, verdict=verdict, summary="s", lesson=LESSON, at="src/a.py:1"
         )
-    assert _entries(store) == []
+    assert wf.get_task(tid)["reviews"] == []
+    assert _proposals(store) == []
 
 
-def test_the_same_lesson_is_kept_once(tmp_path: Path) -> None:
+def test_a_lesson_already_proposed_is_not_proposed_again(tmp_path: Path) -> None:
     wf, store, tid, _ = _reviewable(tmp_path)
-    store.keep_lesson(_prepared(store), unmerged=False)
+    store.propose_lesson(store.prepare_lesson(LESSON, "src/a.py:1", author="lead", task_id="t0"))
     done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
-    assert "already kept" in done["warnings"][0]
+    assert done["review"]["verdict"] == "pass"
+    assert "already kept or proposed" in done["warnings"][0]
+    assert "lesson_proposed" not in done
+    assert len(_proposals(store)) == 1
+
+
+def test_a_lesson_already_kept_is_not_proposed(tmp_path: Path) -> None:
+    wf, store, tid, repo = _reviewable(tmp_path)
+    proposal = store.prepare_lesson(LESSON, "src/a.py:1", author="lead", task_id="t0")
+    kept = {key: proposal[key] for key in ("kind", "title", "summary", "scopes", "evidence")}
+    # Same WHEN and DO in other letter case.
+    kept["title"] = kept["title"].replace("guard", "GUARD")
+    store.append_entry({**kept, "author": "lead", "status": "active", "verified_at": "2026-12-24"})
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+    assert "already kept or proposed" in done["warnings"][0]
+    assert _proposals(store) == []
     assert len(_entries(store)) == 1
-
-
-def _prepared(store: KnowledgeStore) -> Any:
-    entry, unmerged = store.prepare_lesson(LESSON, "src/a.py:1", author="master")
-    assert not unmerged
-    return entry
+    # A kept lesson does reach the pack, so the check above can fail.
+    packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
+    assert "try the bypass" in packed.text
 
 
 @pytest.mark.parametrize(

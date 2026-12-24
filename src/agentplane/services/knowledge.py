@@ -59,8 +59,6 @@ _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
 # Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
 _USE_LOG = "knowledge-use.jsonl"
-# Lessons about lines that are not merged yet, which the sweep must leave alone.
-_PENDING_LOG = "knowledge-pending.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
 _GIT_TIMEOUT_S = 10
 _LINE_REF = re.compile(r"(?P<path>.+):(?P<start>[0-9]+)-(?P<end>[0-9]+)")
@@ -346,13 +344,8 @@ class KnowledgeStore:
         read = reader or _working_tree_reader(root)
         self.reindex()
         flagged: list[dict[str, Any]] = []
-        pending = self._pending()
         for entry_id, body in self._entry_bodies().items():
             reason = _evidence_drift(root, body.get("evidence"), read)
-            if entry_id in pending:
-                if reason is None:
-                    self._note_pending(entry_id, merged=True)
-                continue
             if reason is None:
                 continue
             at = iso(self._clock())
@@ -361,23 +354,23 @@ class KnowledgeStore:
         return flagged
 
     def prepare_lesson(
-        self, text: str, at: str, *, author: str, commit: str | None = None
-    ) -> tuple[dict[str, Any], bool]:
-        """The entry a reviewer's lesson makes, and whether its lines are still unmerged.
+        self, text: str, at: str, *, author: str, task_id: str, commit: str | None = None
+    ) -> dict[str, Any]:
+        """The proposal a reviewer's lesson makes. Nothing is written.
 
         The lines are read from ``commit``, the work that was reviewed, else from the
-        checkout. Nothing is written. Raises ``KnowledgeError`` for a lesson that
-        cannot be kept.
+        checkout; their hash goes with the proposal, so whoever keeps it later can see
+        whether they changed. Raises ``KnowledgeError`` for a lesson that cannot be
+        proposed.
         """
         title, summary = parse_lesson(text)
         path, start, end = parse_line_ref(at)
         root = self.knowledge_dir.parent.parent
-        here = _working_tree_reader(root)(path)
         there = _committed_text(root, commit, path) if commit else None
-        source = there if there is not None else here
+        source = there if there is not None else _working_tree_reader(root)(path)
         if source is None:
             raise KnowledgeError(f"--at is not a file of the repository: {path}")
-        digest = evidence_line_hash(source, start, end)
+        # Checked as an entry, so a proposal is one that could be kept as it stands.
         entry = self._require_entry(
             {
                 "kind": "gotcha",
@@ -385,43 +378,49 @@ class KnowledgeStore:
                 "summary": summary,
                 "scopes": self._module_scopes([path]),
                 "evidence": [
-                    {"path": path, "start_line": start, "end_line": end, "line_hash": digest}
+                    {
+                        "path": path,
+                        "start_line": start,
+                        "end_line": end,
+                        "line_hash": evidence_line_hash(source, start, end),
+                    }
                 ],
                 "author": author,
-                "status": "active",
-                "verified_at": iso(self._clock()),
+                "status": "proposed",
             }
-        )
-        unmerged = here is None or _moved_to(here, start, end, digest) is None
-        return replace(entry, id=new_id("know")).as_dict(), unmerged
+        ).as_dict()
+        return {
+            "id": new_id("know"),
+            "kind": entry["kind"],
+            "title": entry["title"],
+            "summary": entry["summary"],
+            "scopes": entry["scopes"],
+            "evidence": entry["evidence"],
+            "author": author,
+            "source": "review",
+            "ref_id": task_id,
+            # Written by a person, not copied from an event: K1 does not hide it.
+            "auto": False,
+            "at": iso(self._clock()),
+        }
 
-    def keep_lesson(self, entry: Mapping[str, Any], *, unmerged: bool) -> str | None:
-        """Publish a prepared lesson; ``None`` when one with this title is already there."""
-        title = str(entry.get("title", "")).casefold()
-        if any(str(old.get("title", "")).casefold() == title for old in self._all_entries()):
-            return None
-        entry_id = str(entry["id"])
-        if unmerged:
-            # Noted first: a sweep must never see the lesson without the note.
-            self._note_pending(entry_id, merged=False)
-        self.append_entry(entry)
-        return entry_id
+    def propose_lesson(self, proposal: Mapping[str, Any]) -> str | None:
+        """Add a prepared proposal to the candidates; ``None`` when this lesson is there.
 
-    def _all_entries(self) -> list[dict[str, Any]]:
-        return list(_objects(self._file(self.entries_path)))
-
-    def _pending(self) -> set[str]:
-        """Ids of lessons whose cited lines have not been seen merged yet."""
-        waiting: set[str] = set()
-        for row in _objects(self.state_dir / "local" / _PENDING_LOG):
-            (waiting.discard if row.get("merged") else waiting.add)(str(row.get("id")))
-        return waiting
-
-    def _note_pending(self, entry_id: str, *, merged: bool) -> None:
-        folder = require_inside(self.state_dir, self.state_dir / "local")
-        folder.mkdir(parents=True, exist_ok=True)
-        path = require_inside(folder, folder / _PENDING_LOG)
-        _append_line(path, _dumps({"id": entry_id, "merged": merged}))
+        It is never written to ``entries.jsonl``: it is not active and reaches no
+        context pack until someone keeps it. The same ``WHEN ... DO`` as a kept
+        entry or a waiting proposal is not added again.
+        """
+        title = str(proposal.get("title", "")).casefold()
+        with self._locked():
+            known = [
+                *_objects(self._file(self.entries_path)),
+                *_objects(self._file(self.candidates_path)),
+            ]
+            if any(str(old.get("title", "")).casefold() == title for old in known):
+                return None
+            _append_line(self._file(self.candidates_path), _dumps(dict(proposal)))
+        return str(proposal["id"])
 
     def _entry_bodies(self) -> dict[str, dict[str, Any]]:
         """Latest entry object per id from ``entries.jsonl`` (ignores status event lines)."""

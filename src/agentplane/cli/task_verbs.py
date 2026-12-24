@@ -76,7 +76,7 @@ def add_parsers(add: AddParser, sub: Any) -> None:
             sp.add_argument(
                 "--lesson",
                 default=None,
-                help='With a pass: keep one lesson, "WHEN ... DO ... BECAUSE ..."',
+                help='With a pass: propose one lesson, "WHEN ... DO ... BECAUSE ..."',
             )
             sp.add_argument("--at", default=None, help="With --lesson: file:line it is about")
         if name == "submit-qa":

@@ -260,6 +260,7 @@ def test_work_sent_back_offers_the_reviewer_a_lesson(
     assert rc == 0, again
     (line,) = [entry for entry in again["next"] if "submit-review" in entry]
     assert 'sent back before: "no limit check"' in line
+    assert "propose a lesson" in line
     assert "--lesson" in line
 
     lesson = "WHEN you add a limit DO test one over it BECAUSE nobody does"
@@ -268,8 +269,10 @@ def test_work_sent_back_offers_the_reviewer_a_lesson(
         "--lesson", lesson, "--at", "notes.py:1",
     )  # fmt: skip
     assert rc == 0, out
-    kept = (repo / ".agentplane" / "knowledge" / "entries.jsonl").read_text("utf-8")
-    assert out["lesson"] in kept
+    bank = repo / ".agentplane" / "knowledge"
+    assert out["lesson_proposed"] in (bank / "candidates.jsonl").read_text("utf-8")
+    entries = bank / "entries.jsonl"
+    assert not entries.is_file() or out["lesson_proposed"] not in entries.read_text("utf-8")
 
 
 @pytest.mark.parametrize(
