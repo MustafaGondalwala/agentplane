@@ -38,13 +38,11 @@ def test_the_command_prints_text_and_json(
     assert rc != 0 and "unknown task" in text and "Traceback" not in text
 
 
-def test_reassign_records_old_work_in_handover_and_next_step(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _moved_task(tmp_path: Path) -> tuple[Path, Path, WorkflowEngine, str, Path]:
+    """A task assigned to worker-old, whose worktree holds work, then reassigned to worker-new."""
     import subprocess
 
     from agentplane.services import roles
-    from agentplane.storage.repositories import events as events_repo
 
     def git(*args: str) -> None:
         subprocess.run(["git", *args], check=True, capture_output=True)  # noqa: S603, S607
@@ -63,7 +61,7 @@ def test_reassign_records_old_work_in_handover_and_next_step(
     (old_wt / "notes.txt").write_text("draft\n", encoding="utf-8")
 
     with write_connection(repo / ".agentplane") as conn:
-        for aid in ("worker-old", "worker-new"):
+        for aid in ("worker-old", "worker-new", "qa-1", "lead-1"):
             roles.register_agent(
                 conn,
                 agent_id=aid,
@@ -84,6 +82,15 @@ def test_reassign_records_old_work_in_handover_and_next_step(
     tid = wf.create_task("Move task", "Carry on")["task_id"]
     wf.assign_task(tid, "worker-old", assigned_by="human")
     wf.reassign_task(tid, "human", assignee="worker-new")
+    return repo, config, wf, tid, old_wt
+
+
+def test_reassign_records_old_work_in_handover_and_next_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentplane.storage.repositories import events as events_repo
+
+    repo, config, _, tid, old_wt = _moved_task(tmp_path)
 
     # Old folder is never moved or deleted.
     assert old_wt.is_dir()
@@ -98,6 +105,28 @@ def test_reassign_records_old_work_in_handover_and_next_step(
     assert old_work["branch"] == "feat/old-work"
     assert old_work["last_commit"]
     assert "notes.txt" in old_work["uncommitted"]
+
+    rc = main(["handover", "--task", tid, "--config", str(config)], env={}, cwd=repo)
+    out = capsys.readouterr()
+    assert rc == 0
+    assert "Previous owner work (reassigned from" in out.out
+    assert "feat/old-work" in out.out
+    assert "notes.txt" in out.out
+
+    rc = main(["--as", "worker-new", "sync", "--config", str(config)], env={}, cwd=repo)
+    sync_out = capsys.readouterr()
+    assert rc == 0
+    assert "feat/old-work" in sync_out.out
+    assert f"handover --task {tid}" in sync_out.out
+
+
+@pytest.mark.parametrize("change", [{"qa_agent": "qa-1"}, {"reviewer": "lead-1"}])
+def test_a_later_reassign_of_the_tester_or_reviewer_keeps_the_old_work(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], change: dict[str, str]
+) -> None:
+    # tester-2, 24 Dec: assign w1, reassign to w2, reassign --qa only; the pointer was lost.
+    repo, config, wf, tid, _ = _moved_task(tmp_path)
+    wf.reassign_task(tid, "human", **change)
 
     rc = main(["handover", "--task", tid, "--config", str(config)], env={}, cwd=repo)
     out = capsys.readouterr()
