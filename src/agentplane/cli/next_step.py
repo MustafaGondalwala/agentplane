@@ -80,7 +80,10 @@ def plan_command(agent: str, task_id: str) -> str:
         agent,
         f'task submit-plan --id {task_id} --summary "<summary>" --files <file> '
         "--steps-json '[\"<step>\"]' --inputs-json '[\"<file>\"]' "
-        "--outputs-json '[\"<file>\"]' --test-plan-json '[\"<check>\"]'",
+        "--outputs-json '[\"<file>\"]' --test-plan-json '[\"<check>\"]' "
+        '--risks-json \'["<risk and undo>"]\' --parts-json \'{"for_you": "<for you>", '
+        '"notice": "<notice>", "risk_and_undo": "<risk and undo>", "proof": "<proof>", '
+        '"not_included": "<not included>"}\'',
     )
 
 
