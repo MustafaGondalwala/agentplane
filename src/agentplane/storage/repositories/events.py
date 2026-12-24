@@ -207,10 +207,16 @@ def latest_reassignment(conn: sqlite3.Connection, task_id: str) -> dict[str, Any
         (task_id,),
     )
     for row in rows:
-        try:
-            payload = json.loads(row["payload_json"] or "{}")
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict) and isinstance(payload.get("old_work"), dict):
+        payload = _payload_or_none(row["payload_json"])
+        if payload is not None and isinstance(payload.get("old_work"), dict):
             return payload
     return None
+
+
+def _payload_or_none(text: str | None) -> dict[str, Any] | None:
+    """A payload object, or None when it is not valid JSON or not an object."""
+    try:
+        payload = json.loads(text or "{}")
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
