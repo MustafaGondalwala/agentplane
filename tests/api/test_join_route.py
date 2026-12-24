@@ -11,6 +11,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.cli.join import build_join_prompt, join_payload
 from agentplane.cli.project import add_project
 from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents as agents_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -65,3 +66,41 @@ def test_the_route_includes_the_context_pack(tmp_path: Path) -> None:
     assert isinstance(context["text"], str)
     assert isinstance(context["tokens"], int)
     assert context["tokens"] <= 4000
+
+
+def _register(tmp_path: Path, agent_id: str) -> None:
+    with write_connection(tmp_path / "demo" / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id=agent_id,
+            role="worker",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+
+
+def test_the_route_suggests_the_next_free_worker_name(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    _register(tmp_path, "worker-1")
+
+    body = _join(router, "worker")
+
+    assert body["agent_id"] == "worker-2"
+    assert body["warning"] is None
+
+
+def test_the_route_returns_a_warning_for_a_taken_name(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    _register(tmp_path, "worker-1")
+
+    body = _join(router, "worker", agent="worker-1")
+
+    assert body["agent_id"] == "worker-1"
+    assert isinstance(body["warning"], str)
+    assert "already registered" in body["warning"]
