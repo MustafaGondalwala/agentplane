@@ -15,10 +15,11 @@ from agentplane.domain.gates import validate_plan
 from agentplane.services import bus
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.context import pack
-from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import workflow as workflow_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -222,7 +223,7 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
 
     g2 = wf.decide_gate(gate2_id, decision="approved", decided_by="human", note="ship it")
     assert g2["task"]["state"] == "done"
-    assert knowledge.proposed[0]["kind_hint"] == "decision"
+    assert knowledge.proposed == []
     assert wf.list_goals(status="done")[0]["progress_pct"] == 100.0
 
     full = wf.get_task(task["task_id"])
@@ -1083,6 +1084,8 @@ def test_a_pass_with_a_lesson_proposes_it_and_keeps_nothing(tmp_path: Path) -> N
     assert store.active() == []
     packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
     assert "try the bypass" not in packed.text
+    # Not an automatic copy, so the hiding of K1 leaves it in the waiting list.
+    assert [row["id"] for row in read_bank(repo)["candidates"]] == [done["lesson_proposed"]]
 
 
 def test_a_pass_without_a_lesson_proposes_nothing(tmp_path: Path) -> None:
@@ -1155,6 +1158,35 @@ def test_a_lesson_already_kept_is_not_proposed(tmp_path: Path) -> None:
     # A kept lesson does reach the pack, so the check above can fail.
     packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
     assert "try the bypass" in packed.text
+
+
+def _planned(wf: WorkflowEngine, title: str, files: list[str]) -> tuple[str, dict[str, Any]]:
+    tid = str(wf.create_task(title, "d")["task_id"])
+    wf.assign_task(tid, "dev", assigned_by="human")
+    result = wf.submit_plan(tid, "dev", **{**_valid_plan_kwargs(), "files_to_touch": files})
+    return tid, result
+
+
+@pytest.mark.parametrize("stage", ["waiting", "approved", "done", "cancelled"])
+def test_gate_1_names_another_open_task_that_plans_the_same_file(
+    tmp_path: Path, stage: str
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    first, planned = _planned(wf, "First", ["src/a.py"])
+    if stage != "waiting":
+        wf.decide_gate(planned["gate"]["gate_id"], decision="approved")
+    if stage in ("done", "cancelled"):
+        with write_connection(tmp_path) as conn:
+            workflow_repo.set_task_state(conn, first, stage, now=START.isoformat())
+
+    _, second = _planned(wf, "Second", ["src"])
+
+    assert second["gate"] is not None
+    expected = [f"also in the open plan of {first} (First): src"]
+    assert second["validation"]["warnings"] == (
+        expected if stage in ("waiting", "approved") else []
+    )
 
 
 @pytest.mark.parametrize(

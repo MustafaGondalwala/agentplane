@@ -275,6 +275,23 @@ def test_work_sent_back_offers_the_reviewer_a_lesson(
     assert not entries.is_file() or out["lesson_proposed"] not in entries.read_text("utf-8")
 
 
+def test_the_next_line_tells_the_master_about_a_shared_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _planned_task(repo, capsys)
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "Second")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid))
+    assert rc == 0, out
+    (line,) = [entry for entry in out["next"] if "approve Gate 1" in entry]
+    assert f'Tell them too: "also in the open plan of {first} (T): src/a.py"' in line
+
+
 @pytest.mark.parametrize(
     ("flags", "lines"),
     [

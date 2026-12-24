@@ -521,6 +521,34 @@ def approved_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> lis
     return [{**row_to_plan(row), **{key: row[key] for key in extra}} for row in rows]
 
 
+def open_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
+    """``{task_id, title, files}`` of every other unfinished task with a plan in force or
+    waiting at Gate 1: its latest approved plan and its latest waiting one together.
+    """
+    rows = conn.execute(
+        """
+        SELECT p.task_id, t.title, p.files_to_touch_json
+        FROM plans p
+        JOIN tasks t ON t.task_id = p.task_id
+        WHERE p.status IN ('approved', 'pending_approval')
+          AND p.task_id != ?
+          AND t.state NOT IN ('done', 'cancelled')
+          AND p.version = (
+              SELECT MAX(version) FROM plans WHERE task_id = p.task_id AND status = p.status
+          )
+        ORDER BY t.created_at, p.task_id, p.version
+        """,
+        (task_id,),
+    ).fetchall()
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        plan = found.setdefault(
+            row["task_id"], {"task_id": row["task_id"], "title": row["title"], "files": []}
+        )
+        plan["files"].extend(_loads(row["files_to_touch_json"], []))
+    return list(found.values())
+
+
 def first_approval(conn: sqlite3.Connection, task_id: str) -> tuple[str | None, dict[str, Any]]:
     """When Gate 1 was first approved for ``task_id``, and the baseline recorded then."""
     row = conn.execute(

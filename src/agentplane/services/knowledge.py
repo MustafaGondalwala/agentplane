@@ -61,6 +61,7 @@ _CANDIDATES = "candidates.jsonl"
 _USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
 _GIT_TIMEOUT_S = 10
+_COPIED_SOURCES = ("thread", "ticket", "task")
 _LINE_REF = re.compile(r"(?P<path>.+):(?P<start>[0-9]+)-(?P<end>[0-9]+)")
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
@@ -144,10 +145,21 @@ def _bank_candidates(text: str, warnings: list[str]) -> list[dict[str, Any]]:
         if not isinstance(raw, dict):
             bad += 1
             continue
+        if _automatic_copy(raw):
+            continue
         rows.append(_bank_row(raw, str(raw.get("id") or ""), "proposed"))
     if bad:
         warnings.append(f"{_CANDIDATES}: {bad} line(s) could not be read")
     return sorted(rows, key=lambda row: row["at"], reverse=True)
+
+
+def _automatic_copy(raw: Mapping[str, Any]) -> bool:
+    """A title the plane copied from a thread, ticket or task, which it no longer does.
+
+    The line stays in the file. What an agent proposed itself has another source, or no
+    ``auto`` mark.
+    """
+    return raw.get("auto") is True and raw.get("source") in _COPIED_SOURCES
 
 
 def _bank_row(raw: Mapping[str, Any], entry_id: str, status: str) -> dict[str, Any]:
@@ -487,36 +499,6 @@ class KnowledgeStore:
         except (ValueError, sqlite3.Error) as exc:
             _log.warning("no publish reminder for %s %s: %s", source, ref_id, exc)
 
-    def propose(
-        self,
-        conn: object,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: object,
-        now: str,
-    ) -> None:
-        """Append an unverified candidate for something the plane recorded.
-
-        The outcome is not reported here; use :meth:`suggest` for that. A failure is logged
-        and never fails the caller's close, verify or gate decision.
-        """
-        self.suggest(
-            conn,
-            source=source,
-            ref_id=ref_id,
-            author=author,
-            title=title,
-            summary=summary,
-            kind_hint=kind_hint,
-            evidence=evidence,
-            now=now,
-        )
-
     def suggest(
         self,
         conn: object,
@@ -581,7 +563,8 @@ class KnowledgeStore:
             event = (line["source"], line["ref_id"])
             if any((old.get("source"), old.get("ref_id")) == event for old in candidates):
                 return False
-            known = [*_objects(self._file(self.entries_path)), *candidates]
+            shown = [old for old in candidates if not _automatic_copy(old)]
+            known = [*_objects(self._file(self.entries_path)), *shown]
             if any(str(old.get("title", "")).casefold() == title for old in known):
                 return False
             _append_line(path, _dumps(line))
