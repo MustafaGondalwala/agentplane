@@ -101,13 +101,12 @@ def test_init_never_overwrites_an_existing_module_map(
     assert (repo / ".agentplane" / "modules.toml").read_text(encoding="utf-8") == mine
 
 
-def test_init_without_yes_does_not_write_the_map_and_names_the_command(
+def test_init_without_the_map_leaves_accepting_it_to_the_human(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _project(tmp_path)
-    result = _run(["init", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
-    assert result["modules"]["next"] == "agentplane scan --accept"
-    assert not (repo / ".agentplane" / "modules.toml").exists()
+    _run(["init", "--yes", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
+    (repo / ".agentplane" / "modules.toml").unlink()
     # An agent without a terminal cannot accept the map.
     rc = main(
         ["--json", "--config", str(tmp_path / "c.toml"), "scan", "--accept"], env={}, cwd=repo
@@ -146,7 +145,7 @@ def test_interactive_init_asks_once_for_client_files_and_the_map(
     (repo / ".claude").mkdir()
     result = _run(["init", "--no-autostart", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
     asked = [prompt for prompt in prompts if "search index" not in prompt]
-    assert len(asked) == 1 and "modules.toml" in asked[0]
+    assert [p for p in asked if "modules.toml" in p] == asked and len(asked) == 1
     assert result["modules"]["written"] is True
 
 

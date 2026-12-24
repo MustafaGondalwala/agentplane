@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from agentplane.cli.compose import build_daemon
-from agentplane.cli.main import main
+from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.cli.task_verbs import evidence_lines
+from agentplane.domain.workflow import evidence_refusal
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, settings
@@ -124,6 +126,8 @@ def test_task_runs_from_create_to_final_gate(
         "done",
         "--files",
         "src/a.py",
+        "--tests",
+        "pytest: passed",
         "--knowledge-json",
         json.dumps({"candidates": [], "none_reason": "nothing new was learned"}),
     )
@@ -242,7 +246,7 @@ def test_work_sent_back_offers_the_reviewer_a_lesson(
     WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
     (repo / "notes.py").write_text("limit = 3\n", encoding="utf-8")
     work = (
-        "--as", "dev", "task", "submit-work", "--id", tid, "--summary", "done",
+        "--as", "dev", "task", "submit-work", "--id", tid, "--summary", "done", "--tests", "x: ok",
         "--knowledge-json", json.dumps({"candidates": [], "none_reason": "nothing new"}),
     )  # fmt: skip
     review = ("--as", "rev", "task", "submit-review", "--id", tid, "--summary")
@@ -266,3 +270,28 @@ def test_work_sent_back_offers_the_reviewer_a_lesson(
     assert rc == 0, out
     kept = (repo / ".agentplane" / "knowledge" / "entries.jsonl").read_text("utf-8")
     assert out["lesson"] in kept
+
+
+@pytest.mark.parametrize(
+    ("flags", "lines"),
+    [
+        (["--tests", "a: ok", "b: ok"], "a: ok\nb: ok"),
+        (["--tests", "a: ok", "--tests", "b: ok"], "a: ok\nb: ok"),
+        ([], ""),
+    ],
+)
+def test_tests_takes_one_value_per_item(flags: list[str], lines: str) -> None:
+    args = build_parser().parse_args(["task", "submit-work", "--id", "t", "--summary", "s", *flags])
+
+    assert "\n".join(args.tests) == lines
+
+
+def test_a_value_with_line_breaks_stays_one_item() -> None:
+    folded = evidence_lines(["pytest: 3 passed\n  in 0.1s\nwarnings: none"])
+    blank = evidence_lines(["pytest:\n\n3 passed", "init: ok", "fuzz: ok"])
+
+    assert folded.count("\n") == 0
+    assert evidence_refusal(["a", "b", "c"], folded) is not None
+    assert blank == "pytest: 3 passed\ninit: ok\nfuzz: ok"
+    assert evidence_refusal(["a", "b", "c"], blank) is None
+    assert evidence_lines(["a: ok", "", "c: ok"]) == "a: ok\n\nc: ok"

@@ -16,28 +16,30 @@ agentplane init --no-autostart
 - `--yes` writes the Claude Code files without asking. **Without `--no-autostart`, `--yes` also installs
   the login item.**
 
-`init` does the following:
+`init` first scans the repository and shows what it would change, then asks once. A no, end of input, or a
+run without a terminal and without `--yes` writes nothing, starts no daemon and exits 1, naming the command
+to run instead. After a yes it does the following:
 
 1. Creates `.agentplane/` and registers the project in `~/.config/agentplane/config.toml`. The id comes
    from the directory name.
 2. Creates the daemon's bearer token in that file, if there is none.
-3. If it finds Claude Code, shows a diff and asks before it writes:
+3. If it finds Claude Code, writes the changes it showed:
    - `.mcp.json`: the `agentplane` MCP server (HTTP only). An old `agentplane-stdio` entry that agentplane wrote is removed; other servers are left alone
    - `.claude/settings.json`: hooks that run `agentplane hook claude <Event>`
    - `AGENTS.md`: a short block between `<!-- agentplane:start -->` and `<!-- agentplane:end -->`
 
    The preview shows `***` for every value `init` does not write itself, so a token of another MCP server
    is not printed. The files are written with your values unchanged.
-4. Scans the repository (at most 20,000 files; a file over 1 MiB is listed by size and not read) and
-   shows the module map it proposes. If the project has no `.agentplane/modules.toml`, the same answer
-   that applies the client files writes the map there. **`init --yes` now also writes `modules.toml`**:
+4. Saves the scan (at most 20,000 files; a file over 1 MiB is listed by size and not read). A folder that
+   holds code is proposed whatever its size. If the project has no `.agentplane/modules.toml`, the same
+   answer writes the proposed map there. **`init --yes` now also writes `modules.toml`**:
    it is your consent to the map that was printed. An existing `modules.toml` is never overwritten. A scan
    that fails or finds nothing does not fail `init`. `--no-scan` skips this step. A folder or file whose name
    holds a control or format character is left out of the map, with a warning that shows the name escaped. So is a
    folder whose name starts with `next:` or `#`, which would read as an order or a header in a context pack.
 5. Starts the daemon on `127.0.0.1:8766`.
 
-`init` ends with the files to commit and the two `agentplane join` commands. The one-time dashboard link
+`init` ends with the files to commit and the `agentplane join` commands for the lead, a worker and a tester. The one-time dashboard link
 comes last, and only on a terminal. With a daemon already running there is no new link; `init` prints the two
 steps that restart it. `--yes` also installs a login item unless `--no-autostart` is given. A daemon started
 with `agentplane serve` in the foreground, on the configured port, counts as running.
@@ -45,8 +47,7 @@ with `agentplane serve` in the foreground, on the configured port, counts as run
 `init` and `uninstall` change only a block in `AGENTS.md` that is exactly what `init` wrote. A marker line
 that belongs to no such block, or a block you edited, leaves the file unchanged; the warning names the lines.
 
-In a script or any other non-interactive shell, client files and the module map are written only with
-`--yes`. Without it, `init` names the command that does it later: `agentplane scan --accept` writes
+In a script or any other non-interactive shell, `init` needs `--yes`. `agentplane scan --accept` writes
 `modules.toml` from the proposal when there is none. Only a person at an interactive terminal can run it;
 a chat is told to ask the human.
 

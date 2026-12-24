@@ -101,6 +101,12 @@ def _work(data: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def _evidence(data: Mapping[str, Any]) -> list[str]:
+    lines = str((data.get("submitted") or {}).get("test_summary") or "").splitlines()
+    rows = [f"  {i}. {_quoted(line, 200)}" for i, line in enumerate(lines, 1) if line.strip()]
+    return ["Evidence handed in, not checked:", *_some(rows, 8)] if rows else []
+
+
 def _pulls(data: Mapping[str, Any]) -> list[str]:
     rows = [
         f"  #{p['number']} {_quoted(p['title'], 80)} {p.get('state') or 'unknown'}, "
@@ -144,7 +150,14 @@ def _claims(data: Mapping[str, Any]) -> list[str]:
 def render(data: Mapping[str, Any]) -> str:
     """At most ``LIMIT`` characters. The description is cut first, then the lists."""
     fixed = [*_head(data), *_verdicts(data)]
-    rest = [*_work(data), *_pulls(data), *_plan(data), *_threads(data), *_claims(data)]
+    rest = [
+        *_evidence(data),
+        *_work(data),
+        *_pulls(data),
+        *_plan(data),
+        *_threads(data),
+        *_claims(data),
+    ]
     used = sum(len(line) + 1 for line in fixed)
     kept: list[str] = []
     cut = "(cut to fit; --json shows everything)"

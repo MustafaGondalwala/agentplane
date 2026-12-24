@@ -178,3 +178,18 @@ def test_a_large_file_is_listed_but_not_read_and_max_files_caps(tmp_path: Path) 
     capped = run_scan(tmp_path, max_files=3)
     assert len(capped.files) == 3
     assert "capped at 3 of 6" in capped.warnings[0]
+
+
+def test_a_folder_with_one_code_file_is_a_module_and_one_with_one_note_is_not(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "main.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "one.md").write_text("# one\n", encoding="utf-8")
+    for command in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path), *command], check=True)
+
+    names = [module.name for module in run_scan(tmp_path).modules]
+
+    assert names == ["app"]
