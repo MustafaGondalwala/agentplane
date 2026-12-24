@@ -314,6 +314,7 @@ def test_owned_paths_judges_each_submission_against_its_own_task(tmp_path: Path)
             summary="done",
             changed_files=[path],
             knowledge={"candidates": [], "none_reason": "test"},
+            test_summary="pytest: passed",
         )
 
     def unowned() -> list[list[str]]:
@@ -374,6 +375,7 @@ def _in_review_task(tmp_path: Path, clock: Clock, *, reviewer: str | None = None
         summary="done",
         changed_files=[],
         knowledge={"candidates": [], "none_reason": "test"},
+        test_summary="pytest: passed",
     )
     return task_id
 
@@ -566,7 +568,7 @@ def test_rework_resets_wait_and_nudge_count(tmp_path: Path) -> None:
         conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
     wf.submit_work(
         task_id, "ap-core", summary="again", changed_files=[],
-        knowledge={"candidates": [], "none_reason": "test"},
+        knowledge={"candidates": [], "none_reason": "test"}, test_summary="pytest: passed",
     )  # fmt: skip
     before = len(_nudges_to(tmp_path, "master-1"))
     controller.reconcile(

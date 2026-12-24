@@ -235,7 +235,7 @@ def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -
     plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     with pytest.raises(ValueError, match="knowledge report required"):
-        wf.submit_work(task["task_id"], "ap-core", summary="done")
+        wf.submit_work(task["task_id"], "ap-core", summary="done", test_summary="pytest: passed")
 
 
 def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> None:
@@ -252,7 +252,9 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
     )
     plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
-    submitted = wf.submit_work(task["task_id"], "ap-core", summary="done")
+    submitted = wf.submit_work(
+        task["task_id"], "ap-core", summary="done", test_summary="pytest: passed"
+    )
     assert submitted["task"]["state"] == "in_review"
     with read_connection(tmp_path) as conn:
         kinds = [
@@ -275,7 +277,13 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
 
     plan2 = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan2["gate"]["gate_id"], decision="approved")
-    wf.submit_work(task["task_id"], "ap-core", summary="done", knowledge=_none_knowledge())
+    wf.submit_work(
+        task["task_id"],
+        "ap-core",
+        summary="done",
+        knowledge=_none_knowledge(),
+        test_summary="pytest: passed",
+    )
 
     with pytest.raises(ValueError, match="independent reviewer required"):
         wf.submit_review(
@@ -298,7 +306,9 @@ def _in_review(wf: WorkflowEngine, **roles: str) -> str:
     wf.assign_task(tid, "ap-core", assigned_by="human", **roles)
     plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
-    wf.submit_work(tid, "ap-core", summary="done", knowledge=_none_knowledge())
+    wf.submit_work(
+        tid, "ap-core", summary="done", knowledge=_none_knowledge(), test_summary="pytest: passed"
+    )
     return tid
 
 
@@ -983,6 +993,38 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert gates_t4[g4_id]["status"] == "pending"
 
 
+@pytest.mark.parametrize(
+    "tests", ["", "ruff: ok", "ruff: ok\n<command: what it showed>", "ruff: ok\n \n"]
+)
+def test_a_hand_in_without_a_line_for_every_test_plan_item_is_refused(
+    tmp_path: Path, tests: str
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid, "ap-core", **{**_valid_plan_kwargs(), "test_plan": ["ruff", "pytest"]}
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+
+    with pytest.raises(ValueError, match=r"No line for: (1\. ruff|2\. pytest)"):
+        wf.submit_work(
+            tid, "ap-core", summary="done", test_summary=tests, knowledge=_none_knowledge()
+        )
+
+    assert wf.get_task(tid)["state"] == "in_progress"
+    handed = wf.submit_work(
+        tid,
+        "ap-core",
+        summary="done",
+        test_summary="ruff: ok\npytest: 3 passed",
+        knowledge=_none_knowledge(),
+    )
+    assert handed["task"]["state"] == "in_review"
+    assert handed["event"]["payload"]["test_summary"] == "ruff: ok\npytest: 3 passed"
+
+
 def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
     state = tmp_path / ".agentplane"
     _setup(state)
@@ -996,6 +1038,7 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
         tid,
         "ap-core",
         summary="built it",
+        test_summary="pytest: passed",
         knowledge={**_none_knowledge(), "open": ["Write the guide"]},
     )
     _review(wf, tid, "ap-architect", "code_review")

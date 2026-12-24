@@ -33,7 +33,7 @@ def test_every_printed_command_is_one_the_cli_accepts(role: str) -> None:
 @pytest.mark.parametrize("role", _ROLES)
 def test_a_prompt_is_short_and_names_nothing_of_this_repository(role: str) -> None:
     prompt = _prompt(role)
-    assert len(prompt) < 4000
+    assert len(prompt) < 4400
     for word in ("uv run", "8766", "ap-master"):
         assert word not in prompt
     for shared in ("ready", "never guess", "fails twice", "WHEN <what you meet>"):

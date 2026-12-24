@@ -34,6 +34,7 @@ from agentplane.domain.workflow import (
     REVIEW_KINDS,
     REVIEW_VERDICTS,
     TASK_STATES,
+    evidence_refusal,
 )
 from agentplane.services import bus, signoff, talk, tickets
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
@@ -1194,6 +1195,11 @@ class WorkflowEngine:
                     f"cannot submit work in state {task['state']!r}; "
                     "task must be 'in_progress' (Gate 1 approved)"
                 )
+            approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
+            if approved:
+                refusal = evidence_refusal(approved[-1]["test_plan"], test_summary)
+                if refusal:
+                    raise ValueError(refusal)
             mode = settings_repo.get_setting(conn, "knowledge.require_report")
             report, warn = closing_report(knowledge, require=mode)
             if warn:
