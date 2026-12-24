@@ -150,7 +150,7 @@ def test_fix_lifecycle_and_knowledge_hooks(tmp_path: Path) -> None:
     assert knowledge.changed[0]["files"] == ["src/login.py"]
     verified = desk.verify(ticket_id, "ap-qa", passed=True, note="rechecked")
     assert verified["state"] == "verified"
-    assert knowledge.proposed[0]["kind_hint"] == "gotcha"
+    assert knowledge.proposed == []
     closed = desk.close(ticket_id, "dev-mcp-agent-1", note="done")
     assert closed["state"] == "closed"
 

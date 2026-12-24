@@ -210,7 +210,7 @@ def test_an_automatic_candidate_is_not_written_through_a_link(repo: Path, outsid
     (state / "knowledge").mkdir()
     (state / "knowledge" / "candidates.jsonl").symlink_to(outside / "note.md")
 
-    KnowledgeStore(state / "knowledge", state, clock=lambda: NOW).propose(
+    KnowledgeStore(state / "knowledge", state, clock=lambda: NOW).suggest(
         None,
         source="ticket",
         ref_id="tkt_1",
