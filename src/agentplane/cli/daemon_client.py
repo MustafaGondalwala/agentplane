@@ -160,7 +160,13 @@ def _http_command(
         _raise_for_status(status, body)
         return 0, body.get("settings", body)
     if cmd == "task" and args.ts_cmd == "list":
-        status, body = _request("GET", f"/v1/projects/{pid}/tasks", port=port, token=token)
+        params: dict[str, str] = {"limit": "200"}
+        if args.state:
+            params["state"] = args.state
+        if args.assignee:
+            params["assignee"] = args.assignee
+        path = f"/v1/projects/{pid}/tasks?{urlencode(params)}"
+        status, body = _request("GET", path, port=port, token=token)
         _raise_for_status(status, body)
         return 0, body.get("tasks", body)
     # Without an identity the direct path runs and reports that one is required.
