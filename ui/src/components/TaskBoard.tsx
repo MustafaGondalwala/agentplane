@@ -15,7 +15,7 @@ const HEADINGS: Array<{ id: Column; title: string; hint: string }> = [
   { id: "not_started", title: "Not started", hint: "no owner yet" },
   { id: "your_turn", title: "Your turn", hint: "oldest first" },
   { id: "working", title: "Agents working", hint: "longest first" },
-  { id: "done", title: "Done (14 days)", hint: "newest first" },
+  { id: "done", title: "Done", hint: "last 14 days, newest first" },
 ];
 
 export function TaskCardView({ projectId, card, now }: { projectId: string; card: TaskCard; now: number }) {

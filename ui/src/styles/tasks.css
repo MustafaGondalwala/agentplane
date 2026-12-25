@@ -6,6 +6,7 @@
 }
 
 .filter {
+  font: inherit;
   min-height: var(--target-min);
   padding: 0 var(--sp-16);
   border: 1px solid var(--border);
