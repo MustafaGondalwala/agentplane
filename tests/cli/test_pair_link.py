@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 
+from agentplane.cli.main import main as cli_main
 from agentplane.cli.project import load_user_config
+from agentplane.cli.serve import dashboard_main, port_open, start_detached
 from agentplane.cli.serve import main as serve_main
-from agentplane.cli.serve import port_open, start_detached
 
 
 class _Terminal(io.StringIO):
@@ -90,7 +91,7 @@ def test_a_running_daemon_says_how_to_get_a_new_link(tmp_path: Path) -> None:
     started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
     try:
         assert started["ok"] is True, started
-        steps = "run in a terminal: agentplane serve --detach --restart"
+        steps = "run in a terminal: agentplane dashboard"
         # Asked on the default port, as init and a bare ``serve --detach`` may be.
         again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
         assert again["already"] is True
@@ -216,7 +217,7 @@ def test_start_detached_ignores_an_earlier_daemon_log_banner(tmp_path: Path) -> 
     started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
     try:
         assert started["ok"] is True, started
-        steps = "run in a terminal: agentplane serve --detach --restart"
+        steps = "run in a terminal: agentplane dashboard"
         again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
         assert again["already"] is True
         assert f"{steps} --port {port} --config {cfg}" in again["detail"]
@@ -242,3 +243,104 @@ def test_a_redirected_foreground_daemon_writes_no_link(tmp_path: Path) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=8.0)
+
+
+def test_a_fake_browser_gets_the_link_once_in_a_terminal(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    opened: list[str] = []
+
+    def opener(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    terminal = _Terminal()
+    started = start_detached(
+        port=port,
+        config_path=cfg,
+        interval_s=60.0,
+        wait_s=60.0,
+        link_to=terminal,
+        restart=True,
+        opener=opener,
+    )
+    try:
+        assert started["ok"] is True, started
+        assert started["opened"] is True
+        assert len(opened) == 1
+        assert opened[0] in terminal.getvalue()
+        match = re.search(r"/pair#(\S+)", opened[0])
+        assert match is not None
+        assert _pair(port, match.group(1)) == 200
+    finally:
+        _stop(started["pid"])
+
+
+def test_dashboard_without_a_terminal_stops_nothing_and_opens_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    opened: list[str] = []
+    started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
+    try:
+        monkeypatch.setattr(
+            "agentplane.cli.serve.open_dashboard_link",
+            lambda url: opened.append(url) or True,
+        )
+        rc = dashboard_main(["--port", str(port), "--config", str(cfg)])
+        err = capsys.readouterr().err
+        assert rc == 1
+        assert "nothing was stopped" in err
+        assert "run in a terminal: agentplane dashboard" in err
+        assert opened == []
+        assert port_open(port)
+        assert started["pid"] == int((tmp_path / "daemon.pid").read_text(encoding="utf-8").strip())
+    finally:
+        _stop(started["pid"])
+
+
+def test_dashboard_says_so_when_the_browser_does_not_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr("agentplane.cli.serve.open_dashboard_link", lambda url: False)
+    rc = dashboard_main(["--port", str(port), "--config", str(cfg)])
+    out = capsys.readouterr().out
+    pid = int((tmp_path / "daemon.pid").read_text(encoding="utf-8").strip())
+    try:
+        assert rc == 0
+        assert "Open dashboard: http://127.0.0.1:" in out
+        assert "/pair#" in out
+        assert "The browser did not open. Open the link above." in out
+    finally:
+        _stop_if_running(pid)
+
+
+def test_cli_dashboard_opens_the_browser_with_the_printed_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    opened: list[str] = []
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(
+        "agentplane.cli.serve.open_dashboard_link",
+        lambda url: opened.append(url) or True,
+    )
+    rc = cli_main(["--config", str(cfg), "dashboard", "--port", str(port)])
+    out = capsys.readouterr().out
+    pid_path = tmp_path / "daemon.pid"
+    pid = int(pid_path.read_text(encoding="utf-8").strip()) if pid_path.is_file() else 0
+    try:
+        assert rc == 0, out
+        assert len(opened) == 1
+        assert opened[0] in out
+        match = re.search(r"/pair#(\S+)", opened[0])
+        assert match is not None
+        assert _pair(port, match.group(1)) == 200
+    finally:
+        if pid:
+            _stop_if_running(pid)
