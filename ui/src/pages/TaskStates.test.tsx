@@ -348,3 +348,97 @@ describe("TaskView Gate 1", () => {
     expect(view.textContent).not.toContain("You can approve the result after");
   });
 });
+
+describe("TaskView what was delivered", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const at = "2026-12-25T10:00:00Z";
+  const check = (more: object = {}) => ({ verdict: "pass", by: "lead", at, note: "Looks right", who: "lead", ...more });
+  const handIn = { summary: "Built the page.\n\nCommit 79eab98.", by: "maker", at, changed_files: ["src/a.py"], test_summary: "12 passed", commit: "79eab98cafe" };
+  const task = (state: string, more: object = {}) =>
+    normalizeTaskDetail({
+      task: { task_id: "task_1", state, assignee: "maker", delivered: { hand_in: handIn, review: check(), test: check({ who: "tess" }) }, ...more },
+    });
+  const card = (view: HTMLDivElement) => view.querySelector(".task-delivered");
+  /** The card without its fold: what the human reads. */
+  const read = (view: HTMLDivElement) => {
+    const copy = card(view)!.cloneNode(true) as HTMLElement;
+    copy.querySelector("details")?.remove();
+    return copy.textContent ?? "";
+  };
+
+  it("shows the hand-in and who passed it above the decision, with the rest folded", () => {
+    const view = mount(task("final_gate"));
+    const text = view.textContent ?? "";
+    expect(text).toContain("Your turn: approve the result.");
+    expect(text).toContain("Read what was delivered, then decide.");
+    expect(text.indexOf("What was delivered")).toBeLessThan(text.indexOf("Approve the result"));
+    expect(read(view)).toContain("Built the page.");
+    expect(read(view)).toContain("In the words of maker, handed in ");
+    expect(read(view)).toContain("Reviewed: passed. By lead, ");
+    expect(read(view)).toContain("Tested: passed. By lead, ");
+    for (const hidden of ["79eab98", "src/a.py", "12 passed", "Looks right"]) {
+      expect(read(view)).not.toContain(hidden);
+      expect(card(view)!.querySelector("details")!.textContent).toContain(hidden);
+    }
+  });
+
+  it("says when no summary was handed in", () => {
+    const none = { hand_in: null, review: check(), test: check() };
+    const view = mount(task("final_gate", { delivered: none }));
+    expect(read(view)).toContain("No summary was handed in for this result. Ask for changes if you want one.");
+  });
+
+  it("never shows a plain pass for an older version, and says who has to act", () => {
+    const delivered = {
+      hand_in: handIn,
+      review: { verdict: "", who: "" },
+      test: check({ older: true, who: "tess" }),
+    };
+    const view = mount(task("final_gate", { delivered }));
+    expect(read(view)).toContain("Reviewed: not yet. The master has to choose a reviewer.");
+    expect(read(view)).toContain("Tested: an older version passed. tess has to test the new one.");
+    expect(read(view)).not.toContain("Tested: passed");
+  });
+
+  it("says the tester sent the work back and shows the reason", () => {
+    const delivered = { hand_in: handIn, review: check(), test: check({ verdict: "fail", note: "The button is gone.\n\nrev_1" }) };
+    const view = mount(task("in_progress", { delivered }));
+    expect(view.textContent).toContain("The tester sent it back. maker is fixing it.");
+    expect(view.textContent).toContain("Nothing is needed from you.");
+    expect(read(view)).toContain("Tested: failed. By lead, ");
+    expect(read(view)).toContain("The button is gone.");
+    expect(read(view)).not.toContain("rev_1");
+  });
+
+  it("stays on a finished task, which has no form to link a pull request", () => {
+    const view = mount(task("done"));
+    expect(card(view)).not.toBeNull();
+    expect(view.querySelector("#pr-heading")).not.toBeNull();
+    expect(view.textContent).not.toContain("Link pull request");
+  });
+
+  it("keeps the link form while work goes on, and no card before the hand-in", () => {
+    const view = mount(task("in_progress", { delivered: { hand_in: null } }));
+    expect(card(view)).toBeNull();
+    expect(view.textContent).toContain("Link pull request");
+  });
+
+  it("asks nobody to act on a finished task", () => {
+    const delivered = { hand_in: null, review: { verdict: "", who: "lead" }, test: check({ older: true, who: "tess" }) };
+    const view = mount(task("done", { delivered }));
+    expect([...card(view)!.querySelectorAll(":scope > p, :scope > div > p")].map((line) => line.textContent)).toEqual([
+      "No summary was handed in for this result.",
+      "Reviewed: not done.",
+      "Tested: an older version passed.",
+    ]);
+  });
+
+  it("says you asked for changes to the plan and marks that plan", () => {
+    const view = mount(task("planning", { plans: [{ plan_id: "2", version: 2, status: "changes_requested" }] }));
+    expect(view.textContent).toContain("You asked for changes. maker is writing a new plan.");
+    expect(view.textContent).toContain("Plan 2, you asked for changes");
+  });
+});

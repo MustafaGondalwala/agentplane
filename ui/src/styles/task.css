@@ -1,5 +1,6 @@
 /* Task page only; colours and spacing come from the shared tokens. */
 .task-changes,
+.task-delivered,
 .task-plan,
 .task-lessons {
   display: grid;
@@ -50,7 +51,19 @@
 
 .task-changes p,
 .task-changes ul,
+.task-delivered p,
+.task-delivered ul,
 .task-plan p,
 .task-lessons ul {
   margin: 0;
+}
+
+.task-delivered details p {
+  margin-top: var(--sp-8);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.task-by {
+  font-size: var(--t-sm);
 }

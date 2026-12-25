@@ -38,7 +38,7 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 | Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
 | Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 
-A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), the decision with the work size, the pull request, the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
+A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), what was delivered with who reviewed and tested it, the decision with the work size, the pull request (no link form once the task is done or cancelled), the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
 
 A task page also lists the task's files and research, previews text and pictures, and takes a new file or link.
 
