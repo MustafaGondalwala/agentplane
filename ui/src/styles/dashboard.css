@@ -437,6 +437,10 @@ h1, h2, h3, p {
   margin-bottom: var(--sp-24);
 }
 
+.page-header + .signed-out {
+  margin-bottom: var(--sp-24);
+}
+
 .page-intro {
   padding: var(--sp-16) var(--sp-24);
   border-radius: var(--radius-card);
