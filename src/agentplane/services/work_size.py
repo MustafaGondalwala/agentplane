@@ -19,6 +19,8 @@ __all__ = ["of_change", "of_plan"]
 
 _LOG = logging.getLogger(__name__)
 
+_STANDING = ("pending_approval", "approved")
+
 
 def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
     return protected.parse_protected_list(settings.get_setting(conn, protected.SETTING))
@@ -36,16 +38,20 @@ def _built_outputs(state_dir: Path) -> tuple[str, ...]:
 def of_plan(
     state_dir: Path, conn: sqlite3.Connection, plans: Sequence[dict[str, Any]]
 ) -> dict[str, str] | None:
-    """The size the latest plan promises, or ``None`` when the task has no plan."""
-    if not plans:
+    """The size promised by the latest plan that stands, or ``None`` when none does.
+
+    A plan the check refused, or the human sent back, promises nothing.
+    """
+    standing = [p for p in plans if p["status"] in _STANDING]
+    if not standing:
         return None
-    files = [str(p) for p in plans[-1]["files_to_touch"]]
+    files = [str(p) for p in standing[-1]["files_to_touch"]]
     root = state_dir.absolute().parent
     return work_size.plan_size(
         files,
         extra=_project_list(conn),
         built=_built_outputs(state_dir),
-        folders={f.strip().rstrip("/") for f in files if (root / f.strip()).is_dir()},
+        folders={f.strip() for f in files if (root / f.strip()).is_dir()},
     )
 
 

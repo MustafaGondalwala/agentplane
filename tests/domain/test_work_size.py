@@ -44,7 +44,10 @@ def test_a_file_on_the_project_list_makes_work_big() -> None:
     assert plan_size(["src/app/m0.py"], extra=("src/app",))["size"] == "big"
 
 
-@pytest.mark.parametrize("entry", ["", "src/*.py", "and other files", "src/app"])
+@pytest.mark.parametrize(
+    "entry",
+    ["", "src/*.py", "src/**", "./src/app", "src/app/", "new/pkg/", ".", "and other files"],
+)
 def test_an_entry_that_names_no_single_file_is_big(entry: str) -> None:
     assert plan_size([entry], folders={"src/app"})["size"] == "big"
 
@@ -95,3 +98,17 @@ def test_a_built_output_is_free_only_when_the_plan_declared_it() -> None:
 
 def test_no_change_at_all_is_big() -> None:
     assert _size()["size"] == "big"
+
+
+@pytest.mark.parametrize("path", ["docs/build.py", "src/changes/apply.py", "changes/run.ts"])
+def test_code_in_a_docs_or_changes_folder_is_counted(path: str) -> None:
+    assert _size(Change(path, 900), planned=(path,))["size"] == "big"
+
+
+def test_documents_are_not_counted_by_lines() -> None:
+    pages = ("docs/a.md", "docs/shot.png", "changes/x.md")
+    changes = [Change(path, None) for path in pages]
+    assert (
+        _size(Change("src/app/m0.py", 1), *changes, planned=(*pages, "src/app/m0.py"))["size"]
+        == "small"
+    )

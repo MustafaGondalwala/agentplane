@@ -6,6 +6,7 @@ those of ``domain/protected.py``. Nothing here does I/O.
 
 from __future__ import annotations
 
+import posixpath
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -18,8 +19,9 @@ __all__ = ["MAX_FILES", "MAX_LINES", "Change", "big", "change_size", "plan_size"
 MAX_FILES: Final = 5
 MAX_LINES: Final = 300
 
-_DOC_FOLDERS: Final = frozenset({"docs", "changes"})
-_DOC_SUFFIXES: Final = (".md", ".rst")
+# A folder name alone never makes code a document: docs/build.py is counted.
+_DOC_SUFFIXES: Final = (".md", ".rst", ".adoc")
+_DOCS_ASSETS: Final = (".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
 _GLOB: Final = frozenset("*?[")
 
 
@@ -42,15 +44,16 @@ def big(reason: str) -> dict[str, str]:
 
 
 def _normal(path: str) -> str:
+    """One spelling per path: ``./src``, ``src/`` and ``src//`` are all ``src``."""
     text = str(path).strip().replace("\\", "/")
-    while text.startswith("./"):
-        text = text[2:]
-    return text.removesuffix("/**").rstrip("/")
+    return posixpath.normpath(text) if text else ""
 
 
 def _is_doc(path: str) -> bool:
     lowered = path.lower()
-    return bool(_DOC_FOLDERS & set(lowered.split("/")[:-1])) or lowered.endswith(_DOC_SUFFIXES)
+    return lowered.endswith(_DOC_SUFFIXES) or (
+        "docs" in lowered.split("/")[:-1] and lowered.endswith(_DOCS_ASSETS)
+    )
 
 
 def _is_built(path: str, built: Sequence[str]) -> bool:
@@ -87,14 +90,18 @@ def plan_size(
     folders: Collection[str] = (),
 ) -> dict[str, str]:
     """The size a plan promises. ``folders`` are the entries that are folders on disk."""
-    entries = list(dict.fromkeys(_normal(f) for f in files))
+    raw = [str(f).strip().replace("\\", "/") for f in files]
+    on_disk = {_normal(f) for f in folders}
+    # A trailing slash says "this folder", also for one that does not exist yet.
+    on_disk |= {_normal(f) for f in raw if f.endswith("/")}
+    entries = list(dict.fromkeys(_normal(f) for f in raw))
     if not entries:
         return big("Big: the plan names no files.")
     named = []
     for entry in entries:
-        if _is_built(entry, built) and protected_reason(entry, extra) is None:
+        if _is_built(entry.removesuffix("/**"), built) and protected_reason(entry, extra) is None:
             continue
-        if _unknown(entry, folders):
+        if _unknown(entry, on_disk):
             return big(f"Big: '{entry}' does not name one file.")
         named.append(entry)
     return _files_size(named, extra)
@@ -110,7 +117,7 @@ def change_size(
     """The size of the real change, against the files the approved plan named."""
     if not changes:
         return big("Big: no changed files were found to measure.")
-    entries = [_normal(p) for p in planned]
+    entries = [_normal(p).removesuffix("/**") for p in planned]
 
     def in_plan(path: str) -> bool:
         return any(path == e or path.startswith(f"{e}/") for e in entries)

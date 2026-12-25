@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
+from agentplane.services import work_size
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import settings
 from tests.plan_parts import plain_parts, plain_risks
 from tests.services.test_workflow_service import (
@@ -119,3 +120,36 @@ def test_a_change_that_cannot_be_measured_is_big_and_is_still_handed_in(
 
     assert result["size"]["size"] == "big"
     assert result["task"]["state"] == "in_review"
+
+
+def test_a_refused_second_plan_does_not_set_the_size(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    _root, wf = project
+    task_id = str(wf.create_task("Change a", "Desc")["task_id"])
+    wf.assign_task(
+        task_id, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
+    )
+    refused = wf.submit_plan(
+        task_id,
+        "ap-core",
+        summary="",
+        steps=[],
+        inputs=[],
+        outputs=[],
+        test_plan=[],
+        files_to_touch=["src/a.py"],
+    )
+    assert refused["validation"]["valid"] is False
+    assert wf.get_task(task_id)["size"] is None
+
+
+@pytest.mark.parametrize("entry", ["src/**", "./src", "src/"])
+def test_a_whole_folder_in_a_plan_is_big(project: tuple[Path, WorkflowEngine], entry: str) -> None:
+    root, _wf = project
+    state = root / ".agentplane"
+    plan = {"status": "pending_approval", "files_to_touch": [entry]}
+    with read_connection(state) as conn:
+        answer = work_size.of_plan(state, conn, [plan])
+    assert answer is not None
+    assert answer["size"] == "big"
