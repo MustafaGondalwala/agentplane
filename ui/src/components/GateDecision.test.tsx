@@ -20,7 +20,7 @@ describe("GateDecision blocked approval", () => {
       />,
       view,
     );
-    const approve = [...view.querySelectorAll("button")].find((b) => b.textContent === "Approve Gate 2")!;
+    const approve = [...view.querySelectorAll("button")].find((b) => b.textContent === "Approve")!;
     expect(approve.disabled).toBe(true);
     expect(view.querySelector(`#${approve.getAttribute("aria-describedby")}`)?.textContent).toContain("#4 is a draft");
   });
@@ -41,8 +41,8 @@ describe("GateDecision blocked approval", () => {
       view,
     );
     const names = [...view.querySelectorAll("button")].map((b) => b.textContent);
-    expect(names).toEqual(["Approve plan 2", "Ask for changes", "Reject Gate 1"]);
-    expect(view.querySelector("details button")?.textContent).toBe("Reject Gate 1");
+    expect(names).toEqual(["Approve plan 2", "Ask for changes", "Reject"]);
+    expect(view.querySelector("details button")?.textContent).toBe("Reject");
     expect(view.textContent).toContain("Big: 6 files outside tests and docs, over 5.");
   });
 });

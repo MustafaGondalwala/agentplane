@@ -11,6 +11,22 @@
   font-size: var(--t-sm);
 }
 
+.task-held {
+  border-left: 4px solid var(--warn);
+}
+
+.task-held dt {
+  margin-top: var(--sp-8);
+  color: var(--text-muted);
+  font-size: var(--t-sm);
+}
+
+.task-held dl,
+.task-held dd,
+.task-held p {
+  margin: 0;
+}
+
 .task-size {
   color: var(--text-muted);
 }

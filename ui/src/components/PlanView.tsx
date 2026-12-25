@@ -9,32 +9,26 @@ const PARTS: Array<[keyof PlanParts, string]> = [
   ["not_included", "Not included"],
 ];
 
-/** What the waiting plan adds to what was approved before. */
+/** What the waiting plan changes against what was approved before. */
 export function PlanAdds({ changes }: { changes: PlanChanges }) {
+  const rows = [
+    ...changes.added.map((text) => ({ word: "Added", text })),
+    ...changes.removed.map((text) => ({ word: "Removed", text })),
+  ];
   return (
     <section class="card task-changes" aria-labelledby="changes-heading">
-      <h2 id="changes-heading">What this plan adds to what you approved</h2>
-      {changes.files.length === 0 && changes.steps.length === 0 ? <p>No new file and no new step.</p> : null}
-      {changes.files.length > 0 ? (
-        <>
-          <p>New files:</p>
-          <ul>
-            {changes.files.map((file) => (
-              <li key={file} class="mono">{file}</li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-      {changes.steps.length > 0 ? (
-        <>
-          <p>New steps:</p>
-          <ul>
-            {changes.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ul>
-        </>
-      ) : null}
+      <h2 id="changes-heading">What changed since you approved {changes.since ? `plan ${changes.since}` : "the plan"}</h2>
+      {rows.length === 0 ? (
+        <p>Nothing was added or removed: the files, steps and checks are the same.</p>
+      ) : (
+        <ul>
+          {rows.map(({ word, text }) => (
+            <li key={`${word} ${text}`}>
+              <strong>{word}:</strong> {text}
+            </li>
+          ))}
+        </ul>
+      )}
       <p class="muted">Worked out from the plans, not written by an agent.</p>
     </section>
   );

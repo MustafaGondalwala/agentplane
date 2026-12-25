@@ -2,14 +2,14 @@ import { useState } from "preact/hooks";
 import { decideGate, linkPullRequest, loadPulls, loadTask } from "../api/client";
 import type { LoadPhase, PullRequestRecords, TaskDetail } from "../api/types";
 import { useRead } from "../api/useRead";
-import { GateDecision } from "../components/GateDecision";
+import { expectedHead, GateDecision } from "../components/GateDecision";
 import { PageHeader } from "../components/PageHeader";
 import { PlanAdds, PlanView, ShownLessons } from "../components/PlanView";
 import { Decisions, EarlierOwners, EarlierPlans } from "../components/TaskHistory";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
 import { TaskUsagePanel } from "../components/TaskUsage";
-import { formatTime, projectHref, requestId } from "../format";
+import { formatTime, projectHref, requestId, shortSha } from "../format";
 import { stageName } from "../model/board";
 import { blocked, currentPlan, planChanges, turnSentence } from "../model/task";
 import { useProject } from "../project-context";
@@ -74,6 +74,7 @@ export function TaskView({
   const plan = detail ? currentPlan(detail.plans) : null;
   const changes = detail ? planChanges(detail.plans) : null;
   const holds = gate === 2 && task ? blocked(pulls, task.assignee, task.qa_agent) : [];
+  const head = gate === 2 ? expectedHead(pulls) : null;
   const heldByRecords = (pulls?.gate2_blockers.length ?? 0) > 0;
   const sentence = detail ? turnSentence(detail, holds.length > 0, now) : "This page shows one task.";
   // With nothing to decide, the server's line names who acts (review, a blocked task).
@@ -100,10 +101,10 @@ export function TaskView({
           ) : null}
           <p class="cluster">
             <StatusPill tone={task.state === "blocked" ? "warn" : task.state === "done" ? "ok" : "neutral"}>
-              {stageName(task.state)}
+              {gate === 1 ? "Plan review" : gate === 2 ? "Result review" : stageName(task.state)}
             </StatusPill>
             <span class="muted">
-              {task.module || "no module"} · {task.assignee || "unassigned"}
+              {[task.module, task.assignee || "unassigned"].filter(Boolean).join(" · ")}
             </span>
           </p>
           {detail.for_you ? (
@@ -131,7 +132,7 @@ export function TaskView({
                 rejected: "Reject",
               }}
               size={detail.size}
-              blockedReason={holds.length > 0 ? holds.map((hold) => `Why: ${hold.why}. ${hold.who}`).join(" ") : null}
+              holds={holds}
               records={gate === 2 ? pulls : null}
               recordsPhase={gate === 2 ? pullsPhase : "unused"}
               onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
@@ -152,6 +153,7 @@ export function TaskView({
               asOf={pullsAsOf}
               onRetry={onRetryPulls}
               onLink={onLink}
+              sayWhy={gate !== 2}
             />
           ) : null}
           {plan ? <PlanView plan={plan} /> : <p>No plan has been submitted.</p>}
@@ -166,6 +168,7 @@ export function TaskView({
               task {task.task_id}
               {pending ? ` · gate ${pending.gate_id}` : ""}
               {pending?.requested_at ? ` · requested ${formatTime(pending.requested_at)}` : ""}
+              {head ? ` · approval is checked against version ${shortSha(head)}` : ""}
             </p>
           </details>
         </div>
