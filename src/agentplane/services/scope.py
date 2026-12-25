@@ -610,10 +610,11 @@ def check_submission(
             may_see = author == agent_id or is_moderator(conn, author)
             approved_at, baseline = repo.first_approval(conn, task_id)
             others = repo.approved_plans_of_other_tasks(conn, task_id)
+            planned = repo.approved_files(conn, task_id)
             pulls = pulls_repo.list_for_task(conn, task_id)
     except DatabaseNotFoundError:
         return None, None
-    entries = [str(p) for p in approved[-1]["files_to_touch"] if str(p).strip()]
+    entries = [p for p in planned if p.strip()]
     names = [str(p) for p in reported if str(p).strip()]
     repo_root = state_dir.absolute().parent
 

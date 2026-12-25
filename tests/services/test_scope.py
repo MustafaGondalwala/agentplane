@@ -262,7 +262,7 @@ def test_a_name_with_spaces_is_kept(tmp_path: Path, entry: str) -> None:
     repo = _project(tmp_path)
     _write(repo, "docs/my notes.md")
     flow, tid = _task(repo)
-    assert _plan(flow, tid, [entry])["gate"] is not None
+    assert _plan(flow, tid, [*PLAN, entry])["gate"] is not None
 
 
 def test_only_the_assignee_widens_a_plan(tmp_path: Path) -> None:
@@ -950,3 +950,14 @@ def test_work_committed_on_develop_in_the_repository_is_counted(tmp_path: Path) 
     _write(repo, "src/b.py")
     _commit_all(repo, "straight to develop")
     assert "src/b.py" in _refused(flow, tid, [])
+
+
+def test_a_narrower_fix_plan_keeps_the_earlier_files(tmp_path: Path) -> None:
+    repo = _project(tmp_path)
+    flow, tid = _task(repo)
+    fix = _plan(flow, tid, ["src/b.py"])
+    done = flow.decide_gate(fix["gate"]["gate_id"], decision="approved")["task"]
+    assert done["owned_paths"] == [*PLAN, "src/b.py"]
+    _write(repo, "src/a.py")
+    _write(repo, "src/b.py")
+    assert _submit(flow, tid, ["src/a.py", "src/b.py"])["task"]["state"] == "in_review"

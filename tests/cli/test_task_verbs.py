@@ -86,7 +86,16 @@ def _plan_args(task_id: str) -> list[str]:
 
 def _planned_task(repo: Path, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
     rc, task = _run(
-        repo, capsys, "--as", "master", "task", "create", "--for-you", FOR_YOU, "--title", "T"
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
     )
     assert rc == 0, task
     tid = task["task_id"]
@@ -172,13 +181,31 @@ def test_task_runs_from_create_to_final_gate(
 def test_write_verbs_need_an_identity_and_valid_json(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rc, err = _run(repo, capsys, "task", "create", "--for-you", FOR_YOU, "--title", "T")
+    rc, err = _run(
+        repo,
+        capsys,
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert rc == 1
     assert "identity required" in err["message"]
 
     monkeypatch.setattr(sys, "stdin", io.StringIO())
     rc, err = _run(
-        repo, capsys, "--as", "human", "task", "create", "--for-you", FOR_YOU, "--title", "T"
+        repo,
+        capsys,
+        "--as",
+        "human",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
     )
     assert err["code"] == "forbidden"
 
@@ -290,7 +317,16 @@ def test_the_next_line_tells_the_master_about_a_shared_file(
 ) -> None:
     first, _ = _planned_task(repo, capsys)
     rc, task = _run(
-        repo, capsys, "--as", "master", "task", "create", "--for-you", FOR_YOU, "--title", "Second"
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "Second",
     )
     assert rc == 0, task
     tid = task["task_id"]
@@ -333,7 +369,16 @@ def test_submit_plan_without_the_parts_is_refused_and_names_the_missing_part(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rc, task = _run(
-        repo, capsys, "--as", "master", "task", "create", "--for-you", FOR_YOU, "--title", "T"
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
     )
     assert rc == 0, task
     tid = task["task_id"]
@@ -356,6 +401,42 @@ def test_submit_plan_with_the_parts_opens_gate_1(
 
 def test_create_without_for_you_is_refused(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for extra in ([], ["--for-you", "It edits serve.py."]):
-        rc, err = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T", *extra)
+        rc, err = _run(
+            repo,
+            capsys,
+            "--as",
+            "master",
+            "task",
+            "create",
+            "--title",
+            "T",
+            *extra,
+        )
         assert rc == 1
         assert "For you" in err["message"]
+
+
+def test_a_repeated_files_flag_keeps_every_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, task = _run(
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid), "--files", "changes/x.md")
+    assert rc == 0, out
+    assert out["plan"]["files_to_touch"] == ["src/a.py", "changes/x.md"]
