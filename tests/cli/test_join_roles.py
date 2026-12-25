@@ -132,3 +132,21 @@ def test_the_master_may_decide_small_work_only() -> None:
     assert "merge it if set to" in prompt
     assert "never big work or your own" in prompt
     assert len(prompt) < 4600
+
+
+@pytest.mark.parametrize(
+    "duty",
+    [
+        "Brainstorm it with the human",
+        "one recommendation",
+        "plan in five parts",
+        "with its size and wait for their yes",
+        "try the change yourself",
+        "`agentplane --as alice knowledge queue`",
+        "Never your own",
+        "one list of what the human must click",
+        '"I suggest next: <step>"',
+    ],
+)
+def test_the_master_prompt_holds_each_duty(duty: str) -> None:
+    assert duty in _prompt("master")

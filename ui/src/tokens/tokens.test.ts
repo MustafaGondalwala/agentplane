@@ -59,7 +59,7 @@ describe("design-system.md §2 token parity", () => {
 
   it("matches every colour token in design-system.md §2.1 (light and dark)", () => {
     const docColors = parseColorTable(designSystemMd);
-    expect(docColors.length).toBe(45);
+    expect(docColors.length).toBe(49);
 
     const lightKeys = Object.keys(TOKENS.color.light);
     const darkKeys = Object.keys(TOKENS.color.dark);
@@ -124,6 +124,9 @@ describe.each(["light", "dark"] as const)("contrast, %s", (theme) => {
       ["--text-muted", "--accent-tint"],
       ["--on-accent", "--accent"],
       ["--on-accent", "--accent-hover"],
+      ["--on-accent", "--accent-pressed"],
+      ["--message-text", "--message-bg"],
+      ["--text", "--surface-raised"],
       ["--on-accent", "--danger-fill"],
       ["--accent-text", "--bg"],
       ["--accent-text", "--surface"],

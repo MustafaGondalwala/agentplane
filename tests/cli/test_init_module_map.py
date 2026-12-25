@@ -151,7 +151,7 @@ def test_interactive_init_asks_once_for_client_files_and_the_map(
     repo = _project(tmp_path)
     (repo / ".claude").mkdir()
     result = _run(["init", "--no-autostart", "--id", "recipes", str(repo)], tmp_path, repo, capsys)
-    later = ("search index", "who may do what")
+    later = ("who may do what",)
     asked = [p for p in prompts if not any(text in p for text in later)]
     assert [p for p in asked if "modules.toml" in p] == asked and len(asked) == 1
     assert result["modules"]["written"] is True

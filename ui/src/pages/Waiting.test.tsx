@@ -103,9 +103,9 @@ describe("Home attention", () => {
     const view = document.body.appendChild(document.createElement("div"));
     render(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} now={NOW} />, view);
 
-    const items = [...view.querySelectorAll("#attention-heading + ul > li")].map((li) => li.textContent ?? "");
+    const items = [...view.querySelectorAll("[aria-labelledby=attention-heading] li")].map((li) => li.textContent ?? "");
     expect(items).toHaveLength(4);
-    expect(items[0]).toContain("Plan approval: old · project core · waiting 4 days");
+    expect(items[0]).toMatch(/core.*Plan approval: old.*waiting 4 days/);
     expect(items[1]).toContain("waiting 5 hours");
     expect(items[2]).toContain("waiting 3 minutes");
     expect(items[3]).not.toContain("waiting");
@@ -159,9 +159,9 @@ describe("Task page", () => {
     });
 
   it.each([
-    ["plan_review", "plan_approval", FOUR_DAYS, "Gate 1 · waiting 4 days"],
-    ["final_gate", "final_go_ahead", FIVE_HOURS, "Gate 2 · waiting 5 hours"],
-    ["plan_review", "plan_approval", THREE_MINUTES, "Gate 1 · waiting 3 minutes"],
+    ["plan_review", "plan_approval", FOUR_DAYS, "It has waited 4 days."],
+    ["final_gate", "final_go_ahead", FIVE_HOURS, "It has waited 5 hours."],
+    ["plan_review", "plan_approval", THREE_MINUTES, "It has waited 3 minutes."],
   ])("a task in %s says how long its gate has waited", (state, gate, since, words) => {
     expect(shown(mountTask(atGate(state, gate, since)))).toContain(words);
   });
@@ -170,7 +170,9 @@ describe("Task page", () => {
     const view = mountTask(atGate("plan_review", "plan_approval", FOUR_DAYS));
     expect(shown(view)).not.toContain("task_1");
     expect(shown(view)).not.toContain("gate_1");
-    expect(view.querySelector("details")!.textContent).toContain("task task_1 · gate gate_1");
+    const details = [...view.querySelectorAll("details")].pop()!;
+    expect(details.querySelector("summary")!.textContent).toBe("Details");
+    expect(details.textContent).toContain("task task_1 · gate gate_1");
   });
 
   it("shows no waiting time when no decision waits", () => {

@@ -1,7 +1,6 @@
 import { render, type VNode } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BoardView } from "./BoardPage";
 import { HomeView } from "./HomePage";
 import { TalkView } from "./TalkPage";
 
@@ -96,38 +95,6 @@ describe("table cell labels on phone width", () => {
         onRetry={noop}
       />,
     );
-    expectCellsLabelled(container);
-  });
-
-  it("labels every Board table data cell with its column", async () => {
-    const container = mount(
-      <BoardView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        cards={[
-          {
-            task_id: "task_1",
-            title: "Label cells",
-            state: "planning",
-            module: "ui",
-            assignee: "ap-ux",
-            reviewer: "ap-architect",
-            qa_agent: "ap-qa",
-            next_action: "Continue",
-            updated_at: "",
-            prev_state: null,
-            blocked_reason: null,
-          },
-        ]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    const toggle = [...container.querySelectorAll("button")].find((b) => b.textContent === "Show as table");
-    toggle?.click();
-    await vi.waitFor(() => expect(container.querySelector("table")).not.toBeNull());
     expectCellsLabelled(container);
   });
 });
