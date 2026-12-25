@@ -627,3 +627,24 @@ ul.stack > li > a:hover {
   padding-inline: var(--sp-12);
   white-space: nowrap;
 }
+
+/* The old task page is loose lines: keep them close, and make the decision the one box that stands out. */
+.shell-main > .stack > p,
+.shell-main > .stack > details {
+  margin: 0;
+}
+
+section[aria-labelledby="gate-decision-heading"] {
+  gap: var(--sp-8);
+  padding: var(--sp-20) var(--sp-24);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-raised);
+}
+
+section[aria-labelledby="gate-decision-heading"] h2,
+section[aria-labelledby="gate-decision-heading"] p {
+  margin: 0;
+}
