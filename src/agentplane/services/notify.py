@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import platform
 import re
+import sqlite3
 import subprocess
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -18,7 +20,9 @@ __all__ = ["DesktopNotify", "clean_text", "desktop_allowed"]
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _MAX = 120
+_READ_ERRORS = (OSError, sqlite3.Error, ValueError, RuntimeError)
 NotifyFn = Callable[[str, str], None]
+log = logging.getLogger(__name__)
 
 
 def clean_text(value: str, *, limit: int = _MAX) -> str:
@@ -58,7 +62,14 @@ def _osascript(title: str, body: str) -> None:
     )
 
 
-def _items(state_dir: Path) -> list[tuple[str, str, str]]:
+def _task_title(conn: sqlite3.Connection, task_id: object) -> str:
+    task = workflow_repo.get_task(conn, str(task_id))
+    if task and task.get("title"):
+        return str(task["title"])
+    return str(task_id)
+
+
+def _items(state_dir: Path, project_name: str) -> list[tuple[str, str, str]]:
     """Pending gates and open questions to the human, as (id, title, body)."""
     if not database_file(state_dir).exists():
         return []
@@ -68,16 +79,18 @@ def _items(state_dir: Path) -> list[tuple[str, str, str]]:
             return []
         for gate in workflow_repo.pending_gates(conn, gate_type=None):
             plan = gate.get("gate_type") == "plan_approval"
-            kind = "Plan to approve" if plan else "Final approval"
-            body = f"{kind}: {gate.get('task_id')}"
-            found.append((f"gate:{gate['gate_id']}", "agentplane", body))
+            kind = "Plan to approve" if plan else "Result to approve"
+            body = f"{kind}: {_task_title(conn, gate.get('task_id'))}"
+            found.append((f"gate:{gate['gate_id']}", project_name, body))
         for thread in talk_repo.open_threads(conn):
             if thread.get("to_agent") == "human":
+                who = thread.get("from_agent") or "a chat"
+                subject = thread.get("subject") or ""
                 found.append(
                     (
                         f"thread:{thread['thread_id']}",
-                        "agentplane",
-                        f"Question for you: {thread.get('subject') or ''}",
+                        project_name,
+                        f"Question from {who}: {subject}",
                     )
                 )
     return found
@@ -89,20 +102,34 @@ class DesktopNotify:
     def __init__(self, *, notify: NotifyFn | None = None) -> None:
         self._notify = notify or _osascript
         self._seen: dict[str, set[str]] = {}
+        self._logged: set[str] = set()
 
-    def tick(self, projects: Iterable[tuple[str, Path]]) -> list[dict[str, Any]]:
+    def tick(self, projects: Iterable[tuple[str, str, Path]]) -> list[dict[str, Any]]:
         announced: list[dict[str, Any]] = []
-        for project_id, state_dir in projects:
-            current = _items(state_dir)
+        for project_id, project_name, state_dir in projects:
+            try:
+                current = _items(state_dir, project_name)
+            except _READ_ERRORS as exc:
+                if project_id not in self._logged:
+                    self._logged.add(project_id)
+                    log.warning("notify skips project %s: %s", project_id, exc)
+                continue
             ids = {item[0] for item in current}
             known = self._seen.get(project_id)
             if known is None:
+                # First successful read: remember what already waited, announce nothing.
                 self._seen[project_id] = ids
                 continue
             for item_id, title, body in current:
                 if item_id in known:
                     continue
-                self._notify(clean_text(title), clean_text(body))
+                try:
+                    self._notify(clean_text(title), clean_text(body))
+                except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                    if project_id not in self._logged:
+                        self._logged.add(project_id)
+                        log.warning("notify send failed for %s: %s", project_id, exc)
+                    continue
                 announced.append({"project": project_id, "id": item_id, "body": clean_text(body)})
             known.update(ids)
         return announced

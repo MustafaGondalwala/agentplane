@@ -82,7 +82,7 @@ export function AppShell({
           setWaiting(scoped ? waitingItems(scoped).length : 0);
         })
         .catch(() => {
-          if (!cancelled) setWaiting(0);
+          // Keep the last count: a failed read must not flash the number away.
         });
     };
     read();

@@ -178,3 +178,51 @@ def test_scheduler_notifies_only_when_desktop_notify_is_wired(tmp_path: Path) ->
     quiet = DaemonScheduler(config_path=cfg, clock=Clock())
     quiet.tick_once()
     assert sent
+
+
+def test_scheduler_thread_survives_an_unreadable_project(tmp_path: Path) -> None:
+    import sqlite3
+    import time
+
+    from agentplane.services.notify import DesktopNotify
+
+    cfg = tmp_path / "config.toml"
+    good = tmp_path / "good"
+    bad = tmp_path / "bad"
+    for repo, pid in ((good, "good"), (bad, "bad")):
+        (repo / ".agentplane").mkdir(parents=True)
+        with write_connection(repo / ".agentplane") as conn:
+            agents_repo.upsert_agent(
+                conn,
+                agent_id="dev",
+                role="coding",
+                tier="lead",
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=START.isoformat(),
+            )
+        add_project(repo, project_id=pid, config_path=cfg)
+    db = bad / ".agentplane" / "plane.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA user_version = 99")
+        conn.commit()
+
+    sent: list[tuple[str, str]] = []
+    notify = DesktopNotify(notify=lambda title, body: sent.append((title, body)))
+    sched = DaemonScheduler(config_path=cfg, interval_s=0.1, clock=Clock(), desktop_notify=notify)
+    sched.start()
+    try:
+        time.sleep(0.4)
+        assert sched._thread is not None and sched._thread.is_alive()
+        Talk(good / ".agentplane", knowledge=_NullKnowledge(), clock=Clock()).ask(
+            "dev", "human", "Please look"
+        )
+        time.sleep(0.4)
+        assert sched._thread is not None and sched._thread.is_alive()
+        assert sent
+    finally:
+        sched.stop()

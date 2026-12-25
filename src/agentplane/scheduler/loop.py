@@ -136,7 +136,7 @@ class DaemonScheduler:
                 summary["projects"][rec.id] = {"error": str(exc)}
         if self._desktop_notify is not None:
             self._desktop_notify.tick(
-                (rec.id, rec.state_dir) for rec in list_projects(self._config_path)
+                (rec.id, rec.name, rec.state_dir) for rec in list_projects(self._config_path)
             )
         return summary
 
