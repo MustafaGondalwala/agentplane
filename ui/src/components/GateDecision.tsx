@@ -1,11 +1,11 @@
 import { useState } from "preact/hooks";
-import type { GateDecisionName, LoadPhase, PullRequestRecords } from "../api/types";
+import type { GateDecisionName, LoadPhase, PullRequestRecords, WorkSize } from "../api/types";
 import { shortSha } from "../format";
 import { Dialog } from "./Dialog";
 
-const CHOICES: Array<{ decision: GateDecisionName; label: string; tone: "primary" | "danger"; note: "required" | "optional" }> = [
+const CHOICES: Array<{ decision: GateDecisionName; label: string; tone: "primary" | "secondary" | "danger"; note: "required" | "optional" }> = [
   { decision: "approved", label: "Approve", tone: "primary", note: "optional" },
-  { decision: "changes_requested", label: "Request changes", tone: "danger", note: "required" },
+  { decision: "changes_requested", label: "Request changes", tone: "secondary", note: "required" },
   { decision: "rejected", label: "Reject", tone: "danger", note: "required" },
 ];
 
@@ -23,6 +23,10 @@ export function GateDecision({
   records,
   recordsPhase,
   onDecide,
+  labels = {},
+  size = null,
+  heading,
+  blockedReason,
 }: {
   projectName: string;
   taskTitle: string;
@@ -30,6 +34,14 @@ export function GateDecision({
   records: PullRequestRecords | null;
   recordsPhase: LoadPhase | "unused";
   onDecide: (decision: GateDecisionName, note: string, expectedHeadSha: string | null) => Promise<void>;
+  /** Plain words for the buttons; a button without one reads "<action> Gate N". */
+  labels?: Partial<Record<GateDecisionName, string>>;
+  /** The work size and why, shown where the decision is made. */
+  size?: WorkSize | null;
+  /** The question above the buttons; without one it names the gate. */
+  heading?: string;
+  /** Why approval is blocked, in plain words, instead of the server's blockers. */
+  blockedReason?: string | null;
 }) {
   const [choice, setChoice] = useState<(typeof CHOICES)[number] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,43 +57,51 @@ export function GateDecision({
   const head = expectedHead(records);
   const reasonId = `gate-${gate}-reason`;
 
+  const name = (item: (typeof CHOICES)[number]) => labels[item.decision] ?? `${item.label} Gate ${gate}`;
+  const button = (item: (typeof CHOICES)[number]) => (
+    <button
+      key={item.decision}
+      type="button"
+      class={`btn btn--${item.tone}`}
+      disabled={unknown || (item.decision === "approved" && approveReason !== null)}
+      aria-describedby={item.decision === "approved" && approveReason && gate === 2 ? reasonId : undefined}
+      onClick={() => {
+        setError(null);
+        setChoice(item);
+      }}
+    >
+      {name(item)}
+    </button>
+  );
+
   return (
     <section class="stack" aria-labelledby="gate-decision-heading">
       <h2 id="gate-decision-heading">
-        {gate === 1 ? "Gate 1" : "Gate 2"} · waiting for your decision
+        {heading ?? `Gate ${gate} · waiting for your decision`}
       </h2>
-      <p class="muted">
-        Project {projectName}. The approve button stays visible when it cannot be used.
-        {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
-      </p>
+      {heading ? null : (
+        <p class="muted">
+          Project {projectName}. The approve button stays visible when it cannot be used.
+          {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
+        </p>
+      )}
+      {heading && head ? <p class="muted">Approval is checked against version {shortSha(head)}.</p> : null}
       {noPrs ? <p class="muted">No pull request is linked to this task.</p> : null}
-      {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {approveReason}</p> : null}
+      {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {blockedReason ?? approveReason}</p> : null}
+      {size ? <p class="task-size">{size.reason}</p> : null}
       <div class="cluster">
-        {CHOICES.map((item) => {
-          const disabled = unknown || (item.decision === "approved" && approveReason !== null);
-          return (
-            <button
-              key={item.decision}
-              type="button"
-              class={item.tone === "danger" ? "btn btn--danger" : "btn btn--primary"}
-              disabled={disabled}
-              aria-describedby={item.decision === "approved" && approveReason && gate === 2 ? reasonId : undefined}
-              onClick={() => {
-                setError(null);
-                setChoice(item);
-              }}
-            >
-              {item.label} Gate {gate}
-            </button>
-          );
-        })}
+        {CHOICES.filter((item) => item.decision !== "rejected").map(button)}
+        <details class="task-stop">
+          <summary>Or stop this work</summary>
+          {CHOICES.filter((item) => item.decision === "rejected").map(button)}
+        </details>
       </div>
       {choice ? (
         <Dialog
-          title={`${choice.label} Gate ${gate}`}
-          description={`${choice.label} Gate ${gate} for “${taskTitle}” in ${projectName}.`}
-          confirmLabel={`${choice.label} Gate ${gate}`}
-          tone={choice.tone}
+          title={name(choice)}
+          description={`${name(choice)} for “${taskTitle}” in ${projectName}.`}
+          confirmLabel={name(choice)}
+          tone={choice.tone === "secondary" ? "primary" : choice.tone}
           note={choice.note}
           error={error}
           pending={pending}

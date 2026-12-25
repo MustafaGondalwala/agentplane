@@ -1690,6 +1690,7 @@ class WorkflowEngine:
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
             task["size"] = work_size.of_task(self.state_dir, conn, task)
+            task["earlier_work"] = events_repo.previous_work(conn, task_id)
             return task
 
     def list_tasks(
