@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -65,6 +66,9 @@ _PAIR_HTML = """<!doctype html>
 """
 
 
+PID_HEADER = "X-Agentplane-Pid"
+
+
 class _DaemonHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -116,6 +120,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        if self.path.partition("?")[0] == "/v1/health":
+            # Lets ``serve --restart`` prove which process holds the port before a signal.
+            self.send_header(PID_HEADER, str(os.getpid()))
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)

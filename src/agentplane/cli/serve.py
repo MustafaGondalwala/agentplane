@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import http.client
 import os
 import secrets
 import shlex
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from agentplane.api.errors import ConfigUnreadableError
+from agentplane.api.server import PID_HEADER
 from agentplane.cli.project import (
     DEFAULT_PORT,
     config_blocked,
@@ -139,6 +141,22 @@ def read_daemon_pid(config_path: Path | None) -> int | None:
     return pid
 
 
+def _listener_pid(port: int) -> int | None:
+    """The pid the daemon on ``port`` names in its health answer, or None.
+
+    No token is sent: the listener is not yet known to be agentplane.
+    """
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+    try:
+        conn.request("GET", "/v1/health")
+        value = conn.getresponse().getheader(PID_HEADER)
+        return int(value) if value else None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+
+
 def _stop_for_restart(
     pid: int, port: int, config_path: Path | None, link_to: TextIO | None
 ) -> str | None:
@@ -150,11 +168,12 @@ def _stop_for_restart(
             f"nothing was stopped: --restart shows the new link only in a terminal. "
             f"next: run in a terminal: {command}"
         )
-    if not port_open(port):
-        # The pid may now belong to another program.
+    if _listener_pid(port) != pid:
+        # A stale pidfile may hold the pid of another program: no proof, no signal.
         return (
-            f"nothing was stopped: pid {pid} is recorded but nothing answers on port {port}. "
-            f"If that pid is not agentplane, remove {daemon_pid_path(config_path)}"
+            f"nothing was stopped: the listener on port {port} does not say it is pid {pid}, "
+            f"recorded in {daemon_pid_path(config_path)}. If that pid is your agentplane daemon, "
+            f"started by an older version, stop it yourself once: kill {pid}, then run: {command}"
         )
     for signum in (signal.SIGTERM, signal.SIGKILL):
         with contextlib.suppress(OSError):
@@ -165,7 +184,10 @@ def _stop_for_restart(
                 daemon_pid_path(config_path).unlink(missing_ok=True)
                 return None
             time.sleep(0.05)
-    return f"pid {pid} still answers on port {port}; no new daemon was started"
+        # SIGKILL only a pid that still proves to be the daemon.
+        if _listener_pid(port) != pid:
+            break
+    return f"port {port} did not close after stopping pid {pid}; no new daemon was started"
 
 
 def build_parser() -> argparse.ArgumentParser:

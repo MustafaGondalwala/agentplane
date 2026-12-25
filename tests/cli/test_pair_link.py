@@ -168,11 +168,34 @@ def test_restart_stops_nothing_when_the_recorded_pid_does_not_answer(tmp_path: P
             port=_free_port(), config_path=cfg, link_to=_Terminal(), restart=True
         )
         assert outcome["ok"] is False
-        assert "nothing answers" in outcome["detail"]
+        assert "nothing was stopped" in outcome["detail"]
         assert other.poll() is None
     finally:
         other.kill()
         other.wait()
+
+
+def test_restart_signals_nothing_when_another_program_holds_the_port(tmp_path: Path) -> None:
+    # A stale pidfile whose pid now belongs to another program, and any listener on the port.
+    cfg = tmp_path / "config.toml"
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        try:
+            (tmp_path / "daemon.pid").write_text(f"{other.pid}\n", encoding="utf-8")
+            outcome = start_detached(
+                port=int(listener.getsockname()[1]),
+                config_path=cfg,
+                link_to=_Terminal(),
+                restart=True,
+            )
+            assert outcome["ok"] is False
+            assert "nothing was stopped" in outcome["detail"]
+            assert other.poll() is None
+        finally:
+            other.kill()
+            other.wait()
 
 
 @pytest.mark.parametrize("extra", [[], ["--detach", "--rotate"]], ids=["foreground", "rotate"])
