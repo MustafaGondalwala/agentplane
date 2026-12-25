@@ -103,6 +103,17 @@ describe("Agents page", () => {
     expect(view.textContent).toContain("result waits for you");
   });
 
+  it("says when a busy agent was last active, and names the other states on a pill", () => {
+    const rows = MODEL.rows.map((row) => ({ ...row, last_activity_at: new Date(Date.now() - 120_000).toISOString() }));
+    const view = page({ model: { ...MODEL, rows } });
+
+    expect(view.querySelector(".agents-seen")?.textContent).toBe("active 2 min ago");
+    const pills = [...view.querySelectorAll(".agents-row summary .pill")].map((pill) => pill.textContent);
+    expect(pills).toContain("Not reachable");
+    expect(pills).toContain("Gone");
+    expect(pills).not.toContain("working");
+  });
+
   it("warns when two chats use one name", () => {
     expect(page().textContent).toContain("Two chats use the name free.");
   });

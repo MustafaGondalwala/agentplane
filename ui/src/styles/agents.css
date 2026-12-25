@@ -81,3 +81,8 @@
 .agents-card summary {
   min-height: var(--target-min, 44px);
 }
+
+.agents-about.agents-seen {
+  flex: 0 0 auto;
+  margin-left: auto;
+}

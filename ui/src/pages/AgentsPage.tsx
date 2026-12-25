@@ -9,17 +9,17 @@ import { Dialog } from "../components/Dialog";
 import { PageHeader } from "../components/PageHeader";
 import { ProtectedFiles } from "../components/ProtectedFiles";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
-import { formatTime, requestId } from "../format";
+import { ageBetween, formatTime, requestId } from "../format";
 import { agentsSentence, groupAgents, type AgentEntry, type AgentGroup } from "../model/agents";
 import { useProject } from "../project-context";
 import "../styles/agents.css";
 
 export type AgentAction = "nudge" | "alert" | "escalate" | "quarantine" | "release" | "remove" | "remove-old";
 
-const TONES: Record<string, "ok" | "warn" | "info" | "neutral"> = {
-  working: "ok",
-  waiting: "info",
-  "not reachable": "warn",
+const PILLS: Record<string, { tone: "info" | "warn" | "neutral"; word: string }> = {
+  waiting: { tone: "info", word: "Waiting" },
+  "not reachable": { tone: "warn", word: "Not reachable" },
+  gone: { tone: "neutral", word: "Gone" },
 };
 
 /** The actions that ask first, with the words of the question. */
@@ -34,6 +34,11 @@ const ASKS: Partial<Record<AgentAction, { title: (who: string) => string; about:
     note: "none",
   },
 };
+
+/** A busy row says when the agent last did something; its group already says it is working. */
+function lastActive(iso: string | null): string {
+  return iso ? `active ${ageBetween(iso)} ago` : "";
+}
 
 function AgentRow({
   found,
@@ -63,7 +68,11 @@ function AgentRow({
             {found.line}
           </span>
           {row.quarantined ? <StatusPill tone="danger">quarantined</StatusPill> : null}
-          <StatusPill tone={TONES[status] ?? "neutral"}>{status}</StatusPill>
+          {status === "working" ? (
+            <span class="agents-about agents-seen">{lastActive(row.last_activity_at)}</span>
+          ) : (
+            <StatusPill tone={PILLS[status]?.tone ?? "neutral"}>{PILLS[status]?.word ?? status}</StatusPill>
+          )}
         </summary>
         <div class="agents-detail">
           <p class="muted">
