@@ -1,7 +1,7 @@
 # Rules for agents in this repository
 
-1. Work in your own git worktree and branch. Never merge, never force-push, never commit to `main`.
-2. Only the human decides Gate 1 and Gate 2. No code before Gate 1.
+1. Work in your own git worktree and branch. Never merge (except the master, as rule 2 allows), never force-push, never commit to `main`.
+2. The human decides Gate 1 and Gate 2. One exception: where the human has set the project's master permission to approve, the master may decide both gates of small work that passes every check in code, and where it is set to approve and merge, it may merge that work. Big work and the master's own work stay with the human. No code before Gate 1.
 3. Answer every ask at once, with the answer or `working` and an ETA.
 4. Python standard library only at runtime. Dependencies point inward: `domain`, then `storage`, then `services`, then the interfaces.
 5. Every behaviour change ships with tests. Before review: `uv run ruff check src tests`, `uv run ruff format --check src tests`, `uv run mypy`, `uv run pytest --cov` (85% or more).

@@ -126,6 +126,20 @@ def test_the_master_prompt_writes_for_you_and_leaves_shared_rules_out() -> None:
         assert rule not in command
 
 
+def test_the_master_may_decide_small_work_only() -> None:
+    prompt = _prompt("master")
+    assert "you may decide both gates of small work that passes every check in code" in prompt
+    assert "merge it if set to" in prompt
+    assert "never big work or your own" in prompt
+    assert len(prompt) <= 4450
+    long_ids = build_join_prompt(
+        project_id="abcdefghijklmnopqrst",
+        role="master",
+        agent_id="abcdefghijklmnopqrst",
+    )
+    assert len(long_ids) < 4600
+
+
 @pytest.mark.parametrize(
     "duty",
     [
