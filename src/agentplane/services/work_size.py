@@ -10,12 +10,12 @@ from typing import Any
 
 from agentplane.domain import protected, work_size
 from agentplane.domain.modules import ModuleMapError, parse_modules
-from agentplane.services.scope import line_changes
+from agentplane.services.scope import commit_changes, line_changes
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["of_change", "of_plan"]
+__all__ = ["of_change", "of_commit", "of_plan"]
 
 _LOG = logging.getLogger(__name__)
 
@@ -34,7 +34,11 @@ def _built_outputs(state_dir: Path) -> tuple[str, ...]:
 
 
 def of_plan(
-    state_dir: Path, conn: sqlite3.Connection, plans: Sequence[dict[str, Any]]
+    state_dir: Path,
+    conn: sqlite3.Connection,
+    plans: Sequence[dict[str, Any]],
+    *,
+    built_outputs: bool = True,
 ) -> dict[str, str] | None:
     """The size of all approved plans together; with none, of the waiting one, and it says so.
 
@@ -52,7 +56,7 @@ def of_plan(
     answer = work_size.plan_size(
         files,
         extra=_project_list(conn),
-        built=_built_outputs(state_dir),
+        built=_built_outputs(state_dir) if built_outputs else (),
         folders={f for f in spelled if f and (root / f).is_dir()},
     )
     if waiting:
@@ -84,3 +88,24 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         _LOG.warning("could not measure the change of %s: %s", task_id, exc)
         return unmeasured
+
+
+def of_commit(state_dir: Path, task_id: str, head: str) -> dict[str, str] | None:
+    """The size of what commit ``head`` changes, for a decision nobody else looks at.
+
+    Built outputs count like any file: the module map that names them is not the human's.
+    ``None`` when the change cannot be measured.
+    """
+    try:
+        with read_connection(state_dir) as conn:
+            planned = repo.approved_files(conn, task_id)
+            extra = _project_list(conn)
+        changes = commit_changes(state_dir.absolute().parent, head)
+        if changes is None:
+            return None
+        if not planned:
+            return work_size.big("Big: there is no approved plan to compare with.")
+        return work_size.change_size(changes, planned=planned, extra=extra)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        _LOG.warning("could not measure commit %s of %s: %s", head, task_id, exc)
+        return None

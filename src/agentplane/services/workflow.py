@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
@@ -273,6 +273,17 @@ def latest_verdicts(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
         payload = _loads_dict(raw)
         if payload.get("kind") and payload.get("verdict"):
             latest[str(payload["kind"])] = str(payload["verdict"])
+    return latest
+
+
+def review_records(conn: sqlite3.Connection, task_id: str) -> dict[str, dict[str, Any]]:
+    """The last record of each review kind since the work was last submitted."""
+    seq = repo.ready_for_review_seq(conn, task_id)
+    latest: dict[str, dict[str, Any]] = {}
+    for raw in repo.review_payloads_after(conn, task_id, seq):
+        payload = _loads_dict(raw)
+        if payload.get("kind"):
+            latest[str(payload["kind"])] = payload
     return latest
 
 
@@ -939,8 +950,13 @@ class WorkflowEngine:
         note: str = "",
         lease_ttl_sec: int = 1800,
         expected_head_sha: str | None = None,
+        guard: Callable[[sqlite3.Connection], None] | None = None,
+        record: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Record the human's decision on a pending gate.
+        """Record a decision on a pending gate: the human's, or the master's with a guard.
+
+        ``guard`` runs inside the write lock and raises to leave the gate as it is.
+        ``record`` is kept in the gate's payload.
 
         ``expected_head_sha`` is the pull request head the approver was shown. A Gate 2
         approval is refused when the linked head is no longer that commit.
@@ -964,6 +980,8 @@ class WorkflowEngine:
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"missing task for gate {gate_id}: {task_id}")
+            if guard is not None:
+                guard(conn)
             gate_type = gate["gate_type"]
             payload = gate["payload"] if isinstance(gate["payload"], dict) else {}
             task_state = str(task["state"])
@@ -996,8 +1014,9 @@ class WorkflowEngine:
                 decided_at=now,
             )
 
-            if baseline is not None:
-                repo.set_gate_payload(conn, gate_id, _dumps({**payload, "baseline": baseline}))
+            kept = {**(record or {}), **({"baseline": baseline} if baseline is not None else {})}
+            if kept:
+                repo.set_gate_payload(conn, gate_id, _dumps({**payload, **kept}))
 
             if gate_type == "plan_approval":
                 self._apply_plan_gate_decision(
@@ -1032,6 +1051,60 @@ class WorkflowEngine:
                 "gate": repo.get_gate(conn, gate_id),
                 "task": repo.get_task(conn, task_id),
             }
+
+    def send_back(self, gate_id: str, *, note: str, merged: bool) -> dict[str, Any]:
+        """Undo a master approval: a plan goes back to planning, a result back to work."""
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            gate = repo.get_gate(conn, gate_id)
+            if gate is None:
+                raise KeyError(f"unknown gate: {gate_id}")
+            payload = dict(gate["payload"] or {})
+            if not payload.get("by_master") or payload.get("sent_back"):
+                raise ValueError("only a master approval that still stands can be sent back")
+            task_id = str(gate["task_id"])
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            pulls = pulls_repo.list_for_task(conn, task_id)
+            if merged or any(p["state"] == "merged" for p in pulls):
+                raise ValueError("this work is already merged: it needs a revert pull request")
+            if task["state"] == "cancelled":
+                raise ValueError("the task is cancelled")
+            if gate["gate_type"] == "plan_approval":
+                if task["state"] == "done":
+                    raise ValueError("the work is done: send the result back instead")
+                repo.set_plan_status(conn, str(payload.get("plan_id")), "changes_requested")
+                repo.close_pending_gates(
+                    conn,
+                    task_id,
+                    status="replaced",
+                    decided_by=HUMAN,
+                    decision_note="the approved plan was sent back",
+                    decided_at=now,
+                )
+                state = "planning"
+            else:
+                state = "in_progress"
+            repo.set_task_state(conn, task_id, state, now=now)
+            repo.set_gate_payload(
+                conn, gate_id, _dumps({**payload, "sent_back": {"at": now, "note": note}})
+            )
+            self._recompute_goal_in_tx(conn, task["goal_id"], HUMAN, now=now)
+            what = "Plan" if state == "planning" else "Result"
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=HUMAN,
+                to_agent=task["assignee"] or master_address(conn),
+                kind="gate.changes_requested",
+                summary=f"{what} of {task_id} sent back: {note or 'no note'}",
+                now=now,
+                task_id=task_id,
+                payload={"gate_id": gate_id, "gate_type": gate["gate_type"], "note": note},
+            )
+            tickets.follow_task(conn, task_id, now=now)
+            return {"gate": repo.get_gate(conn, gate_id), "task": repo.get_task(conn, task_id)}
 
     def _apply_plan_gate_decision(
         self,
@@ -1453,7 +1526,7 @@ class WorkflowEngine:
                     "kind": kind,
                     "verdict": verdict,
                     "reviewer": reviewer,
-                    "head_sha": (head_sha or "").strip() if kind == "qa_test" else "",
+                    "head_sha": (head_sha or "").strip(),
                 },
             )
 

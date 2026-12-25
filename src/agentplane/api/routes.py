@@ -35,7 +35,7 @@ from agentplane.cli.project import (
     resolve_project,
 )
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, monitor, roster, usage
+from agentplane.services import bus, controller, master_gate, monitor, roster, usage
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack as context_pack
@@ -963,6 +963,10 @@ class ApiRouter:
     ) -> dict[str, Any]:
         if tail == ["gates"] and method == "GET":
             return {"gates": svc.pending_gates(gate_type=_first_qs(qs, "gate_type"))}
+        if len(tail) == 4 and tail[2:] == ["actions", "send-back"] and method == "POST":
+            if auth != "session":
+                raise ForbiddenError("sending an approval back needs a dashboard session")
+            return master_gate.send_back(svc, tail[1], str(body.get("note") or ""))
         if len(tail) == 4 and tail[2:] == ["actions", "decide"] and method == "POST":
             if auth != "session":
                 raise ForbiddenError("a gate decision needs a dashboard session")

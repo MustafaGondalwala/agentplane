@@ -26,7 +26,15 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["approval_baseline", "changed_files", "check_submission", "line_changes"]
+__all__ = [
+    "approval_baseline",
+    "changed_files",
+    "check_submission",
+    "commit_changes",
+    "is_on_main",
+    "line_changes",
+    "remote_pull_head",
+]
 
 log = logging.getLogger(__name__)
 
@@ -768,3 +776,50 @@ def check_submission(
             f"{', '.join(missing)}. Merged work is checked through its linked pull request."
         )
     return " ".join(warnings) or None, root
+
+
+def commit_changes(root: Path, head: str) -> list[Change] | None:
+    """Each file commit ``head`` changes since it left the main branch of ``origin``.
+
+    Committed work only, so it is the same whatever any checkout holds. ``None`` when
+    there is no such branch, the commit is not here, or git cannot say.
+    """
+    try:
+        bases = [ref for ref in _BASES if ref.startswith("origin/") and _commit(root, ref)]
+        if not bases or not _commit(root, head):
+            return None
+        base = (_git(root, "merge-base", bases[0], head, allow=(1,)) or "").strip()
+        if not base:
+            return None
+        span = ("--no-renames", "--relative", "-z", base, head, "--")
+        states = (_git(root, "diff", "--name-status", *span) or "").split("\0")
+        deleted = {
+            path for code, path in zip(states[::2], states[1::2], strict=False) if code == "D"
+        }
+        changes = []
+        for entry in (_git(root, "diff", "--numstat", *span) or "").split("\0"):
+            if entry:
+                added, removed, path = entry.split("\t", 2)
+                lines = None if added == "-" else int(added) + int(removed)
+                changes.append(Change(path, lines, path in deleted))
+        return changes
+    except (OSError, ValueError):
+        return None
+
+
+def remote_pull_head(root: Path, number: int) -> str | None:
+    """The head commit ``origin`` itself reports for pull request ``number``, if it can."""
+    try:
+        out = _git(root, "ls-remote", "origin", f"refs/pull/{int(number)}/head", allow=(1, 2, 128))
+    except (OSError, ValueError):
+        return None
+    words = (out or "").split()
+    return words[0] if words else None
+
+
+def is_on_main(root: Path, head: str) -> bool:
+    """True when ``head`` is already in a main branch this checkout knows."""
+    try:
+        return any(_commit(root, ref) and _behind(root, head, ref) for ref in _BASES)
+    except (OSError, ValueError):
+        return False

@@ -1,0 +1,253 @@
+"""The master approves a real task in a real repository, or the gate stays with the human."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services import master_gate
+from agentplane.services.pulls import PullService
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import workflow as repo
+from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
+
+NOW = "2026-12-06T10:00:00+00:00"
+
+
+def _git(root: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.local", "-c", "commit.gpgsign=false"]
+    command = ["git", "-C", str(root), *identity, *args]
+    done = subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
+    return done.stdout.strip()
+
+
+class Project:
+    """A repository with an ``origin``, one task and the four agents around it."""
+
+    def __init__(self, base: Path) -> None:
+        self.remote = base / "origin.git"
+        self.root = base / "work"
+        self.state = self.root / ".agentplane"
+        _git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        _git(base, "clone", "-q", str(self.remote), str(self.root))
+        _git(self.root, "checkout", "-q", "-b", "main")
+        self.write("src/app/a.py", "one\n")
+        self.write(".gitignore", ".agentplane/\n")
+        self.commit("start")
+        _git(self.root, "push", "-q", "-u", "origin", "main")
+        self.state.mkdir()
+        with write_connection(self.state) as conn:
+            for name, tier in (("boss", "master"), ("worker", "worker"), ("critic", "worker")):
+                self._agent(conn, name, tier)
+            self._agent(conn, "tester", "worker")
+            settings.set_setting(conn, "master.permission", "approve", now=NOW)
+        self.wf = WorkflowEngine(self.state)
+        self.pulls = PullService(self.state)
+
+    @staticmethod
+    def _agent(conn: Any, name: str, tier: str) -> None:
+        agents.upsert_agent(
+            conn,
+            agent_id=name,
+            role="coding",
+            tier=tier,
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=NOW,
+        )
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", message)
+        return _git(self.root, "rev-parse", "HEAD")
+
+    def publish(self, head: str) -> None:
+        """What the host does for a pull request: keep its head under its number."""
+        _git(self.root, "push", "-q", "-f", "origin", f"{head}:refs/pull/1/head")
+
+    def plan(self, files: list[str]) -> str:
+        task = self.wf.create_task("Change a", "d", for_you=FOR_YOU, created_by="boss")
+        task_id = str(task["task_id"])
+        self.wf.assign_task(
+            task_id, "worker", reviewer="critic", qa_agent="tester", assigned_by="boss"
+        )
+        planned = self.wf.submit_plan(
+            task_id,
+            "worker",
+            summary="change the one file",
+            steps=["change it"],
+            inputs=["src/app/a.py"],
+            outputs=["src/app/a.py"],
+            test_plan=["the tests pass"],
+            files_to_touch=files,
+            risks=plain_risks(),
+            parts=plain_parts(),
+        )
+        assert planned["gate"] is not None, planned["validation"]
+        return task_id
+
+    def hand_in(self, task_id: str, *, tested_by_hand: str = "tester") -> str:
+        _git(self.root, "checkout", "-q", "-b", "feat")
+        self.write("src/app/a.py", "one\ntwo\n")
+        head = self.commit("change")
+        self.publish(head)
+        self.wf.submit_work(
+            task_id,
+            "worker",
+            summary="done",
+            changed_files=["src/app/a.py"],
+            test_summary="pytest: 1 passed",
+            knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+        )
+        self.pulls.link(task_id, 1, by="worker", head_sha=head, state="ready")
+        for who, kind in (("critic", "code_review"), (tested_by_hand, "qa_test")):
+            self.wf.submit_review(
+                task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=head
+            )
+        self.pulls.link(task_id, 1, by="tester", ci="pass")
+        return head
+
+    def gates(self, task_id: str) -> list[dict[str, Any]]:
+        with read_connection(self.state) as conn:
+            return repo.gates_for_task(conn, task_id)
+
+    def task(self, task_id: str) -> dict[str, Any]:
+        with read_connection(self.state) as conn:
+            found = repo.get_task(conn, task_id)
+        assert found is not None
+        return found
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    return Project(tmp_path)
+
+
+def test_both_gates_are_recorded_as_the_masters(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    assert project.task(task_id)["state"] == "in_progress"
+
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+
+    assert project.task(task_id)["state"] == "done"
+    first, second = project.gates(task_id)
+    assert [first["decided_by"], second["decided_by"]] == ["boss", "boss"]
+    assert second["payload"]["head_sha"] == head
+
+
+def test_the_permission_switched_off_between_check_and_decision_stops_it(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    measure = master_gate._measure
+
+    def then_switch_off(*args: Any, **kwargs: Any) -> Any:
+        found = measure(*args, **kwargs)
+        with write_connection(project.state) as conn:
+            settings.set_setting(conn, "master.permission", "off", now=NOW)
+        return found
+
+    monkeypatch.setattr(master_gate, "_measure", then_switch_off)
+
+    with pytest.raises(ValueError, match="permission is off"):
+        master_gate.approve(project.wf, task_id, "boss")
+    assert project.gates(task_id)[0]["status"] == "pending"
+
+
+def test_a_head_that_moved_on_the_remote_keeps_the_gate(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    project.hand_in(task_id)
+    project.write("src/app/a.py", "one\ntwo\nmore\n")
+    project.publish(project.commit("pushed after the test"))
+
+    with pytest.raises(ValueError, match="could not be confirmed"):
+        master_gate.approve(project.wf, task_id, "boss")
+    assert project.gates(task_id)[-1]["status"] == "pending"
+
+
+def test_an_unplanned_file_in_the_tested_commit_is_big(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    project.write("src/app/test_extra.py", "x\n" * 500)
+    later = project.commit("after the hand-in")
+    project.publish(later)
+    project.pulls.link(task_id, 1, by="tester", head_sha=later, ci="pass")
+
+    gate = project.gates(task_id)[-1]
+    found = master_gate.refusals_for(project.state, gate, "boss", ask_remote=True)
+
+    assert any("test_extra.py is not in the approved plan" in line for line in found), found
+    assert head != later
+
+
+def test_a_plan_that_names_a_protected_file_stays_with_the_human(project: Project) -> None:
+    task_id = project.plan(["pyproject.toml"])
+
+    with pytest.raises(ValueError, match=r"pyproject\.toml is a dependency"):
+        master_gate.approve(project.wf, task_id, "boss")
+
+
+def test_send_back_returns_a_plan_and_then_a_result(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    plan_gate = project.gates(task_id)[0]["gate_id"]
+    master_gate.send_back(project.wf, plan_gate, "not this way")
+    assert project.task(task_id)["state"] == "planning"
+    with pytest.raises(ValueError, match="still stands"):
+        master_gate.send_back(project.wf, plan_gate, "again")
+
+
+def test_a_sent_back_result_is_work_again_unless_merged(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    assert [item["what"] for item in did] == ["result", "plan"]
+
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+    with pytest.raises(ValueError, match="already merged"):
+        master_gate.send_back(project.wf, gate_id, "late")
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_a_result_not_yet_merged_can_be_sent_back(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+
+    master_gate.send_back(project.wf, project.gates(task_id)[-1]["gate_id"], "check again")
+
+    assert project.task(task_id)["state"] == "in_progress"
+
+
+def test_a_gate_the_human_decided_cannot_be_sent_back(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    gate_id = project.gates(task_id)[0]["gate_id"]
+    project.wf.decide_gate(gate_id, decision="approved")
+
+    with pytest.raises(ValueError, match="only a master approval"):
+        master_gate.send_back(project.wf, gate_id, "no")

@@ -1,5 +1,6 @@
 import { ageBetween } from "../format";
 import type {
+  MasterDidItem,
   AgentListItem,
   JoinView,
   AttentionItem,
@@ -217,6 +218,19 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
       row.master_permission === "approve_and_merge"
         ? row.master_permission
         : null,
+    master_did: asRows(row.master_did).map(
+      (item): MasterDidItem => ({
+        gate_id: str(item.gate_id),
+        task_id: str(item.task_id),
+        project: str(item.project),
+        title: str(item.title, str(item.task_id)),
+        what: item.what === "plan" ? "plan" : "result",
+        by: str(item.by),
+        at: str(item.at),
+        sent_back: item.sent_back === true,
+        can_send_back: item.can_send_back === true,
+      }),
+    ),
   };
 }
 
@@ -253,6 +267,7 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     since: str(row.since),
     link: str(row.link),
     ...(row.agent_id ? { agent_id: str(row.agent_id) } : {}),
+    ...(row.master_refusal ? { master_refusal: str(row.master_refusal) } : {}),
   };
 }
 

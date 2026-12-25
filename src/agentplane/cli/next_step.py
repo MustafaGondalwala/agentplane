@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.gates import SHARED_FILES
+from agentplane.domain.master_gate import ALLOWING as MAY_APPROVE
 from agentplane.domain.pulls import ci_is_required, gate2_blockers, is_stale
 from agentplane.services import talk
 from agentplane.services.roles import (
@@ -112,9 +113,25 @@ def work_command(agent: str, task_id: str) -> str:
     )
 
 
-def _verdict_command(agent: str, verb: str, task_id: str, *, head_sha: str | None = None) -> str:
+def _master_may(conn: sqlite3.Connection) -> bool:
+    return settings_repo.get_setting(conn, "master.permission") in MAY_APPROVE
+
+
+def _gate_step(conn: sqlite3.Connection, task_id: str, master: str, number: int) -> str:
+    """What the master does about a waiting gate."""
+    human = f"tell the human: approve Gate {number} for {task_id} in the dashboard."
+    if not _master_may(conn):
+        return f"{human} You cannot approve it."
+    command = _cmd(master, f"task master-approve --id {task_id}")
+    return f"you may approve it if every check passes: {command}. If it refuses, {human}"
+
+
+def _verdict_command(
+    agent: str, verb: str, task_id: str, *, head_sha: str | None = None, reviewed: bool = False
+) -> str:
     # No verdict is filled in: a ready one gets copied without anything being checked.
-    head = f" --head {shlex.quote(head_sha)}" if verb == "submit-qa" and head_sha else ""
+    named = verb == "submit-qa" or reviewed
+    head = f" --head {shlex.quote(head_sha)}" if named and head_sha else ""
     return _cmd(
         agent,
         f"task {verb} --id {task_id} --verdict <pass|fail>{head} "
@@ -295,6 +312,12 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
             )
             continue
         lesson = _lesson_offer(conn, task_id) if verb == "submit-review" else ""
+        reviewed = _master_may(conn) and verb == "submit-review"
+        record_ci = (
+            f" Then record CI yourself: {_cmd(who, f'task link-pr --id {task_id} --number <n>')}."
+            if _master_may(conn) and verb == "submit-qa" and heads
+            else ""
+        )
         lines.append(
             (
                 who,
@@ -302,7 +325,8 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 "file it lists, then git diff (a diff does not show new files). Run the checks, "
                 "do not edit any file, rerun two evidence lines "
                 f"({_cmd(who, f'handover --task {task_id}')}), then record pass or fail: "
-                f"{_verdict_command(who, verb, task_id, head_sha=qa_head)}{lesson}{lessons}",
+                f"{_verdict_command(who, verb, task_id, head_sha=qa_head, reviewed=reviewed)}"
+                f"{record_ci}{lesson}{lessons}",
             )
         )
     if not lines:
@@ -484,8 +508,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         return [
             (
                 master,
-                f"check the plan: {master_show} then tell the "
-                f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it."
+                f"check the plan: {master_show} then {_gate_step(conn, task_id, master, 1)}"
                 f"{_shared_files(conn, task_id)}",
             ),
             (
@@ -514,8 +537,7 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         return [
             (
                 actor_for(state, worker=worker, master=master),
-                f"tell the human: approve Gate 2 for {task_id} in the dashboard. "
-                "You cannot approve it.",
+                _gate_step(conn, task_id, master, 2),
             )
         ]
     if state == "done":

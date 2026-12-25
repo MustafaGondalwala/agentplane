@@ -7,7 +7,7 @@ those of ``domain/protected.py``. Nothing here does I/O.
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -31,6 +31,7 @@ MAX_LINES: Final = 300
 _DOC_FOLDERS: Final = frozenset({"docs", "changes"})
 _DOC_SUFFIXES: Final = (".md", ".rst", ".txt")
 _GLOB: Final = frozenset("*?[")
+_TEST_ROOTS: Final = frozenset({"tests", "test"})
 
 
 @dataclass(frozen=True)
@@ -76,13 +77,15 @@ def _unknown(path: str, folders: Collection[str]) -> bool:
     )
 
 
-def _files_size(files: Sequence[str], extra: Sequence[str]) -> dict[str, str]:
+def _files_size(
+    files: Sequence[str], extra: Sequence[str], is_test: Callable[[str], bool]
+) -> dict[str, str]:
     """The rules that hold for a plan and for a real change: protected files and the count."""
     for path in files:
         reason = protected_reason(path, extra)
         if reason is not None:
             return big(f"Big: {path} is {reason}.")
-    counted = [p for p in files if not (is_test_path(p) or _is_doc(p))]
+    counted = [p for p in files if not (is_test(p) or _is_doc(p))]
     if len(counted) > MAX_FILES:
         return big(f"Big: {len(counted)} files outside tests and docs, over {MAX_FILES}.")
     return _small(f"Small: {len(counted)} files outside tests and docs, none protected.")
@@ -109,7 +112,7 @@ def plan_size(
         if _unknown(entry, on_disk):
             return big(f"Big: '{entry}' does not name one file.")
         named.append(entry)
-    return _files_size(named, extra)
+    return _files_size(named, extra, is_test_path)
 
 
 def change_size(
@@ -119,13 +122,21 @@ def change_size(
     extra: Sequence[str] = (),
     built: Sequence[str] = (),
 ) -> dict[str, str]:
-    """The size of the real change, against the files the approved plan named."""
+    """The size of the real change, against the files the approved plan named.
+
+    A file is a test only when it is named like one and the approved plan names it, or
+    when it is under a test folder at the top of the repository. A deleted test is big.
+    """
     if not changes:
         return big("Big: no changed files were found to measure.")
     entries = [normal_path(p).removesuffix("/**") for p in planned]
 
     def in_plan(path: str) -> bool:
         return any(path == e or path.startswith(f"{e}/") for e in entries)
+
+    def is_test(path: str) -> bool:
+        top, _, rest = path.partition("/")
+        return (bool(rest) and top in _TEST_ROOTS) or (is_test_path(path) and in_plan(path))
 
     mine = [
         c
@@ -135,12 +146,14 @@ def change_size(
             _is_built(c.path, built) and in_plan(c.path) and protected_reason(c.path, extra) is None
         )
     ]
-    answer = _files_size([c.path for c in mine], extra)
+    answer = _files_size([c.path for c in mine], extra, is_test)
     if answer["size"] == "big":
         return answer
     lines = 0
     for change in mine:
-        if is_test_path(change.path):
+        if is_test(change.path):
+            if change.deleted:
+                return big(f"Big: the test {change.path} is deleted.")
             continue
         if not in_plan(change.path):
             return big(f"Big: {change.path} is not in the approved plan.")

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain import master_gate as master_gate_rules
 from agentplane.domain.pulls import ci_is_required, gate2_blockers
 from agentplane.domain.tickets import TERMINAL_STATES
-from agentplane.services import monitor
+from agentplane.services import master_gate, monitor
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
@@ -56,7 +57,30 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "tickets_open": None,
         "tickets_deferred": None,
         "threads_open": None,
+        "master_did": [],
     }
+
+
+def _still_yours(
+    state_dir: Path,
+    permission: str,
+    registered: Sequence[Mapping[str, Any]],
+    gates: Sequence[dict[str, Any]],
+) -> dict[str, str]:
+    """With the permission on, the first reason each waiting gate is still the human's."""
+    if permission not in master_gate_rules.ALLOWING:
+        return {}
+    master = next((str(a["agent_id"]) for a in registered if a["tier"] == "master"), "")
+    reasons: dict[str, str] = {}
+    for gate in gates:
+        try:
+            found = master_gate.refusals_for(state_dir, gate, master)
+        except (sqlite3.Error, OSError, ValueError, KeyError) as exc:
+            _log.warning("home: gate %s could not be checked: %s", gate["gate_id"], exc)
+            found = ["It could not be checked."]
+        if found:
+            reasons[str(gate["gate_id"])] = found[0]
+    return reasons
 
 
 def project_overview(
@@ -117,6 +141,8 @@ def project_overview(
                 if listener_health is None
                 else monitor.deaf_agents(conn, listener_health=listener_health, now=now)
             )
+            did = master_gate.master_did(conn, tasks, now=now)
+        still_yours = _still_yours(state_dir, permission, registered, gates)
     except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
@@ -144,6 +170,7 @@ def project_overview(
                 f"{_task_title(titles, g)}"
             ),
             "held": str(g["gate_id"]) in held,
+            "master_refusal": still_yours.get(str(g["gate_id"])),
             "since": str(g.get("created_at") or iso(now)),
             "link": f"/p/{project_id}/tasks/{g['task_id']}",
         }
@@ -193,6 +220,7 @@ def project_overview(
         "tickets_open": tickets_open,
         "tickets_deferred": tickets_deferred,
         "threads_open": len(threads),
+        "master_did": [{**item, "project": project_id} for item in did],
     }
 
 
