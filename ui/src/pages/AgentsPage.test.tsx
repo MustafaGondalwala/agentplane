@@ -128,6 +128,45 @@ describe("Agents page", () => {
     expect(page({ phase: "error", model: null, error: "down" }).textContent).toContain("Could not load the agents. down");
   });
 
+  it("keeps loading until the task list is in", () => {
+    const view = page({ tasksPhase: "loading", tasks: [] });
+    expect(view.textContent).toContain("Loading agents…");
+    expect(view.textContent).not.toContain("No work is stuck");
+    expect(view.textContent).not.toContain("no open task");
+  });
+
+  it("shows the agents and a retry when the task list fails", () => {
+    const view = page({ tasksPhase: "error", tasks: [], tasksError: "down", onRetryTasks: () => {} });
+    expect(view.textContent).toContain("busy");
+    expect(view.textContent).toContain("Could not load the tasks. down");
+    expect(view.textContent).toContain("Retry");
+    expect(view.textContent).not.toContain("No work is stuck");
+    expect(view.textContent).not.toContain("no open task");
+  });
+
+  it("puts the alert count on the closed row and does not say nothing is waiting", () => {
+    const rows = MODEL.rows.map((row) =>
+      row.agent_id === "busy"
+        ? {
+            ...row,
+            violations: [{ rule: "deaf", text: "deaf", threshold: "", threshold_source: "origin_default" as const }],
+          }
+        : row,
+    );
+    const view = page({ model: { ...MODEL, rows } });
+    const busy = [...view.querySelectorAll(".agents-row")].find((row) => row.textContent?.includes("busy"));
+    expect(busy?.querySelector("summary .pill")?.textContent).toBe("1");
+    expect(view.textContent).not.toContain("Nothing for you to do here.");
+  });
+
+  it("shows the bring-back line only when the listener is not up", () => {
+    const view = page();
+    const busy = [...view.querySelectorAll(".agents-row")].find((row) => row.querySelector(".agents-name")?.textContent === "busy");
+    const lost = [...view.querySelectorAll(".agents-row")].find((row) => row.querySelector(".agents-name")?.textContent === "lost");
+    expect(busy?.textContent).not.toContain("To bring it back");
+    expect(lost?.textContent).toContain("To bring it back");
+  });
+
   it("keeps every action of the old pages", async () => {
     const onAction = vi.fn(async () => {});
     const view = page({ onAction });

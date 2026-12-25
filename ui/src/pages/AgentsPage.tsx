@@ -68,6 +68,9 @@ function AgentRow({
             {found.line}
           </span>
           {row.quarantined ? <StatusPill tone="danger">quarantined</StatusPill> : null}
+          {row.violations.length > 0 ? (
+            <StatusPill tone="warn">{row.violations.length}</StatusPill>
+          ) : null}
           {status === "working" ? (
             <span class="agents-about agents-seen">{lastActive(row.last_activity_at)}</span>
           ) : (
@@ -83,9 +86,11 @@ function AgentRow({
             <p key={item.rule}>▲ {item.text || item.rule}</p>
           ))}
           {row.mismatch_text ? <p class="muted">{row.mismatch_text}</p> : null}
-          <p class="muted">
-            To bring it back, run in its chat: <code class="mono">agentplane --as {id} listen</code>
-          </p>
+          {row.listener.state === "up" ? null : (
+            <p class="muted">
+              To bring it back, run in its chat: <code class="mono">agentplane --as {id} listen</code>
+            </p>
+          )}
           <div class="cluster">
             {button(
               nudged && row.nudge?.last_sent_at ? `nudged ${formatTime(row.nudge.last_sent_at)}` : "Nudge",
@@ -137,6 +142,9 @@ export function AgentsView({
   error,
   onRetry,
   onAction,
+  tasksPhase = "ready",
+  tasksError = null,
+  onRetryTasks,
 }: {
   phase: LoadPhase;
   model: ControllerModel | null;
@@ -144,16 +152,24 @@ export function AgentsView({
   error: string | null;
   onRetry: () => void;
   onAction: (action: AgentAction, agentId: string, note: string, to?: "master" | "human") => Promise<void>;
+  tasksPhase?: LoadPhase;
+  tasksError?: string | null;
+  onRetryTasks?: () => void;
 }) {
   const [asked, setAsked] = useState<{ action: AgentAction; agentId: string } | null>(null);
   const [to, setTo] = useState<"master" | "human">("master");
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const rows: ControllerRow[] = model?.rows ?? [];
-  const groups = groupAgents(rows, tasks);
-  const top = agentsSentence(groups);
+  const tasksKnown = tasksPhase === "ready";
+  const groups = groupAgents(rows, tasks, Date.now(), tasksKnown);
+  const alerts = rows.reduce((sum, row) => sum + row.violations.length, 0);
+  const top = tasksKnown
+    ? agentsSentence(groups, alerts)
+    : { sentence: "This is who works on this project.", action: "" };
   const clashes = rows.filter((row) => row.name_clash_at);
   const question = asked ? ASKS[asked.action] : undefined;
+  const waiting = (phase === "loading" && !model) || (tasksPhase === "loading" && phase !== "error");
 
   async function run(action: AgentAction, agentId: string, note: string) {
     setFailed(null);
@@ -171,14 +187,23 @@ export function AgentsView({
     <>
       <PageHeader
         title="Agents"
-        sentence={model && rows.length > 0 ? top.sentence : "This is who works on this project."}
-        {...(model && rows.length > 0 ? { hint: top.action } : {})}
+        sentence={model && rows.length > 0 && !waiting ? top.sentence : "This is who works on this project."}
+        {...(model && rows.length > 0 && !waiting && top.action ? { hint: top.action } : {})}
       />
-      {phase === "loading" && !model ? <LoadingState label="Loading agents…" /> : null}
+      {waiting ? <LoadingState label="Loading agents…" /> : null}
       {phase === "error" ? (
         <ErrorState title="Could not load the agents." message={error} onRetry={onRetry} />
       ) : null}
-      {model && rows.length === 0 ? <EmptyState title="No agent has joined this project yet. Add the first one below." /> : null}
+      {phase !== "error" && tasksPhase === "error" ? (
+        <ErrorState
+          title="Could not load the tasks."
+          message={tasksError}
+          {...(onRetryTasks ? { onRetry: onRetryTasks } : {})}
+        />
+      ) : null}
+      {model && rows.length === 0 && !waiting ? (
+        <EmptyState title="No agent has joined this project yet. Add the first one below." />
+      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {failed && !question ? (
         <p class="banner banner--danger" role="alert">
@@ -191,7 +216,7 @@ export function AgentsView({
           <p>Keep one. Tell the other chat to join again with a free name.</p>
         </div>
       ))}
-      {groups.map((group) => (
+      {waiting || phase === "error" ? null : groups.map((group) => (
         <Group group={group} key={group.key}>
           <ul class="agents-list">
             {group.agents.map((found) => (
@@ -251,6 +276,7 @@ export function AgentsPage() {
   const { id } = useProject();
   const read = useRead(`controller:${id}`, () => loadController(id));
   const tasks = useRead(`tasks:${id}`, () => loadTasks(id));
+  const tasksPhase = tasks.phase === "ready" && tasks.data ? "ready" : tasks.phase;
 
   async function act(action: AgentAction, agentId: string, note: string, to?: "master" | "human") {
     if (action === "remove" || action === "remove-old") {
@@ -270,6 +296,9 @@ export function AgentsPage() {
         error={read.error}
         onRetry={read.retry}
         onAction={act}
+        tasksPhase={tasksPhase}
+        tasksError={tasks.error}
+        onRetryTasks={tasks.retry}
       />
       <AddAgent />
       <details class="agents-card">

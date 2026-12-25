@@ -46,7 +46,8 @@ const GROUPS: Array<Omit<AgentGroup, "agents">> = [
   { key: "old", title: "Old agents", about: "Not seen for 7 days, with no open work.", folded: true },
 ];
 
-function entry(row: ControllerRow, tasks: readonly TaskCard[], now: number): AgentEntry {
+function entry(row: ControllerRow, tasks: readonly TaskCard[], now: number, tasksKnown: boolean): AgentEntry {
+  if (!tasksKnown) return { row, line: "", open: 0, forYou: 0 };
   const open = tasks.filter((task) => task.assignee === row.agent_id && !FINISHED.has(task.state));
   const forYou = open.filter((task) => FOR_YOU.has(task.state)).length;
   const first = open[0];
@@ -57,10 +58,14 @@ function entry(row: ControllerRow, tasks: readonly TaskCard[], now: number): Age
   return { row, line, open: open.length, forYou };
 }
 
-function groupOf(found: AgentEntry): AgentGroupKey {
+function groupOf(found: AgentEntry, tasksKnown: boolean): AgentGroupKey {
   const status = found.row.agent_status;
   if (found.row.hidden) return "old";
   if (status === "working") return "working";
+  if (!tasksKnown) {
+    if (status === "not reachable" || status === "gone") return status;
+    return "waiting";
+  }
   if (found.open === 0) return "idle";
   if (status === "not reachable" || status === "gone") {
     // Work that only waits for the human is not stuck: a closed chat is fine there.
@@ -69,11 +74,17 @@ function groupOf(found: AgentEntry): AgentGroupKey {
   return "waiting";
 }
 
-export function groupAgents(rows: readonly ControllerRow[], tasks: readonly TaskCard[], now = Date.now()): AgentGroup[] {
-  const entries = rows.map((row) => entry(row, tasks, now));
-  return GROUPS.map((group) => ({ ...group, agents: entries.filter((found) => groupOf(found) === group.key) })).filter(
-    (group) => group.agents.length > 0,
-  );
+export function groupAgents(
+  rows: readonly ControllerRow[],
+  tasks: readonly TaskCard[],
+  now = Date.now(),
+  tasksKnown = true,
+): AgentGroup[] {
+  const entries = rows.map((row) => entry(row, tasks, now, tasksKnown));
+  return GROUPS.map((group) => ({
+    ...group,
+    agents: entries.filter((found) => groupOf(found, tasksKnown) === group.key),
+  })).filter((group) => group.agents.length > 0);
 }
 
 function agents(count: number): string {
@@ -81,12 +92,20 @@ function agents(count: number): string {
 }
 
 /** The one sentence first: what is happening, and what the reader can do. */
-export function agentsSentence(groups: readonly AgentGroup[]): { sentence: string; action: string } {
+export function agentsSentence(
+  groups: readonly AgentGroup[],
+  alerts = 0,
+): { sentence: string; action: string } {
   const size = (key: AgentGroupKey) => groups.find((group) => group.key === key)?.agents.length ?? 0;
   const working = size("working");
   const stuck = size("not reachable") + size("gone");
   const first = working === 0 ? "No agent is working now." : `${agents(working)} ${working === 1 ? "is" : "are"} working now.`;
-  if (stuck === 0) return { sentence: `${first} No work is stuck.`, action: "Nothing for you to do here." };
+  if (stuck === 0) {
+    return {
+      sentence: `${first} No work is stuck.`,
+      action: alerts > 0 ? "Open an agent with a warning." : "Nothing for you to do here.",
+    };
+  }
   return {
     sentence: `${first} ${agents(stuck)} ${stuck === 1 ? "holds" : "hold"} work and cannot be reached.`,
     action: "Open its chat again, or ask the master to give the work to another agent.",
