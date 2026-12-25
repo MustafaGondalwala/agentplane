@@ -3,10 +3,20 @@ import { grantMaster, loadHome } from "../api/client";
 import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
+import {
+  FirstRun,
+  homeSentence,
+  NoIndex,
+  NotStarted,
+  StuckList,
+  WaitingRow,
+  waitingItems,
+} from "../components/HomeRows";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
-import { formatTime, projectHref, waitingFor } from "../format";
+import { formatTime, projectHref } from "../format";
 import { PageHeader } from "../components/PageHeader";
+import "../styles/home.css";
 
 function count(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -60,29 +70,26 @@ function AllowButton({ item, onDone }: { item: AttentionItem; onDone: () => void
   );
 }
 
-/** What waits, in one sentence, and what to do about it. */
-function homeSentence(model: HomeModel | null): { sentence: string; hint?: string } {
-  if (!model || model.attention === null) return { sentence: "This is what needs you, across your work." };
-  const count = model.attention.length;
-  if (count === 0) {
-    return model.projects.some((project) => project.readable === false)
-      ? { sentence: "A project could not be read, so this list may be incomplete." }
-      : { sentence: "Nothing needs you right now." };
-  }
-  return {
-    sentence: count === 1 ? "1 thing waits for you." : `${count} things wait for you.`,
-    hint: "Open one to read it and decide.",
-  };
-}
-
 /** Only the rows of one project, when the address names one. */
-function onlyProject(model: HomeModel | null, projectId: string | null): HomeModel | null {
+export function onlyProject(model: HomeModel | null, projectId: string | null): HomeModel | null {
   if (!model || !projectId) return model;
+  const own = model.projects.find((project) => project.id === projectId);
   return {
     ...model,
     attention: model.attention?.filter((item) => item.project === projectId) ?? null,
     in_progress: model.in_progress.filter((item) => item.project === projectId),
+    stuck: (model.stuck ?? []).filter((item) => item.project === projectId),
+    not_started: (model.not_started ?? []).filter((item) => item.project === projectId),
     projects: model.projects.filter((project) => project.id === projectId),
+    // The totals are across every project; a project's Home shows its own row.
+    coordination:
+      model.coordination && own
+        ? {
+            agents_active: own.agents_active,
+            tickets_open: own.tickets_open ?? null,
+            threads_open: own.threads_open ?? null,
+          }
+        : null,
   };
 }
 
@@ -103,13 +110,21 @@ export function HomeView({
   const projects = model?.projects ?? [];
   const [showAll, setShowAll] = useState(false);
   const hidden = projects.reduce((sum, project) => sum + (project.agents_hidden ?? 0), 0);
+  const waiting = model ? waitingItems(model) : [];
+  const nameOf = (id: string) => projects.find((project) => project.id === id)?.name ?? id;
+  const firstRun =
+    model !== null &&
+    projects.length > 0 &&
+    model.attention?.length === 0 &&
+    model.in_progress.length === 0 &&
+    projects.every((project) => project.has_master === false && !project.open_tasks);
   return (
     <>
-      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model)} />
+      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
-          title="Could not load projects."
+          title="Could not load what waits for you. Nothing you decided was lost."
           message={error}
           asOf={model?.as_of ? formatTime(model.as_of) : null}
           onRetry={onRetry}
@@ -117,41 +132,49 @@ export function HomeView({
       ) : null}
       {model ? (
         <div class="stack">
+          {firstRun ? <FirstRun /> : null}
+          {firstRun ? null : (
+            <section aria-labelledby="attention-heading" class="home-block">
+              <h2 id="attention-heading">Waits for you{model.attention ? ` (${waiting.length})` : ""}</h2>
+              <p class="home-note">Oldest first. Read and decide opens the page where you decide.</p>
+              {projects
+                .filter((project) => project.readable === false)
+                .map((project) => (
+                  <p key={`unreadable-${project.id}`}>
+                    Project {project.name} could not be read, its decisions are missing here.
+                  </p>
+                ))}
+              {model.attention === null ? (
+                <p>The waiting decisions could not be loaded.</p>
+              ) : waiting.length === 0 ? (
+                projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
+              ) : (
+                <ul class="home-list">
+                  {/* The server's order: what you can decide now first, then what waits on others, oldest first in each. */}
+                  {waiting.map((item, index) => (
+                    <WaitingRow
+                      key={item.id}
+                      item={item}
+                      project={nameOf(item.project)}
+                      first={index === 0}
+                      now={now}
+                      extra={
+                        item.kind === "permission" && item.agent_id ? (
+                          <AllowButton item={item} onDone={onRetry} />
+                        ) : null
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <MasterPermissions projects={projects} onDone={onRetry} />
-          <section aria-labelledby="attention-heading">
-            <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
-            {projects
-              .filter((project) => project.readable === false)
-              .map((project) => (
-                <p key={`unreadable-${project.id}`}>
-                  Project {project.name} could not be read, its decisions are missing here.
-                </p>
-              ))}
-            {model.attention === null ? (
-              <p>The waiting decisions could not be loaded.</p>
-            ) : model.attention.length === 0 ? (
-              projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
-            ) : (
-              <ul class="stack">
-                {/* The server's order: what you can decide now first, then what waits on others, oldest first in each. */}
-                {model.attention.map((item) => {
-                  const waiting = waitingFor(item.since, now);
-                  return (
-                    <li key={item.id}>
-                      <span>
-                        {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
-                        {waiting ? ` · ${waiting}` : ""}
-                      </span>{" "}
-                      {item.link ? <a href={item.link}>Open</a> : null}
-                      {item.kind === "permission" && item.agent_id ? (
-                        <AllowButton item={item} onDone={onRetry} />
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+          <StuckList items={model.stuck ?? []} projects={projects} now={now} />
+          <NotStarted items={model.not_started ?? []} projects={projects} />
+          <NoIndex projects={projects} />
+          <details class="home-fold">
+            <summary>Projects and daemon</summary>
           <section aria-labelledby="progress-heading">
             <h2 id="progress-heading">Approved / in work ({model.in_progress.length})</h2>
             {model.in_progress.length === 0 ? (
@@ -237,6 +260,7 @@ export function HomeView({
               <p>Daemon status was not returned.</p>
             )}
           </section>
+          </details>
         </div>
       ) : null}
     </>
