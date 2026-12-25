@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain.scan import is_excluded_path
+from agentplane.domain.work_size import Change
 from agentplane.services.clock import parse_iso
 from agentplane.services.roles import is_moderator, master_address
 from agentplane.storage.db import DatabaseNotFoundError, read_connection
@@ -25,7 +26,7 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["approval_baseline", "changed_files", "check_submission"]
+__all__ = ["approval_baseline", "changed_files", "check_submission", "line_changes"]
 
 log = logging.getLogger(__name__)
 
@@ -237,6 +238,16 @@ def _without_commit(root: Path) -> bool:
     return (inside or "").strip() == "true" and _commit(root, "HEAD") is None
 
 
+def _start(
+    root: Path, head: str, since: str | None, more: Sequence[str]
+) -> tuple[str | None, set[str]]:
+    """The commit to compare with, and the commits since it that arrived from elsewhere."""
+    base = _base(root, head, more)
+    if since and _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
+        return since, _arrived(root, since, head)
+    return base, set()
+
+
 def changed_files(
     root: Path, *, since: str | None = None, more: Sequence[str] = ()
 ) -> tuple[set[str], bool] | None:
@@ -259,16 +270,13 @@ def changed_files(
     head = _commit(root, "HEAD")
     if head is None:
         return None
-    base = _base(root, head, more)
+    base, arrived = _start(root, head, since, more)
     changed: set[str] = set()
-    if since and _behind(root, since, head) and (base is None or (base == head and _on_main(root))):
-        base = since
-        arrived = _arrived(root, since, head)
-        if arrived:
-            # A diff from ``since`` would hold the files of the arrived commits too.
-            every = (_git(root, "rev-list", f"{since}..{head}", "--") or "").split()
-            changed = _files_of(root, [c for c in every if c not in arrived])
-            base = head
+    if arrived:
+        # A diff from ``since`` would hold the files of the arrived commits too.
+        every = (_git(root, "rev-list", f"{since}..{head}", "--") or "").split()
+        changed = _files_of(root, [c for c in every if c not in arrived])
+        base = head
     commits_checked = base is not None
     base = base or head
     diff = ("diff", "--name-only", "--no-renames", "--relative", "-z")
@@ -479,6 +487,57 @@ def approval_baseline(state_dir: Path, gate_id: str) -> dict[str, Any] | None:
     return {"checkouts": checkouts, "branch": branch} if checkouts else None
 
 
+def _since(root: Path, baseline: dict[str, Any]) -> tuple[str | None, tuple[str, ...]]:
+    """Where the work of a task started, as its first approval recorded it."""
+    checkouts: dict[str, Any] = baseline.get("checkouts", {})
+    # A worktree made after approval still has the commit recorded for the repository.
+    since = checkouts.get(str(root), {}).get("head") or next(
+        (c["head"] for c in checkouts.values()), None
+    )
+    # For a checkout on that branch itself it would hide the work committed there.
+    branch = baseline.get("branch")
+    more = (branch, f"origin/{branch}") if branch and head_of(root)[0] != branch else ()
+    return since, more
+
+
+def _text_lines(path: Path) -> int | None:
+    """Lines of a new file, or ``None`` when it is not readable text."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return None if b"\0" in data else len(data.splitlines())
+
+
+def line_changes(root: Path, baseline: dict[str, Any]) -> list[Change] | None:
+    """Each file the task changed under ``root``, with its changed lines.
+
+    ``None`` when the lines cannot be measured from one starting commit.
+    """
+    found = _new_changes(root, baseline)
+    head = _commit(root, "HEAD") if found is not None else None
+    if found is None or head is None or not found[1]:
+        return None
+    base, arrived = _start(root, head, *_since(root, baseline))
+    if base is None or arrived:
+        return None
+    args = ("diff", "--numstat", "--no-renames", "--relative", "-z", base, "--")
+    counted: dict[str, int | None] = {}
+    for entry in (_git(root, *args) or "").split("\0"):
+        if entry:
+            added, removed, path = entry.split("\t", 2)
+            counted[path] = None if added == "-" else int(added) + int(removed)
+    untracked = _untracked(root)
+    return [
+        Change(
+            path,
+            _text_lines(root / path) if path in untracked else counted.get(path),
+            not os.path.lexists(root / path),
+        )
+        for path in sorted(found[0])
+    ]
+
+
 def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] | None:
     """``changed_files`` without what was already there, unchanged, at approval."""
     checkouts: dict[str, Any] = baseline.get("checkouts", {})
@@ -493,11 +552,7 @@ def _new_changes(root: Path, baseline: dict[str, Any]) -> tuple[set[str], bool] 
             and (recorded.get(p) is None or recorded[p] != _digest(root / p))
         }
         return new, True
-    # A worktree made after approval still has the commit recorded for the repository.
-    since = record.get("head") or next((c["head"] for c in checkouts.values()), None)
-    # For a checkout on that branch itself it would hide the work committed there.
-    branch = baseline.get("branch")
-    more = (branch, f"origin/{branch}") if branch and head_of(root)[0] != branch else ()
+    since, more = _since(root, baseline)
     found = changed_files(root, since=since, more=more)
     if found is None:
         return None

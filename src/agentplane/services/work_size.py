@@ -1,0 +1,86 @@
+"""The size of a task's work: read what the rules need, then ask ``domain/work_size.py``."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from agentplane.domain import protected, work_size
+from agentplane.domain.modules import ModuleMapError, parse_modules
+from agentplane.services.scope import line_changes
+from agentplane.storage.db import read_connection
+from agentplane.storage.repositories import settings
+from agentplane.storage.repositories import workflow as repo
+
+__all__ = ["of_change", "of_plan"]
+
+_LOG = logging.getLogger(__name__)
+
+
+def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
+    return protected.parse_protected_list(settings.get_setting(conn, protected.SETTING))
+
+
+def _built_outputs(state_dir: Path) -> tuple[str, ...]:
+    """The ``outputs`` of the module map; none when the project has no readable map."""
+    try:
+        text = (state_dir / "modules.toml").read_text(encoding="utf-8")
+        return tuple(out for module in parse_modules(text).modules for out in module.outputs)
+    except (OSError, UnicodeDecodeError, ModuleMapError):
+        return ()
+
+
+def of_plan(
+    state_dir: Path, conn: sqlite3.Connection, plans: Sequence[dict[str, Any]]
+) -> dict[str, str] | None:
+    """The size of all approved plans together; with none, of the waiting one, and it says so.
+
+    A plan the check refused, or the human sent back, promises nothing.
+    """
+    standing = [p for p in plans if p["status"] == "approved"]
+    waiting = not standing
+    if waiting:
+        standing = [p for p in plans if p["status"] == "pending_approval"][-1:]
+    if not standing:
+        return None
+    files = list(dict.fromkeys(str(f) for p in standing for f in p["files_to_touch"]))
+    root = state_dir.absolute().parent
+    spelled = (work_size.normal_path(f) for f in files)
+    answer = work_size.plan_size(
+        files,
+        extra=_project_list(conn),
+        built=_built_outputs(state_dir),
+        folders={f for f in spelled if f and (root / f).is_dir()},
+    )
+    if waiting:
+        answer["reason"] += " This is the plan waiting for approval."
+    return answer
+
+
+def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:
+    """The size of the real change under ``folder``. A failure to measure reads as big."""
+    unmeasured = work_size.big("Big: the change could not be measured.")
+    if folder is None:
+        return unmeasured
+    try:
+        with read_connection(state_dir) as conn:
+            planned = repo.approved_files(conn, task_id)
+            if not planned:
+                return work_size.big("Big: there is no approved plan to compare with.")
+            baseline = repo.first_approval(conn, task_id)[1]
+            extra = _project_list(conn)
+        changes = line_changes(folder, baseline)
+        if changes is None:
+            return unmeasured
+        return work_size.change_size(
+            changes,
+            planned=planned,
+            extra=extra,
+            built=_built_outputs(state_dir),
+        )
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        _LOG.warning("could not measure the change of %s: %s", task_id, exc)
+        return unmeasured

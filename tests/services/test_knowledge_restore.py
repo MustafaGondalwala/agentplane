@@ -10,8 +10,9 @@ import pytest
 from agentplane.cli.main import main
 from agentplane.domain.knowledge import KnowledgeError, evidence_line_hash
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.services.lesson_queue import LessonQueue
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import agents, settings, workflow
 
 NOW = "2026-12-14T08:00:00+00:00"
 CODE = "import os\n\ndef a():\n    return 1\n"
@@ -136,4 +137,77 @@ def test_restore_leaves_a_lesson_that_touches_the_rules_to_the_human(tmp_path: P
 
     assert new.supersedes == old
     [action] = store.lines(store.actions_path)
-    assert (action["action"], action["by"], action["made"]) == ("keep", "human", [new.id])
+    assert (action["action"], action["by"], action["made"]) == ("restore", "human", [new.id])
+
+
+def _masters_lesson(tmp_path: Path) -> tuple[Path, KnowledgeStore, str]:
+    """A lesson boss wrote in task_1, whose tester is not the project's, now set aside."""
+    repo, store, _ = _setup(tmp_path)
+    with write_connection(store.state_dir) as conn:
+        for agent_id, tier in (("tester", "worker"), ("chief", "master")):
+            agents.upsert_agent(
+                conn,
+                agent_id=agent_id,
+                role="coding",
+                tier=tier,
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=NOW,
+            )
+        workflow.insert_task(
+            conn,
+            task_id="task_1",
+            goal_id=None,
+            title="t",
+            description="d",
+            role="coding",
+            module=None,
+            priority=2,
+            owned_paths_json="[]",
+            artifacts_dir=str(repo),
+            created_by="boss",
+            now=NOW,
+        )
+        conn.execute("UPDATE tasks SET qa_agent = 'tester' WHERE task_id = 'task_1'")
+    store.append_candidate(
+        {
+            "title": "WHEN a is called DO expect one",
+            "summary": "BECAUSE it returns one",
+            "author": "boss",
+            "source": "task",
+            "ref_id": "task_1",
+            "evidence": [{"path": "app.py"}],
+        }
+    )
+    queue = LessonQueue(store, repo)
+    lesson = str(queue.waiting()[-1]["id"])
+    [entry] = queue.keep(lesson, by="chief", rule="useful", reason="It stops a mistake.")["made"]
+    _write(repo, "changed\n")
+    store.sweep_evidence(repo)
+    return repo, store, entry
+
+
+def test_the_tasks_tester_restores_what_a_master_wrote_and_the_log_says_so(tmp_path: Path) -> None:
+    repo, store, old = _masters_lesson(tmp_path)
+
+    new = store.restore(old, by="tester", root=repo, evidence=["app.py"])
+
+    last = LessonQueue(store, repo).log()[0]
+    assert (last["action"], last["by"], last["made"]) == ("restore", "tester", [new.id])
+
+    # A restored lesson that is set aside again still knows its task.
+    _write(repo, "changed again\n")
+    store.sweep_evidence(repo)
+    store.restore(new.id, by="tester", root=repo, evidence=["app.py"])
+
+
+@pytest.mark.parametrize("by", ["w1", "boss"])
+def test_a_worker_and_the_author_may_not_restore_it(tmp_path: Path, by: str) -> None:
+    repo, store, old = _masters_lesson(tmp_path)
+    with pytest.raises(PermissionError):
+        store.restore(old, by=by, root=repo, evidence=["app.py"])
+    assert old in [row["record_id"] for row in store.needs_review_queue()]
