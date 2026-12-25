@@ -149,3 +149,25 @@ def test_context_help_says_one_selector_is_required(capsys: pytest.CaptureFixtur
     with pytest.raises(SystemExit):
         build_parser().parse_args(["context", "--help"])
     assert "One of --module, --role or --task is required" in capsys.readouterr().out
+
+
+def test_help_shows_as_required_only_where_identity_is_needed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from agentplane.cli.main import build_parser
+
+    parser = build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["context", "--help"])
+    context_help = capsys.readouterr().out
+    assert "--as AS_AGENT" in context_help
+    assert "[--as AS_AGENT]" not in context_help
+    with pytest.raises(SystemExit):
+        parser.parse_args(["listen", "--help"])
+    listen_help = capsys.readouterr().out
+    assert "--as AS_AGENT" in listen_help
+    assert "[--as AS_AGENT]" not in listen_help
+    with pytest.raises(SystemExit):
+        parser.parse_args(["search", "--help"])
+    search_help = capsys.readouterr().out
+    assert "[--as AS_AGENT]" in search_help
