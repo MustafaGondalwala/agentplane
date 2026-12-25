@@ -3,25 +3,20 @@ import { decideGate, linkPullRequest, loadPulls, loadTask } from "../api/client"
 import type { LoadPhase, PullRequestRecords, TaskDetail } from "../api/types";
 import { useRead } from "../api/useRead";
 import { GateDecision } from "../components/GateDecision";
+import { PageHeader } from "../components/PageHeader";
+import { PlanAdds, PlanView, ShownLessons } from "../components/PlanView";
+import { Decisions, EarlierOwners, EarlierPlans } from "../components/TaskHistory";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
 import { TaskUsagePanel } from "../components/TaskUsage";
-import { formatTime, projectHref, requestId, waitingFor } from "../format";
-import { COLUMN_LABEL, stageName } from "../model/board";
+import { formatTime, projectHref, requestId } from "../format";
+import { stageName } from "../model/board";
+import { blocked, currentPlan, planChanges, turnSentence } from "../model/task";
 import { useProject } from "../project-context";
+import "../styles/task.css";
 
-const STEPS = ["intake", "plan", "gate1", "dev", "rev_qa", "gate2", "done"] as const;
-
-function stepIndex(task: TaskDetail["task"]): number {
-  if (task.state === "plan_review") return 2;
-  if (task.state === "planning") return 1;
-  if (task.state === "in_progress") return 3;
-  if (task.state === "in_review") return 4;
-  if (task.state === "final_gate") return 5;
-  if (task.state === "done") return 6;
-  if (task.state === "blocked" && task.prev_state) return stepIndex({ ...task, state: task.prev_state, prev_state: null });
-  return 0;
-}
+/** States in which work has started. */
+const STARTED = ["in_progress", "in_review", "final_gate", "done"];
 
 /** Who acts next while the task has not started work; null once it has. */
 export function nextActor(task: TaskDetail["task"]): string | null {
@@ -69,86 +64,102 @@ export function TaskView({
   now?: number;
 }) {
   const task = detail?.task ?? null;
-  const current = task ? stepIndex(task) : 0;
   const gate = task?.state === "plan_review" ? 1 : task?.state === "final_gate" ? 2 : null;
   const pending = gate ? (detail?.pending_gates.find((item) => item.gate === gate) ?? null) : null;
-  const waiting = pending ? waitingFor(pending.requested_at, now) : null;
-  // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
-  const started = current >= 3;
-  // An unknown task shows one error, the task's own, so the pull request box appears only for a loaded task.
-  // A cancelled task keeps its box when it has linked pull requests: the records are shown whatever the stage.
-  const hasRecords = (pulls?.prs.length ?? 0) > 0;
-  const showPulls = Boolean(task) && (started || hasRecords);
-  // Before Gate 1 the page says who acts; later, the server's sentence names the actor (review, blocked).
-  const actor = task ? (nextActor(task) ?? (task.next_action || null)) : null;
-  // A pull request, not a missing verdict, can be what holds Gate 2; the sentence above says which.
+  // The pull request box appears once development has started, or when a record exists, so a
+  // cancelled task still shows its linked pull requests.
+  const reached = task?.state === "blocked" ? task.prev_state : task?.state;
+  const started = STARTED.includes(reached ?? "");
+  const showPulls = Boolean(task) && (started || (pulls?.prs.length ?? 0) > 0);
+  const plan = detail ? currentPlan(detail.plans) : null;
+  const changes = detail ? planChanges(detail.plans) : null;
+  const holds = gate === 2 && task ? blocked(pulls, task.assignee, task.qa_agent) : [];
   const heldByRecords = (pulls?.gate2_blockers.length ?? 0) > 0;
-  const plans = (
-    <section aria-labelledby="plans-heading">
-      <h2 id="plans-heading">Plans</h2>
-      {detail && detail.plans.length === 0 ? <p>No plan has been submitted.</p> : null}
-      {detail?.plans.map((plan) => (
-        <article key={plan.id} class="card">
-          <h3>
-            Plan {plan.version} · {plan.id}
-          </h3>
-          <p>{plan.summary}</p>
-          <p>
-            Validation {plan.validation.passed} of {plan.validation.total} passed.
-          </p>
-          {plan.validation.scope_violations.length > 0 ? (
-            <p class="banner banner--warn">Scope: {plan.validation.scope_violations.join("; ")}</p>
-          ) : null}
-          {plan.validation.warnings
-            // The scope warning has its own line above.
-            .filter((warning) => !warning.startsWith("files outside allowed module scope"))
-            .map((warning) => (
-              <p key={warning} class="banner banner--warn">
-                Warning: {warning}
-              </p>
-            ))}
-          {plan.steps.length > 0 ? (
-            <ol>
-              {plan.steps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-          ) : null}
-          {plan.test_plan ? <p>Test plan: {plan.test_plan}</p> : null}
-          {plan.files.length > 0 ? (
-            <>
-              <p>Files the plan may change:</p>
-              <ul>
-                {plan.files.map((file) => (
-                  <li key={file} class="mono">
-                    {file}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </article>
-      ))}
-    </section>
-  );
+  const sentence = detail ? turnSentence(detail, holds.length > 0, now) : "This page shows one task.";
+  // With nothing to decide, the server's line names who acts (review, a blocked task).
+  const next = task && !gate && task.next_action !== sentence ? task.next_action : "";
+  const hint = gate ? (holds.length === 0 ? "Read what it gives you and the plan, then decide." : "") : next;
   return (
     <>
       <p>
-        <a href={projectHref(projectId, "tasks")}>Board</a>
+        <a href={projectHref(projectId, "tasks")}>Tasks</a>
       </p>
-      <h1 class="page-title">{projectName} · {task ? task.title : "Task"}</h1>
+      <PageHeader
+        title={task ? task.title : "Task"}
+        sentence={sentence}
+        {...(hint ? { hint } : {})}
+      />
       {phase === "loading" && !detail ? <LoadingState label="Loading task…" /> : null}
       {phase === "error" && !detail ? (
         <ErrorState title="Could not load this task." message={error} asOf={asOf} onRetry={onRetry} />
       ) : null}
-      {task ? (
+      {detail && task ? (
         <div class="stack">
           {phase === "error" ? (
             <ErrorState title="Could not load this task." message={error} asOf={asOf} onRetry={onRetry} />
           ) : null}
-          <p>
-            {task.module || "no module"} · {task.assignee || "unassigned"}
+          <p class="cluster">
+            <StatusPill tone={task.state === "blocked" ? "warn" : task.state === "done" ? "ok" : "neutral"}>
+              {stageName(task.state)}
+            </StatusPill>
+            <span class="muted">
+              {task.module || "no module"} · {task.assignee || "unassigned"}
+            </span>
           </p>
+          {detail.for_you ? (
+            <section class="card" aria-labelledby="for-you-heading">
+              <h2 id="for-you-heading">For you</h2>
+              <p>{detail.for_you}</p>
+            </section>
+          ) : null}
+          {detail.description ? (
+            <details>
+              <summary>For the agent</summary>
+              <p>{detail.description}</p>
+            </details>
+          ) : null}
+          {changes ? <PlanAdds changes={changes} /> : null}
+          {gate ? (
+            <GateDecision
+              projectName={projectName}
+              taskTitle={task.title}
+              gate={gate}
+              heading={gate === 1 ? "You decide: is this plan right?" : "You decide: is the result right?"}
+              labels={{
+                approved: gate === 1 ? `Approve plan${plan?.version ? ` ${plan.version}` : ""}` : "Approve the result",
+                changes_requested: "Ask for changes",
+                rejected: "Reject",
+              }}
+              size={detail.size}
+              blockedReason={holds.length > 0 ? holds.map((hold) => `Why: ${hold.why}. ${hold.who}`).join(" ") : null}
+              records={gate === 2 ? pulls : null}
+              recordsPhase={gate === 2 ? pullsPhase : "unused"}
+              onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
+            />
+          ) : (
+            <>
+              {detail.size ? <p class="task-size">{detail.size.reason}</p> : null}
+              {started && !heldByRecords && task.state !== "done" && task.state !== "cancelled" ? (
+                <p>You can approve the result after the review and the test pass.</p>
+              ) : null}
+            </>
+          )}
+          {showPulls ? (
+            <PrTable
+              phase={pullsPhase}
+              records={pulls}
+              error={pullsError}
+              asOf={pullsAsOf}
+              onRetry={onRetryPulls}
+              onLink={onLink}
+            />
+          ) : null}
+          {plan ? <PlanView plan={plan} /> : <p>No plan has been submitted.</p>}
+          {plan ? <ShownLessons plan={plan} /> : null}
+          {detail.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
+          <EarlierPlans plans={detail.plans} shown={plan} />
+          <EarlierOwners work={detail.earlier_work} />
+          <Decisions decisions={detail.decisions} reviews={detail.reviews} />
           <details>
             <summary>Details</summary>
             <p class="muted mono">
@@ -157,77 +168,7 @@ export function TaskView({
               {pending?.requested_at ? ` · requested ${formatTime(pending.requested_at)}` : ""}
             </p>
           </details>
-          {task.state !== "cancelled" ? (
-            <p class="stepper" aria-hidden="true">
-              {STEPS.map((step, index) => (
-                <span key={step} class={index < current ? "is-done" : index === current ? "is-current" : ""}>
-                  {index <= current ? "●" : "○"} {COLUMN_LABEL[step]}
-                </span>
-              ))}
-            </p>
-          ) : null}
-          {detail?.for_you ? (
-            <>
-              <p>For you: {detail.for_you}</p>
-              {detail.description ? (
-                <details>
-                  <summary>For the agent</summary>
-                  <p>{detail.description}</p>
-                </details>
-              ) : null}
-            </>
-          ) : null}
-          <p>Current stage: {stageName(task.state)}{task.state === "blocked" && task.blocked_reason ? ` — ${task.blocked_reason}` : ""}</p>
-          {actor ? <p>{actor}</p> : null}
-          {task.state === "blocked" ? <StatusPill tone="warn">Blocked</StatusPill> : null}
-          {gate === 1 ? (
-            <>
-              {detail?.description && !detail.for_you ? <p>Task: {detail.description}</p> : null}
-              {plans}
-            </>
-          ) : null}
-          {gate && waiting ? (
-            <p>
-              Gate {gate} · {waiting}
-            </p>
-          ) : null}
-          {gate ? (
-            <GateDecision
-              projectName={projectName}
-              taskTitle={task.title}
-              gate={gate}
-              records={gate === 2 ? pulls : null}
-              recordsPhase={gate === 2 ? pullsPhase : "unused"}
-              onDecide={(decision, note, head) => onDecide(gate, decision, note, head)}
-            />
-          ) : started && !heldByRecords && task.state !== "done" && task.state !== "cancelled" ? (
-            <p>Gate 2 opens after QA verdict.</p>
-          ) : null}
-          {detail?.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
-          {gate === 1 ? null : plans}
-          <section aria-labelledby="decisions-heading">
-            <h2 id="decisions-heading">Decisions</h2>
-            {detail && detail.decisions.length === 0 ? <p>No gate decision recorded.</p> : null}
-            <ul>
-              {detail?.decisions.map((decision) => (
-                <li key={`${decision.gate}-${decision.at}`}>
-                  Gate {decision.gate} {decision.decision.replaceAll("_", " ")} by {decision.decided_by} at {formatTime(decision.at)}
-                  {decision.note ? ` — ${decision.note}` : ""}
-                </li>
-              ))}
-            </ul>
-          </section>
         </div>
-      ) : null}
-      {showPulls ? (
-      <PrTable
-        phase={pullsPhase}
-        records={pulls}
-        error={pullsError}
-        asOf={pullsAsOf}
-        onRetry={onRetryPulls}
-        onLink={onLink}
-      />
       ) : null}
     </>
   );

@@ -7,6 +7,7 @@ import { Dialog } from "../components/Dialog";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { ageBetween, formatDuration, formatTime, requestId } from "../format";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 function listenerLabel(row: ControllerRow): { text: string; tone: "ok" | "danger" | "neutral" } {
   if (row.listener.state === "up") return { text: "up", tone: "ok" };
@@ -87,8 +88,11 @@ export function ListenersView({
 
   return (
     <>
-      <h1 class="page-title">{projectName} · Listeners</h1>
-      <p class="lede">Declared status is set by the agent. Observed state comes from the monitor. Listener is up or down.</p>
+      <PageHeader
+        title="Listeners"
+        sentence="This shows which agents are listening for messages."
+        hint="You can nudge or release one that is quiet."
+      />
       {model?.summary.stale ? (
         <p class="banner banner--warn" role="status">
           ▲ stale: last reconcile {formatTime(model.summary.last_reconcile_at)}. Actions stay available, and this state may be out of date.

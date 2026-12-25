@@ -25,6 +25,8 @@ export function GateDecision({
   onDecide,
   labels = {},
   size = null,
+  heading,
+  blockedReason,
 }: {
   projectName: string;
   taskTitle: string;
@@ -36,6 +38,10 @@ export function GateDecision({
   labels?: Partial<Record<GateDecisionName, string>>;
   /** The work size and why, shown where the decision is made. */
   size?: WorkSize | null;
+  /** The question above the buttons; without one it names the gate. */
+  heading?: string;
+  /** Why approval is blocked, in plain words, instead of the server's blockers. */
+  blockedReason?: string | null;
 }) {
   const [choice, setChoice] = useState<(typeof CHOICES)[number] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,14 +77,14 @@ export function GateDecision({
   return (
     <section class="stack" aria-labelledby="gate-decision-heading">
       <h2 id="gate-decision-heading">
-        {gate === 1 ? "Gate 1" : "Gate 2"} · waiting for your decision
+        {heading ?? `Gate ${gate} · waiting for your decision`}
       </h2>
       <p class="muted">
         Project {projectName}. The approve button stays visible when it cannot be used.
         {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
       </p>
       {noPrs ? <p class="muted">No pull request is linked to this task.</p> : null}
-      {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {approveReason}</p> : null}
+      {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {blockedReason ?? approveReason}</p> : null}
       {size ? <p class="task-size">{size.reason}</p> : null}
       <div class="cluster">
         {CHOICES.filter((item) => item.decision !== "rejected").map(button)}

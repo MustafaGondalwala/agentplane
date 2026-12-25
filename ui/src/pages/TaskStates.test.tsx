@@ -42,12 +42,12 @@ describe("TaskView finished tasks", () => {
   it("shows no stepper or gate promise for a cancelled task", () => {
     const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "cancelled" } }));
     expect(view.querySelector(".stepper")).toBeNull();
-    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+    expect(view.textContent).not.toContain("You can approve the result after");
   });
 
   it("shows no gate promise for a done task", () => {
     const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "done" } }));
-    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+    expect(view.textContent).not.toContain("You can approve the result after");
   });
 
   it("prints a decision without underscores", () => {
@@ -57,7 +57,7 @@ describe("TaskView finished tasks", () => {
         decisions: [{ gate: 1, decision: "changes_requested", decided_by: "human", at: "2026-12-07T09:00:00Z" }],
       }),
     );
-    expect(view.textContent).toContain("Gate 1 changes requested by human");
+    expect(view.textContent).toContain("You asked for changes to the plan");
   });
 });
 
@@ -68,7 +68,7 @@ describe("TaskView Gate 2 approval", () => {
 
   const waiting = () => normalizeTaskDetail({ task: { task_id: "task_1", state: "final_gate" } });
   const approve = (view: HTMLDivElement) =>
-    [...view.querySelectorAll("button")].find((button) => button.textContent === "Approve Gate 2")!;
+    [...view.querySelectorAll("button")].find((button) => button.textContent === "Approve the result")!;
 
   it("approves a task with no linked pull request and says none is linked", () => {
     const view = mount(waiting(), { prs: [], gate2_ready: true, gate2_blockers: [] });
@@ -95,7 +95,7 @@ describe("TaskView Gate 2 approval", () => {
       gate2_blockers: ["#20 has failing CI"],
     });
     expect(approve(view).disabled).toBe(true);
-    expect(view.textContent).toContain("#20 has failing CI");
+    expect(view.textContent).toContain("Why: the automatic checks of pull request #20 failed.");
     expect(view.textContent).not.toContain("No pull request is linked to this task.");
   });
 });
@@ -108,7 +108,7 @@ describe("TaskView before Gate 1", () => {
   it("names the assignee who must send a plan", () => {
     const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "planning", assignee: "worker-2" } }));
     expect(view.textContent).toContain("Waiting for worker-2 to send a plan.");
-    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+    expect(view.textContent).not.toContain("You can approve the result after");
     expect(view.querySelector("#pr-heading")).toBeNull();
   });
 
@@ -119,7 +119,7 @@ describe("TaskView before Gate 1", () => {
 
   it("shows the Gate 2 text and the pull request box once work has started", () => {
     const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_progress", assignee: "worker-2" } }));
-    expect(view.textContent).toContain("Gate 2 opens after QA verdict.");
+    expect(view.textContent).toContain("You can approve the result after the review and the test pass.");
     expect(view.querySelector("#pr-heading")).not.toBeNull();
     expect(view.textContent).not.toContain("Waiting for worker-2 to send a plan.");
   });
@@ -226,7 +226,7 @@ describe("TaskView Gate 1", () => {
     document.body.innerHTML = "";
   });
 
-  it("shows the plan, its files and the task above the decision", () => {
+  it("shows the task above the decision, then the plan and its files", () => {
     const view = mount(
       normalizeTaskDetail({
         task: { task_id: "task_1", state: "plan_review", description: "Make the thing" },
@@ -234,10 +234,10 @@ describe("TaskView Gate 1", () => {
       }),
     );
     const text = view.textContent ?? "";
-    for (const shown of ["Make the thing", "Do it", "src/a.py"]) {
-      expect(text.indexOf(shown)).toBeGreaterThan(-1);
-      expect(text.indexOf(shown)).toBeLessThan(text.indexOf("Approve Gate 1"));
-    }
+    const decide = text.indexOf("Approve plan 1");
+    expect(text.indexOf("Make the thing")).toBeGreaterThan(-1);
+    expect(text.indexOf("Make the thing")).toBeLessThan(decide);
+    for (const shown of ["Do it", "src/a.py"]) expect(text.indexOf(shown)).toBeGreaterThan(decide);
     expect(text.split("Do it").length).toBe(2);
   });
 
@@ -269,6 +269,6 @@ describe("TaskView Gate 1", () => {
       gate2_ready: false,
       gate2_blockers: ["#4 is a draft"],
     });
-    expect(view.textContent).not.toContain("Gate 2 opens after QA verdict.");
+    expect(view.textContent).not.toContain("You can approve the result after");
   });
 });
