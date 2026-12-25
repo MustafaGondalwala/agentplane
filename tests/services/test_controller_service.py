@@ -207,6 +207,30 @@ def test_quarantine_releases_tickets_and_task_leases(tmp_path: Path) -> None:
     assert wf_svc.get_task(task["task_id"])["lease_owner"] is None
 
 
+def test_quarantine_and_release_keep_old_last_seen(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    old = "2026-12-01T00:00:00+00:00"
+    with write_connection(tmp_path) as conn:
+        conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (old, "ap-core"))
+
+    controller.quarantine_agent(
+        tmp_path, "ap-core", reason="listener dead 15m", actor="master", clock=clock
+    )
+    with write_connection(tmp_path) as conn:
+        quarantined = agents_repo.get_agent(conn, "ap-core")
+    assert quarantined is not None
+    assert quarantined["status"] == "quarantined"
+    assert quarantined["last_seen"] == old
+
+    controller.release_agent(tmp_path, "ap-core", actor="master", clock=clock)
+    with write_connection(tmp_path) as conn:
+        released = agents_repo.get_agent(conn, "ap-core")
+    assert released is not None
+    assert released["status"] == "idle"
+    assert released["last_seen"] == old
+
+
 def _rewrite_agent(state: Path, agent_id: str, *, metadata: dict[str, Any]) -> None:
     with write_connection(state) as conn:
         row = agents_repo.get_agent(conn, agent_id)
