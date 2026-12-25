@@ -130,7 +130,9 @@ class TicketDesk:
         key = str(ticket_id).strip()
         short = _SHORT_ID.match(key)
         if short:
-            row = repo.get_ticket_by_short_n(conn, int(short.group(1)))
+            digits = short.group(1)
+            # Longer numbers do not fit the database, so no ticket can have them.
+            row = repo.get_ticket_by_short_n(conn, int(digits)) if len(digits) <= 18 else None
             if row is None:
                 raise KeyError(f"unknown ticket: {key} (no ticket has that short id)")
             return row

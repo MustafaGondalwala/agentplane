@@ -69,6 +69,14 @@ def test_an_unknown_short_id_gives_a_clear_error(
         desk.show("T-999")
 
 
+def test_a_huge_short_id_is_unknown_and_does_not_crash(
+    desk_and_state: tuple[TicketDesk, Path, Clock, WorkflowEngine],
+) -> None:
+    desk, _state, _clock, _wf = desk_and_state
+    with pytest.raises(KeyError, match="no ticket has that short id"):
+        desk.show("T-" + "9" * 30)
+
+
 def test_an_unknown_long_id_keeps_the_old_error(
     desk_and_state: tuple[TicketDesk, Path, Clock, WorkflowEngine],
 ) -> None:
