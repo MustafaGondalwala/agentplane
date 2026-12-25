@@ -366,7 +366,8 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
             health = FileListenerHealth(sdir)
             seen = monitor.status(state_dir=sdir, listener_health=health)["agents"]
             statuses = {str(row["agent_id"]): str(row["agent_status"]) for row in seen}
-            return render.agent_list(rows, live_agent_ids(rows, sdir, health), statuses)
+            live = live_agent_ids(rows, sdir, health)
+            return render.agent_list(rows, live, statuses, show_all=args.all)
         except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
             log.debug("agent list from the answer, the database could not be read: %s", exc)
     live = {
@@ -376,13 +377,13 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
         or row.get("observed_activity") == "active"
         or (row.get("tier") == "master" and row.get("observed_activity") == "quiet")
     }
-    return render.agent_list(result, live)
+    return render.agent_list(result, live, show_all=args.all)
 
 
 def _short_text(
     args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
 ) -> str | None:
-    """The short form of a command an agent reads often, or None for every other command."""
+    """The short form of a command read often, or None for every other command."""
     if args.cmd == "search":
         repo = resolved.repo_path if resolved is not None else Path(args.path or ".").expanduser()
         return search_format.text(result, repo.resolve())
@@ -392,8 +393,18 @@ def _short_text(
         return render.sync(result, advanced=bool(args.advance))
     if args.cmd == "task" and args.ts_cmd == "board":
         return render.task_board(result)
+    if args.cmd == "task" and args.ts_cmd == "list":
+        return render.task_list(result)
+    if args.cmd == "thread" and args.th_cmd == "list":
+        return render.thread_list(result)
     if args.cmd == "thread" and args.th_cmd == "show":
         return render.thread_show(result)
+    if args.cmd == "ticket" and args.tk_cmd == "concerns":
+        return render.concern_list(result)
+    if args.cmd == "knowledge" and args.know_cmd == "queue":
+        return render.lesson_queue(result)
+    if args.cmd == "knowledge" and args.know_cmd == "log":
+        return render.lesson_log(result)
     if args.cmd == "ticket" and args.tk_cmd == "list":
         return render.ticket_list(result)
     if args.cmd == "agent" and args.ag_cmd == "list":
@@ -742,7 +753,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
     sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
-    add(ag_sub, "list")
+    sp_ag_list = add(ag_sub, "list")
+    sp_ag_list.add_argument("--all", action="store_true", help="Also list agents not at work")
     sp_ag_rm = add(ag_sub, "remove", help="Master or human: remove old agents; history stays")
     which = sp_ag_rm.add_mutually_exclusive_group(required=True)
     which.add_argument("--id", help="One agent not seen for 7 days with no open work")
@@ -1620,7 +1632,9 @@ def _run_command(
     if cmd == "thread":
         t_svc = Talk(sdir, knowledge=sink, clock=clock)
         if args.th_cmd == "list":
-            return 0, t_svc.list(status=args.status), resolved
+            # The text answer counts what it cuts; --json keeps its own limit.
+            asked = 50 if args.as_json else render.ASKED_ROWS
+            return 0, t_svc.list(status=args.status, limit=asked), resolved
         if args.th_cmd == "show":
             return 0, t_svc.show(args.id), resolved
         if args.th_cmd == "close":
@@ -1646,6 +1660,10 @@ def _run_command(
                 evidence=list(args.evidence),
             )
             return 0, res, resolved
+        if args.tk_cmd == "concerns" and not args.as_json:
+            wanted = None if args.status == "all" else args.status
+            found = tk_svc.list_concerns(status=wanted, limit=render.ASKED_ROWS)
+            return 0, found, resolved
         actor = "" if args.tk_cmd == "concerns" else _identity(args, env)
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
         return 0, ticket_verbs.run(args, tk_svc, wf, actor=actor), resolved
@@ -1705,7 +1723,9 @@ def _run_command(
     if cmd == "task":
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
         if args.ts_cmd == "list":
-            return 0, wf.list_tasks(state=args.state, assignee=args.assignee), resolved
+            asked = 100 if args.as_json else render.ASKED_ROWS
+            found = wf.list_tasks(state=args.state, assignee=args.assignee, limit=asked)
+            return 0, found, resolved
         if args.ts_cmd == "show":
             return 0, wf.get_task(args.id), resolved
         if args.ts_cmd == "pending-gates":

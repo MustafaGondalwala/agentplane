@@ -20,6 +20,10 @@ agentplane task board
 agentplane task pending-gates
 ```
 
+`task list`, like `thread list`, `ticket concerns`, `knowledge queue` and `knowledge log`, prints one
+line for each item and at most 50 of them, and says how many it left out. `--json` prints the whole rows.
+`agent list` shows the agents at work; `agent list --all` shows every agent.
+
 `task board` lists open tasks with the paths they hold; add `--json` for the whole board.
 
 `create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act

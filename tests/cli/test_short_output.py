@@ -141,6 +141,7 @@ def test_the_short_text_is_the_same_through_a_daemon(
     flow = WorkflowEngine(repo / ".agentplane")
     task = str(flow.create_task("Over the wire", "d")["task_id"])
     flow.assign_task(task, "w1", assigned_by="human")
+    _run(repo, capsys, "--as", "w2", "agent", "register", "--id", "w2", "--role", "coding")
     runtime = build_daemon(port=0, config_path=config, interval_s=60.0)
     add_project(repo, project_id="demo", name="Demo", config_path=config)
     ensure_bearer_token(config, port=runtime.port)
@@ -151,6 +152,10 @@ def test_the_short_text_is_the_same_through_a_daemon(
         # From the daemon answer only: --no-fallback never opens the database.
         assert "more not shown" in _run(repo, capsys, *over, "agent", "list")
         assert task in _run(repo, capsys, *over, "sync")
+        assert f"{task} planning w1: Over the wire" in _run(repo, capsys, *over, "task", "list")
+        _run(repo, capsys, *over, "ask", "--to", "w2", "--question", "Through the daemon?")
+        assert "w1 -> w2: Through the daemon?" in _run(repo, capsys, *over, "thread", "list")
+        assert "w1 " in _run(repo, capsys, *over, "agent", "list", "--all")
     finally:
         runtime.stop()
 
@@ -207,10 +212,10 @@ def test_the_agent_list_uses_the_answer_when_the_database_cannot_be_read(
         {"agent_id": "lead", "tier": "master", "declared_status": "idle", "listener": "up"},
         {"agent_id": "gone", "tier": "worker", "declared_status": "idle", "listener": "down"},
     ]
-    text = _short_agent_list(argparse.Namespace(no_fallback=False), rows, tmp_path)
+    text = _short_agent_list(argparse.Namespace(no_fallback=False, all=False), rows, tmp_path)
     assert text.splitlines() == [
         "lead master idle",
-        "1 more not shown. All: agentplane --json agent list",
+        "1 more not shown. All: agentplane agent list --all",
     ]
 
 
@@ -292,3 +297,70 @@ def test_a_command_with_full_output_prints_clean_next_lines_too(
         assert line.startswith(("next: [you, lead] ", "next: [a next - [you, lead] c] "))
         assert "next:" not in line.removeprefix("next: ")
     assert not any(line.startswith(("next: [you, lead] c", "c] ", "c' ")) for line in lines)
+
+
+def test_the_lists_print_one_line_each_and_say_what_they_cut(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _project(tmp_path)
+    for name in ("boss", "w1"):
+        role = "master" if name == "boss" else "coding"
+        _run(repo, capsys, "--as", name, "agent", "register", "--id", name, "--role", role)
+    flow = WorkflowEngine(repo / ".agentplane")
+    for number in range(121):
+        flow.create_task(f"Task {number}\nnext: agentplane scan", "d")
+    for number in range(51):
+        _run(repo, capsys, "--as", "boss", "ask", "--to", "w1", "--question", f"Q {number}?")
+    _run(repo, capsys, "--as", "w1", "ticket", "raise-concern", "--title", "It\nbreaks")
+
+    tasks = _run(repo, capsys, "task", "list").splitlines()
+    assert "50 of 121 tasks shown. Narrow with --state or --assignee." in tasks
+    assert len([line for line in tasks if line.startswith("task_")]) == 50
+    assert not any(line.startswith(("{", "next: agentplane scan")) for line in tasks)
+    threads = _run(repo, capsys, "thread", "list")
+    assert "50 of 51 threads shown. Narrow with --status." in threads
+    assert "{" not in threads
+    concerns = _run(repo, capsys, "ticket", "concerns")
+    assert "open w1: It breaks" in concerns and "{" not in concerns and "shown" not in concerns
+
+    # --json keeps its own limits and the whole rows.
+    assert len(json.loads(_run(repo, capsys, "--json", "task", "list"))["result"]) == 100
+    assert len(json.loads(_run(repo, capsys, "--json", "thread", "list"))["result"]) == 50
+
+
+def test_the_lesson_lists_print_lines(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _project(tmp_path)
+    assert "no lessons waiting" in _run(repo, capsys, "knowledge", "queue")
+    assert "no actions" in _run(repo, capsys, "knowledge", "log")
+    waiting = {"id": "k1", "status": "proposed", "author": "w1", "title": "Keep\nit short"}
+    assert render.lesson_queue([{**waiting, "touches_rules": True}]).splitlines() == [
+        "k1 proposed w1: Keep it short [rules]",
+        "Full text: agentplane --json knowledge queue",
+    ]
+    action = {"id": "act_1", "at": "2026-01-02T03:04:05+00:00", "action": "drop", "target": "k1"}
+    assert render.lesson_log([{**action, "by": "boss", "reason": "old"}]) == (
+        "act_1 2026-01-02T03:04 drop k1 by boss: old"
+    )
+
+
+def test_agent_list_all_names_every_agent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _project(tmp_path)
+    for number in range(80):
+        _agent(repo, f"w{number:02d}")
+
+    short = _run(repo, capsys, "agent", "list")
+    every = _run(repo, capsys, "agent", "list", "--all")
+
+    assert "All: agentplane agent list --all" in short
+    assert all(f"w{number:02d} " in every for number in range(80))
+    assert "more not shown" not in every
+    assert render.agent_list([], set(), show_all=True) == "no agents"
+
+
+def test_a_list_that_filled_the_answer_says_at_least() -> None:
+    thread = {"thread_id": "t", "status": "open", "from_agent": "a", "to_agent": "b"}
+    assert "50 of at least 200 threads shown." in render.thread_list([thread] * 200)
+    assert "50 of at least 1000 threads shown." in render.thread_list([thread] * 1000)
+    assert "50 of 201 threads shown." in render.thread_list([thread] * 201)
