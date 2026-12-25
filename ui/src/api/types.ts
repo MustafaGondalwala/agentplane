@@ -353,6 +353,12 @@ export interface TaskCard {
   files?: number;
 }
 
+/** Tasks page list: every open task, and whether finished tasks were cut. */
+export interface TaskList {
+  tasks: TaskCard[];
+  truncated: boolean;
+}
+
 export interface PlanValidation {
   passed: number;
   total: number;

@@ -36,9 +36,26 @@ function ready<T>(data: T): Read<T> {
   return { phase: "ready", data, error: null, asOf: null, retry: () => {} };
 }
 
-function mount(tab: TasksTab, tasks: Read<TaskCard[]> = ready(CARDS), tickets: Read<TicketSummary[]> = ready(TICKETS), concerns: Read<Concern[]> = ready([])) {
+function mount(
+  tab: TasksTab,
+  tasks: Read<TaskCard[]> = ready(CARDS),
+  tickets: Read<TicketSummary[]> = ready(TICKETS),
+  concerns: Read<Concern[]> = ready([]),
+  cutFinished = false,
+) {
   const container = document.body.appendChild(document.createElement("div"));
-  render(<TasksView projectId="core" tab={tab} tasks={tasks} tickets={tickets} concerns={concerns} now={NOW} />, container);
+  render(
+    <TasksView
+      projectId="core"
+      tab={tab}
+      tasks={tasks}
+      tickets={tickets}
+      concerns={concerns}
+      cutFinished={cutFinished}
+      now={NOW}
+    />,
+    container,
+  );
   return container;
 }
 
@@ -101,5 +118,12 @@ describe("Tasks page", () => {
     expect(mount("problems", ready(CARDS), ready(TICKETS), failed).textContent).toContain("Could not load concerns.");
     expect(mount("problems", ready(CARDS), loading).textContent).toContain("Loading problems");
     expect(mount("problems", ready(CARDS), failed).textContent).toContain("Could not load problems.");
+  });
+
+  it("says when old finished tasks are left out", () => {
+    expect(mount("board", ready(CARDS), ready(TICKETS), ready([]), true).textContent).toContain(
+      "Old finished tasks are left out. Open tasks are all here.",
+    );
+    expect(mount("board").textContent).not.toContain("Old finished tasks are left out.");
   });
 });

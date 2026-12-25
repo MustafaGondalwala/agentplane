@@ -35,6 +35,7 @@ export function TasksView({
   tasks,
   tickets,
   concerns,
+  cutFinished = false,
   now = Date.now(),
 }: {
   projectId: string;
@@ -42,6 +43,7 @@ export function TasksView({
   tasks: Read<TaskCard[]>;
   tickets: Read<TicketSummary[]>;
   concerns: Read<Concern[]>;
+  cutFinished?: boolean;
   now?: number;
 }) {
   const [tab, setTab] = useState<TasksTab>(first);
@@ -51,7 +53,9 @@ export function TasksView({
   const sentence = problems
     ? problemSentence(tickets.data)
     : tasks.data
-      ? summaryLine(tasks.data, now)
+      ? cutFinished
+        ? "Old finished tasks are left out. Open tasks are all here."
+        : summaryLine(tasks.data, now)
       : "These are the tasks of this project.";
 
   return (
@@ -123,14 +127,16 @@ export function TasksPage({ tab = "board" }: { tab?: TasksTab }) {
   const tasks = useRead(`tasks:${id}`, () => loadTasks(id));
   const tickets = useRead(`tickets:${id}`, () => loadTickets(id));
   const concerns = useRead(`concerns:${id}`, () => loadConcerns(id));
+  const cards: ReadResult<TaskCard[]> = { ...tasks, data: tasks.data?.tasks ?? null };
   return (
     <TasksView
       key={`${id}:${tab}`}
       projectId={id}
       tab={tab}
-      tasks={shown(tasks)}
+      tasks={shown(cards)}
       tickets={shown(tickets)}
       concerns={shown(concerns)}
+      cutFinished={Boolean(tasks.data?.truncated)}
     />
   );
 }

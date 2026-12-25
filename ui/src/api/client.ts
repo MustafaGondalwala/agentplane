@@ -43,6 +43,7 @@ import type {
   ReplyStatus,
   TaskCard,
   TaskDetail,
+  TaskList,
   UsageReport,
   ThreadDetail,
   ThreadStatus,
@@ -67,6 +68,19 @@ export class ApiClientError extends Error {
 
 /** The daemon returns 50 rows unless asked, and caps a page at 200 (docs/design/api.md §5). */
 const LIST_LIMIT = 200;
+/** The daemon caps a task page at 1000 rows. */
+const TASK_PAGE_LIMIT = 1000;
+const OPEN_TASK_STATES = [
+  "intake",
+  "assigned",
+  "planning",
+  "plan_review",
+  "in_progress",
+  "in_review",
+  "final_gate",
+  "blocked",
+] as const;
+const FINISHED_TASK_STATES = ["done", "cancelled"] as const;
 
 export function projectPath(project: string, ...parts: string[]): string {
   const encoded = [encodeURIComponent(project), ...parts.map(encodeURIComponent)];
@@ -197,8 +211,34 @@ export async function loadGates(projectId: string): Promise<GateItem[]> {
   );
 }
 
-export async function loadTasks(projectId: string): Promise<TaskCard[]> {
-  return normalizeTaskCards(await requestJson(`${projectPath(projectId, "tasks")}?limit=${LIST_LIMIT}`, { projectId }));
+function pageTruncated(body: unknown): boolean {
+  return isRecord(body) && body.truncated === true;
+}
+
+function newerCard(left: TaskCard, right: TaskCard): TaskCard {
+  return left.updated_at >= right.updated_at ? left : right;
+}
+
+export async function loadTasks(projectId: string): Promise<TaskList> {
+  const states = [...OPEN_TASK_STATES, ...FINISHED_TASK_STATES];
+  const pages = await Promise.all(
+    states.map((state) =>
+      requestJson(
+        `${projectPath(projectId, "tasks")}?state=${encodeURIComponent(state)}&limit=${TASK_PAGE_LIMIT}`,
+        { projectId },
+      ),
+    ),
+  );
+  const byId = new Map<string, TaskCard>();
+  let truncated = false;
+  for (const body of pages) {
+    if (pageTruncated(body)) truncated = true;
+    for (const card of normalizeTaskCards(body)) {
+      const previous = byId.get(card.task_id);
+      byId.set(card.task_id, previous ? newerCard(previous, card) : card);
+    }
+  }
+  return { tasks: [...byId.values()], truncated };
 }
 
 export async function loadTask(projectId: string, taskId: string): Promise<TaskDetail> {
