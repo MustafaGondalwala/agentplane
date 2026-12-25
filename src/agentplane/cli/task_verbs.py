@@ -6,6 +6,9 @@ Gate decisions are deliberately not here: the CLI cannot prove who runs it.
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +21,84 @@ from agentplane.services.workflow import WorkflowEngine
 __all__ = ["ADMIN_VERBS", "add_parsers", "admin_fields", "plan_fields", "refusal", "run"]
 
 _REVIEW_KIND = {"submit-review": "code_review", "submit-qa": "qa_test"}
+_GH_FAIL_CONCLUSIONS = frozenset(
+    {
+        "FAILURE",
+        "ERROR",
+        "TIMED_OUT",
+        "CANCELLED",
+        "ACTION_REQUIRED",
+        "STARTUP_FAILURE",
+        "STALE",
+    }
+)
+_GH_PASS_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+
+def _newest_runs(rollup: list[Any]) -> list[dict[str, Any]]:
+    """The newest item of each check in a ``statusCheckRollup``.
+
+    GitHub keeps every run of a check, so an old failure stays next to a newer pass. A check
+    is its workflow and name (a status context: its context; an unnamed item stands alone).
+    Newest is the latest start, then the latest end; a run that has not started yet is newer
+    than any run that has.
+    """
+    newest: dict[tuple[str, str], tuple[tuple[int, str, str], dict[str, Any]]] = {}
+    for index, item in enumerate(rollup):
+        if not isinstance(item, dict):
+            continue
+        check = str(item.get("name") or item.get("context") or f"#{index}")
+        key = (str(item.get("workflowName") or ""), check)
+        started = str(item.get("startedAt") or "")
+        unstarted = 1 if not started or started.startswith("0001-") else 0
+        order = (unstarted, started, str(item.get("completedAt") or ""))
+        if key not in newest or order >= newest[key][0]:
+            newest[key] = (order, item)
+    return [item for _, item in newest.values()]
+
+
+def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
+    """Read CI status for PR ``number`` with ``gh`` when installed; None if unavailable."""
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [gh, "pr", "view", str(number), "--json", "statusCheckRollup"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=str(cwd) if cwd else None,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+    if not isinstance(rollup, list) or not rollup:
+        return None
+    saw_pending = False
+    saw_pass = False
+    for item in _newest_runs(rollup):
+        state = str(item.get("state") or "").upper()
+        conclusion = str(item.get("conclusion") or "").upper()
+        status = str(item.get("status") or "").upper()
+        if state in ("FAILURE", "ERROR") or conclusion in _GH_FAIL_CONCLUSIONS:
+            return "fail"
+        if state in ("PENDING", "EXPECTED") or (status and status != "COMPLETED"):
+            saw_pending = True
+        elif state == "SUCCESS" or conclusion in _GH_PASS_CONCLUSIONS:
+            saw_pass = True
+        elif not state and not conclusion:
+            saw_pending = True
+    if saw_pending:
+        return "pending"
+    return "pass" if saw_pass else None
 
 
 def evidence_lines(values: list[str]) -> str:
@@ -168,6 +249,7 @@ def run(
     """Run one write verb as ``actor``."""
     verb = args.ts_cmd
     if verb == "link-pr":
+        ci = args.ci if args.ci is not None else _gh_ci_status(args.number, cwd=folder)
         return pulls.link(
             args.id,
             args.number,
@@ -175,7 +257,7 @@ def run(
             title=args.title,
             head_sha=args.head,
             state=args.state,
-            ci=args.ci,
+            ci=ci,
         )
     if verb == "pr-verdict":
         return pulls.verdict(
