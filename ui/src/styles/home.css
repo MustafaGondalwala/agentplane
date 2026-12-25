@@ -162,3 +162,11 @@ a.home-row-title:focus-visible {
   border-radius: var(--radius-control);
   background: var(--surface-2);
 }
+
+/* With no side menu, the content would fall into the menu's narrow column. */
+.shell-main:only-child {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: var(--content-max, 920px);
+  margin: 0 auto;
+}
