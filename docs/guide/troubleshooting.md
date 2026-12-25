@@ -5,14 +5,20 @@ Start with `agentplane doctor` in the repository. Each failed check names a next
 
 ## Stop or restart the daemon
 
-There is no stop command. Signal the background daemon:
+To restart the background daemon and get a new dashboard link, run in a terminal:
+
+```sh
+agentplane serve --detach --restart
+```
+
+It stops nothing without a terminal. There is no stop command. To stop it, signal the daemon:
 
 ```sh
 kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
 agentplane serve --detach
 ```
 
-The second line starts it again. While a daemon is running, `serve --detach` only reports
+The second line starts it again; it prints a link only in a terminal. While a daemon is running, `serve --detach` only reports
 `daemon already running`, even with another `--port`. For `--rotate`, see [Change the token](#change-the-token).
 
 A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.

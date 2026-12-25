@@ -685,6 +685,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start the daemon in the background and return",
     )
+    sp_serve.add_argument(
+        "--restart",
+        action="store_true",
+        help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
+    )
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
@@ -1186,6 +1191,8 @@ def _run_command(
             argv.append("--rotate")
         if args.detach:
             argv.append("--detach")
+        if args.restart:
+            argv.append("--restart")
         if cfg is not None:
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
@@ -1795,7 +1802,7 @@ def _doctor_dashboard(config_path: Path | None) -> dict[str, Any]:
     return _check(
         "dashboard",
         True,
-        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(pid, port, config_path)}",
+        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(port, config_path)}",
         None,
     )
 
