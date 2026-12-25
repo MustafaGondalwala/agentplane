@@ -8,7 +8,7 @@ import { GatesPage } from "./pages/GatesPage";
 import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
 import { JoinPage } from "./pages/JoinPage";
-import { KnowledgePage } from "./pages/KnowledgePage";
+import { LessonsPage } from "./pages/LessonsPage";
 import { ListenersPage } from "./pages/ListenersPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
@@ -52,7 +52,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
   if (section === "tickets") return <TicketsPage />;
-  if (section === "knowledge") return <KnowledgePage />;
+  if (section === "knowledge") return <LessonsPage />;
   if (section === "search") return <SearchPage />;
   if (section === "health") return <HealthPage />;
   if (section === "listeners") return <ListenersPage />;

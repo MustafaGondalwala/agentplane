@@ -78,6 +78,8 @@ describe("LessonsView", () => {
       expect(text).toContain(part);
     }
     expect(text).not.toMatch(/know_|act_/);
+    expect(view.querySelector(".page-header h1")?.textContent).toBe("Lessons");
+    expect(view.querySelectorAll(".page-sentence").length).toBe(1);
   });
 
   it("keeps, undoes and switches on; drop waits for a reason", () => {

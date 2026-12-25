@@ -36,6 +36,6 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 | Problems | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
 | Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
 | Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
-| Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
+| Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |
 
 Reload the page to be sure you see the latest state.

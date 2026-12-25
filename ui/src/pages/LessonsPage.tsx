@@ -3,6 +3,7 @@ import { decideLesson, loadLessons, setMasterLessons } from "../api/client";
 import type { KeptLesson, LessonsModel, LessonWaiting, LoadPhase } from "../api/types";
 import { useRead } from "../api/useRead";
 import { LessonsDone, ruleWords } from "../components/LessonsDone";
+import { PageHeader } from "../components/PageHeader";
 import { ErrorState, LoadingState } from "../components/states";
 import { useProject } from "../project-context";
 import "../styles/lessons.css";
@@ -66,6 +67,24 @@ function Waiting({
   );
 }
 
+function lessonsIntro(model: LessonsModel | null): { sentence: string; hint?: string } {
+  if (!model) return { sentence: "These are the lessons your agents follow." };
+  const count = model.waiting.length;
+  const sentence =
+    count === 0
+      ? "No lesson waits for you."
+      : count === 1
+        ? "1 lesson waits for you."
+        : `${count} lessons wait for you.`;
+  return {
+    sentence,
+    hint:
+      model.master === "on"
+        ? "The master keeps, merges and drops lessons. You see each one below."
+        : "The master's lesson work is off. Only you decide.",
+  };
+}
+
 function byModule(kept: KeptLesson[]): [string, KeptLesson[]][] {
   const groups = new Map<string, KeptLesson[]>();
   for (const lesson of kept) {
@@ -76,7 +95,6 @@ function byModule(kept: KeptLesson[]): [string, KeptLesson[]][] {
 }
 
 export function LessonsView({
-  projectName,
   phase,
   model,
   error,
@@ -100,7 +118,18 @@ export function LessonsView({
 } & LessonActions) {
   return (
     <div class="stack lessons">
-      <h1 class="page-title">{projectName} · Lessons</h1>
+      <PageHeader title="Lessons" {...lessonsIntro(model)}>
+        {model ? (
+          <button
+            type="button"
+            class="btn btn--ghost"
+            disabled={busy}
+            onClick={() => onSwitch(model.master === "on" ? "off" : "on")}
+          >
+            {model.master === "on" ? "Switch off" : "Let the master sort lessons"}
+          </button>
+        ) : null}
+      </PageHeader>
       {phase === "loading" && !model ? <LoadingState label="Reading lessons" /> : null}
       {phase === "error" ? (
         <ErrorState title="Lessons could not be read." message={error} asOf={asOf} onRetry={onRetry} />
@@ -108,19 +137,6 @@ export function LessonsView({
       {failed ? <p role="alert">Not changed: {failed}</p> : null}
       {model ? (
         <>
-          <p>
-            {model.master === "on"
-              ? "The master keeps, merges and drops lessons. You see each one below."
-              : "The master's lesson work is off. Only you decide."}{" "}
-            <button
-              type="button"
-              class="btn btn--ghost"
-              disabled={busy}
-              onClick={() => onSwitch(model.master === "on" ? "off" : "on")}
-            >
-              {model.master === "on" ? "Switch off" : "Let the master sort lessons"}
-            </button>
-          </p>
           <section aria-labelledby="lessons-waiting-heading">
             <h2 id="lessons-waiting-heading">Waits for you</h2>
             {model.waiting.length === 0 ? (

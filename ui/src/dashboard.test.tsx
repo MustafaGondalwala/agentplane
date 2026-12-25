@@ -6,14 +6,12 @@ import {
   normalizeController,
   normalizeHome,
   normalizeJoin,
-  normalizeKnowledge,
   normalizeProjectHealth,
   normalizeThreads,
 } from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
 import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
-import { mockKnowledge, mockKnowledgeEmpty } from "./api/mocks/knowledge";
 import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
 import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
@@ -21,13 +19,11 @@ import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
 import { JoinText } from "./pages/JoinPage";
 import { App, PAGE_TITLES } from "./App";
-import { KnowledgeView } from "./pages/KnowledgePage";
 import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
 import { TicketsView } from "./pages/TicketsPage";
-import { evidenceLabel, groupEntriesByModule, UNSCOPED_MODULE } from "./model/knowledge";
 import { filterTickets, groupTicketsByModule } from "./model/tickets";
 import type { ControllerRow, HomeModel, PullRequestRecords, TaskCard } from "./api/types";
 
@@ -542,115 +538,11 @@ describe("dashboard pages", () => {
     expect(health.querySelectorAll("[style]").length).toBe(0);
   });
 
-  it("normalizes knowledge entries and candidates from nested or bare envelopes", () => {
-    const wrapped = normalizeKnowledge({
-      project_id: "core",
-      project_name: "Core",
-      as_of: "2026-12-12T07:00:00.000Z",
-      knowledge: {
-        entries: [
-          {
-            id: "ux.tokens.contrast",
-            kind: "invariant",
-            scopes: ["ui"],
-            title: "Token text pairs meet WCAG AA",
-            summary: "Stay AA.",
-            evidence: [{ path: "docs/ux/design-system.md", start_line: 40, end_line: 55 }],
-            author: "ap-ux",
-            status: "active",
-          },
-        ],
-        candidates: [{ kind: "gotcha", scopes: ["ui"], title: "No route yet", summary: "Mock until /knowledge.", evidence: [] }],
-      },
-    });
-    expect(wrapped.entries).toHaveLength(1);
-    expect(wrapped.entries[0]?.status).toBe("active");
-    expect(wrapped.candidates[0]?.title).toBe("No route yet");
-
-    const bare = normalizeKnowledge({
-      entries: [{ title: "Only title", kind: "weird", status: "unknown", scopes: [] }],
-      candidates: [],
-    });
-    expect(bare.entries[0]?.kind).toBe("gotcha");
-    expect(bare.entries[0]?.status).toBe("proposed");
-    expect(bare.entries[0]?.id).toBe("Only title");
-  });
-
   it("renders the Search stub with project name and no inline styles", () => {
     const search = mount(<SearchView projectName="Core" />);
     expect(search.textContent).toContain("Core · Search");
     expect(search.textContent).toContain("Search is not wired yet.");
     expect(search.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("groups knowledge by first scope then status and renders empty/loading/error", () => {
-    expect(evidenceLabel("a.md", 1, 3)).toBe("a.md:1-3");
-    expect(evidenceLabel("a.md", null, null)).toBe("a.md");
-
-    const model = mockKnowledge("core", "Core");
-    const groups = groupEntriesByModule(model.entries);
-    expect(groups.map((group) => group.module)).toEqual(["ui", "api", "knowledge"]);
-    expect(groups[0]?.statuses.map((status) => status.status)).toEqual([
-      "proposed",
-      "active",
-      "superseded",
-    ]);
-    expect(groupEntriesByModule([{ ...model.entries[0]!, scopes: [] }])[0]?.module).toBe(UNSCOPED_MODULE);
-
-    const knowledge = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(knowledge.textContent).toContain("Loading knowledge…");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={mockKnowledgeEmpty("core", "Core")}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("No knowledge entries yet.");
-    expect(knowledge.textContent).toContain("No candidates in the queue.");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("Could not load knowledge.");
-    expect(knowledge.querySelectorAll("[style]").length).toBe(0);
-
-    const ready = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={model}
-        error={null}
-        asOf="12 Dec, 07:00"
-        onRetry={noop}
-      />,
-    );
-    expect(ready.textContent).toContain("Lessons");
-    expect(ready.textContent).toContain("Module ui");
-    expect(ready.textContent).toContain("ux.tokens.contrast");
-    expect(ready.textContent).toContain("Candidates");
-    expect(ready.textContent).toContain("Knowledge page has no HTTP route yet");
-    expect(ready.querySelectorAll("[style]").length).toBe(0);
   });
 
   it("keeps live module and short_id; overlays only stale/links", () => {
