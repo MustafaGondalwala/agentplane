@@ -3,6 +3,7 @@ import { grantMaster, loadHome } from "../api/client";
 import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
+import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref, waitingFor } from "../format";
 
@@ -89,6 +90,7 @@ export function HomeView({
       ) : null}
       {model ? (
         <div class="stack">
+          <MasterPermissions projects={projects} onDone={onRetry} />
           <section aria-labelledby="attention-heading">
             <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
             {projects

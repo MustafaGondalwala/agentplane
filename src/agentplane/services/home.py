@@ -41,6 +41,8 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "id": project_id,
         "name": name,
         "readable": readable,
+        # No database yet means none was given; an unreadable project is unknown.
+        "master_permission": "off" if readable else None,
         "open_tasks": None,
         "pending_gates": None,
         "agents_active": None,
@@ -88,6 +90,7 @@ def project_overview(
                 conn, state=None, assignee=None, goal_id=None, limit=10_000
             )
             gates = workflow_repo.pending_gates(conn, gate_type=None)
+            permission = settings_repo.get_setting(conn, "master.permission")
             require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             held = {
                 str(g["gate_id"])
@@ -176,6 +179,7 @@ def project_overview(
         "id": project_id,
         "name": name,
         "readable": True,
+        "master_permission": permission,
         "open_tasks": len(open_tasks),
         "pending_gates": len(gates),
         "agents_active": sum(1 for a in agents if a.get("observed_activity") == "active"),

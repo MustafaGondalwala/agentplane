@@ -1608,15 +1608,17 @@ def test_the_omitted_hint_returns_the_omitted_content(
         return cast("dict[str, Any]", out["result"])
 
     packed = context(*selector, "--budget", "100")
-    assert {"module", "knowledge"} <= set(packed["omitted"])
+    assert "module" in packed["omitted"]
+    assert "entry-cards" not in packed["text"]
     hint = packed["text"].split("Omitted: ", 1)[1].strip()
     printed = re.findall(r"context ((?:--\w+ \S+ )?--section [a-z-]+)", hint)
     followed = {shlex.split(args)[-1]: context(*shlex.split(args))["text"] for args in printed}
 
     assert set(followed) == set(packed["omitted"])
     assert "About cards." in followed["module"]
-    assert "entry-cards" in followed["knowledge"]
-    assert "other" not in followed["module"] + followed["knowledge"]
+    lessons = context(*selector, "--section", "knowledge")["text"]
+    assert "entry-cards" in lessons
+    assert "other" not in followed["module"] + lessons
 
 
 def test_init_keeps_the_token_out_of_every_file_git_would_add(

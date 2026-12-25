@@ -39,6 +39,7 @@ from agentplane.domain.workflow import (
 )
 from agentplane.services import bus, signoff, talk, tickets, work_size
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
+from agentplane.services.lessons_shown import lesson_lines
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
@@ -787,6 +788,13 @@ class WorkflowEngine:
             code_task=known is not None and known["role"] == "coding",
             **anchors,
         )
+        lessons = lesson_lines(
+            self.state_dir.resolve().parent,
+            files_to_touch,
+            [summary, steps, test_plan, risks or [], parts_map],
+        )
+        if lessons:
+            validation["lessons"] = lessons
         now = self._now()
         pid = new_id("plan")
 

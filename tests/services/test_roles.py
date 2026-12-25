@@ -215,3 +215,25 @@ def test_a_bad_protected_list_is_refused_and_the_old_one_kept(tmp_path: Path) ->
             change_setting(conn, "protected.paths", "../up", human_via="terminal", now="t")
 
         assert settings.get_setting(conn, "protected.paths") == "src/a.py"
+
+
+def test_the_master_permission_is_off_until_a_dashboard_session_raises_it(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        assert settings.get_setting(conn, "master.permission") == "off"
+        for via in (None, "terminal"):
+            for level in ("approve", "approve_and_merge"):
+                with pytest.raises(PermissionError):
+                    change_setting(conn, "master.permission", level, human_via=via, now="t")
+        assert settings.get_setting(conn, "master.permission") == "off"
+
+        change_setting(conn, "master.permission", "approve", human_via="dashboard", now="t")
+        assert settings.get_setting(conn, "master.permission") == "approve"
+        with pytest.raises(PermissionError):
+            change_setting(conn, "master.permission", "off", human_via=None, now="t")
+        change_setting(conn, "master.permission", "off", human_via="terminal", now="t")
+        assert settings.get_setting(conn, "master.permission") == "off"
+
+
+def test_an_unknown_master_permission_is_refused(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn, pytest.raises(ValueError, match="must be one of"):
+        change_setting(conn, "master.permission", "all", human_via="dashboard", now="t")

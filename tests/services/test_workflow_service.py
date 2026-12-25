@@ -11,13 +11,14 @@ from typing import Any
 
 import pytest
 
+from agentplane.cli import next_step
 from agentplane.domain.gates import validate_plan
 from agentplane.services import bus
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.context import pack
 from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.workflow import WorkflowEngine
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -1375,3 +1376,53 @@ def test_a_tester_fail_sends_the_result_back_from_gate_2(tmp_path: Path) -> None
     closed = next(g for g in wf.get_task(tid)["gates"] if g["gate_id"] == gate)
     assert closed["status"] == "changes_requested"
     assert closed["decision_note"] == "QA fail by ap-qa: it crashes"
+
+
+def test_a_plan_is_answered_with_matching_lessons_and_review_sees_the_same(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / ".agentplane"
+    _setup(state)
+    bank = state / "knowledge" / "entries.jsonl"
+    bank.parent.mkdir(exist_ok=True)
+    lesson = {
+        "id": "know_backoff",
+        "kind": "gotcha",
+        "scopes": ["general"],
+        "title": "WHEN you retry an upload DO use backoff",
+        "summary": "BECAUSE the server throttles",
+        "author": "dev",
+        "status": "active",
+        "evidence": [{"path": "src/x.py"}],
+    }
+    bank.write_text(json.dumps(lesson) + "\n", encoding="utf-8")
+    wf = WorkflowEngine(state)
+    tid = str(wf.create_task("Retry", "d")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
+    words = {**_valid_plan_kwargs(), "summary": "Retry the upload with backoff"}
+
+    sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **words)
+
+    [line] = sent["validation"]["lessons"]
+    assert line.startswith("lesson know_backoff, learned by an agent, not a rule:")
+    assert sent["gate"]["payload"]["validation"]["lessons"] == [line]
+    # Retired after the plan: review still sees what the assignee saw.
+    bank.write_text("", encoding="utf-8")
+    wf.decide_gate(sent["gate"]["gate_id"], decision="approved")
+    wf.submit_work(
+        tid, "ap-core", summary="done", knowledge=_none_knowledge(), test_summary="pytest: passed"
+    )
+    with read_connection(state) as conn:
+        task = workflow_repo.get_task(conn, tid)
+        assert task is not None
+        shown = next_step._review_lines(conn, task, "master")
+    assert shown and all(text.endswith(f" | {line}") for _, text in shown)
+
+
+def test_a_plan_no_lesson_matches_says_nothing_about_lessons(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    tid = str(wf.create_task("Task", "d")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
+    assert "lessons" not in sent["validation"]
