@@ -134,7 +134,7 @@ export function LessonsView({
             disabled={busy}
             onClick={() => onSwitch(model.master === "on" ? "off" : "on")}
           >
-            {model.master === "on" ? "Switch off" : "Let the master sort lessons"}
+            {model.master === "on" ? "Stop the master sorting lessons" : "Let the master sort lessons"}
           </button>
         ) : null}
       </PageHeader>

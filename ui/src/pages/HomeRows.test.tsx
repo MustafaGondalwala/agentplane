@@ -31,6 +31,49 @@ describe("Home rows", () => {
     document.body.innerHTML = "";
   });
 
+  it("lists what the master did with lessons, and hides what you did", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <HomeView
+        phase="ready"
+        model={normalizeHome({ projects, attention: [] }, null)}
+        error={null}
+        onRetry={() => {}}
+        now={NOW}
+        masterDid={[
+          {
+            id: "act_m",
+            action: "keep",
+            rule: "useful",
+            reason: "It stops a known mistake.",
+            by: "boss",
+            at: "",
+            title: "Kept by the master",
+            undone: false,
+            project: "demo",
+          },
+          {
+            id: "act_h",
+            action: "drop",
+            rule: "outdated",
+            reason: "Old.",
+            by: "human",
+            at: "",
+            title: "Dropped by you",
+            undone: false,
+            project: "demo",
+          },
+        ]}
+      />,
+      container,
+    );
+    expect(container.textContent).toContain("Master did");
+    expect(container.textContent).toContain("Kept by the master");
+    expect(container.textContent).toContain("Kept by boss");
+    expect(container.textContent).not.toContain("Dropped by you");
+    expect(container.textContent).not.toContain("by you");
+  });
+
   it("says one sentence first, then each row with its project, what, who, age and size", () => {
     const view = show({
       projects,

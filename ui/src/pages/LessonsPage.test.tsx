@@ -135,7 +135,7 @@ describe("LessonsView", () => {
     expect(view.textContent).toContain("No lesson waits.");
     expect(view.textContent).toContain("Nothing in the last seven days.");
     expect(view.textContent).toContain("No lesson is kept yet.");
-    press(view, "Switch off");
+    press(view, "Stop the master sorting lessons");
     expect(actions.onSwitch).toHaveBeenCalledWith("off");
   });
 

@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
-import { grantMaster, loadHome } from "../api/client";
-import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
+import { decideLesson, grantMaster, loadHome, loadLessons } from "../api/client";
+import type { AttentionItem, HomeModel, LessonDecision, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
 import {
@@ -12,11 +12,15 @@ import {
   WaitingRow,
   waitingItems,
 } from "../components/HomeRows";
+import { LessonsDone } from "../components/LessonsDone";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref } from "../format";
 import { PageHeader } from "../components/PageHeader";
 import "../styles/home.css";
+import "../styles/lessons.css";
+
+export type HomeLessonDone = LessonDecision & { project: string };
 
 function count(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -99,6 +103,9 @@ export function HomeView({
   error,
   onRetry,
   now = Date.now(),
+  masterDid,
+  lessonsBusy = false,
+  onUndoLesson,
 }: {
   phase: LoadPhase;
   model: HomeModel | null;
@@ -106,6 +113,9 @@ export function HomeView({
   onRetry: () => void;
   /** The clock the waiting times count from; tests pass one. */
   now?: number;
+  masterDid?: HomeLessonDone[];
+  lessonsBusy?: boolean;
+  onUndoLesson?: (item: HomeLessonDone) => void;
 }) {
   const projects = model?.projects ?? [];
   const [showAll, setShowAll] = useState(false);
@@ -170,6 +180,17 @@ export function HomeView({
             </section>
           )}
           <MasterPermissions projects={projects} onDone={onRetry} />
+          {masterDid ? (
+            <LessonsDone
+              title="Master did"
+              done={masterDid.filter((row) => row.by !== "human")}
+              busy={lessonsBusy}
+              onUndo={(actionId) => {
+                const item = masterDid.find((row) => row.id === actionId);
+                if (item) onUndoLesson?.(item);
+              }}
+            />
+          ) : null}
           <StuckList items={model.stuck ?? []} projects={projects} now={now} />
           <NotStarted items={model.not_started ?? []} projects={projects} />
           <NoIndex projects={projects} />
@@ -267,11 +288,43 @@ export function HomeView({
   );
 }
 
+async function loadMasterDid(projectIds: string[]): Promise<HomeLessonDone[]> {
+  const pages = await Promise.all(
+    projectIds.map(async (id) => {
+      try {
+        const page = await loadLessons(id);
+        return page.done.filter((row) => row.by !== "human").map((row) => ({ ...row, project: id }));
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return pages.flat();
+}
+
 export function HomePage({ projectId = null }: { projectId?: string | null }) {
   const read = useRead("home", () => loadHome(), (model) => model.as_of || null);
   const projects = (read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }));
+  const lessonIds = (projectId ? projects.filter((project) => project.id === projectId) : projects).map(
+    (project) => project.id,
+  );
+  const lessons = useRead(`home-lessons:${lessonIds.join(",")}`, () =>
+    lessonIds.length ? loadMasterDid(lessonIds) : Promise.resolve([]),
+  );
+  const [lessonsBusy, setLessonsBusy] = useState(false);
   // The list names every registered project, so a name that is not in it does not exist.
   const unknown = projectId !== null && read.data !== null && !projects.some((project) => project.id === projectId);
+
+  async function undoLesson(item: HomeLessonDone) {
+    setLessonsBusy(true);
+    try {
+      await decideLesson(item.project, "undo", { action_id: item.id, reason: "Undone on the dashboard." });
+    } finally {
+      setLessonsBusy(false);
+      lessons.retry();
+    }
+  }
+
   return (
     <AppShell
       page="Home"
@@ -294,6 +347,9 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
           model={onlyProject(read.data, projectId)}
           error={read.error}
           onRetry={read.retry}
+          masterDid={lessons.data ?? []}
+          lessonsBusy={lessonsBusy}
+          onUndoLesson={undoLesson}
         />
       )}
     </AppShell>
