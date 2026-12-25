@@ -786,7 +786,17 @@ export function mapTaskCard(row: Record<string, unknown>): TaskCard | null {
     updated_at: str(row.updated_at),
     prev_state: prev ? taskState(prev) : null,
     blocked_reason: strOrNull(row.blocked_reason),
+    for_you: str(row.for_you),
+    role: str(row.role),
+    size: cardSize(row.size),
+    pr: isRecord(row.pr) && typeof row.pr.number === "number" ? { number: row.pr.number, state: str(row.pr.state) } : null,
+    files: typeof row.files === "number" ? row.files : 0,
   };
+}
+
+function cardSize(value: unknown): "small" | "big" | null {
+  const size = isRecord(value) ? value.size : null;
+  return size === "small" || size === "big" ? size : null;
 }
 
 export function normalizeTaskCards(body: unknown): TaskCard[] {
