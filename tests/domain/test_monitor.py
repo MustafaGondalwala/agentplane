@@ -67,6 +67,8 @@ def test_recently_active_takes_the_newest_sign_of_life() -> None:
         ("unknown", False, False, 3, False, "working"),
         ("idle", True, True, 1, False, "waiting"),
         ("waiting_human", False, False, 90, False, "waiting"),
+        ("waiting_human", True, False, 3 * 24 * 60, False, "waiting"),
+        ("waiting_human", False, False, 3 * 24 * 60, False, "gone"),
         ("unknown", True, False, 90, False, "waiting"),
         ("stale", False, False, 90, False, "not reachable"),
         ("offline", False, False, 3, True, "gone"),

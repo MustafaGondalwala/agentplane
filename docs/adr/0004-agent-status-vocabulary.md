@@ -72,7 +72,7 @@ The three vocabularies stay as data. What `agentplane status`, `agent list`, the
 | Status | When |
 |---|---|
 | `working` | Its hooks say it is busy or running a tool. |
-| `waiting` | It waits for a person, or it is idle and listening now. |
+| `waiting` | It waits for a person and did something in the last 24 hours, or it is idle and listening now. |
 | `working` | It ran a command in the last 10 minutes and its session has not ended. |
 | `waiting` | It has a listener. |
 | `gone` | Its session ended, or nothing for 24 hours. |
