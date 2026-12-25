@@ -59,10 +59,16 @@ def next_action_for(
     return f"{actor} {_ACTION[state]}"
 
 
-def held_action(records: Sequence[Mapping[str, Any]], *, worker: str, tester: str) -> str:
+def held_action(
+    records: Sequence[Mapping[str, Any]],
+    *,
+    worker: str,
+    tester: str,
+    ci_required: bool = True,
+) -> str:
     """Who must do what before Gate 2, when a task's pull requests hold it; else empty.
 
-    One thing at a time: a failure the worker fixes, then a test, then marking it ready.
+    One thing at a time: a failure the worker fixes, then a test, then CI, then marking it ready.
     """
     counted = [record for record in records if record["state"] != "closed"]
     if records and not counted:
@@ -80,6 +86,12 @@ def held_action(records: Sequence[Mapping[str, Any]], *, worker: str, tester: st
             return f"Waiting for {tester} to test {name}."
         if is_stale(record):
             return f"Waiting for {tester} to test {name} again: it changed after the last test."
+    if ci_required:
+        for record in counted:
+            if record.get("ci_status") != "pass":
+                status = "pending" if record.get("ci_status") == "pending" else "unknown"
+                name = f"pull request #{record['number']}"
+                return f"Waiting for {worker} to report passing CI for {name} (CI is {status})."
     for record in counted:
         if record["state"] == "draft":
             return f"Waiting for {worker} to mark pull request #{record['number']} ready."

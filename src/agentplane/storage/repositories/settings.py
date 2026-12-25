@@ -47,6 +47,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     # Human only: comma-separated paths and globs this project protects, on top of the built-in
     # patterns (domain/protected.py).
     "protected.paths": "",
+    # When false, pending or unknown CI does not block Gate 2 (failing CI still blocks).
+    "ci.enabled": "true",
 }
 
 
