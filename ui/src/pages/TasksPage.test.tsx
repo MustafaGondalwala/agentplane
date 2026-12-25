@@ -2,7 +2,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizeTaskCards, normalizeTickets } from "../api/normalize";
-import type { TaskCard, TicketSummary } from "../api/types";
+import type { Concern, TaskCard, TicketSummary } from "../api/types";
 import { TasksView, type Read, type TasksTab } from "./TasksPage";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
@@ -36,9 +36,9 @@ function ready<T>(data: T): Read<T> {
   return { phase: "ready", data, error: null, asOf: null, retry: () => {} };
 }
 
-function mount(tab: TasksTab, tasks: Read<TaskCard[]> = ready(CARDS), tickets: Read<TicketSummary[]> = ready(TICKETS)) {
+function mount(tab: TasksTab, tasks: Read<TaskCard[]> = ready(CARDS), tickets: Read<TicketSummary[]> = ready(TICKETS), concerns: Read<Concern[]> = ready([])) {
   const container = document.body.appendChild(document.createElement("div"));
-  render(<TasksView projectId="core" tab={tab} tasks={tasks} tickets={tickets} now={NOW} />, container);
+  render(<TasksView projectId="core" tab={tab} tasks={tasks} tickets={tickets} concerns={concerns} now={NOW} />, container);
   return container;
 }
 
@@ -79,7 +79,7 @@ describe("Tasks page", () => {
 
   it("lists open problems first and folds the closed ones", () => {
     const text = mount("problems").textContent ?? "";
-    expect(text).toContain("Problems (1)");
+    expect(text).toContain("1 problem is open.");
     expect(text).toContain("T-3 · major");
     expect(text.indexOf("Open one")).toBeLessThan(text.indexOf("Closed one"));
     expect(text).not.toContain("tkt_");
@@ -94,6 +94,11 @@ describe("Tasks page", () => {
       expect(mount(tab, failed).textContent).toContain("Could not load tasks.");
     }
     expect(mount("problems", ready(CARDS), ready([])).textContent).toContain("No problems are open.");
+    const raised: Concern[] = [{ concern_id: "con_1", raised_by: "qa-9", status: "open", created_at: "" }];
+    const withConcern = mount("problems", ready(CARDS), ready(TICKETS), ready(raised)).textContent ?? "";
+    expect(withConcern).toContain("Concerns (1)");
+    expect(withConcern).not.toContain("con_1");
+    expect(mount("problems", ready(CARDS), ready(TICKETS), failed).textContent).toContain("Could not load concerns.");
     expect(mount("problems", ready(CARDS), loading).textContent).toContain("Loading problems");
     expect(mount("problems", ready(CARDS), failed).textContent).toContain("Could not load problems.");
   });
