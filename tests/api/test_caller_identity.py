@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
@@ -140,6 +141,8 @@ def test_a_passing_review_over_rest_proposes_the_lesson(plane: _Plane) -> None:
         outputs=["a.py"],
         test_plan=["pytest"],
         files_to_touch=["a.py"],
+        parts=plain_parts(),
+        risks=plain_risks(),
     )
     assert plan["gate"], plan["validation"]
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
