@@ -98,6 +98,7 @@
   min-width: 0;
   min-height: 420px;
   width: 100%;
+  max-width: calc(var(--content-max) + 2 * var(--sp-40));
   border-left: 1px solid var(--hairline);
   box-sizing: border-box;
 }
@@ -590,6 +591,7 @@ ul.stack > li > a:hover {
 
   .shell-header-inner {
     flex-wrap: wrap;
+    height: auto;
   }
 
   .board {
