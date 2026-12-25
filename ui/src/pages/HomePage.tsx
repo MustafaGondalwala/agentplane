@@ -105,6 +105,8 @@ export function HomeView({
   now = Date.now(),
   masterDid,
   lessonsBusy = false,
+  lessonsFailed = null,
+  showLessonProject = false,
   onUndoLesson,
 }: {
   phase: LoadPhase;
@@ -115,6 +117,8 @@ export function HomeView({
   now?: number;
   masterDid?: HomeLessonDone[];
   lessonsBusy?: boolean;
+  lessonsFailed?: string | null;
+  showLessonProject?: boolean;
   onUndoLesson?: (item: HomeLessonDone) => void;
 }) {
   const projects = model?.projects ?? [];
@@ -180,10 +184,15 @@ export function HomeView({
             </section>
           )}
           <MasterPermissions projects={projects} onDone={onRetry} />
-          {masterDid ? (
+          {lessonsFailed ? <p role="alert">Not changed: {lessonsFailed}</p> : null}
+          {masterDid && masterDid.some((row) => row.by !== "human") ? (
             <LessonsDone
               title="Master did"
-              done={masterDid.filter((row) => row.by !== "human")}
+              done={masterDid
+                .filter((row) => row.by !== "human")
+                .map((row) =>
+                  showLessonProject ? { ...row, title: `${nameOf(row.project)} · ${row.title || "A lesson"}` } : row,
+                )}
               busy={lessonsBusy}
               onUndo={(actionId) => {
                 const item = masterDid.find((row) => row.id === actionId);
@@ -291,12 +300,8 @@ export function HomeView({
 async function loadMasterDid(projectIds: string[]): Promise<HomeLessonDone[]> {
   const pages = await Promise.all(
     projectIds.map(async (id) => {
-      try {
-        const page = await loadLessons(id);
-        return page.done.filter((row) => row.by !== "human").map((row) => ({ ...row, project: id }));
-      } catch {
-        return [];
-      }
+      const page = await loadLessons(id);
+      return page.done.filter((row) => row.by !== "human").map((row) => ({ ...row, project: id }));
     }),
   );
   return pages.flat();
@@ -312,17 +317,20 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
     lessonIds.length ? loadMasterDid(lessonIds) : Promise.resolve([]),
   );
   const [lessonsBusy, setLessonsBusy] = useState(false);
+  const [lessonsFailed, setLessonsFailed] = useState<string | null>(null);
   // The list names every registered project, so a name that is not in it does not exist.
   const unknown = projectId !== null && read.data !== null && !projects.some((project) => project.id === projectId);
 
   async function undoLesson(item: HomeLessonDone) {
     setLessonsBusy(true);
+    setLessonsFailed(null);
     try {
       await decideLesson(item.project, "undo", { action_id: item.id, reason: "Undone on the dashboard." });
-    } finally {
-      setLessonsBusy(false);
-      lessons.retry();
+    } catch (err) {
+      setLessonsFailed(err instanceof Error ? err.message : "Request failed");
     }
+    setLessonsBusy(false);
+    lessons.retry();
   }
 
   return (
@@ -347,8 +355,10 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
           model={onlyProject(read.data, projectId)}
           error={read.error}
           onRetry={read.retry}
-          masterDid={lessons.data ?? []}
+          masterDid={lessons.error ? [] : (lessons.data ?? [])}
           lessonsBusy={lessonsBusy}
+          lessonsFailed={lessonsFailed}
+          showLessonProject={projectId === null}
           onUndoLesson={undoLesson}
         />
       )}

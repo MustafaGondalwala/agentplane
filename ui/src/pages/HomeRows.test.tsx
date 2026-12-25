@@ -74,6 +74,81 @@ describe("Home rows", () => {
     expect(container.textContent).not.toContain("by you");
   });
 
+  it("shows an undo error above the Master did block", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <HomeView
+        phase="ready"
+        model={normalizeHome({ projects, attention: [] }, null)}
+        error={null}
+        onRetry={() => {}}
+        now={NOW}
+        masterDid={[
+          {
+            id: "act_m",
+            action: "keep",
+            rule: "useful",
+            reason: "It stops a known mistake.",
+            by: "boss",
+            at: "",
+            title: "Kept by the master",
+            undone: false,
+            project: "demo",
+          },
+        ]}
+        lessonsFailed="too late"
+      />,
+      container,
+    );
+    expect(container.textContent).toContain("Not changed: too late");
+  });
+
+  it("hides the Master did block when the master did nothing", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <HomeView
+        phase="ready"
+        model={normalizeHome({ projects, attention: [] }, null)}
+        error={null}
+        onRetry={() => {}}
+        now={NOW}
+        masterDid={[]}
+      />,
+      container,
+    );
+    expect(container.textContent).not.toContain("Master did");
+    expect(container.textContent).not.toContain("Nothing in the last seven days.");
+  });
+
+  it("names the project on each Master did row when Home shows every project", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    render(
+      <HomeView
+        phase="ready"
+        model={normalizeHome({ projects, attention: [] }, null)}
+        error={null}
+        onRetry={() => {}}
+        now={NOW}
+        showLessonProject
+        masterDid={[
+          {
+            id: "act_m",
+            action: "keep",
+            rule: "useful",
+            reason: "It stops a known mistake.",
+            by: "boss",
+            at: "",
+            title: "Kept by the master",
+            undone: false,
+            project: "demo",
+          },
+        ]}
+      />,
+      container,
+    );
+    expect(container.textContent).toContain("Demo · Kept by the master");
+  });
+
   it("says one sentence first, then each row with its project, what, who, age and size", () => {
     const view = show({
       projects,
