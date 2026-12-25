@@ -13,6 +13,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as workflow_repo
+from tests.task_text import FOR_YOU
 
 _START = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 _LATER = _START + timedelta(days=1)
@@ -67,8 +68,8 @@ def test_expired_questions_stuck_tasks_and_deaf_chats_are_listed(tmp_path: Path)
     now[0] = _START
     talk.ask("worker-2", "worker-1", "are you there?")
     engine = WorkflowEngine(tmp_path)
-    free = engine.create_task("Free", "nobody has it")["task_id"]
-    stuck = engine.create_task("Stuck", "cannot go on")["task_id"]
+    free = engine.create_task("Free", "nobody has it", for_you=FOR_YOU)["task_id"]
+    stuck = engine.create_task("Stuck", "cannot go on", for_you=FOR_YOU)["task_id"]
     with write_connection(tmp_path) as conn:
         workflow_repo.set_task_state(conn, stuck, "blocked", now=_START.isoformat())
         bus.publish(
@@ -100,7 +101,7 @@ def test_expired_questions_stuck_tasks_and_deaf_chats_are_listed(tmp_path: Path)
 
 def test_with_a_master_the_master_assigns(tmp_path: Path) -> None:
     _agent(tmp_path, "boss", "master")
-    WorkflowEngine(tmp_path).create_task("Free", "nobody has it")
+    WorkflowEngine(tmp_path).create_task("Free", "nobody has it", for_you=FOR_YOU)
 
     [item] = _attention(tmp_path)
 

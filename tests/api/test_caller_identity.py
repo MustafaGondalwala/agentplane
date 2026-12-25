@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
@@ -130,7 +131,7 @@ def test_the_review_route_takes_a_lesson(plane: _Plane) -> None:
 def test_a_passing_review_over_rest_proposes_the_lesson(plane: _Plane) -> None:
     (plane.state.parent / "a.py").write_text("limit = 3\n", encoding="utf-8")
     wf = WorkflowEngine(plane.state)
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "worker", assigned_by="human", reviewer="lead")
     plan = wf.submit_plan(
         tid,
@@ -172,7 +173,9 @@ def test_a_dashboard_session_is_the_human(plane: _Plane) -> None:
     assert plane.post(f"{ACTIONS}/quarantine", held, plane.session)[0] == 200
     assert plane.post(f"{ACTIONS}/release", {"agent_id": "worker"}, plane.session)[0] == 200
     assert plane.status_of("worker") == "idle"
-    created = plane.post(f"{BASE}/tasks", {"title": "t", "description": "d"}, plane.session)
+    created = plane.post(
+        f"{BASE}/tasks", {"title": "t", "for_you": FOR_YOU, "description": "d"}, plane.session
+    )
     assert created[1]["task"]["created_by"] == "human"
     goal = plane.post(f"{BASE}/goals", {"title": "g"}, plane.session)
     assert goal[1]["goal"]["owner"] == "human"

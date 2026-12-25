@@ -241,6 +241,28 @@ describe("TaskView Gate 1", () => {
     expect(text.split("Do it").length).toBe(2);
   });
 
+  it("shows the For you text first and folds the agent's text", () => {
+    const view = mount(
+      normalizeTaskDetail({
+        task: {
+          task_id: "task_1",
+          state: "plan_review",
+          for_you: "You see one line.",
+          description: "Edit the thing",
+        },
+      }),
+    );
+    const text = view.textContent ?? "";
+    expect(text.indexOf("You see one line.")).toBeGreaterThan(-1);
+    expect(text.indexOf("You see one line.")).toBeLessThan(text.indexOf("Edit the thing"));
+    const folded = [...view.querySelectorAll("details")].find(
+      (node) => node.querySelector("summary")?.textContent === "For the agent",
+    );
+    expect(folded?.open).toBe(false);
+    expect(folded?.textContent).toContain("Edit the thing");
+    expect(text.split("Edit the thing").length).toBe(2);
+  });
+
   it("makes no QA promise when a pull request is what holds Gate 2", () => {
     const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "in_review" } }), {
       prs: [],

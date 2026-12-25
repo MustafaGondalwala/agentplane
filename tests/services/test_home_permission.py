@@ -14,6 +14,7 @@ from agentplane.services.home import home_overview
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
+from tests.task_text import FOR_YOU
 
 # Every reader gets the time the agents joined: after 7 days one counts as old and is hidden.
 _NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
@@ -72,7 +73,7 @@ def test_allow_on_home_lets_the_master_assign(tmp_path: Path) -> None:
     add_project(repo, project_id="demo", config_path=config)
     router = ApiRouter(config_path=config, clock=_clock)
     engine = WorkflowEngine(state)
-    task_id = engine.create_task("Greet", "greet")["task_id"]
+    task_id = engine.create_task("Greet", "greet", for_you=FOR_YOU)["task_id"]
 
     def waiting() -> list[dict[str, str]]:
         attention = router.handle("GET", "/v1/projects", auth="session").body["attention"]

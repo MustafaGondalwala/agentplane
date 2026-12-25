@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.main import main
 
@@ -53,6 +54,8 @@ def test_goal_is_created_joined_by_a_task_and_listed(
         capsys,
         "task",
         "create",
+        "--for-you",
+        FOR_YOU,
         "--title",
         "Step",
         "--goal",

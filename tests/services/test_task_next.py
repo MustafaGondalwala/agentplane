@@ -9,6 +9,7 @@ import pytest
 from agentplane.services.task_next import actor_for, next_action_for
 from agentplane.services.workflow import WorkflowEngine
 from tests.services.test_workflow_service import Clock, _register, _setup
+from tests.task_text import FOR_YOU
 
 
 @pytest.mark.parametrize(
@@ -41,7 +42,7 @@ def test_a_blocked_task_carries_its_reason_until_it_is_unblocked(tmp_path: Path)
     _setup(tmp_path)
     _register(tmp_path, "worker-b")
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    task_id = str(wf.create_task("Fix login", "Desc")["task_id"])
+    task_id = str(wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
 
     wf.block_task(task_id, "waiting on ADR", actor="master")
     shown = wf.get_task(task_id)

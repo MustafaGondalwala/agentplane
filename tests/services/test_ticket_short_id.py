@@ -13,6 +13,7 @@ from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.services.test_tickets_service import Clock, RecordingKnowledge, _desk
 from tests.services.test_workflow_service import _register, _setup
+from tests.task_text import FOR_YOU
 
 MASTER = "master"
 
@@ -101,7 +102,7 @@ def test_a_promoted_ticket_shows_its_task_and_the_task_state(
     desk, state, _clock, wf = desk_and_state
     long_id, short_id = _filed(desk)
     desk.triage(long_id, MASTER, root_cause="race", acceptance=["works"])
-    task_id = str(wf.create_task("Fix login", "Desc")["task_id"])
+    task_id = str(wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
     desk.link_task(long_id, MASTER, task_id)
 
     shown = desk.show(short_id)
@@ -212,7 +213,7 @@ def test_promote_by_short_id_links_one_task_once(desk_and_state: Env, prefix: st
     long_id, short_id = _filed(desk)
     typed = _typed(short_id, prefix)
     _triaged(desk, long_id)
-    task_id = str(wf.create_task("Fix login", "Desc")["task_id"])
+    task_id = str(wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
 
     desk.check_promotable(typed, MASTER)
     desk.link_task(typed, MASTER, task_id)

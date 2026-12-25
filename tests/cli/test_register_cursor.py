@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.main import main
 from agentplane.services.workflow import WorkflowEngine
@@ -37,7 +38,7 @@ def test_a_new_agent_reads_no_history_and_still_sees_its_work(
         _run(repo, capsys, "--as", "lead", "ask", "--to", "other", "--question", f"old {number}")
     # A task may be given to an id before that agent registers.
     flow = WorkflowEngine(state)
-    task = str(flow.create_task("Waiting", "d")["task_id"])
+    task = str(flow.create_task("Waiting", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, "w1", assigned_by="human")
 
     registered = _register(repo, capsys, "w1")

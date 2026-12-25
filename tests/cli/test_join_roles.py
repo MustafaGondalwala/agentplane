@@ -116,3 +116,11 @@ def test_every_role_is_asked_to_hand_over_before_signing_off(role: str) -> None:
     asked = [line for line in text.splitlines() if line.startswith("Before you sign off")]
     assert len(asked) == 1
     assert "hand-over-knowledge" in asked[0] or "agentplane --as alice checkpoint" in asked[0]
+
+
+def test_the_master_prompt_writes_for_you_and_leaves_shared_rules_out() -> None:
+    prompt = _prompt("master")
+    assert '--for-you "<for you>"' in prompt
+    command = next(line for line in prompt.splitlines() if "task create" in line)
+    for rule in ("worktree", "push", "port", "secret"):
+        assert rule not in command

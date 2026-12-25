@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import build_parser, main
@@ -84,7 +85,18 @@ def _plan_args(task_id: str) -> list[str]:
 
 
 def _planned_task(repo: Path, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
-    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    rc, task = _run(
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert rc == 0, task
     tid = task["task_id"]
     rc, out = _run(
@@ -169,12 +181,32 @@ def test_task_runs_from_create_to_final_gate(
 def test_write_verbs_need_an_identity_and_valid_json(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rc, err = _run(repo, capsys, "task", "create", "--title", "T")
+    rc, err = _run(
+        repo,
+        capsys,
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert rc == 1
     assert "identity required" in err["message"]
 
     monkeypatch.setattr(sys, "stdin", io.StringIO())
-    rc, err = _run(repo, capsys, "--as", "human", "task", "create", "--title", "T")
+    rc, err = _run(
+        repo,
+        capsys,
+        "--as",
+        "human",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert err["code"] == "forbidden"
 
     for bad in ("{", "{}"):
@@ -202,7 +234,7 @@ def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
     (repo / "mod.py").write_text("def main() -> None:\n    pass\n", encoding="utf-8")
     state = repo / ".agentplane"
     flow = WorkflowEngine(state)
-    tid = flow.create_task("Spec", "d")["task_id"]
+    tid = flow.create_task("Spec", "d", for_you=FOR_YOU)["task_id"]
     flow.assign_task(tid, "dev", assigned_by="human")
     cfg = repo.parent / "config.toml"
     runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0)
@@ -284,7 +316,18 @@ def test_the_next_line_tells_the_master_about_a_shared_file(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     first, _ = _planned_task(repo, capsys)
-    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "Second")
+    rc, task = _run(
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "Second",
+    )
     assert rc == 0, task
     tid = task["task_id"]
     rc, out = _run(
@@ -325,7 +368,18 @@ def test_a_value_with_line_breaks_stays_one_item() -> None:
 def test_submit_plan_without_the_parts_is_refused_and_names_the_missing_part(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    rc, task = _run(
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert rc == 0, task
     tid = task["task_id"]
     rc, out = _run(
@@ -345,10 +399,38 @@ def test_submit_plan_with_the_parts_opens_gate_1(
     assert gate_id.startswith("gate_")
 
 
+def test_create_without_for_you_is_refused(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for extra in ([], ["--for-you", "It edits serve.py."]):
+        rc, err = _run(
+            repo,
+            capsys,
+            "--as",
+            "master",
+            "task",
+            "create",
+            "--title",
+            "T",
+            *extra,
+        )
+        assert rc == 1
+        assert "For you" in err["message"]
+
+
 def test_a_repeated_files_flag_keeps_every_file(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    rc, task = _run(
+        repo,
+        capsys,
+        "--as",
+        "master",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     assert rc == 0, task
     tid = task["task_id"]
     rc, out = _run(
