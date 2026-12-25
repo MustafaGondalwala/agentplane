@@ -157,9 +157,10 @@ the tester to record one with `task pr-verdict`. Pass `--head` to `submit-qa` ev
 
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
-ready (not draft) pull request with no failing CI and a QA PASS on its current head (CI that is still pending
-does not block), and it blocks approval when every linked pull request is closed; the reasons are listed next
-to the approve button.
+ready (not draft) pull request with passing CI and a QA PASS on its current head (pending or unknown CI also
+blocks unless the project setting `ci.enabled` is set to `false`; failing CI always blocks), and it blocks
+approval when every linked pull request is closed; the reasons are listed next to the approve button.
+When `--ci` is omitted, `task link-pr` reads CI status from GitHub via `gh` when it is installed.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
