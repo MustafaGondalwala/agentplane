@@ -18,6 +18,8 @@ export interface PlanChanges {
   since: string;
   added: string[];
   removed: string[];
+  /** True when the waiting plan does not name a file approved before; it stays allowed. */
+  filesStay: boolean;
 }
 
 const TEST_FILE = /(^|\/)(tests?\/|test_[^/]*$)|[._](test|spec)\.[a-z]+$/;
@@ -31,8 +33,8 @@ function fileLines(files: string[]): string[] {
 }
 
 /**
- * What the waiting plan adds to the approved plans, and what it no longer lists from the last
- * approved one; null when there is nothing to compare.
+ * What the waiting plan adds to the approved plans, and which steps and checks of the last approved
+ * one it drops; null when there is nothing to compare. Approved files add up, so none is removed.
  */
 export function planChanges(plans: readonly TaskPlan[]): PlanChanges | null {
   const waiting = waitingPlan(plans);
@@ -40,15 +42,21 @@ export function planChanges(plans: readonly TaskPlan[]): PlanChanges | null {
   const last = approved[approved.length - 1];
   if (!waiting || !last) return null;
   const without = (items: string[], others: string[]) => items.filter((item) => !others.includes(item));
-  const lines = (pick: (from: string[], plan: (plan: TaskPlan) => string[]) => string[]) => [
-    ...fileLines(pick(waiting.files, (plan) => plan.files)),
-    ...pick(waiting.steps, (plan) => plan.steps).map((step) => `step: ${step}`),
-    ...pick(waiting.checks, (plan) => plan.checks).map((check) => `check: ${check}`),
+  const lines = (files: string[], steps: string[], checks: string[]) => [
+    ...fileLines(files),
+    ...steps.map((step) => `step: ${step}`),
+    ...checks.map((check) => `check: ${check}`),
   ];
+  const approvedFiles = approved.flatMap((plan) => plan.files);
   return {
     since: last.version,
-    added: lines((mine, of) => without(mine, approved.flatMap(of))),
-    removed: lines((mine, of) => without(of(last), mine)),
+    added: lines(
+      without(waiting.files, approvedFiles),
+      without(waiting.steps, approved.flatMap((plan) => plan.steps)),
+      without(waiting.checks, approved.flatMap((plan) => plan.checks)),
+    ),
+    removed: lines([], without(last.steps, waiting.steps), without(last.checks, waiting.checks)),
+    filesStay: without(approvedFiles, waiting.files).length > 0,
   };
 }
 

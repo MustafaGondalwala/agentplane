@@ -152,6 +152,27 @@ describe("TaskView plain words", () => {
     const box = view.querySelector(".task-changes")!;
     expect(box.querySelector("h2")?.textContent).toBe("What changed since you approved plan 1");
     expect(box.querySelector("li")?.textContent).toBe("Removed: check: run a");
+    expect(box.textContent).not.toContain("stay allowed");
+  });
+
+  it("says approved files stay allowed instead of showing them as removed", () => {
+    const view = mount(
+      normalizeTaskDetail({
+        task: {
+          task_id: "task_1",
+          state: "plan_review",
+          plans: [
+            { plan_id: "1", version: 1, status: "approved", files_to_touch: ["a.py"], steps: ["build"] },
+            { plan_id: "2", version: 2, status: "pending_approval", steps: ["build"] },
+          ],
+        },
+      }),
+    );
+    const text = view.querySelector(".task-changes")!.textContent ?? "";
+    expect(text).toContain("The files you approved before stay allowed.");
+    expect(text).toContain("No step or check was added or removed, and no file was added.");
+    expect(text).not.toContain("Removed:");
+    expect(text).not.toContain("are the same");
   });
 });
 
