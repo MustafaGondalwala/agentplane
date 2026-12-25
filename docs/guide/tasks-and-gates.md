@@ -46,7 +46,7 @@ A checkpoint of the assignee is shown apart, as a claim.
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).
 
 Create the task and assign it. The output of `create` contains `task_id`. `--for-you` is what you read: at
-most three sentences on what the task gives you, why it matters and how you will know it works, with no file
+most three sentences on what the task gives you, why it matters and how you will know it works, in at most 400 characters and with no file
 names or ids. `--description` holds the steps for the agent.
 
 ```sh
