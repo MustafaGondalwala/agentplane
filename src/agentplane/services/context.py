@@ -279,9 +279,9 @@ def _search_hint(root: Path, agent: str) -> str:
             "Until then, find code with grep."
         )
     return (
-        "Search before reading many files: MCP tool plane_search, or "
-        f'`agentplane --as {shlex.quote(agent)} search "<words>"`. '
-        "Then open only the lines it names."
+        "Search before reading many files: "
+        f'`agentplane --as {shlex.quote(agent)} search "<words>"` '
+        "(or MCP tool plane_search). Then open only the lines it names."
     )
 
 
