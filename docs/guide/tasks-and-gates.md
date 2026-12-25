@@ -193,4 +193,6 @@ An agent counts as listening for 10 minutes after its listener ends, because a l
 One that ran a command in the last 10 minutes is not shown as offline and is not flagged as deaf or stale.
 So a listener that really died is noticed after 10 minutes.
 
+Each agent shows one status: `working`, `waiting`, `not reachable` or `gone` (ADR 0004). A `deaf` or `stale` alarm wakes the master at once only when the quiet agent blocks someone: a question to it has no answer, or it owes a review or a test. The others arrive as one summary, at most every 30 minutes. A `gone` agent that blocks nobody raises none.
+
 An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.

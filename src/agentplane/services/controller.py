@@ -401,7 +401,9 @@ def _collect_items(
         inbox_cnt = int(ag.get("inbox") or 0)
         alerts = list(ag.get("alerts") or [])
 
-        if "deaf" in alerts or (listener != "up" and inbox_cnt > 0):
+        status_now = str(ag.get("agent_status") or "not reachable")
+        away = status_now in ("not reachable", "gone")
+        if "deaf" in alerts or (away and inbox_cnt > 0):
             items.append(
                 _item(
                     f"agent:{aid}:deaf",
@@ -416,7 +418,7 @@ def _collect_items(
                     details={"listener": listener, "inbox": inbox_cnt, "alerts": alerts},
                 )
             )
-        elif declared == "busy" and observed in ("quiet", "offline") and aid not in active_eta:
+        elif declared == "busy" and status_now != "working" and aid not in active_eta:
             items.append(
                 _item(
                     f"agent:{aid}:mismatch",

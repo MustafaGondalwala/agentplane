@@ -263,6 +263,8 @@ export interface HealthAgent {
   runtime: string | null;
   declared_status: string;
   observed_activity: ObservedState | string;
+  /** working, waiting, not reachable or gone: the one status, from activity. */
+  agent_status: string;
   state: string | null;
   listener: "up" | "down" | string;
   last_tool: string | null;

@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from agentplane.services import monitor, talk, workflow
+from agentplane.services import bus, monitor, talk, workflow
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents, sessions, settings
+from agentplane.storage.repositories import agents, events, sessions, settings
 from agentplane.storage.repositories import monitor as monitor_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -407,3 +407,126 @@ def test_a_session_that_ended_after_the_last_command_stays_offline(tmp_path: Pat
     down = StubListenerHealth({"ap-core": {"health": "down"}})
 
     assert _row(tmp_path, clock, down)["observed_activity"] == "offline"
+
+
+def _quiet_agents(state: Path, clock: Clock, *names: str) -> StubListenerHealth:
+    """Agents with work waiting and a dead listener, an hour after their last command."""
+    _setup(state)
+    with write_connection(state) as conn:
+        for name in names:
+            agents.upsert_agent(
+                conn,
+                agent_id=name,
+                role="coding",
+                tier="worker",
+                parent_agent=None,
+                runtime="claude",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now=START.isoformat(),
+            )
+    for name in names:
+        talk.Talk(state, knowledge=_NullKnowledge(), clock=clock).ask(
+            "master", name, "do it", kind="order"
+        )
+    clock.advance(60)
+    down = {"health": "down", "down_since": START.isoformat()}
+    return StubListenerHealth({name: down for name in names})
+
+
+def _master_wakes(state: Path) -> list[tuple[str, str]]:
+    with write_connection(state) as conn:
+        _, rows = events.poll_events(
+            conn,
+            from_seq=0,
+            addresses=["master"],
+            exclude_sender="master",
+            channels=["alert"],
+            task_id=None,
+            limit=100,
+        )
+    return [(row["kind"], row["summary"]) for row in rows if bus.is_wake_event(row)]
+
+
+def _sweep(state: Path, clock: Clock, lh: StubListenerHealth) -> None:
+    monitor.sweep(
+        state_dir=state, clock=clock, listener_health=lh, background_jobs=StubBackgroundJobs()
+    )
+
+
+def test_quiet_agents_that_block_nobody_reach_the_master_as_one_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1", "dev-2")
+    monkeypatch.setattr(monitor, "_blocks_someone", lambda _conn, _agent: False)
+
+    _sweep(tmp_path, clock, lh)
+
+    [(kind, summary)] = _master_wakes(tmp_path)
+    assert kind == "agent.stuck.summary"
+    assert "dev-1 (deaf)" in summary and "dev-2 (deaf)" in summary
+
+    clock.advance(5)
+    _sweep(tmp_path, clock, lh)
+
+    assert len(_master_wakes(tmp_path)) == 1
+
+
+def test_a_quiet_agent_that_blocks_someone_wakes_the_master_at_once(tmp_path: Path) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1")
+    with write_connection(tmp_path) as conn:
+        settings.set_setting(conn, "stuck_deaf_minutes", "2", now=START.isoformat())
+
+    _sweep(tmp_path, clock, lh)
+
+    assert [kind for kind, _ in _master_wakes(tmp_path)] == ["agent.stuck.deaf"]
+    assert "listener down >= 10m" in _master_wakes(tmp_path)[0][1]
+
+
+def test_each_status_row_has_the_one_status(tmp_path: Path) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1")
+
+    rows = monitor.status(state_dir=tmp_path, clock=clock, listener_health=lh)["agents"]
+    found = {row["agent_id"]: row["agent_status"] for row in rows}
+
+    assert found["dev-1"] == "not reachable"
+
+
+def test_a_gone_agent_that_blocks_nobody_raises_no_alarm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1")
+    monkeypatch.setattr(monitor, "_blocks_someone", lambda _conn, _agent: False)
+    clock.advance(25 * 60)
+
+    _sweep(tmp_path, clock, lh)
+
+    assert _master_wakes(tmp_path) == []
+
+
+def test_an_alarm_that_starts_to_block_someone_wakes_the_master_once(tmp_path: Path) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1")
+    blocks = {"now": False}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(monitor, "_blocks_someone", lambda _conn, _agent: blocks["now"])
+        patch.setattr(monitor, "_unheard", lambda *_args, **_kwargs: 1)
+        _sweep(tmp_path, clock, lh)
+        assert [kind for kind, _ in _master_wakes(tmp_path)] == ["agent.stuck.summary"]
+
+        blocks["now"] = True
+        clock.advance(1)
+        _sweep(tmp_path, clock, lh)
+        clock.advance(1)
+        _sweep(tmp_path, clock, lh)
+
+    assert [kind for kind, _ in _master_wakes(tmp_path)] == [
+        "agent.stuck.summary",
+        "agent.stuck.deaf",
+    ]

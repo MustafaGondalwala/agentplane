@@ -82,9 +82,11 @@ def test_the_agent_list_stays_short_and_names_the_live_master(
     out = _run(repo, capsys, "agent", "list")
 
     assert len(out) < 2000
-    assert out.splitlines()[1].startswith("lead coding master")
+    assert out.splitlines()[1].startswith("lead coding master working")
     assert "more not shown" in out
-    assert len(json.loads(_run(repo, capsys, "--json", "agent", "list"))["result"]) == 51
+    listed = json.loads(_run(repo, capsys, "--json", "agent", "list"))["result"]
+    assert len(listed) == 51
+    assert {row["agent_status"] for row in listed} == {"working"}
 
 
 def test_sync_and_thread_show_put_next_first_and_keep_the_last_message(

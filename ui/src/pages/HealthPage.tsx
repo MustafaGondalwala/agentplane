@@ -28,10 +28,9 @@ function listenerTone(value: string): "ok" | "danger" | "neutral" {
   return "neutral";
 }
 
-function observedTone(value: string): "ok" | "warn" | "danger" | "neutral" {
-  if (value === "active") return "ok";
-  if (value === "quiet") return "warn";
-  if (value === "offline") return "danger";
+function statusTone(value: string): "ok" | "warn" | "danger" | "neutral" {
+  if (value === "working") return "ok";
+  if (value === "not reachable") return "danger";
   return "neutral";
 }
 
@@ -114,14 +113,13 @@ export function HealthView({
           <div class="table-wrap">
             <table class="data-table">
               <caption>
-                Declared status is set by the agent. Observed activity comes from the monitor. Listener is up
-                or down. Inbox is a count.
+                Declared status is set by the agent. Status comes from what it did. Listener is up or down. Inbox is a count.
               </caption>
               <thead>
                 <tr>
                   <th scope="col">Agent</th>
                   <th scope="col">Declared</th>
-                  <th scope="col">Observed</th>
+                  <th scope="col">Status</th>
                   <th scope="col">Listener</th>
                   <th scope="col">Current tool</th>
                   <th scope="col">Inbox</th>
@@ -137,10 +135,8 @@ export function HealthView({
                       {agent.tier ? <span class="muted"> · {agent.tier}</span> : null}
                     </th>
                     <td data-label="Declared">{agent.declared_status}</td>
-                    <td data-label="Observed">
-                      <StatusPill tone={observedTone(agent.observed_activity)}>
-                        {agent.observed_activity}
-                      </StatusPill>
+                    <td data-label="Status">
+                      <StatusPill tone={statusTone(agent.agent_status)}>{agent.agent_status}</StatusPill>
                     </td>
                     <td data-label="Listener">
                       <StatusPill tone={listenerTone(agent.listener)}>{agent.listener}</StatusPill>

@@ -176,7 +176,17 @@ def task_board(result: Mapping[str, Any]) -> str:
     return "\n".join(out)
 
 
-def agent_list(result: Sequence[Mapping[str, Any]], live: set[str]) -> str:
+def _status_of(row: Mapping[str, Any], statuses: Mapping[str, str]) -> str:
+    """The one status from activity; the declared one only when there is no other."""
+    found = statuses.get(str(row["agent_id"])) or row.get("agent_status")
+    return str(found or row.get("status") or row.get("declared_status") or "-")
+
+
+def agent_list(
+    result: Sequence[Mapping[str, Any]],
+    live: set[str],
+    statuses: Mapping[str, str] | None = None,
+) -> str:
     """The agents that work or listen, masters first; the others are counted."""
     rows = sorted(
         (r for r in result if r["agent_id"] in live), key=lambda r: r.get("tier") != "master"
@@ -185,7 +195,7 @@ def agent_list(result: Sequence[Mapping[str, Any]], live: set[str]) -> str:
     lines = [
         _line(
             f"{r['agent_id']} {r.get('role') or ''} {r.get('tier') or '-'} "
-            f"{r.get('status') or r.get('declared_status') or '-'}"
+            f"{_status_of(r, statuses or {})}"
             + (f": {_paths(r, 60)}" if "owned_paths" in r else "")
         )
         for r in rows

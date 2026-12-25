@@ -114,6 +114,7 @@ from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import (
     bus,
     controller,
+    delivery,
     handover,
     monitor,
     roster,
@@ -339,6 +340,19 @@ log = logging.getLogger(__name__)
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 
 
+def _with_statuses(args: argparse.Namespace, result: Any, sdir: Path) -> Any:
+    """``agent list`` rows with the one status, unless the database may not be read."""
+    if args.no_fallback:
+        return result
+    try:
+        seen = monitor.status(state_dir=sdir, listener_health=FileListenerHealth(sdir))["agents"]
+    except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
+        log.debug("agent list without statuses, the database could not be read: %s", exc)
+        return result
+    words = {str(row["agent_id"]): row["agent_status"] for row in seen}
+    return [{**row, "agent_status": words.get(str(row["agent_id"]))} for row in result]
+
+
 def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
     """The registry with the context pack's rule, else what the answer itself says.
 
@@ -349,7 +363,10 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
         try:
             with read_connection(sdir) as conn:
                 rows = agents_repo.list_agents(conn)
-            return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+            health = FileListenerHealth(sdir)
+            seen = monitor.status(state_dir=sdir, listener_health=health)["agents"]
+            statuses = {str(row["agent_id"]): str(row["agent_status"]) for row in seen}
+            return render.agent_list(rows, live_agent_ids(rows, sdir, health), statuses)
         except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
             log.debug("agent list from the answer, the database could not be read: %s", exc)
     live = {
@@ -396,7 +413,11 @@ def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
         for key in ("additional_context", "followup_message")
         if isinstance(value := result.get(key), str) and value
     }
-    if runtime != "claude":
+    after_tool = result.get("post_tool_context")
+    if runtime == "claude" and isinstance(after_tool, str):
+        wrapped = {"hookEventName": "PostToolUse", "additionalContext": after_tool}
+        sys.stdout.write(json.dumps({"hookSpecificOutput": wrapped}) + "\n")
+    elif runtime != "claude":
         sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
     elif "additional_context" in native:
         sys.stdout.write(native["additional_context"])
@@ -1275,7 +1296,11 @@ def _run_command(
 
     if cmd == "hook":
         raw = sys.stdin.read().strip()
-        payload = json.loads(raw) if raw else {}
+        try:
+            payload = json.loads(raw) if raw else {}
+        except ValueError:
+            log.debug("hook input is not JSON; nothing recorded")
+            return 0, {"recorded": False}, resolved
         if not isinstance(payload, dict):
             payload = {}
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
@@ -1299,6 +1324,10 @@ def _run_command(
                 hook_out["additional_context"] = start_pack.text
             elif hint := _bind_hint(args.runtime, _session_id(payload), sdir):
                 hook_out["additional_context"] = hint
+        if mapped == "post_tool" and args.runtime == "claude":
+            notice = delivery.notice(sdir, _session_id(payload), clock=clock)
+            if notice:
+                hook_out["post_tool_context"] = notice
         if mapped == "stop":
             hook_out["reminder"] = _STOP_REMINDER
             if args.runtime == "cursor":
@@ -2618,6 +2647,8 @@ def main(
                 result = "\n".join([str(result), *hints])
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
+            if rc == 0 and resolved is not None and args.cmd == "agent" and args.ag_cmd == "list":
+                result = _with_statuses(args, result, resolved.state_dir)
             short = None if as_json or rc != 0 else _short_text(args, result, resolved)
             if short is not None:
                 # The next: lines come first: they are what an agent acts on.

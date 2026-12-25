@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agentplane.domain.monitor import (
     FIELDS,
     FYI_RETENTION_DAYS,
@@ -12,6 +14,7 @@ from agentplane.domain.monitor import (
     ROLLUP_RETENTION_DAYS,
     RULES,
     STATE_FOR,
+    agent_status,
     listening,
     personal_items,
     recently_active,
@@ -55,3 +58,30 @@ def test_a_listener_counts_while_up_or_just_ended() -> None:
 def test_recently_active_takes_the_newest_sign_of_life() -> None:
     assert recently_active(float("inf"), 1)
     assert not recently_active(float("inf"), 15)
+
+
+@pytest.mark.parametrize(
+    ("state", "up", "now", "age", "ended", "expected"),
+    [
+        ("in_tool", True, True, 1, False, "working"),
+        ("unknown", False, False, 3, False, "working"),
+        ("idle", True, True, 1, False, "waiting"),
+        ("waiting_human", False, False, 90, False, "waiting"),
+        ("waiting_human", True, False, 3 * 24 * 60, False, "waiting"),
+        ("waiting_human", False, False, 3 * 24 * 60, False, "gone"),
+        ("unknown", True, False, 90, False, "waiting"),
+        ("stale", False, False, 90, False, "not reachable"),
+        ("offline", False, False, 3, True, "gone"),
+        ("offline", True, True, 3, True, "gone"),
+        ("unknown", False, False, 24 * 60, False, "gone"),
+        ("unknown", False, False, float("inf"), False, "gone"),
+    ],
+)
+def test_an_agent_has_one_of_four_statuses(
+    state: str, up: bool, now: bool, age: float, ended: bool, expected: str
+) -> None:
+    found = agent_status(
+        state=state, listener_up=up, listening_now=now, active_age_min=age, ended=ended
+    )
+
+    assert found == expected

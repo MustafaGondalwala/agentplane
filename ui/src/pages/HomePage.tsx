@@ -190,7 +190,7 @@ export function HomeView({
             <h2 id="coordination-heading">Coordination</h2>
             {model.coordination ? (
               <p>
-                Agents active {count(model.coordination.agents_active)} · Tickets open{" "}
+                Agents working {count(model.coordination.agents_active)} · Tickets open{" "}
                 {count(model.coordination.tickets_open)} · Threads open {count(model.coordination.threads_open)}
               </p>
             ) : (

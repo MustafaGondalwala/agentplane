@@ -101,6 +101,10 @@ agentplane --as core-1 checkpoint --module parser --done "wrote parser" --next "
 agentplane resume --module parser
 ```
 
+`agentplane status` shows each agent as `working`, `waiting`, `not reachable` or `gone`, worked out from what it did; the status an agent sets itself is shown only where there is no other.
+
+A working Claude Code chat does not have to wait for the end of its turn: after a tool call, the hook says once for each new message how many wait and asks it to run `sync`. It never puts the text of a message into the chat. Cursor and Antigravity chats do not get this yet.
+
 A checkpoint is a handoff note for the next chat that works on the same module.
 
 ## From MCP

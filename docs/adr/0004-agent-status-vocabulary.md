@@ -65,6 +65,22 @@ Messages have their own statuses: `working`, `answered`, `done`, `declined`, `bl
 - `agent.status_changed` carries the **declared** status only.
 - Observed activity changes are carried by `listener.up` and `listener.down` (data contract) and by the monitor's own events. They are not sent as status changes.
 
+### 6. The one status people read
+
+The three vocabularies stay as data. What `agentplane status`, `agent list`, the context pack, Home and the Health page show is one word, worked out from activity and never typed by the agent. The first line that fits wins.
+
+| Status | When |
+|---|---|
+| `working` | Its hooks say it is busy or running a tool. |
+| `gone` | Its session ended, and nothing happened since, even with a listener still running. |
+| `waiting` | It waits for a person and did something in the last 24 hours, or it is idle and listening now. |
+| `working` | It ran a command in the last 10 minutes. |
+| `waiting` | It has a listener. |
+| `gone` | Nothing for 24 hours. |
+| `not reachable` | Anything else. |
+
+Only `not reachable` and `gone` can raise the `deaf` or `stale` alarm, and a `gone` agent only while someone waits for it.
+
 ## Consequences
 
 Positive:

@@ -495,6 +495,7 @@ function mapHealthAgent(row: Record<string, unknown>): HealthAgent | null {
     runtime: strOrNull(row.runtime),
     declared_status: str(row.declared_status, "idle"),
     observed_activity: str(row.observed_activity, str(row.observed_state, "quiet")),
+    agent_status: str(row.agent_status, "unknown"),
     state: strOrNull(row.state),
     listener: str(listenerRaw, "none"),
     last_tool: strOrNull(row.last_tool),

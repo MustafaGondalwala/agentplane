@@ -49,6 +49,45 @@ def recently_active(*ages_min: float) -> bool:
     return any(age < LISTENING_WINDOW_MINUTES for age in ages_min)
 
 
+AGENT_STATUSES: Final[tuple[str, ...]] = ("working", "waiting", "not reachable", "gone")
+"""The one status of an agent, from what it did; what it declares does not count."""
+GONE_AFTER_MINUTES: Final = 24 * 60.0
+# A summary of quiet agents wakes the master at most this often.
+ALARM_SUMMARY_MINUTES: Final = 30.0
+SUMMARISED_RULES: Final[tuple[str, ...]] = ("deaf", "stale")
+
+
+def agent_status(
+    *,
+    state: str,
+    listener_up: bool,
+    listening_now: bool,
+    active_age_min: float,
+    ended: bool,
+) -> str:
+    """One of ``AGENT_STATUSES``.
+
+    ``state`` is the hook state (``unknown`` without hooks), ``listener_up`` counts a
+    listener that just ended, ``listening_now`` only one that runs, ``active_age_min`` is
+    the age of the last command or hook event, ``ended`` means the session ended after it.
+    """
+    if state in ("busy", "in_tool"):
+        return "working"
+    if ended:
+        return "gone"
+    if (state == "waiting_human" and active_age_min < GONE_AFTER_MINUTES) or (
+        listening_now and state == "idle"
+    ):
+        return "waiting"
+    if recently_active(active_age_min):
+        return "working"
+    if listener_up:
+        return "waiting"
+    if active_age_min >= GONE_AFTER_MINUTES:
+        return "gone"
+    return "not reachable"
+
+
 def personal_items(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Keep only inbox items that one specific agent must act on.
 

@@ -70,3 +70,29 @@ def test_other_runtimes_get_one_json_object(
     assert list(start) == ["additional_context"]
     assert "RULE-MARKER" in start["additional_context"]
     assert json.loads(_stdout(repo, capsys, monkeypatch, "hook", runtime, prompt_event)) == {}
+
+
+def test_claude_is_told_about_a_new_message_after_a_tool_call(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for agent in ("qa-1", "dev-1"):
+        _stdout(repo, capsys, monkeypatch, "--as", agent, "agent", "register", "--id", agent,
+                "--role", "coding")  # fmt: skip
+    _stdout(repo, capsys, monkeypatch, "bind", "--agent", "qa-1", "--session", "s1")
+    _stdout(repo, capsys, monkeypatch, "--as", "dev-1", "ask", "--to", "qa-1", "--question", "hi")
+
+    out = json.loads(_stdout(repo, capsys, monkeypatch, "hook", "claude", "PostToolUse"))
+
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert "ask.new from dev-1" in out["hookSpecificOutput"]["additionalContext"]
+    assert _stdout(repo, capsys, monkeypatch, "hook", "claude", "PostToolUse") == ""
+
+
+def test_hook_input_that_is_not_json_is_left_alone(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("not json {"))
+    cfg = str(repo.parent / "config.toml")
+
+    assert main(["--config", cfg, "hook", "claude", "PostToolUse"], env={}, cwd=repo) == 0
+    assert capsys.readouterr().out == ""

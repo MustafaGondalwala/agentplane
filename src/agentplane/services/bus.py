@@ -87,7 +87,8 @@ def is_wake_event(
     if channel == "ticket":
         return True
     if channel == "alert":
-        return True
+        # A quiet agent that blocks nobody reaches the master in the summary.
+        return not (isinstance(payload, Mapping) and payload.get("summarised") is True)
     if kind in _WAKE_KNOWLEDGE_KINDS:
         return True
     return wake_flag
