@@ -1397,7 +1397,7 @@ def test_a_plan_is_answered_with_matching_lessons_and_review_sees_the_same(
     }
     bank.write_text(json.dumps(lesson) + "\n", encoding="utf-8")
     wf = WorkflowEngine(state)
-    tid = str(wf.create_task("Retry", "d")["task_id"])
+    tid = str(wf.create_task("Retry", "d", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
     words = {**_valid_plan_kwargs(), "summary": "Retry the upload with backoff"}
 
@@ -1422,7 +1422,7 @@ def test_a_plan_is_answered_with_matching_lessons_and_review_sees_the_same(
 def test_a_plan_no_lesson_matches_says_nothing_about_lessons(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path)
-    tid = str(wf.create_task("Task", "d")["task_id"])
+    tid = str(wf.create_task("Task", "d", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     assert "lessons" not in sent["validation"]
