@@ -2557,6 +2557,9 @@ def main(
                 return 1
         if args.cmd == "join" and not as_json and isinstance(result, dict):
             # Paste prompt only — no project banner (humans copy the whole stdout).
+            # A warning goes to stderr so it is never pasted into the chat.
+            if result.get("warning"):
+                sys.stderr.write(f"warning: {result['warning']}\n")
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd == "skill" and not as_json and isinstance(result, dict):

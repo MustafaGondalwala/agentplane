@@ -15,7 +15,14 @@ export function JoinText({ view }: { view: JoinView }) {
   return (
     <>
       <section aria-labelledby="prompt-heading">
-        <h2 id="prompt-heading">Prompt for {view.role}</h2>
+        <h2 id="prompt-heading">
+          Prompt for {view.role} as {view.agent_id}
+        </h2>
+        {view.warning ? (
+          <p class="banner banner--warn" role="status">
+            ▲ {view.warning}
+          </p>
+        ) : null}
         <p>
           <button
             type="button"
