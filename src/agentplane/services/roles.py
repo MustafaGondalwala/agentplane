@@ -29,6 +29,8 @@ from agentplane.storage.repositories.workflow import tasks_for_agent_sync
 
 __all__ = [
     "HUMAN_ONLY_SETTINGS",
+    "MASTER_PERMISSION",
+    "MASTER_PERMISSIONS",
     "HumanVia",
     "change_setting",
     "grant_tier",
@@ -42,6 +44,9 @@ __all__ = [
 HumanVia = Literal["dashboard", "terminal"]
 """How an interface established that the caller is the human."""
 
+MASTER_PERMISSION: Final = "master.permission"
+MASTER_PERMISSIONS: Final[tuple[str, ...]] = ("off", "approve", "approve_and_merge")
+
 HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "qa_agent",
     "master_address",
@@ -50,6 +55,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "usage.read_transcripts",
     "usage.read_antigravity",
     protected.SETTING,
+    MASTER_PERMISSION,
 )
 
 
@@ -121,7 +127,8 @@ def change_setting(
 ) -> None:
     """Store a setting. ``HUMAN_ONLY_SETTINGS`` need the human and publish an event.
 
-    ``human_via`` is None for every caller that is not the human.
+    ``human_via`` is None for every caller that is not the human. Raising the master
+    permission needs a dashboard session; a terminal can only switch it off.
     """
     if key not in HUMAN_ONLY_SETTINGS:
         set_setting(conn, key, value, now=now)
@@ -131,6 +138,11 @@ def change_setting(
             f"only the human can set {key}: use a dashboard session, or run "
             f"'agentplane settings set {key} <value>' at an interactive terminal"
         )
+    if key == MASTER_PERMISSION:
+        if value not in MASTER_PERMISSIONS:
+            raise ValueError(f"{key} must be one of {MASTER_PERMISSIONS}")
+        if value != "off" and human_via != "dashboard":
+            raise PermissionError(f"only the human can raise {key}: use a dashboard session")
     if key == protected.SETTING:
         value = ",".join(protected.parse_protected_list(value))
     old = get_setting(conn, key)
