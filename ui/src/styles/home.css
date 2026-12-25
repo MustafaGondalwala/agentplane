@@ -1,0 +1,160 @@
+/* Home only. Token names from the frame. */
+.home-card,
+.home-list,
+.home-fold {
+  background: var(--surface);
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card, none);
+}
+
+.home-card {
+  padding: var(--sp-16) var(--sp-24);
+}
+
+.home-note {
+  margin: var(--sp-4) 0 0;
+  color: var(--text-muted);
+}
+
+.home-block h2 {
+  margin: 0;
+  font-size: var(--t-lg);
+  line-height: var(--t-lg-lh);
+  font-weight: var(--t-lg-w);
+}
+
+.home-list {
+  list-style: none;
+  margin: var(--sp-12) 0 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.home-row,
+.home-permission {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-16);
+  min-height: var(--row-min, 60px);
+  padding: var(--sp-8) var(--sp-16);
+  border-bottom: 1px solid var(--hairline, var(--border));
+}
+
+.home-row:last-child,
+.home-permission:last-child {
+  border-bottom: 0;
+}
+
+.home-row-project {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  width: 124px;
+  color: var(--text-muted);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+  overflow-wrap: anywhere;
+}
+
+.home-row-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.home-row-title {
+  color: var(--text);
+  font-size: var(--t-sm);
+  line-height: var(--t-sm-lh);
+  font-weight: var(--w-medium, 500);
+  text-decoration: none;
+}
+
+a.home-row-title:hover,
+a.home-row-title:focus-visible {
+  text-decoration: underline;
+}
+
+.home-row-what,
+.home-row-meta {
+  color: var(--text-muted);
+  font-weight: var(--w-regular, 400);
+}
+
+.home-row-meta {
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+}
+
+.home-size {
+  padding: 0 var(--sp-8);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--neutral-tint, var(--surface-2));
+  color: var(--neutral-text, var(--text-muted));
+  font-weight: var(--w-medium, 500);
+}
+
+.home-size--big {
+  background: var(--warn-tint, var(--surface-2));
+  color: var(--warn-text, var(--warn));
+}
+
+.home-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min, 44px);
+  padding: 0 var(--sp-16);
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  font-size: var(--t-sm);
+  font-weight: var(--w-medium, 500);
+  text-decoration: none;
+}
+
+.home-action:hover {
+  background: var(--surface-hover, var(--surface-2));
+  color: var(--text);
+}
+
+.home-action--first,
+.home-action--first:hover {
+  background: var(--accent);
+  color: var(--on-accent, var(--surface));
+}
+
+.home-fold {
+  padding: 0 var(--sp-16);
+}
+
+.home-fold > summary {
+  min-height: var(--target-min, 44px);
+  line-height: var(--target-min, 44px);
+  cursor: pointer;
+  font-weight: var(--w-medium, 500);
+}
+
+.home-fold .home-list {
+  margin: 0 0 var(--sp-12);
+  box-shadow: none;
+}
+
+.home-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-16);
+  padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-16);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+}
+
+/* One plain sentence under the permission line, and for a missing index. */
+.home-limit,
+.home-index {
+  color: var(--text-muted);
+}

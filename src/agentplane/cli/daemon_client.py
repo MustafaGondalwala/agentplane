@@ -148,7 +148,11 @@ def _http_command(
         _raise_for_status(status, body)
         return 0, body.get("thread", body)
     if cmd == "thread" and args.th_cmd == "list":
-        query = f"status={args.status}" if args.status else ""
+        wanted: dict[str, str] = {"status": args.status} if args.status else {}
+        if not args.as_json:
+            # The text answer counts what it cuts; the daemon caps this at 200.
+            wanted["limit"] = str(_TASK_LIST_ROWS)
+        query = urlencode(wanted)
         path = f"/v1/projects/{pid}/threads" + (f"?{query}" if query else "")
         status, body = _request("GET", path, port=port, token=token)
         _raise_for_status(status, body)

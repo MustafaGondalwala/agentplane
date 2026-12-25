@@ -1,4 +1,4 @@
-"""The offers at the end of ``agentplane init``: index, old lessons and protected files."""
+"""The end of ``agentplane init``: the search index, old lessons and protected files."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.domain import protected
+from agentplane.domain.scan import ScanError
 from agentplane.embeddings import get_provider
 from agentplane.embeddings.host import LOCK_NAME, loads_local_model, memory_pressure, model_slot
 from agentplane.services import index as index_service
@@ -53,6 +54,7 @@ def run_offers(
     *,
     lessons: Path | None,
     build_index: bool,
+    skip_index: bool,
     yes: bool,
     lock_dir: Path,
     ask: Callable[[str], str],
@@ -60,14 +62,16 @@ def run_offers(
     human_via: HumanVia | None,
     clock: Clock,
 ) -> dict[str, Any]:
-    """Offer the index, the lessons, then the protected list. None can make init fail.
+    """Build the word index, then offer lessons and the protected list. None can fail init.
 
-    Questions are asked only in an interactive run without ``--yes``. The index is
-    also built for ``--index``; lessons are imported only for a typed yes. The protected
-    list is stored only from what the human types (``ask_line`` keeps its case).
+    The index is built without asking, with no model and no network; ``--index`` also
+    embeds it for search by meaning, and ``--no-scan`` leaves it out. Questions are asked
+    only in an interactive run without ``--yes``; lessons are imported only for a typed
+    yes. The protected list is stored only from what the human types (``ask_line`` keeps
+    its case).
     """
     asking = not yes and sys.stdin.isatty()
-    result = {"index": _offer_index(repo, lock_dir, build_index, asking, ask)}
+    result = {"index": _build_index(repo, lock_dir, meaning=build_index, skip=skip_index)}
     if lessons is not None:
         result["lessons"] = _offer_lessons(repo, lessons, asking, ask, clock)
     result["protected"] = _offer_protected(repo, human_via if asking else None, ask_line, clock)
@@ -158,14 +162,13 @@ def _said_yes(answer: str) -> bool:
     return answer in {"y", "yes"}
 
 
-def _offer_index(
-    repo: Path, lock_dir: Path, build: bool, asking: bool, ask: Callable[[str], str]
-) -> dict[str, Any]:
-    if not build and not (asking and _said_yes(ask("Build the search index now? [y/N] "))):
+def _build_index(repo: Path, lock_dir: Path, *, meaning: bool, skip: bool) -> dict[str, Any]:
+    if skip and not meaning:
         sys.stderr.write(f"search index not built. next: {_NEXT_INDEX}\n")
         return {"built": False, "next": _NEXT_INDEX}
     try:
-        provider = get_provider("auto")
+        # ``none`` is words only: nothing is downloaded, loaded or sent.
+        provider = get_provider("auto" if meaning else "none")
         local = loads_local_model(provider.name)
         with model_slot(lock_dir / LOCK_NAME) if local else nullcontext(True) as free:
             if not free:
@@ -178,7 +181,7 @@ def _offer_index(
                 provider=provider,
                 should_pause=memory_pressure if local else None,
             )
-    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+    except (OSError, RuntimeError, ScanError, ValueError, sqlite3.Error) as exc:
         _log.warning("init could not build the search index: %s", exc)
         sys.stderr.write(f"search index not built ({exc}). next: {_NEXT_INDEX}\n")
         return {"built": False, "next": _NEXT_INDEX, "detail": str(exc)}
