@@ -446,7 +446,9 @@ def test_pack_lists_only_active_entries_of_the_module(tmp_path: Path) -> None:
         old_shape,
         _status("wrong", "needs_review"),
     )
-    packed = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state")
+    packed = pack(
+        "worker-1", module="cards", section="knowledge", root=root, state_dir=tmp_path / "state"
+    )
     text = packed.text
     assert text.index("newer [gotcha]") < text.index("older [gotcha]")
     assert "(evidence: docs/elsewhere.md:1-2)" in text
@@ -462,7 +464,7 @@ def test_an_entry_reported_wrong_leaves_the_next_pack(tmp_path: Path) -> None:
     _board(state)
     entries = _bank(root, _entry("card-gotcha", "api"))
     store = KnowledgeStore(entries.parent, state)
-    before = pack("worker-1", module="cards", root=root, state_dir=state)
+    before = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
     store.accept_report(
         None,
         actor="worker-1",
@@ -476,7 +478,7 @@ def test_an_entry_reported_wrong_leaves_the_next_pack(tmp_path: Path) -> None:
         parent_agent=None,
         now=_NOW,
     )
-    after = pack("worker-1", module="cards", root=root, state_dir=state)
+    after = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
     assert "card-gotcha" in before.text
     assert "card-gotcha" not in after.text
 
@@ -486,13 +488,15 @@ def test_an_unreadable_bank_is_one_reference_line(tmp_path: Path) -> None:
     _repo(root, rules="rules")
     path = _bank(root, _entry("card-gotcha", "api"))
     path.write_text(path.read_text(encoding="utf-8") + "<<<<<<< HEAD\n", encoding="utf-8")
-    packed = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state")
+    packed = pack(
+        "worker-1", module="cards", section="knowledge", root=root, state_dir=tmp_path / "state"
+    )
     assert "knowledge entries could not be read" in packed.text
     assert "card-gotcha" not in packed.text
 
 
 @pytest.mark.parametrize("place", ["repo", "outside"])
-def test_long_rules_and_knowledge_are_trimmed_not_dropped(tmp_path: Path, place: str) -> None:
+def test_long_rules_are_trimmed_and_lessons_are_not_in_the_pack(tmp_path: Path, place: str) -> None:
     root = tmp_path / place
     _repo(root, rules="FIRST-RULE\n" + ("rule line\n" * 3000))
     state = tmp_path / "state"
@@ -501,11 +505,12 @@ def test_long_rules_and_knowledge_are_trimmed_not_dropped(tmp_path: Path, place:
     packed = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
     _within(packed.text, packed.tokens, 4000)
     assert "FIRST-RULE" in packed.text
-    assert "entry-0 [gotcha]" in packed.text
+    assert "entry-0" not in packed.text
     assert "task_cards" in packed.text
-    assert packed.omitted == ("rules", "knowledge")
+    assert packed.omitted == ("rules",)
     assert "more lines)" in packed.text
-    assert "more entries)" in packed.text
+    whole = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
+    assert whole.text.count("[gotcha]") == 600
     tiny = pack("worker-1", module="cards", budget=50, root=root, state_dir=state)
     _within(tiny.text, tiny.tokens, 50)
 
@@ -593,20 +598,15 @@ def test_agents_that_are_not_listening_are_counted_not_listed(tmp_path: Path) ->
     assert "old-49 [coding] active" in whole.text
 
 
-def test_entries_keep_their_summary_up_to_five_then_show_titles(tmp_path: Path) -> None:
+def test_a_pack_has_no_lesson_titles_and_the_section_prints_all(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     _repo(root, rules="rules")
     state = tmp_path / "state"
-    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(5)])
-    five = pack("worker-1", module="cards", root=root, state_dir=state).text
-    assert "A summary long enough" in five
-    assert "Titles only" not in five
     _bank(root, *[_entry(f"entry-{n}", "api") for n in range(6)])
-    six = pack("worker-1", module="cards", root=root, state_dir=state).text
-    assert "entry-5 [gotcha] Title entry-5" in six
-    assert "A summary long enough" not in six
-    command = "agentplane --as worker-1 context --module cards --section knowledge"
-    assert command in six
+    packed = pack("worker-1", module="cards", root=root, state_dir=state)
+    assert "entry-" not in packed.text
+    assert "## knowledge" not in packed.text
+    assert "knowledge" not in packed.omitted
     whole = pack("worker-1", module="cards", section="knowledge", root=root, state_dir=state)
     assert whole.text.count("A summary long enough") == 6
 
@@ -668,11 +668,13 @@ def test_no_modules_lists_active_entries_newest_first_and_general_reaches_all(
         _entry("new-one", "general", when="2026-03-01"),
         _entry("mid-one", "api", when="2026-02-01"),
     )
-    text = pack("w", role="coding", root=root, state_dir=tmp_path / "s").text
+    text = pack("w", role="coding", section="knowledge", root=root, state_dir=tmp_path / "s").text
     assert text.index("new-one") < text.index("mid-one") < text.index("old-one")
     # With a module map, a general entry still reaches a module pack.
     (root / ".agentplane" / "modules.toml").write_text(_MODULES, encoding="utf-8")
-    scoped = pack("w", module="cards", root=root, state_dir=tmp_path / "s").text
+    scoped = pack(
+        "w", module="cards", section="knowledge", root=root, state_dir=tmp_path / "s"
+    ).text
     assert "new-one" in scoped
     assert "old-one" not in scoped
 
@@ -889,14 +891,6 @@ def test_a_new_registration_and_a_long_event_log_keep_agents_listed(tmp_path: Pa
     active = pack("newcomer", module="cards", root=root, state_dir=state).text.split("## active")[1]
     for name in ("fresh", "builder", "noisy"):
         assert f"{name} [coding]" in active
-
-
-def test_the_full_text_command_names_the_agent(tmp_path: Path) -> None:
-    root = tmp_path / "repo"
-    _repo(root, rules="rules")
-    _bank(root, *[_entry(f"entry-{n}", "api") for n in range(6)])
-    text = pack("worker-1", module="cards", root=root, state_dir=tmp_path / "state").text
-    assert "agentplane --as worker-1 context --module cards --section knowledge" in text
 
 
 def test_a_module_value_with_a_line_break_stays_on_its_label_line() -> None:

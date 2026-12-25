@@ -48,3 +48,13 @@ Who may decide:
 
 Every action is recorded in `.agentplane/knowledge/lesson-actions.jsonl` with who, when, the rule and the
 reason. Nothing is rewritten.
+
+## Shown with a plan
+
+`task submit-plan` answers with at most three kept lessons that fit the plan, and the reviewer and the tester see
+the same ones in their `next:` lines. A lesson fits when it is kept, cites a file the plan changes and shares two
+less common words with the plan. Each line names the lesson and says whether an agent or you wrote it. They are
+advice, not rules.
+
+Lesson titles are not part of the start pack. `agentplane --as <agent-id> context --module <name> --section
+knowledge` prints the lessons of a module.

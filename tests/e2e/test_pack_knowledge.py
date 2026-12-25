@@ -9,8 +9,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pytest
-
 from agentplane.cli.project import knowledge_store
 
 from .harness import Plane
@@ -102,7 +100,15 @@ def _packs(plane: Plane, project: str) -> list[str]:
     return texts
 
 
-def test_withdrawn_and_unverified_entries_never_reach_a_pack(plane: Plane) -> None:
+def _lessons(plane: Plane, project: str) -> str:
+    """What ``context --section knowledge`` prints for the module."""
+    argv = ("--as", AGENT, "context", "--module", "app", "--section", "knowledge")
+    rc, out = plane.cli(*argv, cwd=plane.repos[project])
+    assert rc == 0, out
+    return str(out["result"]["text"])
+
+
+def test_no_pack_carries_a_lesson_title(plane: Plane) -> None:
     project = _seed(plane)
     repo = plane.repos[project]
     store = knowledge_store(repo, repo / ".agentplane", clock=plane.clock)
@@ -110,17 +116,17 @@ def test_withdrawn_and_unverified_entries_never_reach_a_pack(plane: Plane) -> No
 
     for text in _packs(plane, project):
         assert "## module" in text
-        for title in WITHDRAWN:
+        for title in (ACTIVE, *WITHDRAWN):
             assert title not in text
 
 
-@pytest.mark.xfail(reason="packs have no knowledge section until PR #109 merges", strict=False)
-def test_the_active_entry_reaches_the_pack_until_it_is_doubted(plane: Plane) -> None:
+def test_the_section_prints_the_active_entry_until_it_is_doubted(plane: Plane) -> None:
     project = _seed(plane)
-    for text in _packs(plane, project):
-        assert ACTIVE in text
+    before = _lessons(plane, project)
+    assert ACTIVE in before
+    for title in WITHDRAWN:
+        assert title not in before
 
     _doubt(plane, project, "know-active")
 
-    for text in _packs(plane, project):
-        assert ACTIVE not in text
+    assert ACTIVE not in _lessons(plane, project)
