@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import build_parser, main
@@ -75,6 +76,10 @@ def _plan_args(task_id: str) -> list[str]:
         one,
         "--files",
         "src/a.py",
+        "--parts-json",
+        json.dumps(plain_parts()),
+        "--risks-json",
+        json.dumps(plain_risks()),
     ]
 
 
@@ -315,3 +320,26 @@ def test_a_value_with_line_breaks_stays_one_item() -> None:
     assert blank == "pytest: 3 passed\ninit: ok\nfuzz: ok"
     assert evidence_refusal(["a", "b", "c"], blank) is None
     assert evidence_lines(["a: ok", "", "c: ok"]) == "a: ok\n\nc: ok"
+
+
+def test_submit_plan_without_the_parts_is_refused_and_names_the_missing_part(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    argv = _plan_args(tid)[: _plan_args(tid).index("--parts-json")]  # no parts, no risks
+    rc, out = _run(repo, capsys, "--as", "dev", *argv)
+    assert rc != 0
+    assert "plan part missing: for_you" in json.dumps(out)
+
+
+def test_submit_plan_with_the_parts_opens_gate_1(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, gate_id = _planned_task(repo, capsys)
+    assert gate_id.startswith("gate_")

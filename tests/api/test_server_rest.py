@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
@@ -368,6 +369,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
                 "test_plan": ["pytest"],
                 "files_to_touch": ["src/a.py"],
                 "risks": ["low"],
+                "parts": plain_parts(),
             },
             headers=auth_hdr,
         )
@@ -543,6 +545,8 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
     submitted = wf.submit_plan(
         task,
         "planner",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Turn the goal into one work item",
         steps=[step],
         inputs=["docs/a.md"],
@@ -655,6 +659,8 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
             "test_plan": ["pytest"],
             "files_to_touch": ["mod.py"],
             "require_spec": True,
+            "parts": plain_parts(),
+            "risks": plain_risks(),
         }
         body.update(overrides)
         status, _, out = _request(srv.port, "POST", f"{base}/submit-plan", body=body, headers=hdr)
@@ -710,6 +716,8 @@ def test_rest_in_progress_task_notes_when_assignee_is_not_listening(daemon: Any)
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing listener note",
         steps=["step 1"],

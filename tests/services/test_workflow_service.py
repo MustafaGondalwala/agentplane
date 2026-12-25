@@ -20,6 +20,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
 from agentplane.storage.repositories import workflow as workflow_repo
+from tests.plan_parts import plain_parts, plain_risks
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -167,6 +168,8 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     bad_plan = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="",
         steps=[],
         inputs=[],
@@ -178,7 +181,9 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     assert bad_plan["gate"] is None
     assert bad_plan["task"]["state"] == "planning"
 
-    good_plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    good_plan = wf.submit_plan(
+        task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs()
+    )
     assert good_plan["validation"]["valid"] is True
     assert good_plan["task"]["state"] == "plan_review"
     gate1_id = good_plan["gate"]["gate_id"]
@@ -239,7 +244,7 @@ def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     with pytest.raises(ValueError, match="knowledge report required"):
         wf.submit_work(task["task_id"], "ap-core", summary="done", test_summary="pytest: passed")
@@ -257,7 +262,7 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     submitted = wf.submit_work(
         task["task_id"], "ap-core", summary="done", test_summary="pytest: passed"
@@ -278,11 +283,11 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="changes_requested", note="add tests")
     assert wf.get_task(task["task_id"])["state"] == "planning"
 
-    plan2 = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan2 = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan2["gate"]["gate_id"], decision="approved")
     wf.submit_work(
         task["task_id"],
@@ -311,7 +316,7 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
 def _in_review(wf: WorkflowEngine, **roles: str) -> str:
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", **roles)
-    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     wf.submit_work(
         tid, "ap-core", summary="done", knowledge=_none_knowledge(), test_summary="pytest: passed"
@@ -502,6 +507,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     free_text = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        parts=plain_parts(),
         **_valid_plan_kwargs(),
         require_spec=True,
     )
@@ -512,6 +518,8 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     structured = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=_spec_steps(),
         inputs=["docs/spec.md"],
@@ -539,6 +547,8 @@ def _submit_spec(
     return wf.submit_plan(
         task_id,
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=steps,
         inputs=["docs/spec.md"],
@@ -615,6 +625,8 @@ def _submit_steps(
     return wf.submit_plan(
         task_id,
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=steps,
         inputs=["docs/spec.md"],
@@ -750,6 +762,8 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing Gate 2 blockers",
         steps=["step 1"],
@@ -814,6 +828,8 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing short SHA QA",
         steps=["step 1"],
@@ -861,6 +877,8 @@ def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path)
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing ambiguous short SHA",
         steps=["step 1"],
@@ -901,6 +919,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t1, "ap-core", assigned_by="human")
     p1 = wf.submit_plan(
         t1,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t1",
         steps=["step 1"],
@@ -922,6 +942,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t2, "ap-core", assigned_by="human")
     p2 = wf.submit_plan(
         t2,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t2",
         steps=["step 1"],
@@ -942,6 +964,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t3, "ap-core", assigned_by="human")
     p3 = wf.submit_plan(
         t3,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t3",
         steps=["step 1"],
@@ -976,6 +1000,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t4, "ap-core", assigned_by="human")
     p4 = wf.submit_plan(
         t4,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t4",
         steps=["step 1"],
@@ -1167,7 +1193,12 @@ def test_a_lesson_already_kept_is_not_proposed(tmp_path: Path) -> None:
 def _planned(wf: WorkflowEngine, title: str, files: list[str]) -> tuple[str, dict[str, Any]]:
     tid = str(wf.create_task(title, "d")["task_id"])
     wf.assign_task(tid, "dev", assigned_by="human")
-    result = wf.submit_plan(tid, "dev", **{**_valid_plan_kwargs(), "files_to_touch": files})
+    result = wf.submit_plan(
+        tid,
+        "dev",
+        parts=plain_parts(),
+        **{**_valid_plan_kwargs(), "files_to_touch": files},
+    )
     return tid, result
 
 
@@ -1204,7 +1235,10 @@ def test_a_hand_in_without_a_line_for_every_test_plan_item_is_refused(
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
-        tid, "ap-core", **{**_valid_plan_kwargs(), "test_plan": ["ruff", "pytest"]}
+        tid,
+        "ap-core",
+        parts=plain_parts(),
+        **{**_valid_plan_kwargs(), "test_plan": ["ruff", "pytest"]},
     )
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
 
@@ -1231,7 +1265,7 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
     wf = WorkflowEngine(state, clock=Clock())
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human")
-    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
 
     wf.submit_work(

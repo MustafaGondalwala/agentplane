@@ -14,6 +14,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, write_connection
 from agentplane.storage.repositories import agents, talk
 from agentplane.storage.repositories import workflow as repo
+from tests.plan_parts import plain_parts
 
 
 def _git(root: Path, *args: str) -> None:
@@ -61,6 +62,7 @@ class Project:
         gate = self.wf.submit_plan(
             tid,
             "dev",
+            parts=plain_parts(),
             summary="Write the export of rows",
             steps=["Write it"],
             inputs=["a"],

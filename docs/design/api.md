@@ -182,7 +182,7 @@ Lane D returns hits from hybrid search. The same shape is what a context pack ci
 
 ## 10. Plan submission
 
-`POST /v1/projects/{p}/tasks/{id}/actions/submit-plan` takes `author`, `summary`, `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The two flags default to `false` and must be JSON booleans.
+`POST /v1/projects/{p}/tasks/{id}/actions/submit-plan` takes `author`, `summary`, `parts` (the five plain parts, see the CLI), `steps`, `inputs`, `outputs`, `test_plan`, `files_to_touch`, `risks`, `no_code_changes` and `require_spec`. The two flags default to `false` and must be JSON booleans.
 
 With `require_spec`, each step must be a work step ([ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md)), and the daemon reads the registered repository: standards refs must exist, `how` must be a line range of a file in it, a symbol named in `where` must be in the step's Python file, and `modify` and `delete` need an existing file or an earlier step that creates it. A symbol is named by one identifier in backticks, or by a snake_case, two-hump CamelCase or dotted name. A path that leaves the repository is refused and not read.
 

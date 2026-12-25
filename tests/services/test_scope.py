@@ -14,6 +14,7 @@ from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import workflow as workflow_repo
+from tests.plan_parts import plain_parts, plain_risks
 
 PLAN = ["src/a.py", "docs"]
 REPORT = {"candidates": [], "none_reason": "Nothing new.", "used": []}
@@ -51,6 +52,8 @@ def _task(repo: Path, plan: list[str] = PLAN) -> tuple[WorkflowEngine, str]:
     gate = flow.submit_plan(
         tid,
         "dev",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit src/a.py"],
         inputs=["src/a.py"],
@@ -198,8 +201,9 @@ def _plan(flow: WorkflowEngine, tid: str, files: list[str], **over: Any) -> dict
         "outputs": ["src/a.py"],
         "test_plan": ["pytest"],
         "files_to_touch": files,
+        "risks": plain_risks(),
     }
-    return flow.submit_plan(tid, "dev", **{**fields, **over})
+    return flow.submit_plan(tid, "dev", parts=plain_parts(), **{**fields, **over})
 
 
 def test_an_approved_wider_plan_is_the_one_checked(tmp_path: Path) -> None:
@@ -266,6 +270,8 @@ def test_only_the_assignee_widens_a_plan(tmp_path: Path) -> None:
         flow.submit_plan(
             tid,
             "other",
+            risks=plain_risks(),
+            parts=plain_parts(),
             summary="Make the wider change the task turned out to need",
             steps=["Edit"],
             inputs=["a"],

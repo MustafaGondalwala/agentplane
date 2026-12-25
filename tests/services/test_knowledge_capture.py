@@ -17,6 +17,7 @@ from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, events, settings
+from tests.plan_parts import plain_parts
 
 _NOW = "2026-12-12T06:00:00+00:00"
 _MODULES = '[modules.api]\npaths = ["src/api/**"]\n[modules.core]\npaths = ["src/**"]\n'
@@ -92,6 +93,7 @@ def _final_gate(state: Path, engine: WorkflowEngine) -> str:
     plan = engine.submit_plan(
         task_id,
         "worker",
+        parts=plain_parts(),
         summary="Add the new route",
         steps=["write"],
         inputs=["spec"],
