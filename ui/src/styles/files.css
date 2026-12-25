@@ -1,0 +1,32 @@
+/* Files section of the Task page only; colours and spacing come from the shared tokens. */
+.task-files {
+  display: grid;
+  gap: var(--sp-8);
+}
+
+.task-files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-file {
+  padding: var(--sp-8) 0;
+  overflow-wrap: anywhere;
+}
+
+.task-preview {
+  max-width: 100%;
+  max-height: 24rem;
+  overflow: auto;
+  background: var(--surface-2);
+  padding: var(--sp-8);
+  border-radius: var(--radius-control);
+}
+
+.task-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin: var(--sp-8) 0;
+}
