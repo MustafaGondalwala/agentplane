@@ -343,3 +343,18 @@ def test_submit_plan_with_the_parts_opens_gate_1(
 ) -> None:
     _, gate_id = _planned_task(repo, capsys)
     assert gate_id.startswith("gate_")
+
+
+def test_a_repeated_files_flag_keeps_every_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid), "--files", "changes/x.md")
+    assert rc == 0, out
+    assert out["plan"]["files_to_touch"] == ["src/a.py", "changes/x.md"]

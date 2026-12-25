@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 __all__ = [
+    "approved_files",
     "assign_task",
     "clear_lease",
     "decide_gate_row",
@@ -500,8 +501,24 @@ def plans_for_task(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any
     return [row_to_plan(row) for row in rows]
 
 
+def approved_files(conn: sqlite3.Connection, task_id: str) -> list[str]:
+    """The files of every approved plan of ``task_id``, each once: a later plan adds to
+    the earlier ones and takes nothing away.
+    """
+    rows = conn.execute(
+        "SELECT files_to_touch_json FROM plans "
+        "WHERE task_id = ? AND status = 'approved' ORDER BY version",
+        (task_id,),
+    ).fetchall()
+    found = (str(path) for row in rows for path in _loads(row["files_to_touch_json"], []))
+    return list(dict.fromkeys(found))
+
+
 def approved_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
-    """The latest approved plan of every other task not cancelled, with how far its work got."""
+    """The latest approved plan of every other task not cancelled, with how far its work got.
+
+    ``files_to_touch`` holds the files of all its approved plans.
+    """
     rows = conn.execute(
         """
         SELECT p.*, t.state AS task_state, t.prev_state AS task_prev_state,
@@ -521,12 +538,19 @@ def approved_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> lis
         (task_id,),
     ).fetchall()
     extra = ("task_state", "task_prev_state", "task_updated_at", "submitted_at")
-    return [{**row_to_plan(row), **{key: row[key] for key in extra}} for row in rows]
+    return [
+        {
+            **row_to_plan(row),
+            **{key: row[key] for key in extra},
+            "files_to_touch": approved_files(conn, row["task_id"]),
+        }
+        for row in rows
+    ]
 
 
 def open_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
     """``{task_id, title, files}`` of every other unfinished task with a plan in force or
-    waiting at Gate 1: its latest approved plan and its latest waiting one together.
+    waiting at Gate 1: its approved plans and its latest waiting one together.
     """
     rows = conn.execute(
         """
@@ -536,9 +560,9 @@ def open_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[di
         WHERE p.status IN ('approved', 'pending_approval')
           AND p.task_id != ?
           AND t.state NOT IN ('done', 'cancelled')
-          AND p.version = (
+          AND (p.status = 'approved' OR p.version = (
               SELECT MAX(version) FROM plans WHERE task_id = p.task_id AND status = p.status
-          )
+          ))
         ORDER BY t.created_at, p.task_id, p.version
         """,
         (task_id,),
@@ -548,7 +572,8 @@ def open_plans_of_other_tasks(conn: sqlite3.Connection, task_id: str) -> list[di
         plan = found.setdefault(
             row["task_id"], {"task_id": row["task_id"], "title": row["title"], "files": []}
         )
-        plan["files"].extend(_loads(row["files_to_touch_json"], []))
+        files = [*plan["files"], *_loads(row["files_to_touch_json"], [])]
+        plan["files"] = list(dict.fromkeys(files))
     return list(found.values())
 
 
