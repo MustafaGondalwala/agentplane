@@ -6,6 +6,7 @@ import { AppShell } from "../components/AppShell";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref, waitingFor } from "../format";
+import { PageHeader } from "../components/PageHeader";
 
 function count(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -59,6 +60,32 @@ function AllowButton({ item, onDone }: { item: AttentionItem; onDone: () => void
   );
 }
 
+/** What waits, in one sentence, and what to do about it. */
+function homeSentence(model: HomeModel | null): { sentence: string; hint?: string } {
+  if (!model || model.attention === null) return { sentence: "This is what needs you, across your work." };
+  const count = model.attention.length;
+  if (count === 0) {
+    return model.projects.some((project) => project.readable === false)
+      ? { sentence: "A project could not be read, so this list may be incomplete." }
+      : { sentence: "Nothing needs you right now." };
+  }
+  return {
+    sentence: count === 1 ? "1 thing waits for you." : `${count} things wait for you.`,
+    hint: "Open one to read it and decide.",
+  };
+}
+
+/** Only the rows of one project, when the address names one. */
+function onlyProject(model: HomeModel | null, projectId: string | null): HomeModel | null {
+  if (!model || !projectId) return model;
+  return {
+    ...model,
+    attention: model.attention?.filter((item) => item.project === projectId) ?? null,
+    in_progress: model.in_progress.filter((item) => item.project === projectId),
+    projects: model.projects.filter((project) => project.id === projectId),
+  };
+}
+
 export function HomeView({
   phase,
   model,
@@ -78,7 +105,7 @@ export function HomeView({
   const hidden = projects.reduce((sum, project) => sum + (project.agents_hidden ?? 0), 0);
   return (
     <>
-      <h1 class="page-title">Home</h1>
+      <PageHeader title="Home" {...homeSentence(model)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -164,7 +191,7 @@ export function HomeView({
                     {projects.map((project) => (
                       <tr key={project.id}>
                         <th scope="row">
-                          <a href={projectHref(project.id, "gates")}>{project.name}</a>
+                          <a href={projectHref(project.id, "")}>{project.name}</a>
                         </th>
                         <td data-label="Id" class="mono">{project.id}</td>
                         <td data-label="Open tasks">{count(project.open_tasks)}</td>
@@ -216,18 +243,26 @@ export function HomeView({
   );
 }
 
-export function HomePage() {
+export function HomePage({ projectId = null }: { projectId?: string | null }) {
   const read = useRead("home", () => loadHome(), (model) => model.as_of || null);
+  const projects = (read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }));
   return (
     <AppShell
       page="Home"
       section={null}
-      projectId={null}
-      projectName="All projects"
+      projectId={projectId}
+      projectName={
+        projectId ? (projects.find((project) => project.id === projectId)?.name ?? projectId) : "All projects"
+      }
       namePending={false}
-      projects={(read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))}
+      projects={projects}
     >
-      <HomeView phase={read.phase} model={read.data} error={read.error} onRetry={read.retry} />
+      <HomeView
+        phase={read.phase}
+        model={onlyProject(read.data, projectId)}
+        error={read.error}
+        onRetry={read.retry}
+      />
     </AppShell>
   );
 }

@@ -255,7 +255,7 @@ describe("dashboard pages", () => {
         onDecide={asyncNoop}
       />,
     );
-    expect(gates.textContent).toContain("Core · Gate centre");
+    expect(gates.textContent).toContain("Gate centre");
     expect(gates.textContent).toContain("Loading gates…");
     render(
       <GatesView
@@ -532,7 +532,7 @@ describe("dashboard pages", () => {
         onRetry={noop}
       />,
     );
-    expect(health.textContent).toContain("Core · Health");
+    expect(health.textContent).toContain("Health");
     expect(health.textContent).toContain("ap-qa");
     expect(health.textContent).toContain("deaf");
     expect(health.textContent).toContain("overdue_eta");
@@ -645,7 +645,7 @@ describe("dashboard pages", () => {
         onRetry={noop}
       />,
     );
-    expect(ready.textContent).toContain("Core · Knowledge");
+    expect(ready.textContent).toContain("Lessons");
     expect(ready.textContent).toContain("Module ui");
     expect(ready.textContent).toContain("ux.tokens.contrast");
     expect(ready.textContent).toContain("Candidates");
