@@ -95,6 +95,7 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp = verb("promote", "Master: open an SDLC task for a ticket")
     sp.add_argument("--role", default="coding")
     sp.add_argument("--paths", nargs="*", default=[])
+    sp.add_argument("--for-you", default="", help="For the human, at most 3 sentences")
 
 
 def _promote(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, actor: str) -> Any:
@@ -103,6 +104,7 @@ def _promote(args: argparse.Namespace, desk: TicketDesk, wf: WorkflowEngine, act
         f"[{args.id}] {ticket['title']}",
         f"{ticket.get('body') or ''}\n\nRoot cause: {ticket.get('root_cause') or '-'}\n"
         f"Acceptance: {'; '.join(ticket.get('acceptance') or [])}",
+        for_you=args.for_you,
         role=args.role,
         module=ticket.get("module"),
         owned_paths=list(args.paths),

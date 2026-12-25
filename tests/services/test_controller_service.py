@@ -14,6 +14,7 @@ from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 from tests.plan_parts import plain_parts
+from tests.task_text import FOR_YOU
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -118,7 +119,7 @@ def test_reconcile_detects_mismatches_overdue_etas_and_dedupes_nudges(tmp_path: 
     tk_svc.start(tk["ticket_id"], "ap-core", eta_minutes=5)
 
     # 4. Pending gate
-    task = wf_svc.create_task("Task", "Desc")
+    task = wf_svc.create_task("Task", "Desc", for_you=FOR_YOU)
     wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     wf_svc.submit_plan(
         task["task_id"],
@@ -189,7 +190,7 @@ def test_quarantine_releases_tickets_and_task_leases(tmp_path: Path) -> None:
     tk = tk_svc.report("ap-qa", "bug", severity="minor", evidence=["e"])
     tk_svc.triage(tk["ticket_id"], "master", root_cause="r", acceptance=["a"])
     tk_svc.assign(tk["ticket_id"], "master", owner="ap-core")
-    task = wf_svc.create_task("Task", "Desc")
+    task = wf_svc.create_task("Task", "Desc", for_you=FOR_YOU)
     wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     wf_svc.acquire_lease(task["task_id"], "ap-core")
 
@@ -229,7 +230,9 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
     _setup(tmp_path)
     clock = Clock()
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
-    task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/agentplane/cli/"])
+    task = wf_svc.create_task(
+        "Paths", "Stay in owned paths", owned_paths=["src/agentplane/cli/"], for_you=FOR_YOU
+    )
     wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
     pr_svc = pulls.PullService(tmp_path, clock=clock)
     pr_svc.link(task["task_id"], 7, by="ap-core", head_sha="abc", state="ready")
@@ -303,7 +306,9 @@ def test_owned_paths_judges_each_submission_against_its_own_task(tmp_path: Path)
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
 
     def start(title: str, owned: str) -> str:
-        task_id = str(wf_svc.create_task(title, title, owned_paths=[owned])["task_id"])
+        task_id = str(
+            wf_svc.create_task(title, title, owned_paths=[owned], for_you=FOR_YOU)["task_id"]
+        )
         wf_svc.assign_task(task_id, "ap-core", assigned_by="human")
         return task_id
 
@@ -344,7 +349,9 @@ def test_reconcile_ignores_non_list_changed_files_metadata(
     clock = Clock()
     _rewrite_agent(tmp_path, "ap-core", metadata={"changed_files": changed_files})
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
-    task = wf_svc.create_task("Paths", "Stay in owned paths", owned_paths=["src/b/"])
+    task = wf_svc.create_task(
+        "Paths", "Stay in owned paths", owned_paths=["src/b/"], for_you=FOR_YOU
+    )
     wf_svc.assign_task(task["task_id"], "ap-core", assigned_by="human")
 
     res = controller.reconcile(tmp_path, clock=clock, apply=False, repo_path=tmp_path)
@@ -367,7 +374,7 @@ def _setup_master1(state: Path) -> None:
 
 def _in_review_task(tmp_path: Path, clock: Clock, *, reviewer: str | None = None) -> str:
     wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
-    task_id = str(wf_svc.create_task("Waiting", "Waiting")["task_id"])
+    task_id = str(wf_svc.create_task("Waiting", "Waiting", for_you=FOR_YOU)["task_id"])
     wf_svc.assign_task(task_id, "ap-core", reviewer=reviewer, assigned_by="human")
     with write_connection(tmp_path) as conn:
         conn.execute("UPDATE tasks SET state = 'in_progress' WHERE task_id = ?", (task_id,))
@@ -612,7 +619,7 @@ def test_the_plan_line_names_the_live_master(tmp_path: Path) -> None:
 
     _setup_master1(tmp_path)
     wf_svc = workflow.WorkflowEngine(tmp_path, knowledge=_NullKnowledge())
-    task_id = str(wf_svc.create_task("Plan", "Plan")["task_id"])
+    task_id = str(wf_svc.create_task("Plan", "Plan", for_you=FOR_YOU)["task_id"])
     wf_svc.assign_task(task_id, "ap-core", assigned_by="human")
     with write_connection(tmp_path) as conn:
         conn.execute("UPDATE tasks SET state = 'plan_review' WHERE task_id = ?", (task_id,))

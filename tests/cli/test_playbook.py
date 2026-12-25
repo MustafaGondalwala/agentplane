@@ -196,7 +196,9 @@ def test_a_refused_plan_says_what_to_do_next(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
 
     argv = ["--as", _W, "task", "submit-plan", "--id", plane.task, "--summary", "short"]
@@ -229,7 +231,9 @@ def _start(plane: _Plane, assign: str | None = None) -> None:
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    created = plane.result(f"agentplane --as {_M} task create --title t --paths app.py")
+    created = plane.result(
+        f'agentplane --as {_M} task create --for-you "<for you>" --title t --paths app.py'
+    )
     plane.task = created["task_id"]
     assigned = plane.result(assign or plane.next(created["next"], _M, "task assign"))
     order = plane.result(plane.next(assigned["next"], _M, "ask --to worker-1 --order"))
@@ -292,7 +296,9 @@ def test_a_gate_1_rejection_without_an_order_tells_the_worker_to_tell_the_master
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
     plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
     plane.wake(_M)
@@ -317,7 +323,9 @@ def test_a_question_asked_before_the_rejection_does_not_hide_it_from_the_master(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
     plane.run(f'agentplane --as {_W} ask --to {_M} --question "<task>: which file"')
     plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
@@ -371,7 +379,7 @@ def test_the_qa_agent_setting_is_not_overridden(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    created = plane.result(f"agentplane --as {_M} task create --title t")
+    created = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')
 
     assert "--qa" not in plane.next(created["next"], _M, "task assign")
     assert "--qa" not in build_join_prompt(project_id="demo", role="master")

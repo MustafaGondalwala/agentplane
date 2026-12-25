@@ -811,6 +811,7 @@ class ApiRouter:
                     "task": svc.create_task(
                         str(body.get("title") or ""),
                         str(body.get("description") or ""),
+                        for_you=str(body.get("for_you") or ""),
                         role=str(body.get("role") or "coding"),
                         goal_id=body.get("goal_id"),
                         module=body.get("module"),

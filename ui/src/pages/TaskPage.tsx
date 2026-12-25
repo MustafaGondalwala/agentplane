@@ -166,12 +166,23 @@ export function TaskView({
               ))}
             </p>
           ) : null}
+          {detail?.for_you ? (
+            <>
+              <p>For you: {detail.for_you}</p>
+              {detail.description ? (
+                <details>
+                  <summary>For the agent</summary>
+                  <p>{detail.description}</p>
+                </details>
+              ) : null}
+            </>
+          ) : null}
           <p>Current stage: {stageName(task.state)}{task.state === "blocked" && task.blocked_reason ? ` — ${task.blocked_reason}` : ""}</p>
           {actor ? <p>{actor}</p> : null}
           {task.state === "blocked" ? <StatusPill tone="warn">Blocked</StatusPill> : null}
           {gate === 1 ? (
             <>
-              {detail?.description ? <p>Task: {detail.description}</p> : null}
+              {detail?.description && !detail.for_you ? <p>Task: {detail.description}</p> : null}
               {plans}
             </>
           ) : null}

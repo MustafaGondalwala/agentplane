@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli import next_step
 from agentplane.services import bus
@@ -109,7 +110,9 @@ def test_a_merged_pull_request_leaves_nothing_to_merge(tmp_path: Path) -> None:
 
 
 def test_the_next_line_of_a_done_task_carries_the_note(tmp_path: Path) -> None:
-    task_id = str(WorkflowEngine(tmp_path).create_task("Add a greeting", "greet")["task_id"])
+    task_id = str(
+        WorkflowEngine(tmp_path).create_task("Add a greeting", "greet", for_you=FOR_YOU)["task_id"]
+    )
     with write_connection(tmp_path) as conn:
         workflow_repo.set_task_state(conn, task_id, "done", now=_NOW)
 

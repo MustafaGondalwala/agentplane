@@ -20,6 +20,7 @@ from tests.services.test_workflow_service import (
     _setup,
     _valid_plan_kwargs,
 )
+from tests.task_text import FOR_YOU
 
 MASTER = "master"
 
@@ -44,7 +45,7 @@ class Board:
         return tid
 
     def promote(self, ticket_id: str) -> str:
-        task_id = str(self.wf.create_task("Fix login", "Desc")["task_id"])
+        task_id = str(self.wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
         self.desk.link_task(ticket_id, MASTER, task_id)
         return task_id
 
@@ -198,7 +199,7 @@ def test_an_open_task_blocks_the_ticket_verbs_and_the_reminders(board: Board) ->
 def test_old_links_are_caught_up_by_the_sweep(board: Board) -> None:
     """A link made before this change: the task is done and the ticket still says triaged."""
     ticket = board.ticket()
-    task = str(board.wf.create_task("Fix login", "Desc")["task_id"])
+    task = str(board.wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
     board.assign(task)
     board.wf.decide_gate(board.to_gate2(task), decision="approved")
     with write_connection(board.state) as conn:
@@ -218,7 +219,7 @@ def test_a_ticket_without_a_task_is_untouched(board: Board) -> None:
 
 def test_the_returned_link_is_already_in_line(board: Board) -> None:
     ticket = board.ticket()
-    task = str(board.wf.create_task("Fix login", "Desc")["task_id"])
+    task = str(board.wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
     board.assign(task)
     out: dict[str, Any] = board.desk.link_task(ticket, MASTER, task)
     assert (out["state"], out["owner"]) == ("assigned", "ap-core")
@@ -247,7 +248,7 @@ def test_an_old_link_with_an_eta_is_cleared_by_the_sweep(board: Board) -> None:
     ticket = board.ticket()
     board.desk.assign(ticket, MASTER, "ap-core")
     board.desk.start(ticket, "ap-core", eta_minutes=5)
-    task = str(board.wf.create_task("Fix login", "Desc")["task_id"])
+    task = str(board.wf.create_task("Fix login", "Desc", for_you=FOR_YOU)["task_id"])
     board.assign(task)
     board.wf.decide_gate(board.plan(task), decision="approved")
     with write_connection(board.state) as conn:
@@ -278,7 +279,7 @@ def test_a_deferred_ticket_with_a_task_follows_it_and_without_stays_deferred(boa
     # A deferred ticket already pointing at a task is picked up by following().
     retro = board.ticket()
     board.desk.defer(retro, MASTER, reason="later")
-    task_retro = str(board.wf.create_task("Retro fix", "Desc")["task_id"])
+    task_retro = str(board.wf.create_task("Retro fix", "Desc", for_you=FOR_YOU)["task_id"])
     board.assign(task_retro)
     board.wf.decide_gate(board.plan(task_retro), decision="approved")
     with write_connection(board.state) as conn:

@@ -15,6 +15,7 @@ from agentplane.storage.db import database_file, write_connection
 from agentplane.storage.repositories import agents, talk
 from agentplane.storage.repositories import workflow as repo
 from tests.plan_parts import plain_parts
+from tests.task_text import FOR_YOU
 
 
 def _git(root: Path, *args: str) -> None:
@@ -54,7 +55,7 @@ class Project:
         self.wf = WorkflowEngine(self.state)
 
     def task(self, title: str = "Add export", description: str = "Export rows") -> str:
-        tid = str(self.wf.create_task(title, description)["task_id"])
+        tid = str(self.wf.create_task(title, description, for_you=FOR_YOU)["task_id"])
         self.wf.assign_task(tid, "dev", assigned_by="human")
         return tid
 

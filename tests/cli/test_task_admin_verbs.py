@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import main
@@ -44,7 +45,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _task(repo: Path) -> str:
     flow = WorkflowEngine(repo / ".agentplane")
-    tid = flow.create_task("Admin target", "d")["task_id"]
+    tid = flow.create_task("Admin target", "d", for_you=FOR_YOU)["task_id"]
     flow.assign_task(tid, "dev", reviewer="rev", qa_agent="qa1", assigned_by="human")
     return tid
 

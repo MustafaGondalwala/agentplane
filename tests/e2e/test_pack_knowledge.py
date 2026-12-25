@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 from agentplane.cli.project import knowledge_store
+from tests.task_text import FOR_YOU
 
 from .harness import Plane
 
@@ -59,7 +60,7 @@ def _seed(plane: Plane) -> str:
     store.append_entry(_entry("know-new", WITHDRAWN[2], status="proposed"))
 
     plane.register(project, MASTER, tier="master")
-    task = {"title": "t", "description": "d", "created_by": MASTER}
+    task = {"title": "t", "for_you": FOR_YOU, "description": "d", "created_by": MASTER}
     task_id = plane.api("POST", project, "tasks", task)["task"]["task_id"]
     assignment = {"assignee": AGENT, "assigned_by": MASTER}
     plane.api("POST", project, f"tasks/{task_id}/actions/assign", assignment)

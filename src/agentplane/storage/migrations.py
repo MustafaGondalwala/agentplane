@@ -194,6 +194,11 @@ def _apply_v9(conn: sqlite3.Connection) -> None:
     _ensure_columns(conn, "plans", {"parts_json": "TEXT NOT NULL DEFAULT '{}'"})
 
 
+def _apply_v10(conn: sqlite3.Connection) -> None:
+    """Store what a task says to the human beside the agent's description."""
+    _ensure_columns(conn, "tasks", {"for_you": "TEXT NOT NULL DEFAULT ''"})
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -204,6 +209,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=7, apply=_apply_v7),
     Migration(version=8, apply=_apply_v8),
     Migration(version=9, apply=_apply_v9),
+    Migration(version=10, apply=_apply_v10),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 

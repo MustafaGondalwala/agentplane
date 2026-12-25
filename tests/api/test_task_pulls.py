@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.errors import ForbiddenError, InvalidTransitionError
@@ -51,7 +52,7 @@ def _task_at_gate2(tmp_path: Path) -> tuple[Path, Path, str, str]:
                 now=START.isoformat(),
             )
     flow = WorkflowEngine(state, clock=lambda: START)
-    task = str(flow.create_task("Ship it", "One change")["task_id"])
+    task = str(flow.create_task("Ship it", "One change", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, "worker", reviewer="arch", qa_agent="qa", assigned_by="human")
     gate1 = flow.submit_plan(
         task,
