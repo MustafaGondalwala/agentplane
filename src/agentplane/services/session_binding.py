@@ -12,7 +12,28 @@ import sqlite3
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.repositories import sessions as sessions_repo
 
-__all__ = ["bind_on_register"]
+__all__ = ["bind_on_register", "name_in_use_warning"]
+
+
+def name_in_use_warning(
+    conn: sqlite3.Connection,
+    *,
+    agent_id: str,
+    session_id: str,
+    listener_health: ListenerHealth,
+) -> str:
+    """Why registering ``agent_id`` may take a name another chat is using; empty when not.
+
+    Call it before ``bind_on_register``, which binds this chat to the name. It never refuses.
+    """
+    if listener_health.state(agent_id)["health"] != "up":
+        return ""
+    if session_id and sessions_repo.resolve_session(conn, session_id) == agent_id:
+        return ""
+    return (
+        f"{agent_id} is already used by a listening chat. If that is not this chat, two chats "
+        "now share one name and only one gets its messages: register with another id."
+    )
 
 
 def bind_on_register(

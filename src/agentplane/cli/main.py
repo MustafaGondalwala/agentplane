@@ -146,7 +146,7 @@ from agentplane.services.roles import (
     master_address,
     register_agent,
 )
-from agentplane.services.session_binding import bind_on_register
+from agentplane.services.session_binding import bind_on_register, name_in_use_warning
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -1495,6 +1495,12 @@ def _run_command(
                     now=now,
                 )
                 reg_row = agents_repo.get_agent(conn, args.id)
+                in_use = name_in_use_warning(
+                    conn,
+                    agent_id=args.id,
+                    session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+                    listener_health=FileListenerHealth(sdir),
+                )
                 session = bind_on_register(
                     conn,
                     agent_id=args.id,
@@ -1514,6 +1520,9 @@ def _run_command(
             out = dict(reg_row) if isinstance(reg_row, dict) else {"agent_id": args.id}
             out["pack"] = _pack_dict(reg_pack)
             out["session"] = session
+            if in_use:
+                out["warning"] = in_use
+                sys.stderr.write(f"warning: {in_use}\n")
             return 0, out, resolved
         if args.ag_cmd == "list":
             if not database_file(sdir).exists():
@@ -1541,7 +1550,13 @@ def _run_command(
 
     if cmd == "listen":
         actor = _identity(args, env)
-        rc, msg = run_listener(sdir, actor, timeout_s=args.timeout, clock=clock)
+        rc, msg = run_listener(
+            sdir,
+            actor,
+            timeout_s=args.timeout,
+            clock=clock,
+            session_id=env.get("CLAUDE_CODE_SESSION_ID", "").strip(),
+        )
         return rc, msg, resolved
 
     if cmd == "status":

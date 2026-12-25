@@ -110,20 +110,26 @@ def run_listener(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     poll_s: float = 1.0,
     clock: Clock | None = None,
+    session_id: str = "",
 ) -> tuple[int, str]:
     """Block until a wake event for ``agent_id``, timeout, supersession, or a lost chat.
 
     Returns ``(exit_code, message)`` where exit codes follow ``docs/design/cli.md`` §5:
     0 = wake arrived, 2 = timeout or a process that started this one is gone,
     3 = superseded.
+
+    ``session_id`` is the chat that listens. It is kept on the pidfile's second line, so
+    that a listener superseded by another chat can say so.
     """
     pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
     pidfile.parent.mkdir(parents=True, exist_ok=True)
     my_pid = os.getpid()
-    pidfile.write_text(f"{my_pid}\n", encoding="utf-8")
+    pidfile.write_text(f"{my_pid}\n{session_id}\n", encoding="utf-8")
 
     try:
-        return _wait_for_wake(state_dir, agent_id, pidfile, timeout_s, poll_s, clock or utc_now)
+        return _wait_for_wake(
+            state_dir, agent_id, pidfile, timeout_s, poll_s, clock or utc_now, session_id
+        )
     finally:
         _stamp_exit(pidfile, my_pid)
 
@@ -208,6 +214,7 @@ def _wait_for_wake(
     timeout_s: float,
     poll_s: float,
     clk: Clock,
+    session_id: str,
 ) -> tuple[int, str]:
     my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
@@ -218,9 +225,16 @@ def _wait_for_wake(
     while True:
         # Check supersession
         try:
-            current_pid = int(pidfile.read_text(encoding="utf-8").strip().splitlines()[0])
+            holder = pidfile.read_text(encoding="utf-8").strip().splitlines()
+            current_pid = int(holder[0])
             if current_pid != my_pid:
-                return 3, f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
+                message = f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
+                if session_id and len(holder) > 1 and holder[1] != session_id:
+                    message += (
+                        f": another chat now listens as {agent_id}. Two chats on one name: "
+                        "tell the human, or join with another name"
+                    )
+                return 3, message
         except (OSError, ValueError):
             return 3, f"[LISTEN agent={agent_id}] pidfile removed"
 
