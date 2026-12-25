@@ -878,6 +878,8 @@ class ApiRouter:
                     findings=list(body.get("findings") or []),
                     test_results=list(body.get("test_results") or []),
                     head_sha=str(body["head_sha"]) if body.get("head_sha") else None,
+                    lesson=None if body.get("lesson") is None else str(body["lesson"]),
+                    at=None if body.get("at") is None else str(body["at"]),
                 )
             if action == "reassign":
                 return {
