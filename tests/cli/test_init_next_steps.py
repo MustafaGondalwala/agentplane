@@ -113,7 +113,11 @@ def test_a_foreground_daemon_is_recorded_while_it_runs(tmp_path: Path) -> None:
 def _footer(tmp_path: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> str:
     assert _init(tmp_path, *flags) == 0
     err = capsys.readouterr().err
-    return err[err.index("\nNext, in the chat") - 600 :] if "\nNext, in the chat" in err else err
+    return (
+        err[max(0, err.index("\nNext, in the chat") - 600) :]
+        if "\nNext, in the chat" in err
+        else err
+    )
 
 
 def _listed(footer: str, start: str) -> str:

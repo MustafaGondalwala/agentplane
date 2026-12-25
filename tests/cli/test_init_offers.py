@@ -14,6 +14,8 @@ import pytest
 
 from agentplane.cli.main import main
 from agentplane.embeddings import get_provider
+from agentplane.storage.db import read_connection
+from agentplane.storage.repositories.settings import get_setting
 
 START = datetime(2026, 12, 14, tzinfo=UTC)
 INDEX_QUESTION = "Build the search index"
@@ -275,3 +277,115 @@ def test_a_lesson_with_broken_text_is_refused_and_the_others_are_imported(
     assert result["lessons"]["imported"] == 1
     assert result["lessons"]["refused"] == 1
     assert "refused line 2 cut: the lesson holds characters that are not valid text" in err
+
+
+PROTECTED_QUESTION = "Which files decide who may do what?"
+
+
+def _decider_repo(repo: Path) -> Path:
+    (repo / "src").mkdir()
+    (repo / "src" / "Roles.py").write_text("ADMIN = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)  # noqa: S603, S607
+    return repo
+
+
+def _protected_init(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    *flags: str,
+    tty: bool = True,
+) -> tuple[dict[str, Any], int, str]:
+    asked: list[str] = []
+
+    def answer(prompt: str) -> str:
+        if prompt.startswith(PROTECTED_QUESTION):
+            asked.append(prompt)
+            return typed
+        return "y" if prompt.startswith("Set up") else "n"
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr("builtins.input", answer)
+    rc = main(
+        ["--json", "--config", str(tmp_path / "c.toml"), "init", str(repo), "--id", "demo", *flags],
+        env={},
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+    captured = capsys.readouterr()
+    assert rc == 0, captured.err
+    result = json.loads(captured.out.strip().splitlines()[-1])["result"]
+    return result["protected"], len(asked), captured.err
+
+
+def _held(repo: Path) -> str:
+    with read_connection(repo / ".agentplane") as conn:
+        return get_setting(conn, "protected.paths")
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [("y", "src/Roles.py"), (" src/Access.py, ops/** ", "src/Access.py,ops/**")],
+)
+def test_what_the_human_confirms_or_types_is_stored_and_not_asked_again(
+    typed: str,
+    stored: str,
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _decider_repo(repo)
+
+    result, asked, err = _protected_init(tmp_path, repo, capsys, monkeypatch, typed)
+
+    assert asked == 1
+    assert "  src/Roles.py" in err
+    assert result == {"paths": stored.split(",")}
+    assert _held(repo) == stored
+
+    again, asked, _ = _protected_init(tmp_path, repo, capsys, monkeypatch, "other.py")
+
+    assert asked == 0
+    assert again == {"paths": stored.split(",")}
+    assert _held(repo) == stored
+
+
+@pytest.mark.parametrize("typed", ["", "n", "none", "../up"])
+def test_no_answer_or_a_bad_one_stores_nothing(
+    typed: str,
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, _, err = _protected_init(tmp_path, _decider_repo(repo), capsys, monkeypatch, typed)
+
+    assert result["paths"] == []
+    assert "settings set protected.paths" in result["next"]
+    assert "settings set protected.paths" in err
+    assert _held(repo) == ""
+
+
+@pytest.mark.parametrize(
+    ("flags", "tty"),
+    [(("--yes", "--no-autostart"), True), (("--yes", "--no-autostart"), False)],
+)
+def test_without_a_question_nothing_is_protected_by_init(
+    flags: tuple[str, ...],
+    tty: bool,
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked, err = _protected_init(
+        tmp_path, _decider_repo(repo), capsys, monkeypatch, "y", *flags, tty=tty
+    )
+
+    assert asked == 0
+    assert result["paths"] == []
+    assert "the human in a terminal" in err
+    assert _held(repo) == ""

@@ -1,7 +1,8 @@
-"""The two offers at the end of ``agentplane init``: the search index and old lessons."""
+"""The offers at the end of ``agentplane init``: index, old lessons and protected files."""
 
 from __future__ import annotations
 
+import json
 import logging
 import shlex
 import sqlite3
@@ -11,13 +12,17 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain import protected
 from agentplane.embeddings import get_provider
 from agentplane.embeddings.host import LOCK_NAME, loads_local_model, memory_pressure, model_slot
 from agentplane.services import index as index_service
-from agentplane.services.clock import Clock
+from agentplane.services.clock import Clock, iso
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.lesson_import import ImportPlan, apply_import, plan_import
+from agentplane.services.roles import HumanVia, change_setting
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside
+from agentplane.storage.repositories.settings import get_setting
 
 __all__ = ["lessons_source", "run_offers"]
 
@@ -49,18 +54,92 @@ def run_offers(
     yes: bool,
     lock_dir: Path,
     ask: Callable[[str], str],
+    ask_line: Callable[[str], str],
+    human_via: HumanVia | None,
     clock: Clock,
 ) -> dict[str, Any]:
-    """Offer the index, then the lessons. Neither can make init fail.
+    """Offer the index, the lessons, then the protected list. None can make init fail.
 
     Questions are asked only in an interactive run without ``--yes``. The index is
-    also built for ``--index``; lessons are imported only for a typed yes.
+    also built for ``--index``; lessons are imported only for a typed yes. The protected
+    list is stored only from what the human types (``ask_line`` keeps its case).
     """
     asking = not yes and sys.stdin.isatty()
     result = {"index": _offer_index(repo, lock_dir, build_index, asking, ask)}
     if lessons is not None:
         result["lessons"] = _offer_lessons(repo, lessons, asking, ask, clock)
+    result["protected"] = _offer_protected(repo, human_via if asking else None, ask_line, clock)
     return result
+
+
+def _offer_protected(
+    repo: Path, human_via: HumanVia | None, ask_line: Callable[[str], str], clock: Clock
+) -> dict[str, Any]:
+    """Ask the human which files decide who may do what. A list already set is kept."""
+    state_dir = repo / ".agentplane"
+    later = _shown(
+        f"agentplane settings set {protected.SETTING} '<path,path>' "
+        f"--project {shlex.quote(str(repo))}"
+    )
+    try:
+        with read_connection(state_dir) as conn:
+            held = get_setting(conn, protected.SETTING)
+        if held:
+            return {"paths": list(protected.parse_protected_list(held))}
+        if human_via is None:
+            sys.stderr.write(f"protected files not set. next, the human in a terminal: {later}\n")
+            return {"paths": [], "next": later}
+        paths = _ask_protected(state_dir, ask_line)
+        if not paths:
+            sys.stderr.write(f"no protected files of your own. to add some later: {later}\n")
+            return {"paths": [], "next": later}
+        with write_connection(state_dir) as conn:
+            change_setting(
+                conn,
+                protected.SETTING,
+                ",".join(paths),
+                human_via=human_via,
+                now=iso(clock()),
+            )
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        _log.warning("init could not set the protected files: %s", exc)
+        sys.stderr.write(_shown(f"protected files not set ({exc}). next: {later}") + "\n")
+        return {"paths": [], "next": later, "detail": str(exc)}
+    return {"paths": list(paths)}
+
+
+def _ask_protected(state_dir: Path, ask_line: Callable[[str], str]) -> tuple[str, ...]:
+    proposal = protected.propose_protected(_scanned(state_dir))
+    sys.stderr.write(
+        "A change to a protected file is always big work. Rule files, CI, secrets, migrations,\n"
+        "dependencies and login code are protected in every project.\n"
+    )
+    if proposal:
+        sys.stderr.write("These may also decide who may do what (roles, rights, access):\n")
+        for path in proposal:
+            sys.stderr.write(_shown(f"  {path}") + "\n")
+    take = "y takes the list above, or " if proposal else ""
+    answer = ask_line(
+        f"Which files decide who may do what? ({take}paths with commas, Enter for none) "
+    )
+    if answer.lower() in {"", "n", "no", "none"}:
+        return ()
+    if _said_yes(answer.lower()):
+        return tuple(proposal)
+    return protected.parse_protected_list(answer)
+
+
+def _scanned(state_dir: Path) -> list[str]:
+    """The files the scan found; none when there was no scan."""
+    path = state_dir / "scan.json"
+    if not path.is_file() or not is_inside(state_dir, path):
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [str(item["path"]) for item in data["files"] if not item.get("excluded")]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _log.warning("init could not read the scan: %s", exc)
+        return []
 
 
 def _said_yes(answer: str) -> bool:

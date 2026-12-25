@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agentplane.cli.main import _answer, main
+from agentplane.cli.main import _answer, _typed, main
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -85,6 +85,21 @@ def test_end_of_input_at_each_yes_no_question_is_an_empty_answer(
 
     assert _answer(question) == ""
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_end_of_input_at_the_protected_files_question_is_an_empty_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("builtins.input", _eof)
+
+    assert _typed("Which files decide who may do what? ") == ""
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_typed_line_keeps_its_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("builtins.input", lambda _prompt: "  src/Roles.py ")
+
+    assert _typed("Which files? ") == "src/Roles.py"
 
 
 def test_an_answer_is_stripped_and_lower_cased(monkeypatch: pytest.MonkeyPatch) -> None:

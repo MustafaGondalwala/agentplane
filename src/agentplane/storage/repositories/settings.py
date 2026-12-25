@@ -44,6 +44,9 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "usage.read_transcripts": "false",
     # Human only: the same for the transcripts Antigravity keeps.
     "usage.read_antigravity": "false",
+    # Human only: comma-separated paths and globs this project protects, on top of the built-in
+    # patterns (domain/protected.py).
+    "protected.paths": "",
 }
 
 
