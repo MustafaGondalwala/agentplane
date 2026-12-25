@@ -161,6 +161,8 @@ export interface ThreadSummary {
   round: number;
   max_rounds: number;
   updated_at: string;
+  created_at?: string;
+  deadline_at?: string | null;
 }
 
 export interface ThreadMessage {
