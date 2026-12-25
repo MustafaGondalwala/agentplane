@@ -62,11 +62,12 @@ describe("the frame", () => {
     expect(texts(page, ".tab.is-current")).toEqual(["Problems"]);
   });
 
-  it("keeps the older agent pages as tabs of Agents", async () => {
-    const page = await open("/p/core/listeners");
+  it.each(["health", "listeners", "join"])("opens Agents for the old %s address", async (old) => {
+    const page = await open(`/p/core/${old}`);
 
     expect(texts(page, ".shell-nav-link.is-current")).toEqual(["Agents"]);
-    expect(texts(page, ".tabs .tab")).toEqual(["Health", "Listeners", "Join"]);
+    expect(page.querySelector("h1")?.textContent).toBe("Agents");
+    expect(texts(page, ".tabs .tab")).toEqual([]);
   });
 
   it.each(PAGES)("starts %s with one sentence and links to no removed page", async (path) => {
@@ -103,7 +104,7 @@ describe("the frame", () => {
   });
 
   it("passes axe on a project page with tabs", async () => {
-    const page = await open("/p/core/health");
+    const page = await open("/p/core/tickets");
 
     const results = await axe.run(page, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations).toEqual([]);
