@@ -35,6 +35,11 @@ _VALUES = {
     "plan": "do it",
     "answer": "done",
     "question": "which file",
+    "risk and undo": "greet may break; revert the commit",
+    "for you": "A greet function.",
+    "notice": "One new function.",
+    "proof": "python app.py",
+    "not included": "Other files.",
 }
 
 
@@ -463,7 +468,7 @@ def _widen(plane: _Plane, decision: str = "rejected") -> None:
         f"agentplane --as {_W} task submit-plan --id {plane.task} --summary add-a-second-file "
         f"--files app.py other.py --steps-json '{step}' --inputs-json '[\"app.py\"]' "
         '--outputs-json \'["app.py", "other.py"]\' --test-plan-json \'["python app.py"]\' '
-        '--risks-json \'["the second file may break greet; undo by reverting"]\' '
+        "--risks-json '[\"the second file may break greet; undo by reverting\"]' "
         '--parts-json \'{"for_you": "Greet in a second file.", "notice": "Two files change.", '
         '"risk_and_undo": "greet may break; revert the commit", "proof": "python app.py", '
         '"not_included": "Other files."}\''
