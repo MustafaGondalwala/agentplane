@@ -224,7 +224,7 @@ describe("dashboard pages", () => {
     expect(home.textContent).toContain("Loading projects…");
     home.innerHTML = "";
     render(<HomeView phase="error" model={null} error="500" onRetry={noop} />, home);
-    expect(home.textContent).toContain("Could not load projects.");
+    expect(home.textContent).toContain("Could not load what waits for you.");
     const emptyHome: HomeModel = {
       attention: [],
       in_progress: [],
