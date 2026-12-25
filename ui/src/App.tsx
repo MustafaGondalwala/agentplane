@@ -1,5 +1,5 @@
 import { LocationProvider, useLocation } from "preact-iso";
-import { loadProject, loadProjects } from "./api/client";
+import { loadProject, loadProjects, SIGNED_OUT } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
 import { PageHeader } from "./components/PageHeader";
@@ -76,6 +76,8 @@ function ProjectFrame({
   const project = useRead(`project:${projectId}`, () => loadProject(projectId));
   const list = useRead("project-list", () => loadProjects());
   const unknown = project.phase === "error" && (project.status === 404 || project.errorCode === "not_found");
+  // With no answer at all the pages would only repeat the error. Signed out keeps them: their header draws the box.
+  const down = project.phase === "error" && !project.data && project.error !== SIGNED_OUT;
   const page = PAGE_TITLES[section] ?? "Not found";
   return (
     <AppShell
@@ -93,14 +95,27 @@ function ProjectFrame({
         />
       ) : (
         <ProjectProvider id={projectId} name={project.data?.name ?? projectId}>
-          {project.phase === "error" ? (
+          {down ? (
             <ErrorState
-              title="Could not load the project name."
+              title="Could not load the project."
               message={project.error}
-              onRetry={project.retry}
+              onRetry={() => {
+                project.retry();
+                list.retry();
+              }}
             />
-          ) : null}
-          <ProjectSection section={section} detail={detail} />
+          ) : (
+            <>
+              {project.phase === "error" ? (
+                <ErrorState
+                  title="Could not load the project name."
+                  message={project.error}
+                  onRetry={project.retry}
+                />
+              ) : null}
+              <ProjectSection section={section} detail={detail} />
+            </>
+          )}
         </ProjectProvider>
       )}
     </AppShell>

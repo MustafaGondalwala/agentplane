@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import upgrade_database, write_connection
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
 
 
@@ -24,6 +24,7 @@ def test_an_upgraded_database_gets_the_column(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         conn.execute("ALTER TABLE tasks DROP COLUMN for_you")
         conn.execute("PRAGMA user_version = 9")
+    upgrade_database(tmp_path)
     with write_connection(tmp_path) as conn:
         assert schema_version(conn) == LATEST_VERSION
         assert "for_you" in _task_columns(conn)

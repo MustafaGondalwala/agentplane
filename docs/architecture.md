@@ -17,7 +17,7 @@ This document describes the system as it is built for v0.1: the context it lives
                                   <repo>/.agentplane/plane.db
 ```
 
-- **Human** approves Gate 1 (plan) and Gate 2 (final) and reads the dashboard. Only the human decides gates (F11).
+- **Human** approves Gate 1 (plan) and Gate 2 (final) and reads the dashboard. Only the human decides gates (F11). The written rules (`AGENTS.md`, rule 2) let a master with that permission decide both gates of small work that passes every check in code, never big work or its own; the program does not yet let it.
 - **Agent chats** coordinate through asks, orders, tickets and tasks. They never launch workers (N1: we coordinate, we do not launch).
 - **Master** (`dev-mcp-agent-1` in this repository) is an agent chat that merges PRs under K16. It is not a service.
 - Out of scope: launching workers, shared-folder locks, background-job registries, domain pipelines (feature inventory F13–F14, F31–F39). Context packs, the knowledge store, the index and work items are described in [ADR-0005](adr/0005-context-and-knowledge-store.md), [ADR-0006](adr/0006-semantic-repo-index.md) and [ADR-0007](adr/0007-work-spec-and-dispatch-packet.md).
@@ -76,7 +76,7 @@ Two rules keep the layers honest:
 - **The scheduler** runs timers inside the daemon: ack and ETA sweeps (F5), deadline escalation, monitor rules (F21), and the master controller (F19).
 - **The controller is deterministic policy code, not an LLM.** The LLM master is an ordinary agent chat that uses MCP like any other agent (K4).
 - **The daemon never calls an LLM and needs no API key.**
-- **Fallback.** When the daemon is down, the CLI opens the project database directly (MCP has no fallback: it is HTTP only and needs the daemon, ADR-0009) with the same migrations and the same services. The contract tests check that both paths return the same results.
+- **Fallback.** When the daemon is down, the CLI opens the project database directly (MCP has no fallback: it is HTTP only and needs the daemon, ADR-0009) with the same services. Neither path upgrades an existing database; only `agentplane upgrade` does, after a person says yes. The contract tests check that both paths return the same results.
 
 ## 5. Multi-project model (K5)
 

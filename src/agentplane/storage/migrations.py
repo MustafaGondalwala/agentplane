@@ -58,7 +58,8 @@ class OlderDatabaseError(RuntimeError):
         self.program = program
         super().__init__(
             f"this database is older than this version (schema {found}, this agentplane "
-            f"needs schema {program}). Nothing was changed. next: agentplane upgrade"
+            f"needs schema {program}). Nothing was changed. next: run agentplane upgrade in a "
+            f"terminal and type yes"
         )
 
 

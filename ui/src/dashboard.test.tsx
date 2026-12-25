@@ -511,7 +511,7 @@ describe("dashboard pages", () => {
   it("renders the Search stub with project name and no inline styles", () => {
     const search = mount(<SearchView projectName="Core" />);
     expect(search.textContent).toContain("Core · Search");
-    expect(search.textContent).toContain("Search is not wired yet.");
+    expect(search.textContent).toContain("Run search from the terminal.");
     expect(search.querySelectorAll("[style]").length).toBe(0);
   });
 
