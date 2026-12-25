@@ -4,17 +4,27 @@ import { formatTime, shortSha } from "../format";
 const paragraphs = (text: string) => text.trim().split(/\n\s*\n/);
 
 /** Whether the handed-in work was reviewed or tested, in one line. */
-function checkLine(label: "Reviewed" | "Tested", check: WorkCheck): string {
+function checkLine(label: "Reviewed" | "Tested", check: WorkCheck, finished: boolean): string {
   const [role, verb] = label === "Reviewed" ? ["reviewer", "review"] : ["tester", "test"];
   const next = (what: string) => (check.who ? `${check.who} has to ${what}.` : `The master has to choose a ${role}.`);
-  if (!check.verdict) return `${label}: not yet. ${next("do it")}`;
+  if (!check.verdict) return finished ? `${label}: not done.` : `${label}: not yet. ${next("do it")}`;
   const passed = check.verdict === "pass";
-  if (passed && check.older) return `${label}: an older version passed. ${next(`${verb} the new one`)}`;
+  if (passed && check.older) {
+    return `${label}: an older version passed.${finished ? "" : ` ${next(`${verb} the new one`)}`}`;
+  }
   return `${label}: ${passed ? "passed" : "failed"}. By ${check.by}, ${formatTime(check.at)}.`;
 }
 
-/** What was handed in, and who reviewed and tested it. */
-export function DeliveredCard({ delivered, hasPull }: { delivered: Delivered; hasPull: boolean }) {
+/** What was handed in, and who reviewed and tested it. A finished task asks nobody to act. */
+export function DeliveredCard({
+  delivered,
+  hasPull,
+  finished,
+}: {
+  delivered: Delivered;
+  hasPull: boolean;
+  finished: boolean;
+}) {
   const { hand_in, review, test } = delivered;
   const [first, ...rest] = hand_in?.summary.trim() ? paragraphs(hand_in.summary) : [];
   const checks = [
@@ -33,13 +43,13 @@ export function DeliveredCard({ delivered, hasPull }: { delivered: Delivered; ha
         </>
       ) : (
         <p>
-          No summary was handed in for this result. Ask for changes if you want one
-          {hasPull ? ", or read the pull request" : ""}.
+          No summary was handed in for this result.
+          {finished ? "" : ` Ask for changes if you want one${hasPull ? ", or read the pull request" : ""}.`}
         </p>
       )}
       {checks.map(({ label, check }) => (
         <div key={label}>
-          <p>{checkLine(label, check)}</p>
+          <p>{checkLine(label, check, finished)}</p>
           {check.verdict && check.verdict !== "pass" && check.note ? <p>{paragraphs(check.note)[0]}</p> : null}
         </div>
       ))}

@@ -426,6 +426,16 @@ describe("TaskView what was delivered", () => {
     expect(view.textContent).toContain("Link pull request");
   });
 
+  it("asks nobody to act on a finished task", () => {
+    const delivered = { hand_in: null, review: { verdict: "", who: "lead" }, test: check({ older: true, who: "tess" }) };
+    const view = mount(task("done", { delivered }));
+    expect([...card(view)!.querySelectorAll(":scope > p, :scope > div > p")].map((line) => line.textContent)).toEqual([
+      "No summary was handed in for this result.",
+      "Reviewed: not done.",
+      "Tested: an older version passed.",
+    ]);
+  });
+
   it("says you asked for changes to the plan and marks that plan", () => {
     const view = mount(task("planning", { plans: [{ plan_id: "2", version: 2, status: "changes_requested" }] }));
     expect(view.textContent).toContain("You asked for changes. maker is writing a new plan.");

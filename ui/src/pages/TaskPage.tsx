@@ -126,7 +126,7 @@ export function TaskView({
           ) : null}
           {changes ? <PlanAdds changes={changes} /> : null}
           {showDelivered && detail.delivered ? (
-            <DeliveredCard delivered={detail.delivered} hasPull={(pulls?.prs.length ?? 0) > 0} />
+            <DeliveredCard delivered={detail.delivered} hasPull={(pulls?.prs.length ?? 0) > 0} finished={finished} />
           ) : null}
           {gate ? (
             <GateDecision
