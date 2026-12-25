@@ -28,6 +28,8 @@ _TEST_FOLDERS: Final = frozenset({"test", "tests", "__tests__"})
 _RULE_FILES: Final = frozenset({"agents.md", "claude.md"})
 _CI_FILES: Final = frozenset({".gitlab-ci.yml", "jenkinsfile"})
 _SCRIPT_SUFFIXES: Final = (".sh", ".bash", ".zsh", ".ps1")
+# A script at the top of .agentplane/ runs the project's gates and merges.
+_PLANE_SUFFIXES: Final = (*_SCRIPT_SUFFIXES, ".py", ".js", ".ts", ".rb", ".toml", ".json")
 _DEPENDENCY_FILES: Final = frozenset(
     {
         "package.json",
@@ -144,9 +146,15 @@ def _built_in(path: str) -> str | None:
         inside & {"terraform", "k8s", "helm"}
         or name.endswith(".tf")
         or name.startswith(("docker-compose", "dockerfile"))
+        or name.endswith(".dockerfile")
     ):
         return "an infrastructure file"
-    if name in _DEPENDENCY_FILES or (name.startswith("requirements") and name.endswith(".txt")):
+    if (
+        name in _DEPENDENCY_FILES
+        or name.endswith(".lock")
+        or name == "go.sum"
+        or (name.startswith("requirements") and name.endswith(".txt"))
+    ):
         return "a dependency or build file"
     if name == ".gitignore":
         return "a git ignore file"
@@ -160,7 +168,7 @@ def _is_plane_setting(folders: Sequence[str], name: str) -> bool:
     if ".agentplane" not in folders:
         return False
     below = folders[list(folders).index(".agentplane") + 1 :]
-    return "scripts" in below or (not below and name.endswith((".toml", ".json")))
+    return "scripts" in below or (not below and name.endswith(_PLANE_SUFFIXES))
 
 
 def protected_reason(path: str, extra: Sequence[str] = ()) -> str | None:

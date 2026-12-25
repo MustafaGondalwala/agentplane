@@ -65,13 +65,13 @@ nothing is blocked today.
 Every project protects these:
 
 - agent and team rules: `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.cursor/rules`, and the settings and
-  scripts in `.agentplane/`
+  scripts in `.agentplane/` (not its knowledge or artifacts)
 - CI and release: `.github/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`, deploy folders and
   release or deploy scripts
 - secrets and keys: `.env*`, `*.pem`, `*.key`, `id_*`, `secrets*`, `credentials*`
 - stored data: `migrations/`, files with `migration` in the name, `schema.*`, `*.sql`
-- infrastructure: `terraform/`, `*.tf`, `k8s/`, `helm/`, `docker-compose*`, `Dockerfile*`
-- dependencies and build: lock files, package manifests, `requirements*.txt`, `Makefile`
+- infrastructure: `terraform/`, `*.tf`, `k8s/`, `helm/`, `docker-compose*`, `Dockerfile*`, `*.dockerfile`
+- dependencies and build: lock files (`*.lock`, `go.sum`), package manifests, `requirements*.txt`, `Makefile`
 - `.gitignore`
 - login and permission code: `auth`, `permission` or `security` anywhere in the path
 
