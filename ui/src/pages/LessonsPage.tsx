@@ -67,9 +67,17 @@ function Waiting({
   );
 }
 
+function waitingForYou(model: LessonsModel): LessonWaiting[] {
+  return model.master === "on" ? model.waiting.filter((lesson) => lesson.yours) : model.waiting;
+}
+
+function waitingForMaster(model: LessonsModel): LessonWaiting[] {
+  return model.master === "on" ? model.waiting.filter((lesson) => !lesson.yours) : [];
+}
+
 function lessonsIntro(model: LessonsModel | null): { sentence: string; hint?: string } {
   if (!model) return { sentence: "These are the lessons your agents follow." };
-  const count = model.waiting.length;
+  const count = waitingForYou(model).length;
   const sentence =
     count === 0
       ? "No lesson waits for you."
@@ -139,11 +147,11 @@ export function LessonsView({
         <>
           <section aria-labelledby="lessons-waiting-heading">
             <h2 id="lessons-waiting-heading">Waits for you</h2>
-            {model.waiting.length === 0 ? (
+            {waitingForYou(model).length === 0 ? (
               <p class="muted">No lesson waits.</p>
             ) : (
               <ul class="lessons-list">
-                {model.waiting.map((lesson) => (
+                {waitingForYou(model).map((lesson) => (
                   <Waiting
                     key={lesson.id}
                     lesson={lesson}
@@ -156,7 +164,24 @@ export function LessonsView({
               </ul>
             )}
           </section>
-          <LessonsDone done={model.done} busy={busy} onUndo={onUndo} />
+          {waitingForMaster(model).length > 0 ? (
+            <section aria-labelledby="lessons-master-heading">
+              <h2 id="lessons-master-heading">The master will sort these</h2>
+              <ul class="lessons-list">
+                {waitingForMaster(model).map((lesson) => (
+                  <Waiting
+                    key={lesson.id}
+                    lesson={lesson}
+                    dropRules={model.drop_rules}
+                    busy={busy}
+                    onKeep={onKeep}
+                    onDrop={onDrop}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          <LessonsDone title="Done in the last 7 days" done={model.done} busy={busy} onUndo={onUndo} />
           <section aria-labelledby="lessons-kept-heading">
             <h2 id="lessons-kept-heading">Kept</h2>
             {model.kept.length === 0 ? <p class="muted">No lesson is kept yet.</p> : null}

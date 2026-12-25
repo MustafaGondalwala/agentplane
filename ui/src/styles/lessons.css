@@ -3,6 +3,10 @@
   margin: var(--sp-16) 0 var(--sp-8) 0;
 }
 
+.lessons .page-header > .btn {
+  margin-top: var(--sp-16);
+}
+
 .lessons-list {
   display: flex;
   flex-direction: column;

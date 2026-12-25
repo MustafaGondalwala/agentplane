@@ -21,17 +21,19 @@ export function ruleWords(rule: string): string {
 
 /** What was decided about lessons in the last seven days, each with its Undo. */
 export function LessonsDone({
+  title = "Done in the last 7 days",
   done,
   busy,
   onUndo,
 }: {
+  title?: string;
   done: LessonDecision[];
   busy: boolean;
   onUndo: (actionId: string) => void;
 }) {
   return (
     <section aria-labelledby="lessons-done-heading">
-      <h2 id="lessons-done-heading">Master did for lessons</h2>
+      <h2 id="lessons-done-heading">{title}</h2>
       {done.length === 0 ? (
         <p class="muted">Nothing in the last seven days.</p>
       ) : (
@@ -40,7 +42,7 @@ export function LessonsDone({
             <li key={item.id} class="card">
               <p class="lessons-title">{item.title || "A lesson"}</p>
               <p class="muted">
-                {DID[item.action] ?? item.action} by {item.by}, {formatTime(item.at)}, because{" "}
+                {DID[item.action] ?? item.action} by {item.by === "human" ? "you" : item.by}, {formatTime(item.at)}, because{" "}
                 {ruleWords(item.rule)}. {item.reason}
               </p>
               {item.undone ? (

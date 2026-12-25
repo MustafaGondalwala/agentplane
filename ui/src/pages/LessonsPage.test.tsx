@@ -80,6 +80,35 @@ describe("LessonsView", () => {
     expect(text).not.toMatch(/know_|act_/);
     expect(view.querySelector(".page-header h1")?.textContent).toBe("Lessons");
     expect(view.querySelectorAll(".page-sentence").length).toBe(1);
+    expect(view.textContent).toContain("Done in the last 7 days");
+    expect(view.textContent).not.toContain("Master did for lessons");
+  });
+
+  it("with the master on, waits for you counts only yours and lists the rest for the master", () => {
+    const view = mount({ ...BODY, master: "on" });
+    expect(view.querySelector(".page-sentence")?.textContent).toBe("1 lesson waits for you.");
+    const yours = view.querySelector("[aria-labelledby='lessons-waiting-heading']");
+    const master = view.querySelector("[aria-labelledby='lessons-master-heading']");
+    expect(yours?.textContent).toContain("Waiting one");
+    expect(yours?.textContent).not.toContain("Waiting two");
+    expect(master?.textContent).toContain("The master will sort these");
+    expect(master?.textContent).toContain("Waiting two");
+    expect(master?.querySelectorAll("button").length).toBeGreaterThan(0);
+    const keep = [...(master?.querySelectorAll("button") ?? [])].find((item) => item.textContent === "Keep");
+    act(() => keep?.click());
+    expect(actions.onKeep).toHaveBeenCalledWith("know_w2");
+  });
+
+  it("writes by you when the human decided, and keeps the master name otherwise", () => {
+    const view = mount({
+      ...BODY,
+      done: [
+        { id: "act_h", action: "keep", rule: "useful", reason: "Yes.", by: "human", at: "", title: "Mine", undone: false },
+        { id: "act_m", action: "drop", rule: "outdated", reason: "Old.", by: "boss", at: "", title: "Theirs", undone: false },
+      ],
+    });
+    expect(view.textContent).toContain("Kept by you");
+    expect(view.textContent).toContain("Dropped by boss");
   });
 
   it("keeps, undoes and switches on; drop waits for a reason", () => {
