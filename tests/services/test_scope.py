@@ -521,6 +521,7 @@ def test_the_knowledge_log_the_plane_writes_never_counts(tmp_path: Path) -> None
     _submit(flow, first, [])
     _write(repo, log, "{}\n{}\n")
     flow.submit_review(first, "human", kind="code_review", verdict="fail", summary="again")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "sent back, nothing to change")
     assert _submit(flow, first, [])["task"]["state"] == "in_review"
     assert _submit(flow, second, [])["task"]["state"] == "in_review"
     _write(repo, ".agentplane/modules.toml")
