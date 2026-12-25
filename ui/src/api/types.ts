@@ -391,6 +391,8 @@ export interface TaskPlan {
   summary: string;
   steps: string[];
   test_plan: string;
+  /** The test plan, one check each. */
+  checks: string[];
   files: string[];
   validation: PlanValidation;
   status: string;

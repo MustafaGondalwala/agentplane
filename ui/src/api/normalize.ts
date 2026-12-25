@@ -807,15 +807,14 @@ function stepText(step: unknown): string {
 function mapPlan(row: Record<string, unknown>): TaskPlan | null {
   const id = str(row.id, str(row.plan_id));
   if (!id) return null;
-  const testPlan = Array.isArray(row.test_plan)
-    ? row.test_plan.map((item) => str(item)).filter(Boolean).join("; ")
-    : str(row.test_plan);
+  const checks = (Array.isArray(row.test_plan) ? row.test_plan : [row.test_plan]).map((item) => str(item)).filter(Boolean);
   return {
     id,
     version: str(row.version),
     summary: str(row.summary),
     steps: arr(row.steps).map(stepText).filter(Boolean),
-    test_plan: testPlan,
+    test_plan: checks.join("; "),
+    checks,
     files: arr(row.files_to_touch).map((item) => str(item)).filter(Boolean),
     validation: mapValidation(row.validation),
     status: str(row.status),

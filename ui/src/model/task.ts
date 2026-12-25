@@ -14,23 +14,41 @@ export function currentPlan(plans: readonly TaskPlan[]): TaskPlan | null {
 }
 
 export interface PlanChanges {
-  files: string[];
-  steps: string[];
+  /** The number of the last approved plan. */
+  since: string;
+  added: string[];
+  removed: string[];
+}
+
+const TEST_FILE = /(^|\/)(tests?\/|test_[^/]*$)|[._](test|spec)\.[a-z]+$/;
+
+/** Files by path; test files only counted. */
+function fileLines(files: string[]): string[] {
+  const tests = files.filter((file) => TEST_FILE.test(file)).length;
+  const lines = files.filter((file) => !TEST_FILE.test(file)).map((file) => `file ${file}`);
+  if (tests > 0) lines.push(tests === 1 ? "one test file" : `${tests} test files`);
+  return lines;
 }
 
 /**
- * What the waiting plan adds to what is already approved; null when there is nothing to compare.
- * Approved plans add up, so a wider plan never takes anything away.
+ * What the waiting plan adds to the approved plans, and what it no longer lists from the last
+ * approved one; null when there is nothing to compare.
  */
 export function planChanges(plans: readonly TaskPlan[]): PlanChanges | null {
   const waiting = waitingPlan(plans);
   const approved = plans.filter((plan) => plan.status === "approved");
-  if (!waiting || approved.length === 0) return null;
-  const files = new Set(approved.flatMap((plan) => plan.files));
-  const steps = new Set(approved.flatMap((plan) => plan.steps));
+  const last = approved[approved.length - 1];
+  if (!waiting || !last) return null;
+  const without = (items: string[], others: string[]) => items.filter((item) => !others.includes(item));
+  const lines = (pick: (from: string[], plan: (plan: TaskPlan) => string[]) => string[]) => [
+    ...fileLines(pick(waiting.files, (plan) => plan.files)),
+    ...pick(waiting.steps, (plan) => plan.steps).map((step) => `step: ${step}`),
+    ...pick(waiting.checks, (plan) => plan.checks).map((check) => `check: ${check}`),
+  ];
   return {
-    files: waiting.files.filter((file) => !files.has(file)),
-    steps: waiting.steps.filter((step) => !steps.has(step)),
+    since: last.version,
+    added: lines((mine, of) => without(mine, approved.flatMap(of))),
+    removed: lines((mine, of) => without(of(last), mine)),
   };
 }
 

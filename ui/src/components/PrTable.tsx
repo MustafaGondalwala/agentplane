@@ -1,6 +1,6 @@
 import { Fragment } from "preact";
 import { useState } from "preact/hooks";
-import { formatTime, shortSha } from "../format";
+import { formatTime } from "../format";
 import type { LoadPhase, PullRequestRecord, PullRequestRecords } from "../api/types";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "./states";
 
@@ -13,20 +13,18 @@ function ciLabel(status: PullRequestRecord["ci"]["status"]): string {
 function reviewLabel(pr: PullRequestRecord): string {
   const latest = pr.reviews[pr.reviews.length - 1];
   if (!latest) return "· waiting";
-  const head = shortSha(latest.head_sha);
-  if (latest.verdict === "approved") return `✓ approved on ${head}`;
-  return `▲ changes on ${head}`;
+  return latest.verdict === "approved" ? "✓ approved" : "▲ changes";
 }
 
 function qaLabel(pr: PullRequestRecord): string {
   if (pr.stale && pr.qa && pr.qa.verdict !== "none") {
-    return `▲ stale (${pr.qa.verdict} on ${shortSha(pr.qa.head_sha)}, head now ${shortSha(pr.head_sha)})`;
+    return `▲ stale (${pr.qa.verdict}, before the last change)`;
   }
   if (!pr.qa || pr.qa.verdict === "none") {
     return pr.state === "draft" ? "· waiting" : "▲ none";
   }
   const mark = pr.qa.verdict === "PASS" ? "✓" : "▲";
-  return `${mark} ${pr.qa.verdict} on ${shortSha(pr.qa.head_sha)}`;
+  return `${mark} ${pr.qa.verdict}`;
 }
 
 function toneFor(text: string): "ok" | "warn" | "danger" | "info" | "neutral" {
@@ -43,6 +41,7 @@ export function PrTable({
   asOf,
   onRetry,
   onLink,
+  sayWhy = true,
 }: {
   phase: LoadPhase;
   records: PullRequestRecords | null;
@@ -50,6 +49,8 @@ export function PrTable({
   asOf: string | null;
   onRetry: () => void;
   onLink?: (number: number) => Promise<void>;
+  /** False where the decision box already says why approval is blocked. */
+  sayWhy?: boolean;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [prNumber, setPrNumber] = useState("");
@@ -60,7 +61,7 @@ export function PrTable({
   if (phase === "loading" && !records) {
     return (
       <section class="pr-block" aria-labelledby="pr-heading">
-        <h2 id="pr-heading">Gate 2 · Pull requests</h2>
+        <h2 id="pr-heading">Pull requests</h2>
         <LoadingState label="Loading review records…" />
       </section>
     );
@@ -68,10 +69,10 @@ export function PrTable({
   if (phase === "error" && !records) {
     return (
       <section class="pr-block" aria-labelledby="pr-heading">
-        <h2 id="pr-heading">Gate 2 · Pull requests</h2>
+        <h2 id="pr-heading">Pull requests</h2>
         <ErrorState
           title={`Could not load review records${error ? ` (${error})` : ""}.`}
-          message="Gate decision is disabled until the records load."
+          message="You cannot decide until the records load."
           asOf={asOf}
           onRetry={onRetry}
         />
@@ -82,28 +83,27 @@ export function PrTable({
   return (
     <section class="pr-block" aria-labelledby="pr-heading">
       <h2 id="pr-heading">
-        Gate 2 · Pull requests ({prs.length} linked, {passCount} with a current QA PASS)
+        Pull requests ({prs.length} linked, {passCount} with a current QA PASS)
       </h2>
       {phase === "error" ? (
         <ErrorState
           title={`Could not load review records${error ? ` (${error})` : ""}.`}
-          message="Gate decision is disabled until the records load."
+          message="You cannot decide until the records load."
           asOf={asOf}
           onRetry={onRetry}
         />
       ) : null}
       {prs.length === 0 ? (
-        <EmptyState title="No pull request is linked to this task. Link a PR with agentplane task link-pr or ask the author to open one. Gate 2 can be approved without one." />
+        <EmptyState title="No pull request is linked to this task. Link a PR with agentplane task link-pr or ask the author to open one. You can approve the result without one." />
       ) : (
         <div class="table-wrap">
           <table class="data-table">
-            <caption>Pull request review records. Each verdict names the head SHA it belongs to.</caption>
+            <caption>Pull request review records.</caption>
             <thead>
               <tr>
                 <th scope="col">PR</th>
                 <th scope="col">Title</th>
                 <th scope="col">State</th>
-                <th scope="col">Head</th>
                 <th scope="col">CI</th>
                 <th scope="col">Review</th>
                 <th scope="col">QA</th>
@@ -130,9 +130,6 @@ export function PrTable({
                       </th>
                       <td data-label="Title">{pr.title}</td>
                       <td data-label="State">{pr.state}</td>
-                      <td data-label="Head" class="mono">
-                        {shortSha(pr.head_sha)}
-                      </td>
                       <td data-label="CI">
                         <StatusPill tone={toneFor(ci)}>{ci}</StatusPill>
                       </td>
@@ -145,7 +142,7 @@ export function PrTable({
                     </tr>
                     {expanded ? (
                       <tr key={`${pr.number}-detail`}>
-                        <td colSpan={7}>
+                        <td colSpan={6}>
                           <p>
                             PR #{pr.number} {pr.title} · {pr.state} · head {pr.head_sha}
                           </p>
@@ -181,8 +178,8 @@ export function PrTable({
           </table>
         </div>
       )}
-      {records && records.gate2_blockers.length > 0 ? (
-        <p class="banner banner--warn">▲ Gate 2 cannot be approved yet: {records.gate2_blockers.join("; ")}</p>
+      {sayWhy && records && records.gate2_blockers.length > 0 ? (
+        <p class="banner banner--warn">▲ You cannot approve the result yet: {records.gate2_blockers.join("; ")}</p>
       ) : null}
       {onLink ? (
         <form

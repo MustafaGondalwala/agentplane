@@ -95,8 +95,63 @@ describe("TaskView Gate 2 approval", () => {
       gate2_blockers: ["#20 has failing CI"],
     });
     expect(approve(view).disabled).toBe(true);
-    expect(view.textContent).toContain("Why: the automatic checks of pull request #20 failed.");
+    const box = view.querySelector(".task-held")!;
+    expect(box.querySelector("h2")?.textContent).toBe("You cannot approve the result yet");
+    expect(box.textContent).toContain("The automatic checks of pull request #20 failed.");
+    expect(box.textContent).toContain("Who actsthe assignee has to fix this. You do nothing yet.");
+    expect(view.textContent?.split("pull request #20 failed").length).toBe(2);
+    expect(view.textContent).not.toContain("has failing CI");
+    expect(view.textContent).not.toContain("You decide");
     expect(view.textContent).not.toContain("No pull request is linked to this task.");
+  });
+});
+
+describe("TaskView plain words", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("keeps gate names and version codes out of what the human reads", () => {
+    const view = mount(normalizeTaskDetail({ task: { task_id: "task_1", state: "final_gate" } }), {
+      prs: [
+        {
+          number: 20,
+          title: "Core",
+          state: "ready",
+          head_sha: "4bd7a10",
+          ci: { status: "pass", checks: [] },
+          reviews: [{ reviewer: "ap-qa", verdict: "approved", head_sha: "4bd7a10", at: "2026-12-07T12:00:00Z" }],
+          qa: { verdict: "PASS", head_sha: "4bd7a10", at: "2026-12-07T12:00:00Z" },
+          stale: false,
+        },
+      ],
+      gate2_ready: true,
+      gate2_blockers: [],
+    });
+    const details = [...view.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Details")!;
+    expect(details.textContent).toContain("approval is checked against version 4bd7a10");
+    details.remove();
+    for (const word of ["Gate 1", "Gate 2", "no module", "4bd7a10", "head SHA"]) {
+      expect(view.textContent).not.toContain(word);
+    }
+  });
+
+  it("shows what a waiting plan removes", () => {
+    const view = mount(
+      normalizeTaskDetail({
+        task: {
+          task_id: "task_1",
+          state: "plan_review",
+          plans: [
+            { plan_id: "1", version: 1, status: "approved", steps: ["build"], test_plan: ["run a"] },
+            { plan_id: "2", version: 2, status: "pending_approval", steps: ["build"] },
+          ],
+        },
+      }),
+    );
+    const box = view.querySelector(".task-changes")!;
+    expect(box.querySelector("h2")?.textContent).toBe("What changed since you approved plan 1");
+    expect(box.querySelector("li")?.textContent).toBe("Removed: check: run a");
   });
 });
 
