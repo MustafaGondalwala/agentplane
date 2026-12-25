@@ -121,7 +121,9 @@ describe("Tasks page", () => {
   });
 
   it("says when old finished tasks are left out", () => {
-    expect(mount("board", ready(CARDS), ready(TICKETS), ready([]), true).textContent).toContain(
+    const cut = mount("board", ready(CARDS), ready(TICKETS), ready([]), true);
+    expect(cut.querySelector(".page-sentence")?.textContent).toContain("decision waits for you");
+    expect(cut.querySelector(".page-hint")?.textContent).toBe(
       "Old finished tasks are left out. Open tasks are all here.",
     );
     expect(mount("board").textContent).not.toContain("Old finished tasks are left out.");

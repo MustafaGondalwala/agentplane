@@ -231,8 +231,9 @@ export async function loadTasks(projectId: string): Promise<TaskList> {
   );
   const byId = new Map<string, TaskCard>();
   let truncated = false;
-  for (const body of pages) {
-    if (pageTruncated(body)) truncated = true;
+  for (const [index, body] of pages.entries()) {
+    const state = states[index];
+    if ((state === "done" || state === "cancelled") && pageTruncated(body)) truncated = true;
     for (const card of normalizeTaskCards(body)) {
       const previous = byId.get(card.task_id);
       byId.set(card.task_id, previous ? newerCard(previous, card) : card);

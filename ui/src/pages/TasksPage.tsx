@@ -53,14 +53,20 @@ export function TasksView({
   const sentence = problems
     ? problemSentence(tickets.data)
     : tasks.data
-      ? cutFinished
-        ? "Old finished tasks are left out. Open tasks are all here."
-        : summaryLine(tasks.data, now)
+      ? summaryLine(tasks.data, now)
       : "These are the tasks of this project.";
+  const hint =
+    !problems && tasks.data && cutFinished
+      ? "Old finished tasks are left out. Open tasks are all here."
+      : undefined;
 
   return (
     <>
-      <PageHeader title={problems ? "Problems" : "Tasks"} sentence={sentence} />
+      <PageHeader
+        title={problems ? "Problems" : "Tasks"}
+        sentence={sentence}
+        {...(hint ? { hint } : {})}
+      />
       {problems ? null : (
         <div class="filters">
           {(["board", "list"] as const).map((id) => (

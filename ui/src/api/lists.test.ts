@@ -109,4 +109,19 @@ describe("list reads", () => {
     const list = await loadTasks("core");
     expect(list.truncated).toBe(true);
   });
+
+  it("does not say finished tasks were cut when an open read was cut", async () => {
+    const fetch = vi.fn().mockImplementation((path: string) => {
+      const url = String(path);
+      if (url.includes("state=planning")) {
+        return json({ tasks: [task("task_open", "planning")], truncated: true });
+      }
+      if (url.includes("/tasks?")) return json({ tasks: [], truncated: false });
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetch);
+    const list = await loadTasks("core");
+    expect(list.truncated).toBe(false);
+    expect(list.tasks).toHaveLength(1);
+  });
 });
