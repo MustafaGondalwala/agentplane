@@ -34,6 +34,19 @@ STATE_FOR: Final[Mapping[str, str]] = {
 RAW_RETENTION_DAYS: Final = 7
 ROLLUP_RETENTION_DAYS: Final = 30
 FYI_RETENTION_DAYS: Final = 90
+# A listener exits on every wake and starts again, and a chat works in between: so much
+# silence is normal, and says nothing about the agent.
+LISTENING_WINDOW_MINUTES: Final = 10.0
+
+
+def listening(health: object, *, ended_min_ago: float) -> bool:
+    """True when a listener runs now, or ended within the window."""
+    return health == "up" or ended_min_ago < LISTENING_WINDOW_MINUTES
+
+
+def recently_active(*ages_min: float) -> bool:
+    """True when the last command or hook event of an agent is within the window."""
+    return any(age < LISTENING_WINDOW_MINUTES for age in ages_min)
 
 
 def personal_items(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

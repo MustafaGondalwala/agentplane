@@ -20,10 +20,13 @@ from agentplane.domain.monitor import (
     FIELDS,
     FYI_RETENTION_DAYS,
     INBOX_RULES,
+    LISTENING_WINDOW_MINUTES,
     RAW_RETENTION_DAYS,
     ROLLUP_RETENTION_DAYS,
     STATE_FOR,
+    listening,
     personal_items,
+    recently_active,
 )
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, parse_iso, utc_now
@@ -275,6 +278,18 @@ def _apply(
         repo.increment_hourly(conn, agent_id, ts[:13], col)
 
 
+def _listener(health: Mapping[str, Any], now: datetime) -> str:
+    """``up`` while the agent counts as listening, else ``down``."""
+    since = health.get("down_since")
+    ended = _age_min(since, now) if isinstance(since, str) else float("inf")
+    return "up" if listening(health.get("health"), ended_min_ago=ended) else "down"
+
+
+def _active_now(presence: Mapping[str, Any] | None, last_seen: str | None, now: datetime) -> bool:
+    last_event = presence["last_event_at"] if presence else None
+    return recently_active(_age_min(last_event, now), _age_min(last_seen, now))
+
+
 def _unheard(
     conn: sqlite3.Connection,
     agent_id: str,
@@ -288,17 +303,18 @@ def _unheard(
 ) -> int:
     """How many things wait for an agent that is deaf; 0 when it is not deaf.
 
-    Deaf means: its listener has been down for ``deaf_m`` and something for it alone
-    is that old (tkt_11df7bb9a9). An agent in the middle of a command or a turn is
-    not deaf, however long that takes, until it counts as stale; nor is one that was
-    active within ``deaf_m``.
+    Deaf means: its listener ended, and it was last active, longer ago than ``deaf_m``
+    and the listening window, and something for it alone is ``deaf_m`` old
+    (tkt_11df7bb9a9). An agent in the middle of a command or a turn is not deaf,
+    however long that takes, until it counts as stale.
     """
     if state in ("busy", "in_tool"):
         return 0
-    if not isinstance(down_since, str) or _age_min(down_since, now) < deaf_m:
+    quiet_m = max(deaf_m, LISTENING_WINDOW_MINUTES)
+    if not isinstance(down_since, str) or _age_min(down_since, now) < quiet_m:
         return 0
     active = [presence["last_event_at"] if presence else None, last_seen]
-    if any(_age_min(raw, now) < deaf_m for raw in active):
+    if any(_age_min(raw, now) < quiet_m for raw in active):
         return 0
     personal = personal_items(
         talk.inbox_items(conn, agent_id) + tickets.inbox_items(conn, agent_id)
@@ -388,8 +404,9 @@ def _conditions(
             continue
 
         l_state = listener_health.state(aid)
-        listener = str(l_state.get("health") or "down")
-        if listener == "up":
+        listener = _listener(l_state, now)
+        recent = _active_now(p, agents[aid]["last_seen"], now)
+        if listener == "up" or recent:
             listeners_up.add(aid)
         down_since = l_state.get("down_since")
         # tkt_11df7bb9a9: never alert the master address about itself.
@@ -413,6 +430,7 @@ def _conditions(
         # An agent with no open work that went quiet has simply finished; do not flag it.
         if (
             listener != "up"
+            and not recent
             and aid in has_work
             and state in ("stale", "unknown")
             and _age_min(last, now) >= stale_m
@@ -479,7 +497,8 @@ def _evaluate(
     for key, row_id in open_rows.items():
         aid, rule = key
         if rule == "deaf":
-            # Re-arm deaf only after the listener comes back up (or the agent deregisters).
+            # Re-arm deaf only once the agent is heard again: it listens or runs a command
+            # (or it deregisters).
             if aid in listeners_up or aid not in active_ids:
                 repo.clear_alert(conn, row_id, cleared_at=now_iso)
                 cleared.append(f"{aid}:{rule}")
@@ -583,21 +602,32 @@ def _observed_activity(
     presence_row: Mapping[str, Any] | None,
     *,
     listener: str,
+    last_seen: str | None,
     silent_m: float,
     stale_m: float,
     now: datetime,
 ) -> tuple[str, str]:
-    """Return ``(presence_state, adr0004_observed_activity)``."""
+    """Return ``(presence_state, adr0004_observed_activity)``.
+
+    An agent that ran a command within the window is not ``offline``, unless its
+    session ended after that command.
+    """
+    recent = recently_active(_age_min(last_seen, now))
     if not presence_row:
-        return ("unknown", "listening") if listener == "up" else ("unknown", "offline")
+        if listener == "up":
+            return "unknown", "listening"
+        return "unknown", "quiet" if recent else "offline"
     raw_state = str(presence_row.get("state") or "unknown")
     last_at = presence_row.get("last_event_at")
     if raw_state != "offline" and _age_min(last_at, now) >= stale_m:
         raw_state = "stale"
     if raw_state == "offline":
-        return (raw_state, "listening") if listener == "up" else (raw_state, "offline")
+        if listener == "up":
+            return raw_state, "listening"
+        back = recent and _age_min(last_seen, now) < _age_min(last_at, now)
+        return raw_state, "quiet" if back else "offline"
     if raw_state == "stale" and listener != "up":
-        return raw_state, "offline"
+        return raw_state, "quiet" if recent else "offline"
     if raw_state in ("idle", "stale") or _age_min(last_at, now) >= silent_m:
         return raw_state, "quiet"
     return raw_state, "active"
@@ -652,9 +682,14 @@ def status(
         for aid in sorted(set(presence) | set(agents)):
             p = presence.get(aid) or {}
             a = agents.get(aid) or {}
-            listener = str(l_health.state(aid).get("health") or "down")
+            listener = _listener(l_health.state(aid), now)
             p_state, observed = _observed_activity(
-                p or None, listener=listener, silent_m=silent_m, stale_m=stale_m, now=now
+                p or None,
+                listener=listener,
+                last_seen=a.get("last_seen"),
+                silent_m=silent_m,
+                stale_m=stale_m,
+                now=now,
             )
             inbox = talk.inbox_items(conn, aid) + tickets.inbox_items(conn, aid)
             out.append(
