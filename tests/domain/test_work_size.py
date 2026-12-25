@@ -137,3 +137,8 @@ def test_documents_are_not_counted_by_lines() -> None:
     changes = [Change(path, None) for path in pages]
     answer = _size(Change("src/app/m0.py", 1), *changes, planned=(*pages, "src/app/m0.py"))
     assert answer["size"] == "small"
+
+
+def test_one_file_and_one_line_are_singular() -> None:
+    assert plan_size(["src/app/m0.py"])["reason"].startswith("Small: 1 file outside")
+    assert _size(Change("src/app/m0.py", 1))["reason"].startswith("Small: 1 changed line outside")

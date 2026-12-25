@@ -529,6 +529,10 @@ def line_changes(root: Path, baseline: dict[str, Any]) -> list[Change] | None:
     base, arrived = _start(root, head, *_since(root, baseline))
     if base is None or arrived:
         return None
+    # What the branch committed before Gate 1 is in the baseline and is still in the change.
+    names = ("diff", "--name-only", "--no-renames", "--relative", "-z", base, head, "--")
+    committed = (_git(root, *names) or "").split("\0")
+    changed = found[0] | {p for p in committed if p and not _written_by_the_plane(p)}
     args = ("diff", "--numstat", "--no-renames", "--relative", "-z", base, "--")
     counted: dict[str, int | None] = {}
     for entry in (_git(root, *args) or "").split("\0"):
@@ -542,7 +546,7 @@ def line_changes(root: Path, baseline: dict[str, Any]) -> list[Change] | None:
             _text_lines(root / path) if path in untracked else counted.get(path),
             not os.path.lexists(root / path),
         )
-        for path in sorted(found[0])
+        for path in sorted(changed)
     ]
 
 
