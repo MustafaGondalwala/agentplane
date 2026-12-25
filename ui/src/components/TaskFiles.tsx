@@ -13,6 +13,12 @@ export function sizeLabel(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** A name the server takes: a Mac screenshot has spaces in its name. */
+function safeName(name: string): string {
+  const safe = name.replace(/[^A-Za-z0-9._-]/g, "-");
+  return /^[A-Za-z0-9]/.test(safe) ? safe : `file${safe}`;
+}
+
 async function base64Of(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let text = "";
@@ -81,9 +87,16 @@ export function TaskFilesView({
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** True when it was added. */
   const send = (body: Parameters<typeof attach>[0]) => {
     setError(null);
-    return attach(body).catch((err: unknown) => setError(err instanceof Error ? err.message : "Not added."));
+    return attach(body).then(
+      () => true,
+      (err: unknown) => {
+        setError(err instanceof Error ? err.message : "Not added.");
+        return false;
+      },
+    );
   };
   return (
     <section class="card task-files" aria-labelledby="files-heading">
@@ -118,7 +131,7 @@ export function TaskFilesView({
               if (!file) return;
               input.value = "";
               if (file.size > MAX_BYTES) setError(`${file.name} is larger than 5 MB.`);
-              else void base64Of(file).then((content) => send({ name: file.name, content_base64: content }));
+              else void base64Of(file).then((content) => send({ name: safeName(file.name), content_base64: content }));
             }}
           />
         </label>
@@ -126,7 +139,8 @@ export function TaskFilesView({
           class="task-add"
           onSubmit={(event) => {
             event.preventDefault();
-            void send({ url, title }).then(() => {
+            void send({ url, title }).then((added) => {
+              if (!added) return;
               setUrl("");
               setTitle("");
             });

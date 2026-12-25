@@ -31,6 +31,51 @@ describe("Task files", () => {
     expect(view.textContent).toContain("Pictures are not scanned for secrets.");
   });
 
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const empty = normalizeTaskFiles({ files: [], links: [] });
+  const noRead = () => Promise.reject(new Error());
+
+  it("sends a Mac screenshot under a name the server takes", async () => {
+    const sent: Array<string | undefined> = [];
+    const view = mount(
+      <TaskFilesView data={empty} read={noRead} attach={(body) => Promise.resolve(void sent.push(body.name))} />,
+    );
+    const input = view.querySelector<HTMLInputElement>('input[type="file"]')!;
+
+    for (const name of ["Screenshot 2026-12-25 at 3.12.04\u202fPM.png", "(1) notes.md"]) {
+      const file = { name, size: 1, arrayBuffer: () => Promise.resolve(new ArrayBuffer(1)) };
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick();
+    }
+
+    expect(sent).toEqual(["Screenshot-2026-12-25-at-3.12.04-PM.png", "file-1--notes.md"]);
+  });
+
+  it("keeps a refused link in the form and clears an added one", async () => {
+    let refuse = true;
+    const attach = () => (refuse ? Promise.reject(new Error("refused")) : Promise.resolve());
+    const view = mount(<TaskFilesView data={empty} read={noRead} attach={attach} />);
+    const [url, title] = [...view.querySelectorAll<HTMLInputElement>("form input")];
+    const submit = async () => {
+      view.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await tick();
+    };
+    for (const [input, value] of [[url!, "https://example.com"], [title!, "Design"]] as const) {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await tick();
+
+    await submit();
+    expect(view.textContent).toContain("refused");
+    expect([url!.value, title!.value]).toEqual(["https://example.com", "Design"]);
+
+    refuse = false;
+    await submit();
+    expect([url!.value, title!.value]).toEqual(["", ""]);
+  });
+
   it("shows text as text and never as markup", () => {
     const view = mount(<Preview file={{ name: "a.md", kind: "text", text: "<img src=x>", truncated: true, base64: null }} />);
 
