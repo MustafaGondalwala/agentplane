@@ -26,6 +26,7 @@ import type {
   KnowledgeKind,
   KnowledgeModel,
   KnowledgeStatus,
+  LessonsModel,
   ListenerState,
   ObservedState,
   PlanValidation,
@@ -1045,5 +1046,39 @@ export function normalizeKnowledge(body: unknown): KnowledgeModel {
     total_entries: numOrNull(row.total_entries) ?? undefined,
     total_candidates: numOrNull(row.total_candidates) ?? undefined,
     warnings: Array.isArray(row.warnings) ? row.warnings.map((value) => str(value)) : [],
+  };
+}
+
+export function normalizeLessons(body: unknown): LessonsModel {
+  const row = isRecord(body) ? body : {};
+  const texts = (value: unknown) => arr(value).map((item) => str(item)).filter(Boolean);
+  return {
+    master: row.master === "on" ? "on" : "off",
+    waiting: asRows(row.waiting).map((item) => ({
+      id: str(item.id),
+      title: str(item.title),
+      summary: str(item.summary),
+      status: str(item.status),
+      author: str(item.author),
+      evidence: texts(item.evidence),
+      yours: item.yours === true,
+    })),
+    done: asRows(row.done).map((item) => ({
+      id: str(item.id),
+      action: str(item.action),
+      rule: str(item.rule),
+      reason: str(item.reason),
+      by: str(item.by),
+      at: str(item.at),
+      title: str(item.title),
+      undone: item.undone === true,
+    })),
+    kept: asRows(row.kept).map((item) => ({
+      id: str(item.id),
+      title: str(item.title),
+      summary: str(item.summary),
+      modules: texts(item.modules),
+    })),
+    drop_rules: texts(row.drop_rules),
   };
 }

@@ -1,0 +1,29 @@
+.lessons h2,
+.lessons h3 {
+  margin: var(--sp-16) 0 var(--sp-8) 0;
+}
+
+.lessons-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lessons-list p {
+  margin: 0 0 var(--sp-8) 0;
+  overflow-wrap: anywhere;
+}
+
+.lessons-title {
+  font-weight: 600;
+}
+
+.lessons-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
