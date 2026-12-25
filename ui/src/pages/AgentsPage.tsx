@@ -69,7 +69,9 @@ function AgentRow({
           </span>
           {row.quarantined ? <StatusPill tone="danger">quarantined</StatusPill> : null}
           {row.violations.length > 0 ? (
-            <StatusPill tone="warn">{row.violations.length}</StatusPill>
+            <StatusPill tone="warn">
+              {row.violations.length === 1 ? "1 warning" : `${row.violations.length} warnings`}
+            </StatusPill>
           ) : null}
           {status === "working" ? (
             <span class="agents-about agents-seen">{lastActive(row.last_activity_at)}</span>
@@ -148,7 +150,7 @@ export function AgentsView({
 }: {
   phase: LoadPhase;
   model: ControllerModel | null;
-  tasks: TaskCard[];
+  tasks: TaskCard[] | null;
   error: string | null;
   onRetry: () => void;
   onAction: (action: AgentAction, agentId: string, note: string, to?: "master" | "human") => Promise<void>;
@@ -161,15 +163,17 @@ export function AgentsView({
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const rows: ControllerRow[] = model?.rows ?? [];
-  const tasksKnown = tasksPhase === "ready";
-  const groups = groupAgents(rows, tasks, Date.now(), tasksKnown);
-  const alerts = rows.reduce((sum, row) => sum + row.violations.length, 0);
+  const taskList = tasks ?? [];
+  const tasksKnown = tasks !== null;
+  const groups = groupAgents(rows, taskList, Date.now(), tasksKnown);
+  const alerts = rows.reduce((sum, row) => (row.hidden ? sum : sum + row.violations.length), 0);
   const top = tasksKnown
     ? agentsSentence(groups, alerts)
     : { sentence: "This is who works on this project.", action: "" };
   const clashes = rows.filter((row) => row.name_clash_at);
   const question = asked ? ASKS[asked.action] : undefined;
-  const waiting = (phase === "loading" && !model) || (tasksPhase === "loading" && phase !== "error");
+  const waiting =
+    (phase === "loading" && !model) || (tasks === null && tasksPhase === "loading" && model !== null);
 
   async function run(action: AgentAction, agentId: string, note: string) {
     setFailed(null);
@@ -194,7 +198,7 @@ export function AgentsView({
       {phase === "error" ? (
         <ErrorState title="Could not load the agents." message={error} onRetry={onRetry} />
       ) : null}
-      {phase !== "error" && tasksPhase === "error" ? (
+      {tasksPhase === "error" ? (
         <ErrorState
           title="Could not load the tasks."
           message={tasksError}
@@ -216,7 +220,7 @@ export function AgentsView({
           <p>Keep one. Tell the other chat to join again with a free name.</p>
         </div>
       ))}
-      {waiting || phase === "error" ? null : groups.map((group) => (
+      {waiting || !model ? null : groups.map((group) => (
         <Group group={group} key={group.key}>
           <ul class="agents-list">
             {group.agents.map((found) => (
@@ -276,7 +280,6 @@ export function AgentsPage() {
   const { id } = useProject();
   const read = useRead(`controller:${id}`, () => loadController(id));
   const tasks = useRead(`tasks:${id}`, () => loadTasks(id));
-  const tasksPhase = tasks.phase === "ready" && tasks.data ? "ready" : tasks.phase;
 
   async function act(action: AgentAction, agentId: string, note: string, to?: "master" | "human") {
     if (action === "remove" || action === "remove-old") {
@@ -292,11 +295,11 @@ export function AgentsPage() {
       <AgentsView
         phase={read.phase}
         model={read.data}
-        tasks={tasks.data ?? []}
+        tasks={tasks.data}
         error={read.error}
         onRetry={read.retry}
         onAction={act}
-        tasksPhase={tasksPhase}
+        tasksPhase={tasks.phase}
         tasksError={tasks.error}
         onRetryTasks={tasks.retry}
       />

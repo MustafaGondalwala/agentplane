@@ -129,19 +129,32 @@ describe("Agents page", () => {
   });
 
   it("keeps loading until the task list is in", () => {
-    const view = page({ tasksPhase: "loading", tasks: [] });
+    const view = page({ tasksPhase: "loading", tasks: null });
     expect(view.textContent).toContain("Loading agents…");
     expect(view.textContent).not.toContain("No work is stuck");
     expect(view.textContent).not.toContain("no open task");
   });
 
   it("shows the agents and a retry when the task list fails", () => {
-    const view = page({ tasksPhase: "error", tasks: [], tasksError: "down", onRetryTasks: () => {} });
+    const view = page({ tasksPhase: "error", tasks: null, tasksError: "down", onRetryTasks: () => {} });
     expect(view.textContent).toContain("busy");
     expect(view.textContent).toContain("Could not load the tasks. down");
     expect(view.textContent).toContain("Retry");
     expect(view.textContent).not.toContain("No work is stuck");
     expect(view.textContent).not.toContain("no open task");
+  });
+
+  it("keeps the rows when a later read fails", () => {
+    const view = page({ phase: "error", error: "down", tasks: TASKS });
+    expect(view.textContent).toContain("Could not load the agents. down");
+    expect(view.textContent).toContain("busy");
+    expect(view.textContent).toContain("lost");
+    expect(group(view, "Working")).toBe("busy");
+    document.body.innerHTML = "";
+    const again = page({ tasksPhase: "error", tasks: TASKS, tasksError: "down", onRetryTasks: () => {} });
+    expect(again.textContent).toContain("Could not load the tasks. down");
+    expect(again.textContent).toContain("busy");
+    expect(again.textContent).toContain("no open task");
   });
 
   it("puts the alert count on the closed row and does not say nothing is waiting", () => {
@@ -155,8 +168,31 @@ describe("Agents page", () => {
     );
     const view = page({ model: { ...MODEL, rows } });
     const busy = [...view.querySelectorAll(".agents-row")].find((row) => row.textContent?.includes("busy"));
-    expect(busy?.querySelector("summary .pill")?.textContent).toBe("1");
+    expect(busy?.querySelector("summary .pill")?.textContent).toBe("1 warning");
     expect(view.textContent).not.toContain("Nothing for you to do here.");
+  });
+
+  it("leaves old-agent warnings out of the hint count", () => {
+    const model = normalizeController({
+      controller: {
+        agents: [
+          { agent_id: "busy", agent_status: "working", listener: "up" },
+          { agent_id: "ancient", agent_status: "gone", listener: "down", hidden: true },
+        ],
+      },
+    });
+    const rows = model.rows.map((row) =>
+      row.agent_id === "ancient"
+        ? {
+            ...row,
+            violations: [{ rule: "deaf", text: "deaf", threshold: "", threshold_source: "origin_default" as const }],
+          }
+        : row,
+    );
+    const view = page({ model: { ...model, rows }, tasks: [] });
+    expect(view.textContent).toContain("1 warning");
+    expect(view.textContent).toContain("Nothing for you to do here.");
+    expect(view.textContent).not.toContain("Open an agent with a warning.");
   });
 
   it("shows the bring-back line only when the listener is not up", () => {
