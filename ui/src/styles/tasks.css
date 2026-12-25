@@ -113,6 +113,17 @@
   min-height: var(--row-min);
   padding: var(--sp-8) var(--sp-16);
   border-bottom: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+
+.plain-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plain-row-age {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .plain-row p {

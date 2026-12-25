@@ -175,6 +175,7 @@ export function HomeView({
           <NoIndex projects={projects} />
           <details class="home-fold">
             <summary>Projects and daemon</summary>
+            <div class="stack">
           <section aria-labelledby="progress-heading">
             <h2 id="progress-heading">Approved / in work ({model.in_progress.length})</h2>
             {model.in_progress.length === 0 ? (
@@ -197,8 +198,7 @@ export function HomeView({
               </EmptyState>
             ) : (
               <div class="table-wrap">
-                <table class="data-table">
-                  <caption>Registered projects</caption>
+                <table class="data-table" aria-label="Registered projects">
                   <thead>
                     <tr>
                       <th scope="col">Name</th>
@@ -260,6 +260,7 @@ export function HomeView({
               <p>Daemon status was not returned.</p>
             )}
           </section>
+            </div>
           </details>
         </div>
       ) : null}
