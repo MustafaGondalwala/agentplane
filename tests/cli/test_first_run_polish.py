@@ -162,6 +162,7 @@ def test_help_shows_as_required_only_where_identity_is_needed(
     context_help = capsys.readouterr().out
     assert "--as AS_AGENT" in context_help
     assert "[--as AS_AGENT]" not in context_help
+    assert "required unless AGENT_PLANE_AGENT_ID" in context_help
     with pytest.raises(SystemExit):
         parser.parse_args(["listen", "--help"])
     listen_help = capsys.readouterr().out
@@ -171,3 +172,5 @@ def test_help_shows_as_required_only_where_identity_is_needed(
         parser.parse_args(["search", "--help"])
     search_help = capsys.readouterr().out
     assert "[--as AS_AGENT]" in search_help
+    assert "Acting agent id" in search_help
+    assert "required unless AGENT_PLANE_AGENT_ID" not in search_help

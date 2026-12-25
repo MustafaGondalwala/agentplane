@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import io
 import json
 import logging
@@ -583,9 +584,19 @@ def _show_as_required(parser: argparse.ArgumentParser) -> None:
 
     The flag stays optional because AGENT_PLANE_AGENT_ID may supply the id.
     """
-    for action in parser._actions:
-        if "--as" in action.option_strings:
-            action.help = "Acting agent id; required unless AGENT_PLANE_AGENT_ID is set"
+    for index, action in enumerate(parser._actions):
+        if "--as" not in action.option_strings:
+            continue
+        owned = copy.copy(action)
+        owned.help = "Acting agent id; required unless AGENT_PLANE_AGENT_ID is set"
+        parser._actions[index] = owned
+        for option in owned.option_strings:
+            parser._option_string_actions[option] = owned
+        for group in parser._action_groups:
+            group._group_actions = [
+                owned if item is action else item for item in group._group_actions
+            ]
+        break
     usage = parser.format_usage()
     if usage.startswith("usage: "):
         usage = usage[len("usage: ") :]
