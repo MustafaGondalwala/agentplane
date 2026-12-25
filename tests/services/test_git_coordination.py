@@ -138,6 +138,24 @@ def test_no_git_no_commit_and_no_remote_say_only_what_is_known(tmp_path: Path) -
     assert "commits only on this machine: no remote" in render_git([{**facts, "agents": []}])
 
 
+def test_without_a_remote_the_master_is_not_told_that_no_commit_is_at_risk(
+    tmp_path: Path,
+) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(work, "add", "a.py")
+    _git(work, "commit", "-qm", "local")
+    (work / "b.py").write_text("x = 1\n", encoding="utf-8")
+
+    git_coordination.look(project.state, "dev", moment="at hand-in", task_id=project.task())
+
+    (told,) = _told(project)
+    assert told["unpushed"] is None and "0 commit" not in told["summary"]
+    assert "1 new file(s), no remote, so commits are not counted" in told["summary"]
+    assert "Next: dev commits it" in told["summary"]
+
+
 def test_what_cannot_be_read_is_unknown_and_never_clean(tmp_path: Path) -> None:
     broken = tmp_path / "broken"
     broken.mkdir()

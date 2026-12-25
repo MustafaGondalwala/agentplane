@@ -117,13 +117,16 @@ def _look(
     seen = [facts["folder"], facts["commit"], changed, new, unpushed, facts["unknown"]]
     fingerprint = hashlib.sha256(json.dumps(seen).encode()).hexdigest()
     shared = Path(facts["folder"]).resolve() == repo_root.resolve()
+    remote = facts["unpushed"] is not None
     if facts["unknown"]:
         risk = f"unknown, {facts['unknown']}"
     else:
-        risk = (
-            f"{len(changed)} changed, {len(new)} new file(s), "
+        commits = (
             f"{unpushed} commit(s) only on this machine"
+            if remote
+            else "no remote, so commits are not counted"
         )
+        risk = f"{len(changed)} changed, {len(new)} new file(s), {commits}"
     task_id = task_id or (open_tasks[0] if len(open_tasks) == 1 else None)
     with write_connection(state_dir) as conn:
         told = events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
@@ -138,7 +141,8 @@ def _look(
             summary=(
                 f"Work of {agent_id} at risk {moment}: {risk}, in "
                 f"{'the shared project folder' if shared else facts['folder']}. "
-                f"Next: {agent_id} commits and pushes it, or you name who saves it"
+                f"Next: {agent_id} commits{' and pushes' if remote else ''} it, "
+                "or you name who saves it"
             ),
             now=clock().isoformat(),
             task_id=task_id,
