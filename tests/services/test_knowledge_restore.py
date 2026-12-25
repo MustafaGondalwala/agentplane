@@ -121,3 +121,19 @@ def test_the_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
     assert main(["--as", "curator", *argv], env={}, cwd=repo) == 0
     shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert shown["result"]["supersedes"] == old
+
+
+def test_restore_leaves_a_lesson_that_touches_the_rules_to_the_human(tmp_path: Path) -> None:
+    repo, store, old = _setup(tmp_path)
+    (repo / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+    _write(repo, CODE.replace("return 1", "return 2"))
+    store.sweep_evidence(repo)
+
+    for actor in ("boss", "curator", "human"):
+        with pytest.raises(PermissionError):
+            store.restore(old, by=actor, root=repo, evidence=["AGENTS.md"])
+    new = store.restore(old, by="human", root=repo, evidence=["AGENTS.md"], at_terminal=True)
+
+    assert new.supersedes == old
+    [action] = store.lines(store.actions_path)
+    assert (action["action"], action["by"], action["made"]) == ("keep", "human", [new.id])

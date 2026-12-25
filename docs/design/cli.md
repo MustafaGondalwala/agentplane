@@ -20,7 +20,7 @@ Status: proposed (owner: ap-architect) · Decisions: [ADR-0003](../adr/0003-proj
 
 ## 3. Command tree
 
-This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence|restore` and `hook` exist and are not listed below. agentplane also writes a checkpoint itself after `task submit-work`, `submit-review` and `submit-qa`, and on a session-end hook when the agent has work open. `handover --task ID` prints what the records and git say about one task and writes nothing.
+This table is the design. The parser does not yet implement all of it: `task gate-decide` is missing (see below), and `master` has no dispatch (v0.2). `checkpoint`, `resume`, `context`, `knowledge needs-review|sweep-evidence|restore|queue|keep|merge|drop|retire|undo|log` and `hook` exist and are not listed below. agentplane also writes a checkpoint itself after `task submit-work`, `submit-review` and `submit-qa`, and on a session-end hook when the agent has work open. `handover --task ID` prints what the records and git say about one task and writes nothing.
 
 | Command | Purpose | Feature |
 |---|---|---|
