@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from agentplane.storage.db import write_connection
+from agentplane.storage.db import upgrade_database, write_connection
 from agentplane.storage.migrations import LATEST_VERSION, schema_version
 from agentplane.storage.repositories import workflow as workflow_repo
 
@@ -25,6 +25,7 @@ def test_an_upgraded_database_gets_the_column_and_keeps_old_plans(tmp_path: Path
     with write_connection(tmp_path) as conn:
         conn.execute("ALTER TABLE plans DROP COLUMN parts_json")
         conn.execute("PRAGMA user_version = 8")
+    upgrade_database(tmp_path)
     with write_connection(tmp_path) as conn:
         assert schema_version(conn) == LATEST_VERSION
         assert "parts_json" in _plan_columns(conn)

@@ -76,7 +76,7 @@ Two rules keep the layers honest:
 - **The scheduler** runs timers inside the daemon: ack and ETA sweeps (F5), deadline escalation, monitor rules (F21), and the master controller (F19).
 - **The controller is deterministic policy code, not an LLM.** The LLM master is an ordinary agent chat that uses MCP like any other agent (K4).
 - **The daemon never calls an LLM and needs no API key.**
-- **Fallback.** When the daemon is down, the CLI opens the project database directly (MCP has no fallback: it is HTTP only and needs the daemon, ADR-0009) with the same migrations and the same services. The contract tests check that both paths return the same results.
+- **Fallback.** When the daemon is down, the CLI opens the project database directly (MCP has no fallback: it is HTTP only and needs the daemon, ADR-0009) with the same services. Neither path upgrades an existing database; only `agentplane upgrade` does, after a person says yes. The contract tests check that both paths return the same results.
 
 ## 5. Multi-project model (K5)
 

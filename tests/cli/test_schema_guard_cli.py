@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,8 +24,8 @@ from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.mcp.http import McpHttpHandler
 from agentplane.scheduler.loop import DaemonScheduler
 from agentplane.services.home import home_overview
-from agentplane.storage.db import database_file, write_connection
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.db import database_file, read_connection, write_connection
+from agentplane.storage.migrations import NewerDatabaseError, schema_version
 from agentplane.storage.repositories import agents as agents_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
@@ -53,6 +54,12 @@ def _project(
             conn.close()
     add_project(repo, project_id=name, name=name, config_path=cfg)
     return cfg, repo
+
+
+def _say_yes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A person at a terminal who types yes."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "yes")
 
 
 def _text(out: str, err: str) -> str:
@@ -214,8 +221,9 @@ def test_checkpoint_writes_no_file_on_a_newer_database(
 
 
 def test_a_backups_file_makes_upgrade_say_so_without_a_traceback(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _say_yes(monkeypatch)
     cfg, repo = _project(tmp_path, "demo")
     state = repo / ".agentplane"
     conn = sqlite3.connect(str(database_file(state)))
@@ -249,7 +257,7 @@ def test_the_daemon_answers_a_failed_copy_with_upgrade_failed() -> None:
     assert error.http_status == 503
 
 
-def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> None:
+def test_an_mcp_write_on_an_old_database_upgrades_nothing(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
     state = repo / ".agentplane"
@@ -271,7 +279,6 @@ def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> 
         )
     add_project(repo, project_id="demo", name="demo", config_path=cfg)
     _set_schema(state, 6)
-    (state / "backups").write_text("in the way", encoding="utf-8")
     handler = McpHttpHandler(config_path=cfg, clock=lambda: START)
 
     _, body = handler.handle_http(
@@ -285,7 +292,7 @@ def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> 
                 "arguments": {
                     "action": "propose",
                     "title": "A lesson",
-                    "summary": "The copy fails first.",
+                    "summary": "Nothing is upgraded.",
                     "evidence": ["mod.py:1-2"],
                 },
             },
@@ -295,9 +302,9 @@ def test_an_mcp_write_during_a_failed_copy_returns_the_cause(tmp_path: Path) -> 
 
     assert "error" in body
     assert body["error"]["code"] == -32602
-    assert body["error"]["message"].startswith("upgrade_failed: ")
-    assert "backups is a file" in body["error"]["message"]
-    assert "Nothing was migrated" in body["error"]["message"]
+    assert "agentplane upgrade" in body["error"]["message"]
+    with read_connection(state, allow_older=True) as conn:
+        assert schema_version(conn) == 6
 
 
 def test_task_list_on_an_old_database_names_upgrade_and_does_not_crash(
@@ -339,8 +346,9 @@ def test_task_list_through_the_daemon_on_an_old_database_names_upgrade(
 
 
 def test_upgrade_then_task_list_works_on_that_database(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _say_yes(monkeypatch)
     cfg, repo = _project(tmp_path, "demo", older=True)
 
     rc_up = cli_main.main(["--config", str(cfg), "upgrade"], env={}, cwd=repo)
@@ -370,8 +378,9 @@ def test_version_and_help_work_on_an_old_database(
 
 
 def test_upgrade_uninstall_doctor_and_self_test_are_not_refused_on_an_old_database(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _say_yes(monkeypatch)
     cfg, repo = _project(tmp_path, "demo", older=True)
 
     rc_doctor = cli_main.main(["--json", "--config", str(cfg), "doctor"], env={}, cwd=repo)
