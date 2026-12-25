@@ -191,3 +191,42 @@ def latest_block_reasons(conn: sqlite3.Connection, task_ids: list[str]) -> dict[
             payload = {}
         reasons[str(row["task_id"])] = str(payload.get("reason") or "")
     return reasons
+
+
+def previous_work(
+    conn: sqlite3.Connection, task_id: str, *, limit: int = 3
+) -> list[dict[str, Any]]:
+    """The ``old_work`` of earlier owners of ``task_id``, newest first, one per owner.
+
+    Only records that name a folder or a branch count, so an owner with no work of
+    its own hides nobody. When none does, the newest record alone, so that the
+    reassignment is still shown.
+    """
+    rows = conn.execute(
+        "SELECT payload_json FROM events "
+        "WHERE kind = 'task.reassigned' AND task_id = ? "
+        "ORDER BY seq DESC",
+        (task_id,),
+    )
+    found: dict[str, dict[str, Any]] = {}
+    newest: dict[str, Any] | None = None
+    for row in rows:
+        payload = _payload_or_none(row["payload_json"])
+        old = payload.get("old_work") if payload is not None else None
+        if not isinstance(old, dict):
+            continue
+        newest = newest or old
+        if old.get("folder") or old.get("branch"):
+            found.setdefault(str(old.get("agent")), old)
+        if len(found) == limit:
+            break
+    return list(found.values()) or ([newest] if newest else [])
+
+
+def _payload_or_none(text: str | None) -> dict[str, Any] | None:
+    """A payload object, or None when it is not valid JSON or not an object."""
+    try:
+        payload = json.loads(text or "{}")
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None

@@ -42,10 +42,14 @@ from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
 from agentplane.services.scope import (
+    agent_folder,
     approval_baseline,
     check_submission,
+    commit_line,
     head_of,
     submitted_head,
+    uncommitted,
+    worktrees,
 )
 from agentplane.services.task_next import held_action, next_action_for
 from agentplane.storage.db import (
@@ -614,11 +618,28 @@ class WorkflowEngine:
                 raise KeyError(f"unknown task: {task_id}")
             if task["state"] in ("done", "cancelled"):
                 raise ValueError(f"{task_id} is {task['state']!r}")
-            new_assignee = assignee or task["assignee"]
+            old_assignee = task["assignee"]
+            new_assignee = assignee or old_assignee
             if (reviewer or task["reviewer"]) == new_assignee:
                 raise ValueError("reviewer must differ from the assignee")
             if qa_agent and qa_agent == new_assignee:
                 raise ValueError("the tester must differ from the assignee")
+            old_work: dict[str, Any] | None = None
+            if assignee and old_assignee and assignee != old_assignee:
+                repo_root = self.state_dir.absolute().parent
+                old_agent = agents_repo.get_agent(conn, str(old_assignee))
+                old_folder = agent_folder(repo_root, str(old_assignee), old_agent)
+                trees = worktrees(repo_root)
+                old_branch = trees.get(old_folder.resolve()) if old_folder else None
+                old_work = {
+                    "agent": str(old_assignee),
+                    "folder": str(old_folder) if old_folder else None,
+                    "branch": old_branch,
+                    "last_commit": (
+                        commit_line(old_folder, old_branch or "HEAD") if old_folder else None
+                    ),
+                    "uncommitted": uncommitted(old_folder) if old_folder else None,
+                }
             repo.reassign_task(
                 conn,
                 task_id,
@@ -634,6 +655,9 @@ class WorkflowEngine:
                 for k, v in (("assignee", assignee), ("reviewer", reviewer), ("qa_agent", qa_agent))
                 if v
             }
+            payload: dict[str, Any] = {**changes, "note": note, "state": task["state"]}
+            if old_work is not None:
+                payload["old_work"] = old_work
             for who in sorted(set(changes.values())):
                 bus.publish(
                     conn,
@@ -646,7 +670,7 @@ class WorkflowEngine:
                     + f" (state={task['state']}){': ' + note if note else ''}",
                     now=now,
                     task_id=task_id,
-                    payload={**changes, "note": note, "state": task["state"]},
+                    payload=payload,
                 )
             updated = repo.get_task(conn, task_id)
             if updated is None:

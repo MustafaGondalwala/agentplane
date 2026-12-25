@@ -19,6 +19,7 @@ from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.plan_parts import plain_parts, plain_risks
 
@@ -393,6 +394,30 @@ def test_the_human_may_record_both_reviews(tmp_path: Path) -> None:
 
     _review(wf, tid, "human", "code_review")
     assert _review(wf, tid, "human", "qa_test")["task"]["state"] == "final_gate"
+
+
+def test_a_reviewer_only_reassign_does_not_hide_the_old_work(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    wf.reassign_task(tid, "human", assignee="ap-other")
+    wf.reassign_task(tid, "human", reviewer="ap-architect")
+
+    with write_connection(tmp_path) as conn:
+        moved, kept = [
+            json.loads(row["payload_json"])
+            for row in conn.execute(
+                "SELECT payload_json FROM events WHERE kind = 'task.reassigned' AND task_id = ? "
+                "ORDER BY seq",
+                (tid,),
+            )
+        ]
+        found = events_repo.previous_work(conn, tid)
+
+    assert moved["old_work"]["agent"] == "ap-core"
+    assert "old_work" not in kept
+    assert found == [moved["old_work"]]
 
 
 def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
