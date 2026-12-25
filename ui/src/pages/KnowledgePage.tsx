@@ -5,6 +5,7 @@ import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/
 import { formatTime } from "../format";
 import { evidenceLabel, groupEntriesByModule } from "../model/knowledge";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 function statusTone(status: string): "ok" | "warn" | "danger" | "neutral" | "info" {
   if (status === "active") return "ok";
@@ -57,11 +58,11 @@ export function KnowledgeView({
 
   return (
     <div class="stack">
-      <h1 class="page-title">{projectName} · Knowledge</h1>
-      <p class="lede">
-        Entries from the knowledge bank, grouped by module (first scope) then status. Candidates are the
-        curator queue.
-      </p>
+      <PageHeader
+        title="Lessons"
+        sentence="These are the lessons your agents follow."
+        hint="The ones that still wait for a decision are marked."
+      />
 
       {(model?.warnings ?? []).map((warning) => (
         <p key={warning} class="banner banner--warn">

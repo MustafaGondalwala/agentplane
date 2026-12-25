@@ -20,6 +20,10 @@ agentplane task board
 agentplane task pending-gates
 ```
 
+`task list`, like `thread list`, `ticket concerns`, `knowledge queue` and `knowledge log`, prints one
+line for each item and at most 50 of them, and says how many it left out. `--json` prints the whole rows.
+`agent list` shows the agents at work; `agent list --all` shows every agent.
+
 `task board` lists open tasks with the paths they hold; add `--json` for the whole board.
 
 `create`, `assign`, `submit-plan`, `submit-work`, `submit-review` and `submit-qa` advance a task. They act
@@ -63,11 +67,20 @@ agentplane --as core-1 task submit-plan --id <task_id> \
   --steps-json '["Write the writer","Add a test"]' \
   --inputs-json '["rows"]' --outputs-json '["export.csv"]' \
   --test-plan-json '["unit test for quoting"]' \
+  --risks-json '["A comma in a value could split a column"]' \
+  --parts-json '{"for_you": "You can open your rows in a spreadsheet.",
+    "notice": "A new export command.",
+    "risk_and_undo": "A file could open wrong; revert the change.",
+    "proof": "A test that reads the file back.",
+    "not_included": "Other file formats."}' \
   --files src/export.py tests/test_export.py
 ```
 
 **Gate 1:** open the dashboard, go to the Gate centre and approve, request changes or reject. The task is
 then `in_progress` if you approved it.
+
+Work that was sent back needs a new commit before it can be handed in again. If nothing needs to change,
+make an empty commit that says why (`git commit --allow-empty`).
 
 The assignee submits the work. The knowledge report is required: send candidates, or say why there are
 none.

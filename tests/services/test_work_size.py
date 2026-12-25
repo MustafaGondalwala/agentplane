@@ -177,3 +177,62 @@ def test_the_size_is_that_of_the_approved_plans_not_of_a_later_one(
     assert both["size"] == "big"
     assert alone is not None
     assert alone["reason"].endswith("This is the plan waiting for approval.")
+
+
+def test_task_show_keeps_the_size_of_the_change_after_a_hand_in(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 400)
+    _git(root, "commit", "-qam", "change")
+
+    result = _hand_in(wf, task_id, ["src/a.py"])
+
+    assert result["size"]["size"] == "big"
+    assert wf.get_task(task_id)["size"] == result["size"]
+
+
+def test_work_committed_before_gate_one_is_measured_without_a_file_list(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 400)
+    _git(root, "commit", "-qam", "change")
+    task_id = _approved(wf, ["src/a.py"])
+
+    result = _hand_in(wf, task_id, [])
+
+    assert result["size"]["size"] == "big", result["size"]
+    assert "400 changed lines" in result["size"]["reason"]
+    assert wf.get_task(task_id)["size"] == result["size"]
+
+
+def test_a_wider_plan_after_a_send_back_is_not_hidden_by_the_old_small_change(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("two\n")
+    _git(root, "commit", "-qam", "change")
+    handed_in = _hand_in(wf, task_id, ["src/a.py"])["size"]
+    wf.submit_review(task_id, "ap-qa", kind="qa_test", verdict="fail", summary="wrong")
+    assert wf.get_task(task_id)["size"] == handed_in
+
+    plan: dict[str, Any] = {
+        "summary": "Change the CI file too",
+        "steps": ["Step 1"],
+        "inputs": ["src/a.py"],
+        "outputs": ["src/a.py"],
+        "test_plan": ["uv run pytest"],
+        "files_to_touch": ["src/a.py", ".github/workflows/ci.yml"],
+        "risks": plain_risks(),
+        "parts": plain_parts(),
+    }
+    gate = wf.submit_plan(task_id, "ap-core", **plan)["gate"]
+    wf.decide_gate(gate["gate_id"], decision="approved", decided_by="human")
+
+    assert wf.get_task(task_id)["size"]["size"] == "big"

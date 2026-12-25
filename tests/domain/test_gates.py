@@ -583,3 +583,25 @@ def test_every_template_of_the_submit_command_is_refused() -> None:
 def test_a_less_than_sign_in_a_real_sentence_passes() -> None:
     text = "Waits under <5 seconds> stay hidden; a < b is unchanged."
     assert validate_plan(_plan(parts={**plain_parts(), "notice": text}, risks=[text]))["valid"]
+
+
+@pytest.mark.parametrize(
+    ("field", "word"),
+    [
+        ("summary", "<summary>"),
+        ("steps", "<step>"),
+        ("inputs", "<file>"),
+        ("outputs", "<file>"),
+        ("test_plan", "<check>"),
+        ("files_to_touch", "<file2>"),
+    ],
+)
+def test_a_word_of_the_template_left_in_a_plan_is_refused(field: str, word: str) -> None:
+    value: object = word if field == "summary" else [word]
+    refused = validate_plan({field: value})
+    assert any(error.startswith(f"{field} still holds") for error in refused["errors"])
+
+
+def test_a_step_that_talks_about_a_file_option_is_not_a_template() -> None:
+    result = validate_plan({"steps": ["add --input <file> to the export command"]})
+    assert not any("still holds" in error for error in result["errors"])
