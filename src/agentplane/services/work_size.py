@@ -19,8 +19,6 @@ __all__ = ["of_change", "of_plan"]
 
 _LOG = logging.getLogger(__name__)
 
-_STANDING = ("pending_approval", "approved")
-
 
 def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
     return protected.parse_protected_list(settings.get_setting(conn, protected.SETTING))
@@ -38,21 +36,28 @@ def _built_outputs(state_dir: Path) -> tuple[str, ...]:
 def of_plan(
     state_dir: Path, conn: sqlite3.Connection, plans: Sequence[dict[str, Any]]
 ) -> dict[str, str] | None:
-    """The size promised by the latest plan that stands, or ``None`` when none does.
+    """The size of all approved plans together; with none, of the waiting one, and it says so.
 
     A plan the check refused, or the human sent back, promises nothing.
     """
-    standing = [p for p in plans if p["status"] in _STANDING]
+    standing = [p for p in plans if p["status"] == "approved"]
+    waiting = not standing
+    if waiting:
+        standing = [p for p in plans if p["status"] == "pending_approval"][-1:]
     if not standing:
         return None
-    files = [str(p) for p in standing[-1]["files_to_touch"]]
+    files = list(dict.fromkeys(str(f) for p in standing for f in p["files_to_touch"]))
     root = state_dir.absolute().parent
-    return work_size.plan_size(
+    spelled = (work_size.normal_path(f) for f in files)
+    answer = work_size.plan_size(
         files,
         extra=_project_list(conn),
         built=_built_outputs(state_dir),
-        folders={f.strip() for f in files if (root / f.strip()).is_dir()},
+        folders={f for f in spelled if f and (root / f).is_dir()},
     )
+    if waiting:
+        answer["reason"] += " This is the plan waiting for approval."
+    return answer
 
 
 def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:
@@ -62,8 +67,8 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
         return unmeasured
     try:
         with read_connection(state_dir) as conn:
-            approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
-            if not approved:
+            planned = repo.approved_files(conn, task_id)
+            if not planned:
                 return work_size.big("Big: there is no approved plan to compare with.")
             baseline = repo.first_approval(conn, task_id)[1]
             extra = _project_list(conn)
@@ -72,7 +77,7 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
             return unmeasured
         return work_size.change_size(
             changes,
-            planned=[str(p) for p in approved[-1]["files_to_touch"]],
+            planned=planned,
             extra=extra,
             built=_built_outputs(state_dir),
         )

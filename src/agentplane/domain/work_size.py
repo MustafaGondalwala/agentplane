@@ -14,14 +14,22 @@ from typing import Final
 from agentplane.domain.modules import path_matches
 from agentplane.domain.protected import is_test_path, protected_reason
 
-__all__ = ["MAX_FILES", "MAX_LINES", "Change", "big", "change_size", "plan_size"]
+__all__ = [
+    "MAX_FILES",
+    "MAX_LINES",
+    "Change",
+    "big",
+    "change_size",
+    "normal_path",
+    "plan_size",
+]
 
 MAX_FILES: Final = 5
 MAX_LINES: Final = 300
 
-# A folder name alone never makes code a document: docs/build.py is counted.
-_DOC_SUFFIXES: Final = (".md", ".rst", ".adoc")
-_DOCS_ASSETS: Final = (".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+# Documentation is these files under these folders at the top of the repository, nothing else.
+_DOC_FOLDERS: Final = frozenset({"docs", "changes"})
+_DOC_SUFFIXES: Final = (".md", ".rst", ".txt")
 _GLOB: Final = frozenset("*?[")
 
 
@@ -43,17 +51,15 @@ def big(reason: str) -> dict[str, str]:
     return {"size": "big", "reason": reason}
 
 
-def _normal(path: str) -> str:
+def normal_path(path: str) -> str:
     """One spelling per path: ``./src``, ``src/`` and ``src//`` are all ``src``."""
     text = str(path).strip().replace("\\", "/")
     return posixpath.normpath(text) if text else ""
 
 
 def _is_doc(path: str) -> bool:
-    lowered = path.lower()
-    return lowered.endswith(_DOC_SUFFIXES) or (
-        "docs" in lowered.split("/")[:-1] and lowered.endswith(_DOCS_ASSETS)
-    )
+    top, _, rest = path.lower().partition("/")
+    return bool(rest) and top in _DOC_FOLDERS and rest.endswith(_DOC_SUFFIXES)
 
 
 def _is_built(path: str, built: Sequence[str]) -> bool:
@@ -90,11 +96,10 @@ def plan_size(
     folders: Collection[str] = (),
 ) -> dict[str, str]:
     """The size a plan promises. ``folders`` are the entries that are folders on disk."""
-    raw = [str(f).strip().replace("\\", "/") for f in files]
-    on_disk = {_normal(f) for f in folders}
+    on_disk = {normal_path(f) for f in folders}
     # A trailing slash says "this folder", also for one that does not exist yet.
-    on_disk |= {_normal(f) for f in raw if f.endswith("/")}
-    entries = list(dict.fromkeys(_normal(f) for f in raw))
+    on_disk |= {normal_path(f) for f in files if str(f).strip().endswith(("/", "\\"))}
+    entries = list(dict.fromkeys(normal_path(f) for f in files))
     if not entries:
         return big("Big: the plan names no files.")
     named = []
@@ -117,7 +122,7 @@ def change_size(
     """The size of the real change, against the files the approved plan named."""
     if not changes:
         return big("Big: no changed files were found to measure.")
-    entries = [_normal(p).removesuffix("/**") for p in planned]
+    entries = [normal_path(p).removesuffix("/**") for p in planned]
 
     def in_plan(path: str) -> bool:
         return any(path == e or path.startswith(f"{e}/") for e in entries)

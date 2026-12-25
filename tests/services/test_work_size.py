@@ -144,12 +144,35 @@ def test_a_refused_second_plan_does_not_set_the_size(
     assert wf.get_task(task_id)["size"] is None
 
 
-@pytest.mark.parametrize("entry", ["src/**", "./src", "src/"])
+@pytest.mark.parametrize("entry", ["src/**", "./src", "src/", "src\\pkg"])
 def test_a_whole_folder_in_a_plan_is_big(project: tuple[Path, WorkflowEngine], entry: str) -> None:
     root, _wf = project
+    (root / "src" / "pkg").mkdir()
     state = root / ".agentplane"
     plan = {"status": "pending_approval", "files_to_touch": [entry]}
     with read_connection(state) as conn:
         answer = work_size.of_plan(state, conn, [plan])
     assert answer is not None
     assert answer["size"] == "big"
+
+
+def test_the_size_is_that_of_the_approved_plans_not_of_a_later_one(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, _wf = project
+    state = root / ".agentplane"
+    approved = {"status": "approved", "files_to_touch": ["src/a.py"]}
+    waiting = {"status": "pending_approval", "files_to_touch": ["uv.lock"]}
+    refused = {"status": "validation_failed", "files_to_touch": ["uv.lock"]}
+    with read_connection(state) as conn:
+        kept = work_size.of_plan(state, conn, [approved, waiting, refused])
+        both = work_size.of_plan(
+            state, conn, [approved, {"status": "approved", "files_to_touch": ["uv.lock"]}]
+        )
+        alone = work_size.of_plan(state, conn, [waiting])
+    assert kept is not None
+    assert kept["size"] == "small"
+    assert both is not None
+    assert both["size"] == "big"
+    assert alone is not None
+    assert alone["reason"].endswith("This is the plan waiting for approval.")
