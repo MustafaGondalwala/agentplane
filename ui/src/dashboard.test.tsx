@@ -705,10 +705,10 @@ describe("dashboard pages", () => {
     const prs = mount(
       <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} />,
     );
-    expect(prs.textContent).toContain("stale (PASS on 4bd7a10, head now c02e9f3)");
+    expect(prs.textContent).toContain("stale (PASS, before the last change)");
     expect(prs.textContent).toContain("draft");
     expect(prs.textContent).toContain("#23 is a draft");
-    expect(prs.textContent).toContain("c02e9f3");
+    expect(prs.textContent).not.toContain("c02e9f3");
 
     const listeners = mount(
       <ListenersView

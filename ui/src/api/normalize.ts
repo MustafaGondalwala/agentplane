@@ -55,6 +55,10 @@ import type {
   TicketState,
   TicketSummary,
   TimelineEntry,
+  EarlierWork,
+  PlanParts,
+  ReviewRecord,
+  WorkSize,
 } from "./types";
 
 const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
@@ -831,17 +835,56 @@ function stepText(step: unknown): string {
 function mapPlan(row: Record<string, unknown>): TaskPlan | null {
   const id = str(row.id, str(row.plan_id));
   if (!id) return null;
-  const testPlan = Array.isArray(row.test_plan)
-    ? row.test_plan.map((item) => str(item)).filter(Boolean).join("; ")
-    : str(row.test_plan);
+  const checks = (Array.isArray(row.test_plan) ? row.test_plan : [row.test_plan]).map((item) => str(item)).filter(Boolean);
   return {
     id,
     version: str(row.version),
     summary: str(row.summary),
     steps: arr(row.steps).map(stepText).filter(Boolean),
-    test_plan: testPlan,
+    test_plan: checks.join("; "),
+    checks,
     files: arr(row.files_to_touch).map((item) => str(item)).filter(Boolean),
     validation: mapValidation(row.validation),
+    status: str(row.status),
+    created_at: str(row.created_at),
+    parts: mapParts(row.parts),
+    lessons: arr(isRecord(row.validation) ? row.validation.lessons : null).map((item) => str(item)).filter(Boolean),
+  };
+}
+
+function mapParts(value: unknown): PlanParts {
+  const row = isRecord(value) ? value : {};
+  return {
+    for_you: str(row.for_you),
+    notice: str(row.notice),
+    risk_and_undo: str(row.risk_and_undo),
+    proof: str(row.proof),
+    not_included: str(row.not_included),
+  };
+}
+
+function mapSize(value: unknown): WorkSize | null {
+  if (!isRecord(value) || (value.size !== "small" && value.size !== "big")) return null;
+  return { size: value.size, reason: str(value.reason) };
+}
+
+function mapReview(row: Record<string, unknown>): ReviewRecord {
+  return {
+    reviewer: str(row.reviewer),
+    kind: str(row.kind),
+    verdict: str(row.verdict),
+    summary: str(row.summary),
+    at: str(row.created_at),
+  };
+}
+
+function mapEarlierWork(row: Record<string, unknown>): EarlierWork {
+  return {
+    agent: str(row.agent),
+    folder: str(row.folder),
+    branch: str(row.branch),
+    commit: str(row.commit),
+    uncommitted: arr(row.uncommitted).map((item) => str(item)).filter(Boolean),
   };
 }
 
@@ -938,6 +981,9 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     pending_gates: pendingGates,
     artifacts: arr(row.artifacts ?? taskRow.artifacts).map((item) => (typeof item === "string" ? item : isRecord(item) ? str(item.name) : "")).filter(Boolean),
     history: mapTimeline(row.history ?? taskRow.history ?? taskRow.reviews),
+    size: mapSize(taskRow.size),
+    reviews: asRows(taskRow.reviews).map(mapReview),
+    earlier_work: asRows(taskRow.earlier_work).map(mapEarlierWork),
   };
 }
 

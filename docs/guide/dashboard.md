@@ -38,4 +38,6 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 | Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
 | Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 
+A task page starts with the three sentences for you and whose turn it is. Below them: what a wider plan adds, the decision with the work size, the pull request, the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
+
 Reload the page to be sure you see the latest state.
