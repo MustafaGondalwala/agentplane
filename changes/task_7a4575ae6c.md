@@ -1,0 +1,2 @@
+kind: added
+Each task keeps files and links: `task attach` adds one, and the API lists and previews them.

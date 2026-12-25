@@ -134,7 +134,8 @@ Some changes are not counted against the worker:
 For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
 
 To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
-Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+Gate 1. Approval puts the new plan in force, and the files of every approved plan stay allowed; a rejection or
+a request for changes keeps the earlier one.
 
 When a plan names a file that another unfinished task also plans, approved or waiting at Gate 1, the plan
 carries a warning that names that task. It is not refused. You see it on the task page and in the plan file.
@@ -187,6 +188,17 @@ uncommitted files on the `task.reassigned` event without moving or deleting the 
 to them so work can continue where it left off. After more than one change of owner, `handover` shows
 up to three earlier owners that have a folder or a branch, newest first; the `next:` line names the
 newest and says how many more there are.
+
+## Files and research on a task
+
+Every task has a folder, `.agentplane/artifacts/<task>/`, with its plans and verdicts. Add to it with one command:
+
+```
+agentplane --as <id> task attach --id <task> --file notes.md
+agentplane --as <id> task attach --id <task> --link <url> --title "Design" --snapshot design.png
+```
+
+A link gets a dated copy of the snapshot file, so the result stays readable when the page changes. Files stay on this machine and are ignored by git. Nothing is overwritten.
 
 ## When a task waits for a reviewer
 

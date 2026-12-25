@@ -85,6 +85,7 @@ from agentplane.cli.serve import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
+from agentplane.domain.attachments import MAX_BYTES as MAX_ATTACH_BYTES
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError, ScanResult
 from agentplane.embeddings import get_provider, query_provider
@@ -112,6 +113,7 @@ from agentplane.runtimes.client_config import (
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import (
+    attachments,
     bus,
     controller,
     delivery,
@@ -281,6 +283,30 @@ def _bind_hint(runtime: str, session_id: str, state_dir: Path) -> str | None:
     return (
         "This chat is not bound to an agentplane agent. Once registered, bind it: agentplane "
         f"bind --agent <your-agent-id> --session {session_id} --runtime {runtime}"
+    )
+
+
+def _attach(
+    args: argparse.Namespace, state_dir: Path, cwd: Path, *, actor: str, clock: Clock
+) -> dict[str, Any]:
+    def read(given: str) -> tuple[str, bytes]:
+        path = cwd / given
+        if not path.is_file():
+            raise ValueError(f"not a file: {given}")
+        if path.stat().st_size > MAX_ATTACH_BYTES:
+            raise ValueError(f"{path.name} is larger than 5 MB")
+        return path.name, path.read_bytes()
+
+    if args.file:
+        return attachments.attach_file(state_dir, args.id, *read(args.file))
+    return attachments.attach_link(
+        state_dir,
+        args.id,
+        args.link,
+        args.title,
+        by=actor,
+        snapshot=read(args.snapshot) if args.snapshot else None,
+        clock=clock,
     )
 
 
@@ -925,6 +951,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    sp_ts_attach = add(ts_sub, "attach", help="Attach a file or a link to a task")
+    sp_ts_attach.add_argument("--id", required=True)
+    attached = sp_ts_attach.add_mutually_exclusive_group(required=True)
+    attached.add_argument("--file", default=None, help="md, txt, png, jpg, pdf, csv or json")
+    attached.add_argument("--link", default=None, help="An http or https address")
+    sp_ts_attach.add_argument("--title", default="", help="What the link is")
+    sp_ts_attach.add_argument("--snapshot", default=None, help="A copy of what the link shows")
     task_verbs.add_parsers(add, ts_sub)
 
     # bus
@@ -1738,6 +1771,8 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        if args.ts_cmd == "attach":
+            return 0, _attach(args, sdir, cwd, actor=_identity(args, env), clock=clock), resolved
         pulls = PullService(sdir, clock=clock)
         done = task_verbs.run(args, wf, pulls, actor=_identity(args, env), folder=cwd)
         return 0, done, resolved

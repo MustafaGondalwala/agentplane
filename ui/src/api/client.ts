@@ -15,6 +15,8 @@ import {
   normalizePulls,
   normalizeTaskCards,
   normalizeTaskDetail,
+  normalizeTaskFile,
+  normalizeTaskFiles,
   normalizeUsage,
   normalizeThreadDetail,
   normalizeThreads,
@@ -43,6 +45,8 @@ import type {
   ReplyStatus,
   TaskCard,
   TaskDetail,
+  TaskFilePreview,
+  TaskFiles,
   TaskList,
   UsageReport,
   ThreadDetail,
@@ -246,6 +250,23 @@ export async function loadTask(projectId: string, taskId: string): Promise<TaskD
   return normalizeTaskDetail(
     await requestJson(projectPath(projectId, "tasks", taskId), { projectId }),
   );
+}
+
+export async function loadTaskFiles(projectId: string, taskId: string): Promise<TaskFiles> {
+  return normalizeTaskFiles(await requestJson(projectPath(projectId, "tasks", taskId, "files"), { projectId }));
+}
+
+export async function loadTaskFile(projectId: string, taskId: string, name: string): Promise<TaskFilePreview> {
+  return normalizeTaskFile(await requestJson(projectPath(projectId, "tasks", taskId, "files", name), { projectId }));
+}
+
+/** A file, a link, or a link with a snapshot file; the daemon names the human as author. */
+export async function attachToTask(
+  projectId: string,
+  taskId: string,
+  body: { name?: string; content_base64?: string; url?: string; title?: string },
+): Promise<void> {
+  await requestJson(projectPath(projectId, "tasks", taskId, "files"), { projectId, method: "POST", body });
 }
 
 export async function loadUsage(projectId: string): Promise<UsageReport> {

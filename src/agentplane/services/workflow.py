@@ -1688,10 +1688,13 @@ class WorkflowEngine:
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
             _with_next(conn, [task])
+            # Worked out from the project: stored paths may name a folder that has moved.
+            task["artifacts_dir"] = f"{self.state_dir.name}/artifacts/{task_id}"
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
             task["size"] = work_size.of_task(self.state_dir, conn, task)
+            task["earlier_work"] = events_repo.previous_work(conn, task_id)
             return task
 
     def list_tasks(
