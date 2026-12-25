@@ -202,6 +202,8 @@ export interface TicketSummary {
   /** Server-derived stale flag (severity age limit). */
   stale: boolean;
   task_id: string | null;
+  /** State of the linked task, when the ticket follows one (T-66 shows "planning" etc.). */
+  task_state?: string | null;
   pr_numbers: number[];
   knowledge_ids: string[];
 }
@@ -368,6 +370,8 @@ export interface GateDecisionRecord {
 export interface PendingGate {
   gate: 1 | 2;
   gate_id: string;
+  /** When the decision was requested (the gate row's created_at); null when the server sent none. */
+  requested_at: string | null;
 }
 
 /** One agent's counts in one app over the days asked for. null: the app gives no number. */

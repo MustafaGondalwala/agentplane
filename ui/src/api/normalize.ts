@@ -680,6 +680,7 @@ function mapTicket(row: Record<string, unknown>): TicketSummary | null {
     eta_at: str(row.eta_at) || null,
     stale: row.stale === true,
     task_id: str(row.task_id) || null,
+    task_state: str(row.task_state) || null,
     pr_numbers: prSource
       .map((value) => (typeof value === "number" ? value : Number(value)))
       .filter((value) => Number.isFinite(value)),
@@ -872,7 +873,11 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     const decision = str(gate.decision, str(gate.status));
     const pending = decision === "pending" || decision === "" || !decided;
     if (pending && gateId) {
-      pendingGates.push({ gate: gateNum, gate_id: gateId });
+      pendingGates.push({
+        gate: gateNum,
+        gate_id: gateId,
+        requested_at: strOrNull(gate.requested_at) ?? strOrNull(gate.created_at),
+      });
       continue;
     }
     if (!decided || decision === "pending") continue;
