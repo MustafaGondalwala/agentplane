@@ -39,7 +39,7 @@ def upsert_pull(
         "linked_by, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(task_id, number) DO UPDATE SET title = excluded.title, "
         "head_sha = excluded.head_sha, state = excluded.state, "
-        "ci_status = excluded.ci_status",
+        "ci_status = excluded.ci_status, linked_by = excluded.linked_by",
         (task_id, number, title, head_sha, state, ci_status, linked_by, now),
     )
 

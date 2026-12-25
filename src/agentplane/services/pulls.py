@@ -91,7 +91,8 @@ class PullService:
                 head_sha=head,
                 state=state or old.get("state") or "draft",
                 ci_status=ci or kept_ci or "pending",
-                linked_by=by,
+                # Who recorded the CI result; a link that gives none keeps the name.
+                linked_by=by if ci else old.get("linked_by") or by,
                 now=now,
             )
             bus.publish(

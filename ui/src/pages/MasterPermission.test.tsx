@@ -39,6 +39,7 @@ describe("Home master permission", () => {
     const onRetry = vi.fn();
     const view = show("approve_and_merge", onRetry);
     expect(view.textContent).toContain("The master may approve and merge small work in Demo.");
+    expect(view.textContent).toContain("approves small work that passes every check");
 
     await click(view, "Switch off");
 

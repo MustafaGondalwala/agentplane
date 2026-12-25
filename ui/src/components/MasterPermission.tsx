@@ -54,7 +54,7 @@ export function MasterPermissions({ projects, onDone }: { projects: ProjectSumma
   return (
     <section aria-labelledby="permission-heading">
       <h2 id="permission-heading">Master permission</h2>
-      <p>The master does not act on this yet: every approval still comes to you.</p>
+      <p>With the permission on, the master approves small work that passes every check. The rest comes to you.</p>
       <ul class="stack">
         {known.map((project) => (
           <Line key={project.id} project={project} onDone={onDone} />
