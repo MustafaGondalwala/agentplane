@@ -9,6 +9,7 @@ from pathlib import Path
 from agentplane.api.auth import AuthManager
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
+from agentplane.cli.autostart import real_home
 from agentplane.cli.listen import FileListenerHealth
 from agentplane.cli.project import (
     DEFAULT_PORT,
@@ -21,6 +22,7 @@ from agentplane.mcp.http import McpHttpHandler
 from agentplane.scheduler.indexing import IndexJob
 from agentplane.scheduler.loop import DaemonScheduler
 from agentplane.services.clock import Clock, utc_now
+from agentplane.services.notify import DesktopNotify, desktop_allowed
 
 __all__ = ["DaemonRuntime", "build_daemon"]
 
@@ -110,6 +112,14 @@ def build_daemon(
     if port > 0:
         ensure_bearer_token(config_path, port=port)
     index_job = IndexJob(lock_path=(config_path or default_config_path()).parent / LOCK_NAME)
+    notify = None
+    if desktop_allowed(
+        config_path=config_path,
+        default_config=default_config_path(),
+        home=Path.home(),
+        real_home=real_home(),
+    ):
+        notify = DesktopNotify()
     scheduler = DaemonScheduler(
         config_path=config_path,
         interval_s=interval_s,
@@ -117,5 +127,6 @@ def build_daemon(
         listeners=FileListenerHealth,
         background_jobs=background_jobs,
         index_refresh=index_job.refresh,
+        desktop_notify=notify,
     )
     return DaemonRuntime(server=server, scheduler=scheduler, auth=auth, pair_code=pair_code)

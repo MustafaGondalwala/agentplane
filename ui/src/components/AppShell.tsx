@@ -1,11 +1,24 @@
 import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
+import { loadHome } from "../api/client";
+import type { HomeModel } from "../api/types";
 import { subscribeConnection } from "../api/useRead";
 import { formatTime, projectHref } from "../format";
 import { ConnectionIndicator, type ConnectionState } from "./ConnectionIndicator";
+import { waitingItems } from "./HomeRows";
 import { Icon, type IconName } from "./Icon";
 import { SignedOutContext } from "./states";
+
+function scopedHome(model: HomeModel | null, projectId: string | null): HomeModel | null {
+  if (!model || !projectId) return model;
+  return {
+    ...model,
+    attention: model.attention?.filter((item) => item.project === projectId) ?? null,
+    stuck: (model.stuck ?? []).filter((item) => item.project === projectId),
+    not_started: (model.not_started ?? []).filter((item) => item.project === projectId),
+  };
+}
 
 /** The five pages of the menu. A page with more than one section shows them as tabs. */
 const NAV: ReadonlyArray<{
@@ -48,7 +61,9 @@ export function AppShell({
     return () => setReports((current) => current.filter((item) => item !== entry));
   }, []);
   const signedOut = reports.length ? (reports.find((item) => item.asOf) ?? { asOf: null }) : null;
-  document.title = projectId ? `${page} · ${projectName} · agentplane` : `${page} · agentplane`;
+  const [waiting, setWaiting] = useState(0);
+  const baseTitle = projectId ? `${page} · ${projectName} · agentplane` : `${page} · agentplane`;
+  document.title = waiting > 0 ? `(${waiting}) ${baseTitle}` : baseTitle;
 
   useEffect(() => {
     return subscribeConnection((state, asOf) => {
@@ -56,6 +71,27 @@ export function AppShell({
       if (asOf) setLastSeen(formatTime(asOf));
     });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      loadHome()
+        .then((model) => {
+          if (cancelled) return;
+          const scoped = scopedHome(model, projectId);
+          setWaiting(scoped ? waitingItems(scoped).length : 0);
+        })
+        .catch(() => {
+          // Keep the last count: a failed read must not flash the number away.
+        });
+    };
+    read();
+    const timer = window.setInterval(read, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [projectId]);
 
   const options = projects.filter((project) => project.id !== projectId);
   const shownName = namePending ? "Loading project name…" : projectId ? projectName : "All projects";
@@ -119,18 +155,22 @@ export function AppShell({
                 : target
                   ? projectHref(target, first)
                   : null;
+            const count = item.id === "home" && waiting > 0 ? waiting : 0;
             const inner = (
               <>
                 <Icon name={item.id} />
                 {item.label}
+                {count ? <span class="muted">{count}</span> : null}
               </>
             );
+            const homeLabel = count ? `Home, ${count} waiting` : undefined;
             return href ? (
               <a
                 key={item.id}
                 class={current ? "shell-nav-link is-current" : "shell-nav-link"}
                 href={href}
                 {...(current ? { "aria-current": "page" as const } : {})}
+                {...(homeLabel ? { "aria-label": homeLabel } : {})}
               >
                 {inner}
               </a>
