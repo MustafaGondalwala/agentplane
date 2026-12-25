@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from agentplane.services.roles import is_moderator, master_address, qa_agent, registered_master
+from agentplane.services.roles import (
+    change_setting,
+    is_moderator,
+    master_address,
+    qa_agent,
+    registered_master,
+)
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, settings
 
@@ -188,3 +194,24 @@ def test_legacy_agent_id_already_on_board_keeps_working(tmp_path: Path) -> None:
             now=NOW,
         )
         assert reregistered["agent_id"] == "Legacy.Agent"
+
+
+def test_only_the_human_sets_the_protected_list(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        with pytest.raises(PermissionError):
+            change_setting(conn, "protected.paths", "src/a.py", human_via=None, now="t")
+        assert settings.get_setting(conn, "protected.paths") == ""
+
+        change_setting(conn, "protected.paths", "./src/a.py, src/b", human_via="terminal", now="t")
+
+        assert settings.get_setting(conn, "protected.paths") == "src/a.py,src/b"
+
+
+def test_a_bad_protected_list_is_refused_and_the_old_one_kept(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        change_setting(conn, "protected.paths", "src/a.py", human_via="terminal", now="t")
+
+        with pytest.raises(ValueError, match="inside the repository"):
+            change_setting(conn, "protected.paths", "../up", human_via="terminal", now="t")
+
+        assert settings.get_setting(conn, "protected.paths") == "src/a.py"
