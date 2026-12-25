@@ -679,6 +679,7 @@ function mapTicket(row: Record<string, unknown>): TicketSummary | null {
     eta_at: str(row.eta_at) || null,
     stale: row.stale === true,
     task_id: str(row.task_id) || null,
+    task_state: str(row.task_state) || null,
     pr_numbers: prSource
       .map((value) => (typeof value === "number" ? value : Number(value)))
       .filter((value) => Number.isFinite(value)),
