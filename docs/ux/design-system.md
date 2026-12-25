@@ -25,6 +25,7 @@ All text pairs were measured with the WCAG 2.x relative-luminance formula. Requi
 |---|---|---|---|
 | `--bg` | `#F7F7F8` | `#0E0F12` | Page background |
 | `--surface` | `#FFFFFF` | `#18191E` | Cards, lists, header, inputs |
+| `--surface-raised` | `#FFFFFF` | `#1F2127` | A raised block; in dark lighter than a card |
 | `--surface-2` | `#F1F1F4` | `#212329` | Folded lines, insets, disabled button |
 | `--surface-hover` | `#F5F5F7` | `#1E1F25` | Row or quiet button under the pointer |
 | `--selected` | `#EBEBF0` | `#272930` | Current menu item and tab |
@@ -34,6 +35,7 @@ All text pairs were measured with the WCAG 2.x relative-luminance formula. Requi
 | `--text-muted` | `#5F616B` | `#A3A6B1` | Quiet line, captions |
 | `--accent` | `#4F46E5` | `#5B5BD6` | Filled button, current-menu icon |
 | `--accent-hover` | `#4338CA` | `#6663DB` | Filled button under the pointer |
+| `--accent-pressed` | `#3730A3` | `#4F4FC4` | Filled button while pressed |
 | `--on-accent` | `#FFFFFF` | `#FFFFFF` | Text on the filled button |
 | `--accent-text` | `#4338CA` | `#AAB4FF` | Text links, text on the accent tint |
 | `--accent-tint` | `#EEF0FF` | `#1F2147` | Accent pill, the page sentence |
@@ -48,12 +50,12 @@ All text pairs were measured with the WCAG 2.x relative-luminance formula. Requi
 | `--danger-text` | `#B42318` | `#FF9A91` | Pill and message text: danger |
 | `--danger-tint` | `#FDECEA` | `#3A1715` | Pill fill: danger |
 | `--danger-fill` | `#C8322B` | `#C4413A` | Filled danger button in a confirm dialog |
-| `--info` | `#2563EB` | `#6AA1FF` | Dot or icon: info |
-| `--info-text` | `#1D4FBF` | `#9DBEFF` | Pill and message text: info |
-| `--info-tint` | `#E8F0FE` | `#14254A` | Pill fill: info |
+| `--info` | `#0E7490` | `#3BB8D4` | Dot or icon: info |
+| `--info-text` | `#0B5F77` | `#86D6E8` | Pill and message text: info |
+| `--info-tint` | `#DFF2F6` | `#0E2F38` | Pill fill: info |
 | `--neutral` | `#858792` | `#737685` | Dot or icon: neutral |
 | `--neutral-text` | `#4A4C55` | `#C5C7CF` | Pill and message text: neutral |
-| `--neutral-tint` | `#F1F1F4` | `#272930` | Pill fill: neutral |
+| `--neutral-tint` | `#EAEAEF` | `#2C2E36` | Pill fill: neutral |
 | `--mark-1-bg` | `#E3ECFF` | `#1B2A4D` | Agent mark back |
 | `--mark-1-text` | `#2B4EA8` | `#A9C2FF` | Agent mark letters |
 | `--mark-2-bg` | `#EEE7FF` | `#2A2150` | Agent mark back |
@@ -68,6 +70,8 @@ All text pairs were measured with the WCAG 2.x relative-luminance formula. Requi
 | `--mark-6-text` | `#1F6B3A` | `#86D8A4` | Agent mark letters |
 | `--mark-7-bg` | `#E8EAEE` | `#2A2D35` | Agent mark back |
 | `--mark-7-text` | `#3D4350` | `#C5C7CF` | Agent mark letters |
+| `--message-bg` | `#1A1B1F` | `#1F2127` | Back of the short message after an action |
+| `--message-text` | `#FFFFFF` | `#EDEEF1` | Its text |
 
 Measured contrast (text on background):
 

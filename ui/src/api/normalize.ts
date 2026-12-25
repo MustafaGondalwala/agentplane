@@ -4,6 +4,7 @@ import type {
   JoinView,
   AttentionItem,
   InProgressItem,
+  StuckItem,
   AttentionKind,
   CiStatus,
   Concern,
@@ -208,6 +209,10 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     id: str(row.id),
     name: str(row.name, str(row.id)),
     repo_label: str(row.repo_label, str(row.repo_path)),
+    ...(typeof row.has_master === "boolean" ? { has_master: row.has_master } : {}),
+    ...(typeof row.indexed === "boolean" ? { indexed: row.indexed } : {}),
+    tickets_open: numOrNull(row.tickets_open),
+    threads_open: numOrNull(row.threads_open),
     open_tasks: numOrNull(row.open_tasks),
     pending_gates: numOrNull(row.pending_gates),
     agents_active: numOrNull(row.agents_active),
@@ -259,7 +264,17 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     since: str(row.since),
     link: str(row.link),
     ...(row.agent_id ? { agent_id: str(row.agent_id) } : {}),
+    ...(row.task_title ? { task_title: str(row.task_title) } : {}),
+    ...(row.what === "plan" || row.what === "result" ? { what: row.what } : {}),
+    ...(row.from ? { from: str(row.from) } : {}),
+    ...(row.size === "Small" || row.size === "Big" ? { size: row.size } : {}),
+    ...(row.held === true ? { held: true } : {}),
   };
+}
+
+function mapStuck(row: Record<string, unknown>): StuckItem | null {
+  const item = mapInProgress(row);
+  return item === null ? null : { ...item, why: str(row.why), since: str(row.since) };
 }
 
 export function normalizeJoin(body: unknown): JoinView {
@@ -336,6 +351,12 @@ export function normalizeHome(projectsBody: unknown, healthBody: unknown | null)
   return {
     attention,
     in_progress: inProgress,
+    stuck: asRows(projectsRow.stuck)
+      .map(mapStuck)
+      .filter((item): item is StuckItem => item !== null),
+    not_started: asRows(projectsRow.not_started)
+      .map(mapInProgress)
+      .filter((item): item is InProgressItem => item !== null),
     projects: normalizeProjectList(projectsBody),
     coordination,
     daemon: healthBody === null ? null : normalizeHealth(healthBody),
@@ -771,7 +792,17 @@ export function mapTaskCard(row: Record<string, unknown>): TaskCard | null {
     updated_at: str(row.updated_at),
     prev_state: prev ? taskState(prev) : null,
     blocked_reason: strOrNull(row.blocked_reason),
+    for_you: str(row.for_you),
+    role: str(row.role),
+    size: cardSize(row.size),
+    pr: isRecord(row.pr) && typeof row.pr.number === "number" ? { number: row.pr.number, state: str(row.pr.state) } : null,
+    files: typeof row.files === "number" ? row.files : 0,
   };
+}
+
+function cardSize(value: unknown): "small" | "big" | null {
+  const size = isRecord(value) ? value.size : null;
+  return size === "small" || size === "big" ? size : null;
 }
 
 export function normalizeTaskCards(body: unknown): TaskCard[] {

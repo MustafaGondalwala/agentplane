@@ -15,7 +15,6 @@ import { PrTable } from "./components/PrTable";
 import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
 import { mockKnowledge, mockKnowledgeEmpty } from "./api/mocks/knowledge";
 import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
-import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
@@ -26,7 +25,6 @@ import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
-import { TicketsView } from "./pages/TicketsPage";
 import { evidenceLabel, groupEntriesByModule, UNSCOPED_MODULE } from "./model/knowledge";
 import { filterTickets, groupTicketsByModule } from "./model/tickets";
 import type { ControllerRow, HomeModel, PullRequestRecords, TaskCard } from "./api/types";
@@ -224,7 +222,7 @@ describe("dashboard pages", () => {
     expect(home.textContent).toContain("Loading projects…");
     home.innerHTML = "";
     render(<HomeView phase="error" model={null} error="500" onRetry={noop} />, home);
-    expect(home.textContent).toContain("Could not load projects.");
+    expect(home.textContent).toContain("Could not load what waits for you.");
     const emptyHome: HomeModel = {
       attention: [],
       in_progress: [],
@@ -300,21 +298,6 @@ describe("dashboard pages", () => {
     );
     expect(gates.textContent).toContain("Could not load gates.");
 
-    const board = mount(
-      <BoardView projectId="core" projectName="Core" phase="loading" cards={null} error={null} asOf={null} onRetry={noop} />,
-    );
-    expect(board.textContent).toContain("Loading tasks…");
-    render(
-      <BoardView projectId="core" projectName="Core" phase="ready" cards={[]} error={null} asOf={null} onRetry={noop} />,
-      board,
-    );
-    expect(board.textContent).toContain("No tasks yet");
-    render(
-      <BoardView projectId="core" projectName="Core" phase="error" cards={null} error="503" asOf={null} onRetry={noop} />,
-      board,
-    );
-    expect(board.textContent).toContain("Could not load tasks.");
-
     const talk = mount(
       <TalkView
         projectId="core"
@@ -368,57 +351,6 @@ describe("dashboard pages", () => {
       talk,
     );
     expect(talk.textContent).toContain("Could not load threads.");
-
-    const tickets = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="loading"
-        tickets={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="loading"
-        concerns={null}
-        concernsError={null}
-        onRetryConcerns={noop}
-      />,
-    );
-    expect(tickets.textContent).toContain("Loading tickets…");
-    render(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={[]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-      />,
-      tickets,
-    );
-    expect(tickets.textContent).toContain("No tickets");
-    render(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="error"
-        tickets={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="error"
-        concerns={null}
-        concernsError="503"
-        onRetryConcerns={noop}
-      />,
-      tickets,
-    );
-    expect(tickets.textContent).toContain("Could not load tickets.");
 
     const listeners = mount(
       <ListenersView
@@ -707,51 +639,6 @@ describe("dashboard pages", () => {
       "T-8",
       "T-3",
     ]);
-
-    const view = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={tickets}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-        viewerId="human"
-      />,
-    );
-    expect(view.textContent).toContain("Module ui");
-    expect(view.textContent).toContain("T-12");
-    expect(view.textContent).toContain("Mine");
-    expect(view.textContent).toContain("Stale");
-    const mine = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Mine");
-    expect(mine?.getAttribute("aria-pressed")).toBe("false");
-    const stale = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Stale");
-    expect(stale?.getAttribute("aria-pressed")).toBe("false");
-    expect(view.querySelectorAll("[style]").length).toBe(0);
-
-    const mineOnly = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={filterTickets(tickets, { group: "all", mine: true, stale: false, viewerId: "human" })}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-        viewerId="human"
-      />,
-    );
-    expect(mineOnly.textContent).toContain("T-8");
-    expect(mineOnly.textContent).not.toContain("T-12");
   });
 
   it("shows ETA, rounds, the M13 table, and listener health", () => {
@@ -856,28 +743,6 @@ describe("dashboard pages", () => {
     expect(listeners.textContent).toContain("up");
     expect(listeners.textContent).toContain("deaf");
     expect(listeners.textContent).toContain("heavy");
-  });
-
-  it("keeps a blocked task in its previous column and hides cancelled tasks", () => {
-    const container = mount(
-      <BoardView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        cards={[
-          card({ task_id: "task_blocked", state: "blocked", prev_state: "in_progress", blocked_reason: "waiting on CI" }),
-          card({ task_id: "task_cancelled", state: "cancelled" }),
-        ]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(container.textContent).toContain("Blocked: waiting on CI");
-    expect(container.textContent).toContain("task_blocked");
-    expect(container.textContent).not.toContain("task_cancelled");
-    const dev = container.querySelector("#col-dev")?.parentElement;
-    expect(dev?.textContent).toContain("task_blocked");
   });
 
   it("shows task loading and error states", () => {
@@ -1103,54 +968,6 @@ describe("Join text", () => {
 describe("Join page title", () => {
   it("is a known page, so it is not shown as Not found", () => {
     expect(PAGE_TITLES.join).toBe("Join");
-  });
-});
-
-describe("Board Done column cap", () => {
-  it("shows the 10 latest finished tasks with a Show all button", async () => {
-    const cards: TaskCard[] = Array.from({ length: 12 }, (_, idx) => {
-      const n = String(idx + 1).padStart(2, "0");
-      return {
-        task_id: `task_done_${n}`,
-        goal_id: null,
-        module: "general",
-        title: `Finished task ${n}`,
-        state: "done",
-        prev_state: "final_gate",
-        priority: 2,
-        assignee: "worker-1",
-        reviewer: "master-1",
-        qa_agent: "qa-1",
-        next_action: "",
-        blocked_reason: null,
-        updated_at: `2026-12-14T10:${n}:00Z`,
-      };
-    });
-    const el = mount(
-      <BoardView
-        projectId="demo"
-        projectName="Demo"
-        phase="ready"
-        cards={cards}
-        error={null}
-        asOf={null}
-        onRetry={() => {}}
-      />,
-    );
-    const doneCol = el.querySelector('section[aria-labelledby="col-done"]');
-    expect(doneCol).not.toBeNull();
-    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(10);
-    expect(doneCol?.textContent).toContain("Finished task 12");
-    expect(doneCol?.textContent).not.toContain("Finished task 01");
-    expect(doneCol?.textContent).not.toContain("No next action recorded.");
-    const btn = [...(doneCol?.querySelectorAll("button") ?? [])].find((b) =>
-      b.textContent?.includes("Show all (12)"),
-    );
-    expect(btn).toBeDefined();
-    btn?.click();
-    await Promise.resolve();
-    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(12);
-    expect(doneCol?.textContent).toContain("Finished task 01");
   });
 });
 

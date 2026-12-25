@@ -103,9 +103,9 @@ describe("Home attention", () => {
     const view = document.body.appendChild(document.createElement("div"));
     render(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} now={NOW} />, view);
 
-    const items = [...view.querySelectorAll("#attention-heading + ul > li")].map((li) => li.textContent ?? "");
+    const items = [...view.querySelectorAll("[aria-labelledby=attention-heading] li")].map((li) => li.textContent ?? "");
     expect(items).toHaveLength(4);
-    expect(items[0]).toContain("Plan approval: old · project core · waiting 4 days");
+    expect(items[0]).toMatch(/core.*Plan approval: old.*waiting 4 days/);
     expect(items[1]).toContain("waiting 5 hours");
     expect(items[2]).toContain("waiting 3 minutes");
     expect(items[3]).not.toContain("waiting");

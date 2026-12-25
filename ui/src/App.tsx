@@ -3,7 +3,6 @@ import { loadProject, loadProjects } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
 import { ErrorState } from "./components/states";
-import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
 import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
@@ -13,7 +12,8 @@ import { ListenersPage } from "./pages/ListenersPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
-import { TicketPage, TicketsPage } from "./pages/TicketsPage";
+import { TasksPage } from "./pages/TasksPage";
+import { TicketPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
 
 export const PAGE_TITLES: Record<string, string> = {
@@ -47,11 +47,11 @@ function NotFound() {
 function ProjectSection({ section, detail }: { section: string; detail: string }) {
   if (section === "gates") return <GatesPage />;
   if (section === "tasks" && detail) return <TaskPage taskId={detail} />;
-  if (section === "tasks") return <BoardPage />;
+  if (section === "tasks") return <TasksPage />;
   if (section === "talk" && detail) return <ThreadPage threadId={detail} />;
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
-  if (section === "tickets") return <TicketsPage />;
+  if (section === "tickets") return <TasksPage tab="problems" />;
   if (section === "knowledge") return <KnowledgePage />;
   if (section === "search") return <SearchPage />;
   if (section === "health") return <HealthPage />;

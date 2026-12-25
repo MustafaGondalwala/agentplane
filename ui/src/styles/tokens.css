@@ -3,6 +3,7 @@
 :root {
   --bg: #F7F7F8;
   --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
   --surface-2: #F1F1F4;
   --surface-hover: #F5F5F7;
   --selected: #EBEBF0;
@@ -12,6 +13,7 @@
   --text-muted: #5F616B;
   --accent: #4F46E5;
   --accent-hover: #4338CA;
+  --accent-pressed: #3730A3;
   --on-accent: #FFFFFF;
   --accent-text: #4338CA;
   --accent-tint: #EEF0FF;
@@ -26,12 +28,12 @@
   --danger-text: #B42318;
   --danger-tint: #FDECEA;
   --danger-fill: #C8322B;
-  --info: #2563EB;
-  --info-text: #1D4FBF;
-  --info-tint: #E8F0FE;
+  --info: #0E7490;
+  --info-text: #0B5F77;
+  --info-tint: #DFF2F6;
   --neutral: #858792;
   --neutral-text: #4A4C55;
-  --neutral-tint: #F1F1F4;
+  --neutral-tint: #EAEAEF;
   --mark-1-bg: #E3ECFF;
   --mark-1-text: #2B4EA8;
   --mark-2-bg: #EEE7FF;
@@ -46,6 +48,8 @@
   --mark-6-text: #1F6B3A;
   --mark-7-bg: #E8EAEE;
   --mark-7-text: #3D4350;
+  --message-bg: #1A1B1F;
+  --message-text: #FFFFFF;
 
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -106,7 +110,7 @@
   --row-min: 60px;
   --header-h: 56px;
   --menu-w: 220px;
-  --content-max: 920px;
+  --content-max: 980px;
 
   --motion-fast: 120ms;
   --motion-slow: 200ms;
@@ -117,6 +121,7 @@
   :root:not([data-theme="light"]) {
     --bg: #0E0F12;
     --surface: #18191E;
+    --surface-raised: #1F2127;
     --surface-2: #212329;
     --surface-hover: #1E1F25;
     --selected: #272930;
@@ -126,6 +131,7 @@
     --text-muted: #A3A6B1;
     --accent: #5B5BD6;
     --accent-hover: #6663DB;
+    --accent-pressed: #4F4FC4;
     --on-accent: #FFFFFF;
     --accent-text: #AAB4FF;
     --accent-tint: #1F2147;
@@ -140,12 +146,12 @@
     --danger-text: #FF9A91;
     --danger-tint: #3A1715;
     --danger-fill: #C4413A;
-    --info: #6AA1FF;
-    --info-text: #9DBEFF;
-    --info-tint: #14254A;
+    --info: #3BB8D4;
+    --info-text: #86D6E8;
+    --info-tint: #0E2F38;
     --neutral: #737685;
     --neutral-text: #C5C7CF;
-    --neutral-tint: #272930;
+    --neutral-tint: #2C2E36;
     --mark-1-bg: #1B2A4D;
     --mark-1-text: #A9C2FF;
     --mark-2-bg: #2A2150;
@@ -160,6 +166,8 @@
     --mark-6-text: #86D8A4;
     --mark-7-bg: #2A2D35;
     --mark-7-text: #C5C7CF;
+    --message-bg: #1F2127;
+    --message-text: #EDEEF1;
     --shadow-card: 0 1px 2px rgba(0, 0, 0, .40);
     --shadow-raised: 0 6px 16px -4px rgba(0, 0, 0, .55), 0 2px 4px -2px rgba(0, 0, 0, .40);
     --shadow-overlay: 0 20px 48px -12px rgba(0, 0, 0, .70);
@@ -169,6 +177,7 @@
 :root[data-theme="dark"] {
   --bg: #0E0F12;
   --surface: #18191E;
+  --surface-raised: #1F2127;
   --surface-2: #212329;
   --surface-hover: #1E1F25;
   --selected: #272930;
@@ -178,6 +187,7 @@
   --text-muted: #A3A6B1;
   --accent: #5B5BD6;
   --accent-hover: #6663DB;
+  --accent-pressed: #4F4FC4;
   --on-accent: #FFFFFF;
   --accent-text: #AAB4FF;
   --accent-tint: #1F2147;
@@ -192,12 +202,12 @@
   --danger-text: #FF9A91;
   --danger-tint: #3A1715;
   --danger-fill: #C4413A;
-  --info: #6AA1FF;
-  --info-text: #9DBEFF;
-  --info-tint: #14254A;
+  --info: #3BB8D4;
+  --info-text: #86D6E8;
+  --info-tint: #0E2F38;
   --neutral: #737685;
   --neutral-text: #C5C7CF;
-  --neutral-tint: #272930;
+  --neutral-tint: #2C2E36;
   --mark-1-bg: #1B2A4D;
   --mark-1-text: #A9C2FF;
   --mark-2-bg: #2A2150;
@@ -212,6 +222,8 @@
   --mark-6-text: #86D8A4;
   --mark-7-bg: #2A2D35;
   --mark-7-text: #C5C7CF;
+  --message-bg: #1F2127;
+  --message-text: #EDEEF1;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .40);
   --shadow-raised: 0 6px 16px -4px rgba(0, 0, 0, .55), 0 2px 4px -2px rgba(0, 0, 0, .40);
   --shadow-overlay: 0 20px 48px -12px rgba(0, 0, 0, .70);

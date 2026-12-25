@@ -20,12 +20,29 @@ export interface AttentionItem {
   link: string;
   /** The agent the item is about, on a permission item. */
   agent_id?: string;
+  /** On a waiting gate: the task's own title, what is decided, who it is with, how big. */
+  task_title?: string;
+  what?: "plan" | "result";
+  from?: string;
+  size?: "Small" | "Big";
+  /** A final approval that cannot be given yet. */
+  held?: boolean;
+}
+
+/** Open work that does not wait for the human and has not changed for days. */
+export interface StuckItem extends InProgressItem {
+  why: string;
+  since: string;
 }
 
 /** What the human lets the master do with small work. */
 export type MasterPermissionLevel = "off" | "approve" | "approve_and_merge";
 
 export interface ProjectSummary {
+  has_master?: boolean;
+  indexed?: boolean;
+  tickets_open?: number | null;
+  threads_open?: number | null;
   id: string;
   name: string;
   repo_label: string;
@@ -84,6 +101,8 @@ export interface InProgressItem {
 export interface HomeModel {
   attention: AttentionItem[] | null;
   in_progress: InProgressItem[];
+  stuck?: StuckItem[];
+  not_started?: InProgressItem[];
   projects: ProjectSummary[];
   coordination: CoordinationSummary | null;
   daemon: DaemonStatus | null;
@@ -346,6 +365,11 @@ export interface TaskCard {
   updated_at: string;
   prev_state: TaskState | null;
   blocked_reason: string | null;
+  for_you?: string;
+  role?: string;
+  size?: "small" | "big" | null;
+  pr?: { number: number; state: string } | null;
+  files?: number;
 }
 
 export interface PlanValidation {

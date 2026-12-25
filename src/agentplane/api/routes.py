@@ -204,6 +204,8 @@ class ApiRouter:
                         "project": None,
                         "attention": overview["attention"],
                         "in_progress": overview["in_progress"],
+                        "stuck": overview["stuck"],
+                        "not_started": overview["not_started"],
                         "coordination": overview["coordination"],
                         "as_of": overview["as_of"],
                     },

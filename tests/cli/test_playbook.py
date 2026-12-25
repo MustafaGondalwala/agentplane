@@ -172,7 +172,7 @@ def test_every_command_in_both_playbooks_runs_as_printed(
     plane.run(
         f"agentplane --as {_M} task assign --id <task> --assignee {_W} --reviewer {_M} --qa {_M}"
     )
-    order = ["agent list", "agentplane join", "task show", "submit-plan"]
+    order = ["agent list", "agentplane join", "knowledge queue", "task show", "submit-plan"]
     for start in order:
         for command in (c for c in [*master, *worker] if start in c):
             if "task show" in command or command not in ran:
