@@ -1,0 +1,83 @@
+import { useState } from "preact/hooks";
+import { sendBackApproval } from "../api/client";
+import type { MasterDidItem, ProjectSummary } from "../api/types";
+import { formatTime, projectHref } from "../format";
+import "../styles/master-did.css";
+import { Dialog } from "./Dialog";
+
+/** What the master approved in the last week, each with a way to take it back. */
+export function MasterDid({
+  projects,
+  onDone,
+  send = sendBackApproval,
+}: {
+  projects: ProjectSummary[];
+  onDone: () => void;
+  send?: (projectId: string, gateId: string, note: string) => Promise<void>;
+}) {
+  const [asked, setAsked] = useState<MasterDidItem | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const items = projects
+    .flatMap((project) => project.master_did ?? [])
+    .sort((a, b) => b.at.localeCompare(a.at));
+  if (items.length === 0) return null;
+
+  async function sendBack(item: MasterDidItem, note: string) {
+    setFailed(null);
+    try {
+      await send(item.project, item.gate_id, note);
+      setAsked(null);
+      onDone();
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : "Could not send it back.");
+    }
+  }
+
+  return (
+    <section aria-labelledby="master-did-heading">
+      <h2 id="master-did-heading">Master did ({items.length})</h2>
+      <ul class="master-did">
+        {items.map((item) => (
+          <li key={item.gate_id}>
+            <span>
+              Approved the {item.what}:{" "}
+              <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a> · project {item.project} ·{" "}
+              {item.by} · {formatTime(item.at)}
+              {item.sent_back ? " · sent back" : ""}
+            </span>
+            {item.can_send_back ? (
+              <button
+                type="button"
+                class="btn"
+                aria-label={`Send back ${item.title}`}
+                onClick={() => {
+                  setFailed(null);
+                  setAsked(item);
+                }}
+              >
+                Send back
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {asked ? (
+        <Dialog
+          title={`Send back the ${asked.what}`}
+          description={
+            asked.what === "plan"
+              ? `${asked.title} goes back to planning. Say why.`
+              : `${asked.title} goes back to its worker. Say why.`
+          }
+          confirmLabel="Send back"
+          tone="danger"
+          note="required"
+          error={failed}
+          pending={false}
+          onCancel={() => setAsked(null)}
+          onConfirm={(note) => void sendBack(asked, note)}
+        />
+      ) : null}
+    </section>
+  );
+}

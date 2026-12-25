@@ -5,14 +5,11 @@ A task moves through these states:
 `intake` → `planning` → `plan_review` (**Gate 1**) → `in_progress` → `in_review` → `final_gate`
 (**Gate 2**) → `done`
 
-You, the human, decide both gates. Gate 1 approves the plan before any code is written. Gate 2 approves
+You, the human, decide both gates, unless you let [the master approve small work](#when-the-master-may-approve). Gate 1 approves the plan before any code is written. Gate 2 approves
 the finished work after a code review and a QA test have both passed (recording `submit-qa` also sets
 the QA verdict on linked pull requests, and Gate 2 is held back with `next:` instructions while any
 linked pull request is a draft, has failing CI, or lacks a current QA pass). Cancelling a task closes any
 pending gates on it, and a gate decision is refused when the task is no longer in that gate's state.
-
-The project rules (`AGENTS.md`, rule 2) let a master with your permission to approve decide both gates
-of small work that passes every check in code, never big work or its own. The program does not yet let it: today only you can.
 
 ## Commands
 
@@ -181,6 +178,37 @@ ready (not draft) pull request with passing CI and a QA PASS on its current head
 blocks unless the project setting `ci.enabled` is set to `false`; failing CI always blocks), and it blocks
 approval when every linked pull request is closed; the reasons are listed next to the approve button.
 When `--ci` is omitted, `task link-pr` reads CI status from GitHub via `gh` when it is installed.
+
+## When the master may approve
+
+The permission is off in every new project. You switch it on from the dashboard. When the permission is on,
+the master may approve small work. The master then runs
+`agentplane --as <master> task master-approve --id <task>` on a waiting gate. It approves only when every
+check below passes. It never rejects and never merges. You still merge. Merge by the master comes later.
+Otherwise the command names each failed check, the gate stays yours, and Home shows the first reason.
+
+| Check | Plan (Gate 1) | Result (Gate 2) |
+|---|---|---|
+| The permission is on, and the caller is a registered agent of tier `master` | yes | yes |
+| The master is not the worker of the task and wrote no plan of it | yes | yes |
+| Small: at most 5 files outside tests and docs, no protected file | yes | yes |
+| At most 300 changed lines, no unplanned file, nothing deleted | | yes |
+| The plan check passed in full, and no other open plan names the same file | yes | |
+| No changed plan still waits at Gate 1 | | yes |
+| A code review and a test passed since the hand-in, by two agents who are not the worker; the test is not the master's | | yes |
+| Exactly one open pull request, marked ready, its remote head equal to the commit both of them named (`--head`) | | yes |
+| CI passed on that commit and was recorded by someone other than the worker and the master; `ci.enabled` is on | | yes |
+
+The size of a result is measured from the tested commit and the main branch of `origin`, not from a checkout.
+A file counts as a test when it is named like one and the plan names it, or when it is under `tests/` or
+`test/` at the top of the repository. What cannot be measured counts as failed: no `origin`, a commit that is
+not here, a remote that does not answer or does not publish `refs/pull/<n>/head` (GitHub does).
+
+**Limits.** Verdicts and CI results are what agents recorded, and any process of your user can name itself
+the master. The permission protects against mistakes, not against an agent that sets out to get around it.
+
+**Send back.** Home lists what the master approved in the last 7 days. Send back returns a plan to planning
+or a result to its worker. Merged work cannot be sent back: it needs a revert pull request.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.

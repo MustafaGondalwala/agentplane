@@ -13,6 +13,7 @@ import {
   waitingItems,
 } from "../components/HomeRows";
 import { LessonsDone } from "../components/LessonsDone";
+import { MasterDid } from "../components/MasterDid";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref } from "../format";
@@ -184,6 +185,7 @@ export function HomeView({
             </section>
           )}
           <MasterPermissions projects={projects} onDone={onRetry} />
+          <MasterDid projects={projects} onDone={onRetry} />
           {lessonsFailed ? <p role="alert">Not changed: {lessonsFailed}</p> : null}
           {masterDid && masterDid.some((row) => row.by !== "human") ? (
             <LessonsDone

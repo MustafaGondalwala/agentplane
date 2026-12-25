@@ -79,7 +79,12 @@ export function WaitingRow({ item, project, first, now, extra }: {
   extra?: ComponentChildren;
 }) {
   const waiting = waitingFor(item.since, now);
-  const meta = [item.from ? `from ${item.from}` : "", waiting ?? "", item.held ? "not ready yet" : ""];
+  const meta = [
+    item.from ? `from ${item.from}` : "",
+    waiting ?? "",
+    item.held ? "not ready yet" : "",
+    item.master_refusal ? `yours because: ${item.master_refusal}` : "",
+  ];
   const what = item.what === "plan" ? "Plan: " : item.what === "result" ? "Result: " : "";
   const title = item.task_title ?? item.title;
   return (

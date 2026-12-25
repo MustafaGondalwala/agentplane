@@ -545,6 +545,15 @@ export async function loadJoin(projectId: string, role: string): Promise<JoinVie
   return normalizeJoin(await requestJson(path, { projectId }));
 }
 
+/** Take back an approval the master gave. The daemon accepts this from the human only. */
+export async function sendBackApproval(projectId: string, gateId: string, note: string): Promise<void> {
+  await requestJson(projectPath(projectId, "gates", gateId, "actions", "send-back"), {
+    method: "POST",
+    projectId,
+    body: withRequest({ note }),
+  });
+}
+
 export async function loadLessons(projectId: string): Promise<LessonsModel> {
   return normalizeLessons(await requestJson(projectPath(projectId, "lessons"), { projectId }));
 }
