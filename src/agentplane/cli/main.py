@@ -570,7 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--index",
         action="store_true",
-        help="Build the search index without asking (--yes alone does not)",
+        help="Also build search by meaning into the index, with a local model",
     )
     sp.add_argument(
         "--lessons",
@@ -1040,6 +1040,7 @@ def _run_command(
                 repo,
                 lessons=lessons,
                 build_index=bool(args.index),
+                skip_index=bool(args.no_scan),
                 yes=bool(args.yes),
                 lock_dir=(cfg or default_config_path()).parent,
                 ask=_answer,
