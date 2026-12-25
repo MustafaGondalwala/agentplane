@@ -29,6 +29,7 @@ from agentplane.domain.gates import (
 from agentplane.domain.knowledge import closing_report
 from agentplane.domain.pulls import ci_is_required, gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
+from agentplane.domain.task_text import for_you_problem
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
     REVIEW_KINDS,
@@ -497,9 +498,14 @@ class WorkflowEngine:
         owned_paths: list[str] | None = None,
         priority: int = 2,
         created_by: str = "human",
+        for_you: str = "",
     ) -> dict[str, Any]:
+        """Create a task. ``for_you`` is read by the human, ``description`` by the agent."""
         if not title or not title.strip():
             raise ValueError("task title is required")
+        problem = for_you_problem(for_you or "")
+        if problem:
+            raise ValueError(problem)
         tid = new_id("task")
         now = self._now()
         art_dir = str(self._artifacts_dir_for(tid))
@@ -512,6 +518,7 @@ class WorkflowEngine:
                 goal_id=goal_id,
                 title=title.strip(),
                 description=(description or "").strip(),
+                for_you=for_you.strip(),
                 role=role,
                 module=module,
                 priority=int(priority),

@@ -84,6 +84,7 @@ def row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         "task_id": row["task_id"],
         "goal_id": row["goal_id"],
         "title": row["title"],
+        "for_you": row["for_you"],
         "description": row["description"],
         "role": row["role"],
         "module": row["module"],
@@ -238,14 +239,16 @@ def insert_task(
     artifacts_dir: str,
     created_by: str,
     now: str,
+    for_you: str = "",
 ) -> None:
     conn.execute(
         """
         INSERT INTO tasks (
             task_id, goal_id, title, description, role, module, assignee, reviewer, qa_agent,
             state, prev_state, priority, owned_paths_json, lease_owner, lease_expires_at,
-            artifacts_dir, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 'intake', NULL, ?, ?, NULL, NULL, ?, ?, ?, ?)
+            artifacts_dir, created_by, created_at, updated_at, for_you
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 'intake', NULL, ?, ?, NULL, NULL,
+                  ?, ?, ?, ?, ?)
         """,
         (
             task_id,
@@ -260,6 +263,7 @@ def insert_task(
             created_by,
             now,
             now,
+            for_you,
         ),
     )
 

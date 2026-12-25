@@ -407,6 +407,7 @@ export interface TaskUsage {
 export interface TaskDetail extends ReadMeta {
   usage: TaskUsage | null;
   task: TaskCard;
+  for_you: string;
   description: string;
   plans: TaskPlan[];
   decisions: GateDecisionRecord[];

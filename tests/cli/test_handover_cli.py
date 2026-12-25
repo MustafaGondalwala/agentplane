@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.handover_verbs import render
 from agentplane.cli.main import main
@@ -24,7 +25,9 @@ def test_the_command_prints_text_and_json(
         pass
     config = tmp_path / "config.toml"
     add_project(repo, project_id="demo", config_path=config)
-    tid = WorkflowEngine(repo / ".agentplane").create_task("Add export", "Rows")["task_id"]
+    tid = WorkflowEngine(repo / ".agentplane").create_task("Add export", "Rows", for_you=FOR_YOU)[
+        "task_id"
+    ]
 
     def run(*argv: str) -> tuple[int, str]:
         rc = main([*argv, "--config", str(config)], env={}, cwd=repo)
@@ -79,7 +82,7 @@ def _moved_task(tmp_path: Path) -> tuple[Path, Path, WorkflowEngine, str, Path]:
     config = tmp_path / "config.toml"
     add_project(repo, project_id="demo", config_path=config)
     wf = WorkflowEngine(repo / ".agentplane")
-    tid = wf.create_task("Move task", "Carry on")["task_id"]
+    tid = wf.create_task("Move task", "Carry on", for_you=FOR_YOU)["task_id"]
     wf.assign_task(tid, "worker-old", assigned_by="human")
     wf.reassign_task(tid, "human", assignee="worker-new")
     return repo, config, wf, tid, old_wt

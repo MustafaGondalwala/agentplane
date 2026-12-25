@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.main import main
 
@@ -62,6 +63,6 @@ def test_task_verbs_are_covered_by_the_same_rule(
     monkeypatch.setattr(sys, "stdin", io.StringIO())
     capsys.readouterr()
 
-    command = [*base, "--as", "human", "task", "create", "--title", "t"]
+    command = [*base, "--as", "human", "task", "create", "--for-you", FOR_YOU, "--title", "t"]
     assert main(command, env={}, cwd=repo) != 0
     assert "interactive terminal" in capsys.readouterr().err

@@ -18,6 +18,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, events, settings
 from tests.plan_parts import plain_parts
+from tests.task_text import FOR_YOU
 
 _NOW = "2026-12-12T06:00:00+00:00"
 _MODULES = '[modules.api]\npaths = ["src/api/**"]\n[modules.core]\npaths = ["src/**"]\n'
@@ -88,7 +89,7 @@ def test_a_verified_ticket_writes_no_candidate(tmp_path: Path) -> None:
 
 
 def _final_gate(state: Path, engine: WorkflowEngine) -> str:
-    task_id = str(engine.create_task("Add the route", "Route work")["task_id"])
+    task_id = str(engine.create_task("Add the route", "Route work", for_you=FOR_YOU)["task_id"])
     engine.assign_task(task_id, "worker", reviewer="master", qa_agent="ap-qa", assigned_by="human")
     plan = engine.submit_plan(
         task_id,

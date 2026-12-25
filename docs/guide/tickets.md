@@ -37,6 +37,7 @@ agentplane --as qa-1 ticket accept-concern --id <concern_id> --severity minor
 
 ## A ticket with a task
 
+`ticket promote --id <ticket_id> --for-you "<at most three sentences for the human>"` opens the task.
 After `ticket promote`, the ticket follows its task and you work on the task, not on the ticket:
 
 | Task | Ticket |

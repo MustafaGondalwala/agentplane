@@ -19,6 +19,7 @@ import pytest
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.workflow import WorkflowEngine
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from .harness import Plane
 
@@ -100,6 +101,7 @@ def test_goal_is_planned_dispatched_and_closed(
         "tasks",
         {
             "title": "Two files",
+            "for_you": FOR_YOU,
             "description": "d",
             "goal_id": goal_id,
             "module": "app",

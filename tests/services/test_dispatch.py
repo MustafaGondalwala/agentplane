@@ -17,6 +17,7 @@ from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import work_items as items_repo
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 START = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 
@@ -146,7 +147,7 @@ def test_complete_never_drops_a_report_when_there_is_no_sink(tmp_path: Path) -> 
 
 def _approve(tmp_path: Path, steps: list[Any]) -> str:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
-    task = wf.create_task("Split the goal", "Four steps, two modules")
+    task = wf.create_task("Split the goal", "Four steps, two modules", for_you=FOR_YOU)
     wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
     submitted = wf.submit_plan(
         task["task_id"],
@@ -384,7 +385,7 @@ def test_block_asks_the_planner_and_does_not_launch(tmp_path: Path) -> None:
 
 def test_materialize_requires_an_approved_plan(tmp_path: Path) -> None:
     wf = WorkflowEngine(tmp_path, clock=lambda: START)
-    task = wf.create_task("Not approved", "Still planning")
+    task = wf.create_task("Not approved", "Still planning", for_you=FOR_YOU)
     service = DispatchService(tmp_path, clock=lambda: START)
     with pytest.raises(ValueError, match="no approved plan"):
         service.materialize(task["task_id"])

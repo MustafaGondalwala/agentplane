@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.api.errors import ApiError
 from agentplane.api.routes import ApiRouter, _callers
@@ -38,7 +39,7 @@ def project(tmp_path: Path) -> tuple[ApiRouter, WorkflowEngine, str]:
             now="2026-12-13T00:00:00+00:00",
         )
     flow = WorkflowEngine(state)
-    tid = flow.create_task("Route target", "d")["task_id"]
+    tid = flow.create_task("Route target", "d", for_you=FOR_YOU)["task_id"]
     flow.assign_task(tid, "dev", reviewer="rev", qa_agent="qa1", assigned_by="human")
     return ApiRouter(config_path=config), flow, tid
 

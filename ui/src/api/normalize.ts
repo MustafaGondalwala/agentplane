@@ -893,6 +893,7 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     ...meta(row),
     usage: mapUsage(taskRow.usage),
     task,
+    for_you: str(taskRow.for_you),
     description: str(taskRow.description),
     plans,
     decisions,
