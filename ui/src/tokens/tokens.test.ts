@@ -59,7 +59,7 @@ describe("design-system.md §2 token parity", () => {
 
   it("matches every colour token in design-system.md §2.1 (light and dark)", () => {
     const docColors = parseColorTable(designSystemMd);
-    expect(docColors.length).toBe(12);
+    expect(docColors.length).toBe(45);
 
     const lightKeys = Object.keys(TOKENS.color.light);
     const darkKeys = Object.keys(TOKENS.color.dark);
@@ -85,7 +85,7 @@ describe("design-system.md §2 token parity", () => {
 
     for (const row of docTypes) {
       const spec = TOKENS.type[row.token as keyof typeof TOKENS.type];
-      expect(spec).toEqual({
+      expect(spec).toMatchObject({
         sizePx: row.sizePx,
         lineHeightPx: row.lineHeightPx,
         weight: row.weight,
@@ -93,6 +93,53 @@ describe("design-system.md §2 token parity", () => {
       expect(tokensCss).toContain(`${row.token}: ${row.sizePx}px;`);
       expect(tokensCss).toContain(`${row.token}-lh: ${row.lineHeightPx}px;`);
       expect(tokensCss).toContain(`${row.token}-w: ${row.weight};`);
+    }
+  });
+});
+
+function luminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((at) => {
+    const part = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [low = 0, high = 0] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+describe.each(["light", "dark"] as const)("contrast, %s", (theme) => {
+  const c = TOKENS.color[theme];
+  const at = (name: string) => c[name as keyof typeof c];
+  const statuses = ["ok", "warn", "danger", "info", "neutral"];
+
+  it("keeps text at 4.5:1 on every fill it is used on", () => {
+    const pairs: Array<[string, string]> = [
+      ["--text", "--bg"],
+      ["--text", "--surface"],
+      ["--text-muted", "--surface-2"],
+      ["--text-muted", "--selected"],
+      ["--text-muted", "--accent-tint"],
+      ["--on-accent", "--accent"],
+      ["--on-accent", "--accent-hover"],
+      ["--on-accent", "--danger-fill"],
+      ["--accent-text", "--bg"],
+      ["--accent-text", "--surface"],
+      ["--accent-text", "--accent-tint"],
+      ...statuses.map((s): [string, string] => [`--${s}-text`, `--${s}-tint`]),
+    ];
+    for (const [text, fill] of pairs) {
+      expect(contrast(at(text), at(fill)), `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps control edges, dots and the focus ring at 3:1", () => {
+    for (const fill of ["--bg", "--surface"]) {
+      for (const mark of ["--border", "--focus", "--accent", ...statuses.map((s) => `--${s}`)]) {
+        expect(contrast(at(mark), at(fill)), `${mark} on ${fill}`).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 });

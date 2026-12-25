@@ -7,6 +7,7 @@ import { PrTable } from "../components/PrTable";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, oldestFirst, projectHref, requestId, waitingFor } from "../format";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 function GateRows({
   projectId,
@@ -142,8 +143,11 @@ export function GatesView({
 }) {
   return (
     <>
-      <h1 class="page-title">{projectName} · Gate centre</h1>
-      <p class="lede">Human Gate 1 (plan) and Gate 2 (final). Gate 2 shows the pull request records for the task.</p>
+      <PageHeader
+        title="Gate centre"
+        sentence="Here you decide plans (Gate 1) and results (Gate 2)."
+        hint="Gate 2 shows the pull request records for the task."
+      />
       {phase === "loading" && !items ? <LoadingState label="Loading gates…" /> : null}
       {phase === "error" && !items ? (
         <ErrorState title="Could not load gates." message={error} asOf={asOf} onRetry={onRetry} />

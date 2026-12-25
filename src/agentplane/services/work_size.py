@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Sequence
@@ -15,9 +16,12 @@ from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["of_change", "of_plan"]
+__all__ = ["of_change", "of_plan", "of_task"]
 
 _LOG = logging.getLogger(__name__)
+
+# States in which the work is not handed in, so a plan approved since may widen it.
+_NOT_HANDED_IN = ("planning", "plan_review", "in_progress", "blocked")
 
 
 def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
@@ -58,6 +62,22 @@ def of_plan(
     if waiting:
         answer["reason"] += " This is the plan waiting for approval."
     return answer
+
+
+def of_task(
+    state_dir: Path, conn: sqlite3.Connection, task: dict[str, Any]
+) -> dict[str, str] | None:
+    """What a task's size is now: of the change last handed in, else of the plan.
+
+    After a send-back the plan may have grown since, so a big plan outweighs a small change.
+    """
+    planned = of_plan(state_dir, conn, task["plans"])
+    handed_in = repo.latest_ready_for_review(conn, task["task_id"])
+    measured = json.loads(handed_in["payload_json"]).get("size") if handed_in else None
+    if not measured:
+        return planned
+    grown = planned is not None and planned["size"] == "big" and measured["size"] == "small"
+    return planned if grown and task["state"] in _NOT_HANDED_IN else dict(measured)
 
 
 def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:

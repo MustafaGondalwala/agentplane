@@ -7,6 +7,7 @@ import { AgentUsage } from "../components/AgentUsage";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { ageBetween, formatTime } from "../format";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 /** Controller item health that is already broken; any other non-ok value is a warning. */
 const DANGER_HEALTH = new Set([
@@ -77,11 +78,11 @@ export function HealthView({
 
   return (
     <div class="stack">
-      <h1 class="page-title">{projectName} · Health</h1>
-      <p class="lede">
-        Controller table from project health: declared status, observed activity, listener, current tool,
-        inbox count, and the items the controller says need attention. Open alerts only (E1).
-      </p>
+      <PageHeader
+        title="Health"
+        sentence="This shows what each agent is doing and what needs attention."
+        hint="A quiet agent may need a nudge on Listeners."
+      />
       {model?.lease ? (
         <p class="muted">
           Lease held by {model.lease.owner} until {formatTime(model.lease.expires_at)}.
