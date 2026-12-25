@@ -492,7 +492,7 @@ def _signs(
     def present(row: Mapping[str, Any]) -> bool:
         observed = seen.get(str(row["agent_id"]), {})
         activity = observed.get("observed_activity")
-        if observed.get("listener") == "up" or activity == "active":
+        if observed.get("agent_status") in ("working", "waiting"):
             return True
         if row.get("tier") == "master" and activity == "quiet":
             return True

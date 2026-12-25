@@ -38,7 +38,7 @@ Channels whose direct events wake a listening agent (`WAKE_CHANNELS`): `ask`, `o
 | `summary` | short text | feed line |
 | `payload` | object, kind-specific | details only |
 
-Event kinds already seen on the board (examples the UI must handle): `goal.created`, `goal.progress`, `task.assigned`, `task.done`, `gate.approved`, `ask.new`, `ask.reply`, `ask.closed`, `order.new`, `order.closed`, `alert.stuck.deaf`, `knowledge.candidate`.
+Event kinds already seen on the board (examples the UI must handle): `goal.created`, `goal.progress`, `task.assigned`, `task.done`, `gate.approved`, `ask.new`, `ask.reply`, `ask.closed`, `order.new`, `order.closed`, `alert.stuck.deaf`, `agent.stuck.summary` (one line for the quiet agents that block nobody), `knowledge.candidate`.
 
 Kinds the new pages need that are **not** seen yet (to confirm with ap-core):
 
@@ -100,6 +100,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status (idle | busy | blocked; set by the agent, proposed), observed_state (active | quiet | offline; derived by the monitor, proposed), mismatch_text (text or null), heavy_job: bool (local-ml lease; a badge, not a status), inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
 - Monitor-to-`observed_state` mapping (proposed): monitor `busy`, `in_tool` -> `active`; `idle`, `stale` -> `quiet` (`stale` also triggers the `stale` rule violation); `offline`, `unknown` -> `offline`.
 - `summary`: `{violations, quarantined, last_reconcile_at, stale: bool}`
+- `agent_status` (`working` | `waiting` | `not reachable` | `gone`): on each agent row of the status and health answers. It is the one status a screen shows (ADR 0004); `observed_state` stays as data.
 - Refresh: `listener.*`, `tool.*`, `agent.status_changed`, `ask.*`, `ticket.*`, `controller.reconciled` (every 10 s).
 - Sort fixed by the server (violations, then agent id). The UI does not reorder rows while one is expanded.
 

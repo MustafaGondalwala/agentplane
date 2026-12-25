@@ -82,7 +82,7 @@ def test_the_agent_list_stays_short_and_names_the_live_master(
     out = _run(repo, capsys, "agent", "list")
 
     assert len(out) < 2000
-    assert out.splitlines()[1].startswith("lead coding master")
+    assert out.splitlines()[1].startswith("lead coding master working")
     assert "more not shown" in out
     assert len(json.loads(_run(repo, capsys, "--json", "agent", "list"))["result"]) == 51
 

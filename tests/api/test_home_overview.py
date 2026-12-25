@@ -79,6 +79,8 @@ def test_home_lists_the_waiting_gate_and_the_task_in_progress(tmp_path: Path) ->
     assert demo["pending_gates"] == 1
     assert demo["agents_total"] == 1
     assert demo["listeners_total"] == 1
+    # It joined just now, so it counts as working though it never set a status.
+    assert demo["agents_active"] == 1
 
     [gate] = body["attention"]
     assert gate["kind"] == "gate"

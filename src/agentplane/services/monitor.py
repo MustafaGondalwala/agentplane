@@ -17,6 +17,7 @@ from typing import Any
 
 from agentplane.domain.agents import OLD_AFTER
 from agentplane.domain.monitor import (
+    ALARM_SUMMARY_MINUTES,
     FIELDS,
     FYI_RETENTION_DAYS,
     INBOX_RULES,
@@ -24,6 +25,8 @@ from agentplane.domain.monitor import (
     RAW_RETENTION_DAYS,
     ROLLUP_RETENTION_DAYS,
     STATE_FOR,
+    SUMMARISED_RULES,
+    agent_status,
     listening,
     personal_items,
     recently_active,
@@ -38,6 +41,7 @@ from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import monitor as repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
+from agentplane.storage.repositories.workflow import tasks_for_agent_sync
 
 __all__ = [
     "activity_dir",
@@ -290,6 +294,41 @@ def _active_now(presence: Mapping[str, Any] | None, last_seen: str | None, now: 
     return recently_active(_age_min(last_event, now), _age_min(last_seen, now))
 
 
+def _status(
+    presence: Mapping[str, Any] | None,
+    health: Mapping[str, Any],
+    last_seen: str | None,
+    *,
+    stale_m: float,
+    now: datetime,
+) -> str:
+    """The one status of an agent (``domain.monitor.agent_status``)."""
+    state = str((presence or {}).get("state") or "unknown")
+    last_event = (presence or {}).get("last_event_at")
+    event_age = _age_min(last_event, now)
+    seen_age = _age_min(last_seen, now)
+    ended = state == "offline" and event_age <= seen_age
+    if state in ("busy", "in_tool") and event_age >= stale_m:
+        state = "stale"
+    return agent_status(
+        state=state,
+        listener_up=_listener(health, now) == "up",
+        listening_now=health.get("health") == "up",
+        active_age_min=min(event_age, seen_age),
+        ended=ended,
+    )
+
+
+def _blocks_someone(conn: sqlite3.Connection, agent_id: str) -> bool:
+    """True when someone waits for it: a question to answer, or a verdict it owes."""
+    if any(
+        item.get("action") == "reply" and item.get("kind") in ("ask", "order")
+        for item in talk.inbox_items(conn, agent_id)
+    ):
+        return True
+    return any(task["state"] == "in_review" for task in tasks_for_agent_sync(conn, agent_id))
+
+
 def _unheard(
     conn: sqlite3.Connection,
     agent_id: str,
@@ -409,6 +448,10 @@ def _conditions(
         if listener == "up" or recent:
             listeners_up.add(aid)
         down_since = l_state.get("down_since")
+        # A gone agent that blocks nobody is not worth an alarm.
+        status_now = _status(p, l_state, agents[aid]["last_seen"], stale_m=stale_m, now=now)
+        if status_now == "gone" and not _blocks_someone(conn, aid):
+            continue
         # tkt_11df7bb9a9: never alert the master address about itself.
         if (
             listener != "up"
@@ -424,7 +467,10 @@ def _conditions(
                 now=now,
             )
         ):
-            hits[(aid, "deaf")] = f"listener {listener} >= {int(deaf_m)}m with unhandled inbox"
+            hits[(aid, "deaf")] = (
+                f"listener {listener} >= {int(max(deaf_m, LISTENING_WINDOW_MINUTES))}m "
+                "with unhandled inbox"
+            )
 
         last = p["last_event_at"] if p else agents[aid]["last_seen"]
         # An agent with no open work that went quiet has simply finished; do not flag it.
@@ -490,7 +536,13 @@ def _evaluate(
                 kind=f"agent.stuck.{rule}",
                 summary=f"{aid}: {rule} ({detail})",
                 now=now_iso,
-                payload={"agent_id": aid, "rule": rule, "detail": detail},
+                payload={
+                    "agent_id": aid,
+                    "rule": rule,
+                    "detail": detail,
+                    # Recorded, but the summary wakes the master, not this event.
+                    "summarised": rule in SUMMARISED_RULES and not _blocks_someone(conn, aid),
+                },
             )
         opened.append(f"{aid}:{rule}")
 
@@ -507,7 +559,40 @@ def _evaluate(
             repo.clear_alert(conn, row_id, cleared_at=now_iso)
             cleared.append(f"{aid}:{rule}")
 
+    _summarise(conn, now, master)
     return opened, cleared
+
+
+_SUMMARY_AT = "monitor.alarm_summary_at"
+
+
+def _summarise(conn: sqlite3.Connection, now: datetime, master: str) -> None:
+    """Wake the master once for the quiet agents reported since the last summary."""
+    last = parse_iso(settings_repo.get_setting(conn, _SUMMARY_AT))
+    if last and (now - last).total_seconds() / 60.0 < ALARM_SUMMARY_MINUTES:
+        return
+    quiet = [
+        (str(row["agent_id"]), str(row["rule"]))
+        for row in repo.open_alerts(conn)
+        if row["rule"] in SUMMARISED_RULES
+        and row["agent_id"] != master
+        and (last is None or (parse_iso(row["opened_at"]) or now) > last)
+        and not _blocks_someone(conn, str(row["agent_id"]))
+    ]
+    if not quiet:
+        return
+    names = ", ".join(f"{aid} ({rule})" for aid, rule in quiet)
+    bus.publish(
+        conn,
+        channel="alert",
+        from_agent="agentplane",
+        to_agent=master,
+        kind="agent.stuck.summary",
+        summary=f"{len(quiet)} quiet: {names}",
+        now=now.isoformat(),
+        payload={"agents": [aid for aid, _ in quiet]},
+    )
+    settings_repo.set_setting(conn, _SUMMARY_AT, now.isoformat(), now=now.isoformat())
 
 
 def _retention(conn: sqlite3.Connection, adir: Path, now: datetime) -> None:
@@ -700,6 +785,13 @@ def status(
                     "runtime": p.get("runtime") or a.get("runtime"),
                     "declared_status": a.get("status"),
                     "observed_activity": observed,
+                    "agent_status": _status(
+                        p or None,
+                        l_health.state(aid),
+                        a.get("last_seen"),
+                        stale_m=stale_m,
+                        now=now,
+                    ),
                     "heavy_job": aid in local_ml,
                     "state": p_state,
                     "state_since": p.get("state_since"),
@@ -727,7 +819,7 @@ def format_status(st: Mapping[str, Any], *, show_all: bool = False) -> str:
         heavy = " [heavy]" if a.get("heavy_job") else ""
         alert = f" ALERT={','.join(a['alerts'])}" if a["alerts"] else ""
         lines.append(
-            f"  {a['agent_id']:<28} {a['observed_activity']:<8} ({a['state']:<13}) "
+            f"  {a['agent_id']:<28} {a['agent_status']:<13} ({a['state']:<13}) "
             f"listener={a['listener']:<5} inbox={a['inbox']:<2} "
             f"tools1h={a.get('tools_1h', 0):<4} last={str(a.get('last_event_at') or '-')[11:16]}"
             f"{heavy}{tool}{alert}"

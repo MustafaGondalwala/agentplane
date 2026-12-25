@@ -114,6 +114,7 @@ from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import (
     bus,
     controller,
+    delivery,
     handover,
     monitor,
     roster,
@@ -349,7 +350,10 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
         try:
             with read_connection(sdir) as conn:
                 rows = agents_repo.list_agents(conn)
-            return render.agent_list(rows, live_agent_ids(rows, sdir, FileListenerHealth(sdir)))
+            health = FileListenerHealth(sdir)
+            seen = monitor.status(state_dir=sdir, listener_health=health)["agents"]
+            statuses = {str(row["agent_id"]): str(row["agent_status"]) for row in seen}
+            return render.agent_list(rows, live_agent_ids(rows, sdir, health), statuses)
         except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
             log.debug("agent list from the answer, the database could not be read: %s", exc)
     live = {
@@ -396,7 +400,11 @@ def _emit_hook(runtime: str, result: Mapping[str, Any]) -> None:
         for key in ("additional_context", "followup_message")
         if isinstance(value := result.get(key), str) and value
     }
-    if runtime != "claude":
+    after_tool = result.get("post_tool_context")
+    if runtime == "claude" and isinstance(after_tool, str):
+        wrapped = {"hookEventName": "PostToolUse", "additionalContext": after_tool}
+        sys.stdout.write(json.dumps({"hookSpecificOutput": wrapped}) + "\n")
+    elif runtime != "claude":
         sys.stdout.write(json.dumps(native, ensure_ascii=False) + "\n")
     elif "additional_context" in native:
         sys.stdout.write(native["additional_context"])
@@ -1275,7 +1283,11 @@ def _run_command(
 
     if cmd == "hook":
         raw = sys.stdin.read().strip()
-        payload = json.loads(raw) if raw else {}
+        try:
+            payload = json.loads(raw) if raw else {}
+        except ValueError:
+            log.debug("hook input is not JSON; nothing recorded")
+            return 0, {"recorded": False}, resolved
         if not isinstance(payload, dict):
             payload = {}
         ok = handle_hook(args.runtime, args.event, payload, state_dir=sdir, clock=clock)
@@ -1299,6 +1311,10 @@ def _run_command(
                 hook_out["additional_context"] = start_pack.text
             elif hint := _bind_hint(args.runtime, _session_id(payload), sdir):
                 hook_out["additional_context"] = hint
+        if mapped == "post_tool" and args.runtime == "claude":
+            notice = delivery.notice(sdir, _session_id(payload), clock=clock)
+            if notice:
+                hook_out["post_tool_context"] = notice
         if mapped == "stop":
             hook_out["reminder"] = _STOP_REMINDER
             if args.runtime == "cursor":

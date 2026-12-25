@@ -178,7 +178,7 @@ def project_overview(
         "readable": True,
         "open_tasks": len(open_tasks),
         "pending_gates": len(gates),
-        "agents_active": sum(1 for a in agents if a.get("observed_activity") == "active"),
+        "agents_active": sum(1 for a in agents if a.get("agent_status") == "working"),
         "agents_total": len(agents),
         "agents_hidden": len(everyone) - len(agents),
         "listeners_up": sum(1 for a in agents if a.get("listener") == "up"),

@@ -119,13 +119,23 @@ describe("read-model normalisation", () => {
       health: {
         generated_at: "2026-12-12T06:00:00Z",
         lease: null,
-        agents: [{ agent_id: "ap-ux", declared_status: "busy", observed_activity: "active", listener: "up", inbox: 1 }],
+        agents: [
+          {
+            agent_id: "ap-ux",
+            declared_status: "busy",
+            observed_activity: "active",
+            agent_status: "working",
+            listener: "up",
+            inbox: 1,
+          },
+        ],
         items: [{ item_id: "ask_1", kind: "thread", owner: "ap-ux", health: "overdue_eta", eta_at: "2026-12-12T05:00:00Z" }],
         alerts: [{ id: "a1", agent_id: "ap-ux", rule: "deaf", detail: "down", opened_at: "2026-12-12T05:01:00Z" }],
       },
     });
     expect(wrapped.project.id).toBe("core");
     expect(wrapped.agents[0]?.inbox).toBe(1);
+    expect(wrapped.agents[0]?.agent_status).toBe("working");
     expect(wrapped.items[0]?.health).toBe("overdue_eta");
     expect(wrapped.alerts[0]?.rule).toBe("deaf");
 
@@ -998,7 +1008,7 @@ describe("Home with the API's overview", () => {
     expect(el.textContent).not.toContain("No attention list was returned");
     expect(el.textContent).not.toContain("were not included");
     expect(el.textContent).toContain("Coordination");
-    expect(el.textContent).toContain("Agents active 1");
+    expect(el.textContent).toContain("Agents working 1");
   });
 
   it("says plainly when nothing is in progress", () => {
