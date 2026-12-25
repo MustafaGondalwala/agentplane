@@ -50,6 +50,8 @@ __all__ = [
     "file_reference",
     "fold_jsonl",
     "match_contract",
+    "parse_lesson",
+    "parse_line_ref",
     "rel_path",
     "validate_entry",
     "validate_report",
@@ -69,6 +71,10 @@ _RECORD_ID_RE = re.compile(
     r"(?:(?:tkt|cnc|ask|ord|order|task|plan|gate|goal|msg|know)_)?[0-9a-f]{7,40}"
 )
 _TITLE_MAX: Final = 200
+_LESSON_RE = re.compile(r"\s*(?P<title>WHEN .+? DO .+?) (?P<summary>BECAUSE .+?)\s*")
+# The words of the printed template, or a part that is nothing but a "<...>".
+_UNFILLED_RE = re.compile(r"<(?:what|why)>|(?:WHEN|DO|BECAUSE) <[^<>]*>(?= DO | BECAUSE |$)")
+_AT_RE = re.compile(r"(?P<path>.+?):(?P<start>[1-9][0-9]{0,8})(?:-(?P<end>[1-9][0-9]{0,8}))?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +408,39 @@ def file_reference(ref: str) -> str | None:
     if not path or any(char.isspace() for char in path) or _RECORD_ID_RE.fullmatch(path):
         return None
     return path
+
+
+def parse_lesson(text: str) -> tuple[str, str]:
+    """``(title, summary)`` of ``WHEN ... DO ... BECAUSE ...``, else ``KnowledgeError``."""
+    found = _LESSON_RE.fullmatch(" ".join(str(text or "").split()))
+    if found is None:
+        raise KnowledgeError('a lesson reads "WHEN <what> DO <what> BECAUSE <why>"')
+    title, summary = found["title"], found["summary"]
+    if any("\ud800" <= char <= "\udfff" for char in title + summary):
+        # JSON over REST can carry one; it could not be written to the file.
+        raise KnowledgeError("the lesson holds characters that are not valid text")
+    if _UNFILLED_RE.search(f"{title} {summary}"):
+        raise KnowledgeError("the lesson still holds a <...> of the template; write it out")
+    if len(title) > _TITLE_MAX:
+        raise KnowledgeError(f"WHEN and DO together must be at most {_TITLE_MAX} characters")
+    if len(summary) > SUMMARY_MAX:
+        raise KnowledgeError(f"BECAUSE must be at most {SUMMARY_MAX} characters")
+    return title, summary
+
+
+def parse_line_ref(ref: str) -> tuple[str, int, int]:
+    """``(path, first, last)`` of ``file:line`` or ``file:first-last`` inside the repository."""
+    found = _AT_RE.fullmatch(str(ref or "").strip())
+    if found is None:
+        raise KnowledgeError("--at is file:line or file:first-last")
+    path, error = _repo_path(found["path"], "--at")
+    if path is None or error:
+        raise KnowledgeError(error or "--at names no file")
+    start = int(found["start"])
+    end = int(found["end"] or start)
+    if end < start:
+        raise KnowledgeError("--at ends before it starts")
+    return path, start, end
 
 
 def automatic_candidate(

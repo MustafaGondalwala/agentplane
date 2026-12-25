@@ -135,6 +135,20 @@ agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary 
 agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --head <sha> --summary "Ran the tests"
 ```
 
+A reviewer can propose one lesson with a pass, so that another task does not repeat the mistake. When the
+task was sent back before, the reviewer's `next:` line shows why. Nothing is proposed without the option.
+
+```sh
+agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary "Reviewed" \
+  --lesson "WHEN you change a guard DO try the bypass BECAUSE QA tries it first" --at src/guard.py:10-14
+```
+
+The lesson becomes a proposal in `.agentplane/knowledge/candidates.jsonl`, not a kept lesson: no agent
+sees it until the master keeps it after its checks. `--at` names lines of the reviewed commit, or of the
+checkout when it has no such file there; the proposal carries the hash of those lines, so a later check sees
+whether they changed. A lesson with the same `WHEN ... DO` as a kept lesson or a waiting proposal is not
+added again; the verdict is still recorded.
+
 When non-closed pull requests with a `head_sha` are linked, `submit-qa` requires `--head` to match the linked head (exact or unambiguous >=7-character prefix, which is stored as the full linked head).
 
 A pull request can also be linked after the QA test. A pass recorded with `--head` for that commit is then
