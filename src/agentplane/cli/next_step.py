@@ -18,6 +18,7 @@ from typing import Any
 
 from agentplane.domain.gates import SHARED_FILES
 from agentplane.domain.pulls import ci_is_required, gate2_blockers, is_stale
+from agentplane.domain.talk import HUMAN
 from agentplane.services import talk
 from agentplane.services.roles import (
     is_moderator,
@@ -162,7 +163,8 @@ def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
     reviewed_at, review = _sent_back(conn, task_id)
     gate = _last_gate(conn, task_id)
     human = ""
-    if gate and gate["status"] != "approved":
+    # A gate the plane closed, after a late fail or a newer plan, is not the human's word.
+    if gate and gate["status"] != "approved" and gate["decided_by"] == HUMAN:
         note = _sentence(_clean(gate["decision_note"]))
         if gate["gate_type"] != "plan_approval":
             human = f"The human asked for changes: {_quoted(note)}."
@@ -174,7 +176,7 @@ def _start_of_work(conn: sqlite3.Connection, task_id: str) -> str:
     if not review:
         return human or "Gate 1 is approved."
     # A failed verdict stays open until the next submit-work, whatever the human decides.
-    if gate and str(gate["decided_at"]) >= reviewed_at:
+    if gate and gate["decided_by"] == HUMAN and str(gate["decided_at"]) >= reviewed_at:
         return f"{human or 'Gate 1 is approved.'} Still open from {review}."
     return f"Sent back by {review}."
 

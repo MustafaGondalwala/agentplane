@@ -48,6 +48,10 @@ _UNFILLED = (
     "<what is not included>",
     "<risk, and how to undo it>",
 )
+# A list item or a summary that is only one of these was never filled in.
+_UNFILLED_ITEMS = frozenset({"<step>", "<file>", "<file2>", "<check>", "<summary>"})
+# Roles whose work may be documents only; every other role builds.
+NON_BUILDING_ROLES = frozenset({"master", "qa", "review", "research", "coordination", "docs"})
 # How the warning about a file of another open plan begins.
 SHARED_FILES = "also in the open plan of"
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
@@ -506,12 +510,18 @@ def validate_plan(
     elif code_task and not no_code_changes and _only_docs(files_to_touch):
         errors.append(
             "files_to_touch lists only change notes or docs; name every code and test file, "
-            "or set no_code_changes=true for a documentation plan"
+            "or pass --no-code-changes for a documentation plan"
         )
     elif files_to_touch or no_code_changes:
         checks_passed += 1
     else:
-        errors.append("files_to_touch must list target paths (or set no_code_changes=true)")
+        errors.append("files_to_touch must list target paths (or pass --no-code-changes)")
+
+    for name in ("summary", "steps", "inputs", "outputs", "test_plan", "files_to_touch"):
+        value = plan.get(name)
+        items = value if isinstance(value, list) else [value]
+        if any(isinstance(item, str) and item.strip() in _UNFILLED_ITEMS for item in items):
+            errors.append(f"{name} still holds a word of the template; write what it stands for")
 
     lock_conflicts: list[dict[str, str]] = []
     for fpath in files_to_touch:

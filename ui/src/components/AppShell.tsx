@@ -4,17 +4,20 @@ import { useLocation } from "preact-iso";
 import { subscribeConnection } from "../api/useRead";
 import { formatTime, projectHref } from "../format";
 import { ConnectionIndicator, type ConnectionState } from "./ConnectionIndicator";
+import { Icon, type IconName } from "./Icon";
 
-const NAV = [
-  ["gates", "Gate centre"],
-  ["tasks", "Board"],
-  ["talk", "Talk"],
-  ["tickets", "Tickets"],
-  ["knowledge", "Knowledge"],
-  ["health", "Health"],
-  ["listeners", "Listeners"],
-  ["join", "Join"],
-] as const;
+/** The five pages of the menu. A page with more than one section shows them as tabs. */
+const NAV: ReadonlyArray<{
+  id: IconName;
+  label: string;
+  tabs: ReadonlyArray<readonly [section: string, label: string]>;
+}> = [
+  { id: "home", label: "Home", tabs: [["", "Home"]] },
+  { id: "tasks", label: "Tasks", tabs: [["tasks", "Tasks"], ["tickets", "Problems"]] },
+  { id: "agents", label: "Agents", tabs: [["health", "Health"], ["listeners", "Listeners"], ["join", "Join"]] },
+  { id: "lessons", label: "Lessons", tabs: [["knowledge", "Lessons"]] },
+  { id: "messages", label: "Messages", tabs: [["talk", "Messages"]] },
+];
 
 export function AppShell({
   page,
@@ -48,6 +51,13 @@ export function AppShell({
   const options = projects.filter((project) => project.id !== projectId);
   const shownName = namePending ? "Loading project name…" : projectId ? projectName : "All projects";
 
+  // With no project chosen, the other pages open for the first one; the header then names it.
+  const target = projectId ?? projects[0]?.id ?? null;
+  const active =
+    section === null && page === "Home"
+      ? NAV[0]
+      : NAV.find((item) => section !== null && item.tabs.some(([id]) => id === section));
+
   return (
     <>
       <header class="shell-header">
@@ -55,13 +65,11 @@ export function AppShell({
           <a class="shell-brand" href="/">
             agentplane
           </a>
-          <p class="shell-project">
-            <span>Project</span>
+          <label class="shell-switch">
+            <span class="muted">Project:</span>
             <strong class="shell-project-name">{shownName}</strong>
             {projectId ? <span class="mono shell-project-id">{projectId}</span> : null}
-          </p>
-          <label class="shell-switch">
-            <span class="muted">Switch</span>
+            <Icon name="chevron" />
             <select
               aria-label="Switch project"
               value={projectId ?? ""}
@@ -71,7 +79,7 @@ export function AppShell({
                   route("/");
                   return;
                 }
-                route(projectHref(next, section ?? "gates"));
+                route(projectHref(next, section ?? ""));
               }}
             >
               <option value="">All projects</option>
@@ -87,33 +95,60 @@ export function AppShell({
             state={connection}
             {...(lastSeen ? { lastSeen } : {})}
           />
-          {projectId ? (
-            <a
-              class={section === "search" ? "shell-header-link is-current" : "shell-header-link"}
-              href={projectHref(projectId, "search")}
-              {...(section === "search" ? { "aria-current": "page" as const } : {})}
-            >
-              Search
-            </a>
-          ) : null}
         </div>
       </header>
       <div class="shell-layout">
-        {projectId ? (
-          <nav class="shell-side" aria-label="Project">
-            {NAV.map(([id, label]) => (
+        <nav class="shell-side" aria-label="Pages">
+          {NAV.map((item) => {
+            const current = item === active;
+            const first = item.tabs[0]?.[0] ?? "";
+            const href =
+              item.id === "home"
+                ? projectId
+                  ? projectHref(projectId, "")
+                  : "/"
+                : target
+                  ? projectHref(target, first)
+                  : null;
+            const inner = (
+              <>
+                <Icon name={item.id} />
+                {item.label}
+              </>
+            );
+            return href ? (
               <a
-                key={id}
-                class={section === id ? "shell-nav-link is-current" : "shell-nav-link"}
-                href={projectHref(projectId, id)}
-                {...(section === id ? { "aria-current": "page" as const } : {})}
+                key={item.id}
+                class={current ? "shell-nav-link is-current" : "shell-nav-link"}
+                href={href}
+                {...(current ? { "aria-current": "page" as const } : {})}
               >
-                {label}
+                {inner}
               </a>
-            ))}
-          </nav>
-        ) : null}
-        <main class="shell-main">{children}</main>
+            ) : (
+              <span key={item.id} class="shell-nav-link is-off">
+                {inner}
+              </span>
+            );
+          })}
+        </nav>
+        <main class="shell-main">
+          {projectId && active && active.tabs.length > 1 ? (
+            <nav class="tabs" aria-label={active.label}>
+              {active.tabs.map(([id, label]) => (
+                <a
+                  key={id}
+                  class={section === id ? "tab is-current" : "tab"}
+                  href={projectHref(projectId, id)}
+                  {...(section === id ? { "aria-current": "page" as const } : {})}
+                >
+                  {label}
+                </a>
+              ))}
+            </nav>
+          ) : null}
+          {children}
+        </main>
       </div>
     </>
   );
