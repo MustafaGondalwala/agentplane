@@ -448,6 +448,33 @@ export interface TaskUsage {
   output: number | null;
 }
 
+export interface HandIn {
+  summary: string;
+  by: string;
+  at: string | null;
+  changed_files: string[];
+  test_summary: string;
+  commit: string;
+}
+
+/** The newest review or test of the handed-in work; an empty verdict means not yet. */
+export interface WorkCheck {
+  verdict: string;
+  by: string;
+  at: string | null;
+  note: string;
+  /** It passed work that changed afterwards. */
+  older: boolean;
+  /** The agent that has to give it; empty when nobody is named. */
+  who: string;
+}
+
+export interface Delivered {
+  hand_in: HandIn | null;
+  review: WorkCheck;
+  test: WorkCheck;
+}
+
 export interface TaskDetail extends ReadMeta {
   usage: TaskUsage | null;
   task: TaskCard;
@@ -461,6 +488,7 @@ export interface TaskDetail extends ReadMeta {
   size: WorkSize | null;
   reviews: ReviewRecord[];
   earlier_work: EarlierWork[];
+  delivered: Delivered | null;
 }
 
 export type PrState = "draft" | "ready" | "merged" | "closed";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeTaskDetail } from "../api/normalize";
-import { blocked, currentPlan, lessonText, planChanges, turnSentence } from "./task";
+import { blocked, currentPlan, lessonText, planChanges, sentBackBy, turnSentence } from "./task";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 
@@ -71,6 +71,23 @@ describe("task model", () => {
     expect(turnSentence(normalizeTaskDetail({ task: { task_id: "t", state: "planning", assignee: "dev-1" } }), false)).toBe(
       "Waiting for dev-1 to send a plan.",
     );
+  });
+
+  it("says who sent the work back", () => {
+    const back = (test: string, review: string, decidedAt = "2026-12-25T09:00:00Z") =>
+      normalizeTaskDetail({
+        task: {
+          task_id: "task_1",
+          state: "in_progress",
+          assignee: "maker",
+          delivered: { hand_in: { summary: "s", at: "2026-12-25T10:00:00Z" }, test: { verdict: test }, review: { verdict: review } },
+        },
+        decisions: [{ gate: 2, decision: "changes_requested", decided_by: "human", at: decidedAt }],
+      });
+    expect(sentBackBy(back("fail", "pass"))).toBe("tester");
+    expect(turnSentence(back("", "changes_requested"), false)).toBe("The reviewer sent it back. maker is fixing it.");
+    expect(turnSentence(back("pass", "pass", "2026-12-25T11:00:00Z"), false)).toBe("You asked for changes. maker is fixing it.");
+    expect(sentBackBy(back("pass", "pass"))).toBeNull();
   });
 
   it("says why approval is blocked and who acts", () => {

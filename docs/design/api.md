@@ -31,6 +31,8 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 
 `POST …/tasks/{id}/actions/submit-review` takes `{reviewer, kind, verdict, summary}`, and with a passing `code_review` the optional pair `lesson` and `at`, which adds one proposed lesson (`lesson_proposed` in the result); the master keeps it later. For `qa_test` the reviewer must be the task's `qa_agent`, or the project's `qa_agent` when the task names none. For `code_review` it must be the task's `reviewer` when one is set. Either way it must be a registered agent and not the assignee, or the human from a browser session; anything else is `403 forbidden`.
 
+`GET …/tasks/{id}` carries `task.delivered`: `hand_in` (summary, who, when, changed files, test lines, commit, or `null`), and `review` and `test`, each the newest verdict with who has to give it. `older` marks a pass of work that changed afterwards.
+
 ## 2. Authentication
 
 - **CLI, hooks and the MCP shim** send `Authorization: Bearer <token>`. The token is read from the user config file (mode `0600`).
