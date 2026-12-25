@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import json
@@ -14,7 +15,10 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from agentplane.cli.project import load_user_config
+from agentplane.cli.serve import main as serve_main
 from agentplane.cli.serve import port_open, start_detached
 
 
@@ -40,6 +44,11 @@ def _stop(pid: int) -> None:
             return
         time.sleep(0.05)
     os.kill(pid, signal.SIGKILL)
+
+
+def _stop_if_running(pid: int) -> None:
+    with contextlib.suppress(OSError):
+        _stop(pid)
 
 
 def _pair(port: int, code: str) -> int:
@@ -81,7 +90,7 @@ def test_a_running_daemon_says_how_to_get_a_new_link(tmp_path: Path) -> None:
     started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
     try:
         assert started["ok"] is True, started
-        steps = f"kill {started['pid']}, then run in a terminal: agentplane serve --detach"
+        steps = "run in a terminal: agentplane serve --detach --restart"
         # Asked on the default port, as init and a bare ``serve --detach`` may be.
         again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
         assert again["already"] is True
@@ -89,6 +98,90 @@ def test_a_running_daemon_says_how_to_get_a_new_link(tmp_path: Path) -> None:
         assert steps in (tmp_path / "daemon.log").read_text(encoding="utf-8")
     finally:
         _stop(started["pid"])
+
+
+def test_restart_replaces_the_daemon_and_prints_a_new_link(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
+    pids = [started["pid"]]
+    try:
+        terminal = _Terminal()
+        again = start_detached(
+            port=port,
+            config_path=cfg,
+            interval_s=60.0,
+            wait_s=60.0,
+            link_to=terminal,
+            restart=True,
+        )
+        assert again["ok"] is True, again
+        assert again["already"] is False
+        assert again["pid"] != started["pid"]
+        pids.append(again["pid"])
+        match = re.search(r"/pair#(\S+)", terminal.getvalue())
+        assert match is not None, terminal.getvalue()
+        assert _pair(port, match.group(1)) == 200
+    finally:
+        for pid in pids:
+            _stop_if_running(pid)
+
+
+def test_restart_without_a_terminal_leaves_the_daemon_running(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    port = _free_port()
+    started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
+    try:
+        for link_to in (None, io.StringIO()):
+            again = start_detached(port=port, config_path=cfg, link_to=link_to, restart=True)
+            assert again["ok"] is False
+            assert again["pid"] == started["pid"]
+            assert "nothing was stopped" in again["detail"]
+            assert port_open(port)
+    finally:
+        _stop(started["pid"])
+
+
+def test_restart_with_no_daemon_starts_one(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    started = start_detached(
+        port=_free_port(),
+        config_path=cfg,
+        interval_s=60.0,
+        wait_s=60.0,
+        link_to=_Terminal(),
+        restart=True,
+    )
+    try:
+        assert started["ok"] is True, started
+        assert started["already"] is False
+    finally:
+        _stop(started["pid"])
+
+
+def test_restart_stops_nothing_when_the_recorded_pid_does_not_answer(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (tmp_path / "daemon.pid").write_text(f"{other.pid}\n", encoding="utf-8")
+        outcome = start_detached(
+            port=_free_port(), config_path=cfg, link_to=_Terminal(), restart=True
+        )
+        assert outcome["ok"] is False
+        assert "nothing answers" in outcome["detail"]
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+@pytest.mark.parametrize("extra", [[], ["--detach", "--rotate"]], ids=["foreground", "rotate"])
+def test_restart_goes_only_with_detach(
+    tmp_path: Path, extra: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["--restart", "--config", str(tmp_path / "config.toml"), *extra]
+    assert serve_main(argv) == 2
+    assert "--restart goes with --detach" in capsys.readouterr().err
 
 
 def test_start_detached_ignores_an_earlier_daemon_log_banner(tmp_path: Path) -> None:
@@ -100,7 +193,7 @@ def test_start_detached_ignores_an_earlier_daemon_log_banner(tmp_path: Path) -> 
     started = start_detached(port=port, config_path=cfg, interval_s=60.0, wait_s=60.0)
     try:
         assert started["ok"] is True, started
-        steps = f"kill {started['pid']}, then run in a terminal: agentplane serve --detach"
+        steps = "run in a terminal: agentplane serve --detach --restart"
         again = start_detached(port=8766, config_path=cfg, link_to=_Terminal())
         assert again["already"] is True
         assert f"{steps} --port {port} --config {cfg}" in again["detail"]

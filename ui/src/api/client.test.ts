@@ -86,7 +86,7 @@ describe("messages a page shows when the daemon cannot answer", () => {
       status: 401,
     });
     expect(SIGNED_OUT).toContain("You are signed out.");
-    expect(SIGNED_OUT).toContain("agentplane serve --detach");
+    expect(SIGNED_OUT).toContain("agentplane serve --detach --restart");
     expect(SIGNED_OUT).not.toMatch(/kill|daemon\.pid/);
     expect(SIGNED_OUT).not.toContain("\n");
   });

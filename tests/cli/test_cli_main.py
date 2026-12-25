@@ -534,6 +534,8 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     monkeypatch.setattr("agentplane.cli.main.serve_main", _fake_serve)
     assert main(["serve", "--port", "9", "--interval", "4", "--rotate"]) == 0
     assert captured["argv"] == ["--port", "9", "--interval", "4.0", "--rotate"]
+    assert main(["serve", "--detach", "--restart"]) == 0
+    assert captured["argv"] == ["--interval", "10.0", "--detach", "--restart"]
 
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"

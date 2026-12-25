@@ -43,6 +43,8 @@ _NEXT_DETACH = "agentplane serve --detach"
 _WAIT_S = 45.0
 # Extra time after the pidfile appears while build_daemon finishes.
 _PORT_GRACE_S = 30.0
+# How long a restart waits for the old daemon to leave its port, per signal.
+_STOP_WAIT_S = 10.0
 # When the port is open but daemon.log cannot be read or is gone, the banner can never
 # appear in it: report success after this short wait instead of the whole start timeout.
 _LOG_UNREADABLE_WAIT_S = 1.5
@@ -64,18 +66,23 @@ def daemon_log_path(config_path: Path | None) -> Path:
     return daemon_runtime_dir(config_path) / "daemon.log"
 
 
-def _new_link_hint(pid: int, port: int, config_path: Path | None) -> str:
+def _restart_command(port: int, config_path: Path | None) -> str:
+    command = f"{_NEXT_DETACH} --restart"
+    if port != DEFAULT_PORT:
+        command = f"{command} --port {port}"
+    if config_path is not None:
+        command = f"{command} --config {shlex.quote(str(config_path))}"
+    return command
+
+
+def _new_link_hint(port: int, config_path: Path | None) -> str:
     """How to get a dashboard link from a running daemon: restart it from a terminal.
 
     No request can ask the daemon for a code, so an agent with the bearer token
     cannot sign in as the human (ADR-0002 §8).
     """
-    command = _NEXT_DETACH
-    if port != DEFAULT_PORT:
-        command = f"{command} --port {port}"
-    if config_path is not None:
-        command = f"{command} --config {shlex.quote(str(config_path))}"
-    return f"for a new dashboard link: kill {pid}, then run in a terminal: {command}"
+    command = _restart_command(port, config_path)
+    return f"for a new dashboard link, run in a terminal: {command}"
 
 
 def port_open(port: int) -> bool:
@@ -132,6 +139,35 @@ def read_daemon_pid(config_path: Path | None) -> int | None:
     return pid
 
 
+def _stop_for_restart(
+    pid: int, port: int, config_path: Path | None, link_to: TextIO | None
+) -> str | None:
+    """Stop the recorded daemon. Return why it was left alone, or None once it is gone."""
+    command = _restart_command(port, config_path)
+    if link_to is None or not link_to.isatty():
+        # Without a terminal the new daemon prints no link: the human would lose the old one.
+        return (
+            f"nothing was stopped: --restart shows the new link only in a terminal. "
+            f"next: run in a terminal: {command}"
+        )
+    if not port_open(port):
+        # The pid may now belong to another program.
+        return (
+            f"nothing was stopped: pid {pid} is recorded but nothing answers on port {port}. "
+            f"If that pid is not agentplane, remove {daemon_pid_path(config_path)}"
+        )
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signum)
+        deadline = time.monotonic() + _STOP_WAIT_S
+        while time.monotonic() < deadline:
+            if not port_open(port):
+                daemon_pid_path(config_path).unlink(missing_ok=True)
+                return None
+            time.sleep(0.05)
+    return f"pid {pid} still answers on port {port}; no new daemon was started"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for ``agentplane serve``."""
     parser = argparse.ArgumentParser(
@@ -163,6 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start the daemon in the background (pidfile and log under the config directory).",
     )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="With --detach, from a terminal: restart the daemon and print a new dashboard link.",
+    )
     parser.add_argument("--detach-child", action="store_true", help=argparse.SUPPRESS)
     return parser
 
@@ -175,6 +216,7 @@ def start_detached(
     rotate: bool = False,
     wait_s: float = _WAIT_S,
     link_to: TextIO | None = None,
+    restart: bool = False,
 ) -> dict[str, Any]:
     """Start one background daemon, or report the one already recorded in the pidfile.
 
@@ -182,12 +224,26 @@ def start_detached(
 
     When ``link_to`` is a terminal, a new daemon's one-time dashboard link is written
     there. The code reaches the daemon over a pipe, never through a file (ADR-0002 §8).
+
+    ``restart`` stops the recorded daemon first, and only when the new link can be shown.
     """
     existing = read_daemon_pid(config_path)
     if existing is not None:
         # The running daemon records its port, which may not be the one asked for.
         running = int(load_user_config(config_path)["daemon"].get("port") or port)
-        hint = _new_link_hint(existing, running, config_path)
+        if restart:
+            refused = _stop_for_restart(existing, running, config_path, link_to)
+            if refused is not None:
+                return {
+                    "ok": False,
+                    "already": True,
+                    "pid": existing,
+                    "detail": refused,
+                    "next": _restart_command(running, config_path),
+                }
+            existing = None
+    if existing is not None:
+        hint = _new_link_hint(running, config_path)
         return {
             "ok": True,
             "already": True,
@@ -308,7 +364,7 @@ def _serve_foreground(
     else:
         lines.append("Dashboard link not written: stdout is not a terminal.")
         if not pair_code:
-            lines.append(_new_link_hint(os.getpid(), runtime.port, args.config))
+            lines.append(_new_link_hint(runtime.port, args.config))
     sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
 
@@ -480,6 +536,9 @@ def _run(args: argparse.Namespace) -> int:
         args.port = configured_port(args.config)
     if args.detach_child:
         return _serve_child(args)
+    if args.restart and (args.rotate or not args.detach):
+        sys.stderr.write("--restart goes with --detach and without --rotate\n")
+        return 2
     if args.rotate and (read_daemon_pid(args.config) is not None or port_open(args.port)):
         # A second daemon cannot start here. The running one re-reads the token.
         ensure_bearer_token(args.config, rotate=True)
@@ -495,6 +554,7 @@ def _run(args: argparse.Namespace) -> int:
             interval_s=args.interval,
             rotate=args.rotate,
             link_to=sys.stdout,
+            restart=args.restart,
         )
         stream = sys.stdout if outcome["ok"] else sys.stderr
         stream.write(str(outcome["detail"]) + "\n")

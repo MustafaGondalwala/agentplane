@@ -104,7 +104,7 @@ export const LOAD_NOT_ANSWERED = "The daemon is not answering. Start it again, t
 export const SAVE_NOT_ANSWERED = "The daemon is not answering. Your decision may not have been saved. Reload to check.";
 /** One line for a person who is signed out: the one command that gives a new link. */
 export const SIGNED_OUT =
-  "You are signed out. In a terminal, run agentplane serve --detach, then open the dashboard link it prints.";
+  "You are signed out. In a terminal, run agentplane serve --detach --restart, then open the dashboard link it prints.";
 
 function errorFrom(body: unknown, response: Response): ApiClientError {
   const record = isRecord(body) ? body : {};

@@ -56,7 +56,7 @@ _PAIR_HTML = """<!doctype html>
     window.location.replace("/");
   } else {
     el.textContent = "This link is invalid or has expired. "
-      + "In a terminal, run agentplane serve --detach, then open the link it prints.";
+      + "In a terminal, run agentplane serve --detach --restart, then open the link it prints.";
   }
 })();
 </script>
