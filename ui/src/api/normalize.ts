@@ -211,6 +211,12 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     agents_hidden: numOrNull(row.agents_hidden) ?? 0,
     last_activity_at: strOrNull(row.last_activity_at),
     readable: row.readable !== false,
+    master_permission:
+      row.master_permission === "off" ||
+      row.master_permission === "approve" ||
+      row.master_permission === "approve_and_merge"
+        ? row.master_permission
+        : null,
   };
 }
 

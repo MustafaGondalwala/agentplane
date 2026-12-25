@@ -258,3 +258,18 @@ def test_doctor_lists_masters_and_an_address_without_the_tier(
     text = captured.out + captured.err
     assert "tier master: lead" in text
     assert "agentplane agent grant old --tier master" in text
+
+
+def test_only_a_dashboard_session_raises_the_master_permission(
+    project: _Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _terminal(monkeypatch, attached=True)
+    assert project.cli("settings", "set", "master.permission", "approve") != 0
+    body = {"key": "master.permission", "value": "approve_and_merge"}
+    _forbidden(lambda: project.router.handle("POST", SETTINGS, body=body))
+    assert project.setting("master.permission") == "off"
+
+    assert project.router.handle("POST", SETTINGS, body=body, auth="session").status == 200
+    assert project.setting("master.permission") == "approve_and_merge"
+    assert project.cli("settings", "set", "master.permission", "off") == 0
+    assert project.setting("master.permission") == "off"

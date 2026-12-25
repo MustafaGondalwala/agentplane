@@ -199,7 +199,7 @@ scopes = ["core"]
     (state / "knowledge").mkdir()
     (state / "knowledge" / "entries.jsonl").symlink_to(outside / "entries.jsonl")
 
-    text = pack("a1", module="core", root=repo, state_dir=state).text
+    text = pack("a1", module="core", section="knowledge", root=repo, state_dir=state).text
 
     assert MARKER not in text
     assert "knowledge entries could not be read" in text

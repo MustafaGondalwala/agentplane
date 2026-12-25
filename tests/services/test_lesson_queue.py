@@ -236,3 +236,15 @@ def test_copied_titles_do_not_wait_and_unknown_ids_are_refused(tmp_path: Path) -
         queue.merge("a", into="a", rule="duplicate", **said)
     assert not store.actions_path.exists()
     assert json.loads(store.candidates_path.read_text())["title"] == "a ticket"
+
+
+def test_a_keep_of_a_lesson_that_needs_review_is_logged_as_restore(tmp_path: Path) -> None:
+    repo, store = _project(tmp_path)
+    queue = LessonQueue(store, repo)
+    [entry] = queue.keep(_propose(store), by="boss", rule="useful", reason=WHY)["made"]
+    (repo / "app.py").write_text("changed\n", encoding="utf-8")
+    store.sweep_evidence(repo)
+
+    action = queue.keep(entry, by="boss", rule="useful", reason=WHY, at=["app.py"])
+
+    assert (action["action"], action["target"]) == ("restore", entry)

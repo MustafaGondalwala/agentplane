@@ -3,18 +3,18 @@
 The estimator is ``len(text) // 4``. Anything that does not fit is named
 ``context --<module|role|task> <value> --section <name>``, with the pack's own
 selector so the command reads back the same content; that list is part of the
-text and counts toward the budget. Rules and knowledge keep the whole lines that fit. Rules give way
-first, down to a quarter of the budget, then the active list and knowledge, so
-neither a long rules file nor a large knowledge bank crowds out the other. The
-module briefs are trimmed by line before the overview, and both before the rules
-are dropped, so a small budget keeps the rules and the overview first.
+text and counts toward the budget. Rules keep the whole lines that fit. They give way
+first, down to a quarter of the budget, then the active list, so a long rules file does
+not crowd out the rest. The module briefs are trimmed by line before the overview, and
+both before the rules are dropped, so a small budget keeps the rules and the overview
+first.
 
-The pack stays short and nothing is lost: the active list holds only agents that
-are listening or working, plus a live master, and a long knowledge list is one
-line per entry. ``--section`` prints either one whole. Working is not listening,
-so a recent event or registration counts, and so does unfinished work (a task, a
-review, a ticket, an order in hand) unless both the work and its agent have been
-silent for a day; such a line says since when the agent is silent.
+The pack stays short: the active list holds only agents that are listening or working,
+plus a live master, and ``--section active`` prints it whole. Lesson titles are not in
+the pack; ``--section knowledge`` prints them. Working is not listening, so a recent
+event or registration counts, and so does unfinished work (a task, a review, a ticket,
+an order in hand) unless both the work and its agent have been silent for a day; such a
+line says since when the agent is silent.
 """
 
 from __future__ import annotations
@@ -76,12 +76,11 @@ _DISPLAY: tuple[str, ...] = (
     "handoffs",
     "active",
 )
-_TRIMMABLE: dict[str, str] = {"rules": "lines", "knowledge": "entries", "module": "lines"}
+_TRIMMABLE: dict[str, str] = {"rules": "lines", "module": "lines"}
 _INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 # Up to this many matching entries keep their summary in a pack.
-_FULL_ENTRIES = 5
 # How long unfinished work keeps a silent agent on the list. The event log is read
 # back that far, a page at a time.
 _HELD_WORK = timedelta(hours=24)
@@ -148,11 +147,7 @@ def pack(
         "overview": project_overview(root),
         "search": _search_hint(root, agent),
         "module": _module_body(loaded, modules, kind, value, tasks),
-        "knowledge": _knowledge(
-            root,
-            modules,
-            None if section == "knowledge" else f"--as {shlex.quote(agent)} context {selector}",
-        ),
+        "knowledge": _knowledge(root, modules) if section == "knowledge" else "",
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
         "active": _active(agent, others, _words(others, state_dir, listener_health))
@@ -376,12 +371,11 @@ def _module_body(
     return head
 
 
-def _knowledge(root: Path, modules: Sequence[Module], reread: str | None) -> str:
+def _knowledge(root: Path, modules: Sequence[Module]) -> str:
     """One line per active entry that shares a scope or cites a file of the modules.
 
-    With a ``reread`` command and more than ``_FULL_ENTRIES`` matches, a line is the id,
-    kind and title, under a line naming the command that prints them whole.
-    ``reread`` None always prints them whole.
+    Only ``--section knowledge`` prints them: a pack carries no lessons, which are
+    shown with a plan instead (``services/lessons_shown.py``).
 
     Entries of scope ``general`` reach every pack. With no module selected, every
     active entry is listed, newest first.
@@ -405,7 +399,7 @@ def _knowledge(root: Path, modules: Sequence[Module], reread: str | None) -> str
     lines = text.splitlines()
     scopes = {scope for item in modules for scope in item.scopes} | {"general"}
     patterns = [pattern for item in modules for pattern in item.paths]
-    found: list[tuple[str, str, str]] = []
+    found: list[tuple[str, str]] = []
     for record in records:
         if record.status != "active":
             continue
@@ -424,13 +418,9 @@ def _knowledge(root: Path, modules: Sequence[Module], reread: str | None) -> str
         )
         if cited:
             line += f" (evidence: {', '.join(cited)})"
-        short = f"- {record.record_id} [{record.kind}] {raw.get('title', '')}"
-        found.append((when, " ".join(line.split()), " ".join(short.split())))
+        found.append((when, " ".join(line.split())))
     found.sort(key=lambda item: item[0], reverse=True)
-    if reread is None or len(found) <= _FULL_ENTRIES:
-        return "\n".join(full for _, full, _ in found)
-    head = f"Titles only. Full text: agentplane {reread} --section knowledge"
-    return "\n".join([head, *(short for _, _, short in found)])
+    return "\n".join(line for _, line in found)
 
 
 def _cited(evidence: object) -> list[str]:
@@ -793,7 +783,6 @@ def _fit(bodies: Mapping[str, str], budget: int, selector: str) -> Pack:
     steps = (
         ("rules", _head_lines(parts.get("rules", []), limit // 4)),
         ("active", 0),
-        ("knowledge", 0),
         ("module", 0),
         ("overview", 0),
         ("search", 0),

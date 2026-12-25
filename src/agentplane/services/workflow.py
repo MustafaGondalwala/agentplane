@@ -36,8 +36,9 @@ from agentplane.domain.workflow import (
     TASK_STATES,
     evidence_refusal,
 )
-from agentplane.services import bus, signoff, talk, tickets
+from agentplane.services import bus, signoff, talk, tickets, work_size
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
+from agentplane.services.lessons_shown import lesson_lines
 from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
@@ -780,6 +781,13 @@ class WorkflowEngine:
             code_task=known is not None and known["role"] == "coding",
             **anchors,
         )
+        lessons = lesson_lines(
+            self.state_dir.resolve().parent,
+            files_to_touch,
+            [summary, steps, test_plan, risks or [], parts_map],
+        )
+        if lessons:
+            validation["lessons"] = lessons
         now = self._now()
         pid = new_id("plan")
 
@@ -1215,12 +1223,14 @@ class WorkflowEngine:
         )
         # Recorded for the handover: the board otherwise knows no branch or commit of a task.
         branch, commit = head_of(checked) if checked else submitted_head(self.state_dir, author)
-        handed_in = {
+        handed_in: dict[str, Any] = {
             "changed_files": changed_files or [],
             "test_summary": test_summary,
             "branch": branch,
             "commit": commit,
         }
+        size = work_size.of_change(self.state_dir, task_id, checked)
+        handed_in["size"] = size
         now = self._now()
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1294,7 +1304,11 @@ class WorkflowEngine:
                     parent_agent=None,
                     now=now,
                 )
-            result: dict[str, Any] = {"task": repo.get_task(conn, task_id), "event": ev_rev}
+            result: dict[str, Any] = {
+                "task": repo.get_task(conn, task_id),
+                "event": ev_rev,
+                "size": size,
+            }
             if warning:
                 result["warnings"] = [warning]
         signoff.after_task(
@@ -1656,6 +1670,7 @@ class WorkflowEngine:
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
+            task["size"] = work_size.of_plan(self.state_dir, conn, task["plans"])
             return task
 
     def list_tasks(

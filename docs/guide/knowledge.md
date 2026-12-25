@@ -4,8 +4,8 @@ A lesson cites files of the repository. When what it cites changes, the lesson i
 agents no longer get it. Lines that only moved up or down in their file do not set it aside. A lesson that
 cites a whole file is set aside by any change to that file.
 
-The master, the agent named by the `knowledge_agent` setting, or you can confirm one again after checking that it
-is still true:
+Whoever may decide a lesson (see "Who may decide" below) can confirm one again after checking that it is still
+true:
 
 ```sh
 agentplane knowledge needs-review
@@ -48,3 +48,13 @@ Who may decide:
 
 Every action is recorded in `.agentplane/knowledge/lesson-actions.jsonl` with who, when, the rule and the
 reason. Nothing is rewritten.
+
+## Shown with a plan
+
+`task submit-plan` answers with at most three kept lessons that fit the plan, and the reviewer and the tester see
+the same ones in their `next:` lines. A lesson fits when it is kept, cites a file the plan changes and shares two
+less common words with the plan. Each line names the lesson and says whether an agent or you wrote it. They are
+advice, not rules.
+
+Lesson titles are not part of the start pack. `agentplane --as <agent-id> context --module <name> --section
+knowledge` prints the lessons of a module.

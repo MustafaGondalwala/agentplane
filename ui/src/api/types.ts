@@ -22,6 +22,9 @@ export interface AttentionItem {
   agent_id?: string;
 }
 
+/** What the human lets the master do with small work. */
+export type MasterPermissionLevel = "off" | "approve" | "approve_and_merge";
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -37,6 +40,8 @@ export interface ProjectSummary {
   last_activity_at: string | null;
   // false when the project's database could not be read (not when it has none yet).
   readable?: boolean;
+  // null when the daemon did not say, such as for a project it could not read.
+  master_permission?: MasterPermissionLevel | null;
 }
 
 export interface CoordinationSummary {

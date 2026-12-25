@@ -35,6 +35,7 @@ import type {
   GateDecisionName,
   GateItem,
   HomeModel,
+  MasterPermissionLevel,
   KnowledgeModel,
   ProjectHealthModel,
   ProjectSummary,
@@ -306,6 +307,15 @@ export async function grantMaster(projectId: string, agentId: string): Promise<v
     method: "POST",
     projectId,
     body: { tier: "master" },
+  });
+}
+
+/** Set what the master may do in a project. Only a dashboard session can raise it. */
+export async function setMasterPermission(projectId: string, value: MasterPermissionLevel): Promise<void> {
+  await requestJson(projectPath(projectId, "settings"), {
+    method: "POST",
+    projectId,
+    body: { key: "master.permission", value },
   });
 }
 
