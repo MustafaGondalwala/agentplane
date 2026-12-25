@@ -387,18 +387,19 @@ def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
 
 def _previous_work_note(conn: sqlite3.Connection, task_id: str, worker: str) -> str:
     """When a task was reassigned, tell the new owner where the old work is."""
-    reassigned = events.latest_reassignment(conn, task_id)
-    old = reassigned.get("old_work") if isinstance(reassigned, dict) else None
-    if not isinstance(old, dict):
+    earlier = events.previous_work(conn, task_id)
+    if not earlier:
         return ""
+    old = earlier[0]
     folder = _clean(old.get("folder") or "")
     branch = _clean(old.get("branch") or "")
     if not (folder or branch):
         return ""
     handover = _cmd(worker, f"handover --task {task_id}")
+    more = f"; {len(earlier) - 1} more earlier owner(s) there" if len(earlier) > 1 else ""
     return (
         f" Continue from the previous owner work (folder {folder or 'unknown'}, "
-        f"branch {branch or 'unknown'}; never deleted or moved); read {handover}."
+        f"branch {branch or 'unknown'}; never deleted or moved); read {handover}{more}."
     )
 
 

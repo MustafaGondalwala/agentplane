@@ -74,9 +74,10 @@ def _verdicts(data: Mapping[str, Any]) -> list[str]:
 
 
 def _previous_work(data: Mapping[str, Any]) -> list[str]:
-    old = data.get("reassigned_from")
-    if not isinstance(old, Mapping):
-        return []
+    return [line for old in data.get("reassigned_from") or [] for line in _one_owner(old)]
+
+
+def _one_owner(old: Mapping[str, Any]) -> list[str]:
     out = [
         f"Previous owner work (reassigned from {_quoted(old.get('agent'), 40)}; "
         "folder not moved or deleted):",

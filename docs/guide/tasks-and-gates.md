@@ -153,7 +153,9 @@ routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.
 Reassigning a task to a different assignee records the previous owner's folder, branch, last commit and
 uncommitted files on the `task.reassigned` event without moving or deleting the old folder.
 `agentplane handover --task <task_id>` displays those details, and the new owner's `next:` line points
-to them so work can continue where it left off.
+to them so work can continue where it left off. After more than one change of owner, `handover` shows
+up to three earlier owners that have a folder or a branch, newest first; the `next:` line names the
+newest and says how many more there are.
 
 ## When a task waits for a reviewer
 

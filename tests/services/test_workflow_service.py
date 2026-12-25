@@ -403,11 +403,11 @@ def test_a_reviewer_only_reassign_does_not_hide_the_old_work(tmp_path: Path) -> 
                 (tid,),
             )
         ]
-        found = events_repo.latest_reassignment(conn, tid)
+        found = events_repo.previous_work(conn, tid)
 
     assert moved["old_work"]["agent"] == "ap-core"
     assert "old_work" not in kept
-    assert found == moved
+    assert found == [moved["old_work"]]
 
 
 def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:

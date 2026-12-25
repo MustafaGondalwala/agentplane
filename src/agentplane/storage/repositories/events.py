@@ -193,12 +193,14 @@ def latest_block_reasons(conn: sqlite3.Connection, task_ids: list[str]) -> dict[
     return reasons
 
 
-def latest_reassignment(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
-    """The payload of the newest ``task.reassigned`` event for ``task_id`` that holds
-    ``old_work``, or None.
+def previous_work(
+    conn: sqlite3.Connection, task_id: str, *, limit: int = 3
+) -> list[dict[str, Any]]:
+    """The ``old_work`` of earlier owners of ``task_id``, newest first, one per owner.
 
-    A reassignment that kept the assignee (only the reviewer or tester changed)
-    records no old work, so it must not hide the one before it.
+    Only records that name a folder or a branch count, so an owner with no work of
+    its own hides nobody. When none does, the newest record alone, so that the
+    reassignment is still shown.
     """
     rows = conn.execute(
         "SELECT payload_json FROM events "
@@ -206,11 +208,19 @@ def latest_reassignment(conn: sqlite3.Connection, task_id: str) -> dict[str, Any
         "ORDER BY seq DESC",
         (task_id,),
     )
+    found: dict[str, dict[str, Any]] = {}
+    newest: dict[str, Any] | None = None
     for row in rows:
         payload = _payload_or_none(row["payload_json"])
-        if payload is not None and isinstance(payload.get("old_work"), dict):
-            return payload
-    return None
+        old = payload.get("old_work") if payload is not None else None
+        if not isinstance(old, dict):
+            continue
+        newest = newest or old
+        if old.get("folder") or old.get("branch"):
+            found.setdefault(str(old.get("agent")), old)
+        if len(found) == limit:
+            break
+    return list(found.values()) or ([newest] if newest else [])
 
 
 def _payload_or_none(text: str | None) -> dict[str, Any] | None:

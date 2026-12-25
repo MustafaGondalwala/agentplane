@@ -100,12 +100,7 @@ def gather(state_dir: Path, task_id: str) -> dict[str, Any]:
         threads = _threads(conn, task_id)
         pulls = pulls_repo.list_for_task(conn, task_id)
         recorded = _submitted(conn, task_id)
-        reassigned = events_repo.latest_reassignment(conn, task_id)
-    reassigned_from = (
-        reassigned.get("old_work")
-        if isinstance(reassigned, dict) and isinstance(reassigned.get("old_work"), dict)
-        else None
-    )
+        reassigned_from = events_repo.previous_work(conn, task_id)
     repo_root = state_dir.absolute().parent
     checkpoint = None
     if assignee:
