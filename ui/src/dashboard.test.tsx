@@ -16,7 +16,7 @@ import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
 import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
 import { HealthView } from "./pages/HealthPage";
-import { HomeView } from "./pages/HomePage";
+import { HomeView, loadMasterDid } from "./pages/HomePage";
 import { JoinText } from "./pages/JoinPage";
 import { App, PAGE_TITLES } from "./App";
 import { ListenersView } from "./pages/ListenersPage";
@@ -961,6 +961,129 @@ describe("Home attention wording", () => {
 
     expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
     expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+});
+
+const masterDidRow = {
+  id: "act_m",
+  action: "keep",
+  rule: "useful",
+  reason: "It stops a known mistake.",
+  by: "boss",
+  at: "",
+  title: "Kept by the master",
+  undone: false,
+  project: "demo",
+};
+
+const emptyReadyHome = () =>
+  normalizeHome({ projects: [{ id: "demo", name: "Demo", open_tasks: 3, has_master: true }], attention: [] }, null);
+
+describe("Home Master did", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+  });
+
+  it("lists what the master did with lessons, and hides what you did", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        masterDid={[
+          masterDidRow,
+          {
+            id: "act_h",
+            action: "drop",
+            rule: "outdated",
+            reason: "Old.",
+            by: "human",
+            at: "",
+            title: "Dropped by you",
+            undone: false,
+            project: "demo",
+          },
+        ]}
+      />,
+    );
+    expect(el.textContent).toContain("Master did");
+    expect(el.textContent).toContain("Kept by the master");
+    expect(el.textContent).toContain("Kept by boss");
+    expect(el.textContent).not.toContain("Dropped by you");
+    expect(el.textContent).not.toContain("by you");
+  });
+
+  it("shows an undo error above the Master did block", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        masterDid={[masterDidRow]}
+        lessonsFailed="too late"
+      />,
+    );
+    expect(el.textContent).toContain("Not changed: too late");
+  });
+
+  it("hides the Master did block when the master did nothing", () => {
+    const el = mount(
+      <HomeView phase="ready" model={emptyReadyHome()} error={null} onRetry={noop} masterDid={[]} />,
+    );
+    expect(el.textContent).not.toContain("Master did");
+    expect(el.textContent).not.toContain("Nothing in the last seven days.");
+  });
+
+  it("names the project on each Master did row when Home shows every project", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        showLessonProject
+        masterDid={[masterDidRow]}
+      />,
+    );
+    expect(el.textContent).toContain("Demo · Kept by the master");
+  });
+
+  it("keeps Master did rows from a readable project when another project cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/projects/bad/lessons")) return new Response("no", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            master: "on",
+            waiting: [],
+            done: [
+              {
+                id: "act_m",
+                action: "keep",
+                rule: "useful",
+                reason: "It stops a known mistake.",
+                by: "boss",
+                at: "",
+                title: "Kept by the master",
+                undone: false,
+              },
+            ],
+            kept: [],
+            drop_rules: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    const rows = await loadMasterDid(["good", "bad"]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.project).toBe("good");
+    expect(rows[0]?.title).toBe("Kept by the master");
   });
 });
 

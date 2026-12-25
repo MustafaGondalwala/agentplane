@@ -297,11 +297,15 @@ export function HomeView({
   );
 }
 
-async function loadMasterDid(projectIds: string[]): Promise<HomeLessonDone[]> {
+export async function loadMasterDid(projectIds: string[]): Promise<HomeLessonDone[]> {
   const pages = await Promise.all(
     projectIds.map(async (id) => {
-      const page = await loadLessons(id);
-      return page.done.filter((row) => row.by !== "human").map((row) => ({ ...row, project: id }));
+      try {
+        const page = await loadLessons(id);
+        return page.done.filter((row) => row.by !== "human").map((row) => ({ ...row, project: id }));
+      } catch {
+        return [];
+      }
     }),
   );
   return pages.flat();
