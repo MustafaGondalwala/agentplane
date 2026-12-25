@@ -37,7 +37,7 @@ function Line({ project, onDone }: { project: ProjectSummary; onDone: () => void
       <span>{sentence(level, project.name)}</span>{" "}
       {level === "off" ? (
         <>
-            {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
+            {button("Let the master approve", "approve")}
         </>
       ) : (
         button("Switch off", "off")

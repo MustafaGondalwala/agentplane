@@ -11,9 +11,6 @@ the QA verdict on linked pull requests, and Gate 2 is held back with `next:` ins
 linked pull request is a draft, has failing CI, or lacks a current QA pass). Cancelling a task closes any
 pending gates on it, and a gate decision is refused when the task is no longer in that gate's state.
 
-The project rules (`AGENTS.md`, rule 2) let a master with your permission to approve decide both gates
-of small work that passes every check in code, never big work or its own. The program does not yet let it: today only you can.
-
 ## Commands
 
 ```sh
@@ -184,10 +181,11 @@ When `--ci` is omitted, `task link-pr` reads CI status from GitHub via `gh` when
 
 ## When the master may approve
 
-The permission is off in every new project. You switch it on from the dashboard. The master then runs
+The permission is off in every new project. You switch it on from the dashboard. When the permission is on,
+the master may approve small work. The master then runs
 `agentplane --as <master> task master-approve --id <task>` on a waiting gate. It approves only when every
-check below passes. It never rejects and never merges. Otherwise the command names each failed check, the
-gate stays yours, and Home shows the first reason.
+check below passes. It never rejects and never merges. You still merge. Merge by the master comes later.
+Otherwise the command names each failed check, the gate stays yours, and Home shows the first reason.
 
 | Check | Plan (Gate 1) | Result (Gate 2) |
 |---|---|---|

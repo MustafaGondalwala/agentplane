@@ -50,11 +50,12 @@ describe("Home master permission", () => {
     expect(onRetry).toHaveBeenCalled();
   });
 
-  it("offers both levels when off and says why one is refused", async () => {
+  it("offers approve when off, not merge, and says why one is refused", async () => {
     const body = JSON.stringify({ error: { code: "forbidden", message: "use a dashboard session" } });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 403 })));
     const view = show("off");
-    expect(button(view, "Approve and merge")).toBeDefined();
+    expect(button(view, "Let the master approve")).toBeDefined();
+    expect(button(view, "Approve and merge")).toBeUndefined();
     expect(button(view, "Switch off")).toBeUndefined();
 
     await click(view, "Let the master approve");
