@@ -12,6 +12,7 @@ from tests.task_text import FOR_YOU
 from agentplane.cli.handover_verbs import render
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project
+from agentplane.services.handover import gather
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 
@@ -86,6 +87,16 @@ def _moved_task(tmp_path: Path) -> tuple[Path, Path, WorkflowEngine, str, Path]:
     wf.assign_task(tid, "worker-old", assigned_by="human")
     wf.reassign_task(tid, "human", assignee="worker-new")
     return repo, config, wf, tid, old_wt
+
+
+def test_handover_does_not_show_unfinished_work_as_safe(tmp_path: Path) -> None:
+    repo, _config, _wf, tid, old_wt = _moved_task(tmp_path)
+    data = gather(repo / ".agentplane", tid)
+    assert "work at risk: unknown" in render(data)
+
+    _git("-C", str(old_wt), "add", "notes.txt")
+    data["git"]["uncommitted"] = ["notes.txt"]
+    assert "WORK AT RISK: not safe to hand over" in render(data)
 
 
 def test_reassign_records_old_work_in_handover_and_next_step(

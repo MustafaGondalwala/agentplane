@@ -119,6 +119,7 @@ from agentplane.services import (
     bus,
     controller,
     delivery,
+    git_coordination,
     handover,
     monitor,
     roster,
@@ -883,6 +884,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ho = add(sub, "handover", help="Show what the board and git know about a task")
     sp_ho.add_argument("--task", required=True, help="Task id")
 
+    add(sub, "git", help="Show unfinished work in each folder of the project; changes nothing")
+
     sp_ctx = add(
         sub,
         "context",
@@ -1467,6 +1470,7 @@ def _run_command(
                 leaving = sessions_repo.resolve_session(conn, _session_id(payload))
             if leaving:
                 signoff.at_session_end(sdir, leaving, clock=clock)
+                git_coordination.look(sdir, leaving, moment="when its chat ended", clock=clock)
         if mapped == "session_start":
             start_pack = for_session_start(
                 _session_id(payload),
@@ -1752,6 +1756,10 @@ def _run_command(
     if cmd == "handover":
         data = handover.gather(sdir, args.task)
         return 0, data if args.as_json else handover_verbs.render(data), resolved
+
+    if cmd == "git":
+        folders = git_coordination.overview(sdir, clock=clock)
+        return 0, folders if args.as_json else handover_verbs.render_git(folders), resolved
 
     sink = _knowledge(resolved, clock=clock)
 

@@ -422,12 +422,54 @@ def commit_line(folder: Path, ref: str) -> str | None:
     return (out or "").strip() or None
 
 
-def uncommitted(folder: Path) -> list[str] | None:
-    """Changed and untracked files of a work tree; ``None`` when git cannot say."""
-    out = _read(folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+def _no_filters(folder: Path) -> list[str] | None:
+    """Settings that stop git from starting a filter named in any config; ``None`` when unsure."""
+    try:
+        out = _git(
+            folder, "config", "--null", "--name-only", "--get-regexp", r"^filter\.", allow=(1,)
+        )
+    except (ValueError, OSError):
+        return None
+    names = {key.rpartition(".")[0] for key in (out or "").split("\0") if key}
+    if any("=" in name for name in names):
+        return None  # ``-c`` cannot name it, so it cannot be switched off
+    off = ("clean=", "smudge=", "process=", "required=false")
+    return [arg for name in sorted(names) for key in off for arg in ("-c", f"{name}.{key}")]
+
+
+def uncommitted(folder: Path, *, untracked: bool = True) -> list[str] | None:
+    """Changed and untracked files of a work tree; ``None`` when git cannot say.
+
+    No filter or file watcher of the project is started, and submodules are not entered.
+    """
+    off = _no_filters(folder)
+    if off is None:
+        return None
+    out = _read(
+        folder,
+        *off,
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=dirty",
+        f"--untracked-files={'all' if untracked else 'no'}",
+    )
     if out is None:
         return None
     return [entry[3:] for entry in out.split("\0") if entry]
+
+
+def new_files(folder: Path) -> list[str] | None:
+    """Files git does not know yet and does not ignore; ``None`` when git cannot say."""
+    try:
+        return sorted(p for p in _untracked(folder) if p)
+    except (ValueError, OSError):
+        return None
+
+
+def has_remote(folder: Path) -> bool:
+    return bool((_read(folder, "remote") or "").strip())
 
 
 def unpushed(folder: Path, ref: str) -> int | None:
