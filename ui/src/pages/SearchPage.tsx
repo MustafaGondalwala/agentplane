@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/states";
 import { useProject } from "../project-context";
 
@@ -5,8 +6,7 @@ import { useProject } from "../project-context";
 export function SearchView({ projectName }: { projectName: string }) {
   return (
     <div class="stack">
-      <h1 class="page-title">{projectName} · Search</h1>
-      <p class="lede">Search works in the terminal for now.</p>
+      <PageHeader title={`${projectName} · Search`} sentence="Search works in the terminal for now." />
       <EmptyState title="Run search from the terminal.">
         <p class="muted">
           Build the search index once with <code>agentplane index</code>, then search your code

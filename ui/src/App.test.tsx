@@ -88,3 +88,20 @@ describe("ProjectRoute when daemon is down", () => {
     expect(retries.length).toBe(1);
   });
 });
+
+describe("ProjectRoute when signed out", () => {
+  it("shows the signed-out box on the Search page too", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 401 })),
+    );
+    window.history.pushState({}, "", "/p/demo/search");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll(".page-header + .signed-out").length).toBe(1);
+    });
+  });
+});
