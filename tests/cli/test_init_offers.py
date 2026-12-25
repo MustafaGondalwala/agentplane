@@ -297,6 +297,7 @@ def _protected_init(
     typed: str,
     *flags: str,
     tty: bool = True,
+    then: str = "",
 ) -> tuple[dict[str, Any], int, str]:
     asked: list[str] = []
 
@@ -304,6 +305,9 @@ def _protected_init(
         if prompt.startswith(PROTECTED_QUESTION):
             asked.append(prompt)
             return typed
+        if prompt.startswith("Separate paths with commas"):
+            asked.append(prompt)
+            return then
         return "y" if prompt.startswith("Set up") else "n"
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
@@ -327,7 +331,12 @@ def _held(repo: Path) -> str:
 
 @pytest.mark.parametrize(
     ("typed", "stored"),
-    [("y", "src/Roles.py"), (" src/Access.py, ops/** ", "src/Access.py,ops/**")],
+    [
+        ("y", "src/Roles.py"),
+        ("Yes please", "src/Roles.py"),
+        (" src/Access.py, ops/** ", "src/Access.py,ops/**"),
+        ("'src/a.py', \"src/b.py\"", "src/a.py,src/b.py"),
+    ],
 )
 def test_what_the_human_confirms_or_types_is_stored_and_not_asked_again(
     typed: str,
@@ -353,7 +362,7 @@ def test_what_the_human_confirms_or_types_is_stored_and_not_asked_again(
     assert _held(repo) == stored
 
 
-@pytest.mark.parametrize("typed", ["", "n", "none", "../up"])
+@pytest.mark.parametrize("typed", ["", "n", "no", "No thanks", "none", "../up"])
 def test_no_answer_or_a_bad_one_stores_nothing(
     typed: str,
     tmp_path: Path,
@@ -389,3 +398,24 @@ def test_without_a_question_nothing_is_protected_by_init(
     assert result["paths"] == []
     assert "the human in a terminal" in err
     assert _held(repo) == ""
+
+
+@pytest.mark.parametrize("typed", ["src/a.py src/b.py", "src/a.py;src/b.py", '"a.py" "b.py"'])
+@pytest.mark.parametrize(("then", "stored"), [("src/a.py,src/b.py", True), ("a.py b.py", False)])
+def test_paths_without_commas_are_asked_for_once_more(
+    typed: str,
+    then: str,
+    stored: bool,
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked, err = _protected_init(
+        tmp_path, _decider_repo(repo), capsys, monkeypatch, typed, then=then
+    )
+
+    assert asked == 2
+    assert _held(repo) == (then if stored else "")
+    assert result["paths"] == (then.split(",") if stored else [])
+    assert ("settings set protected.paths" in err) is not stored

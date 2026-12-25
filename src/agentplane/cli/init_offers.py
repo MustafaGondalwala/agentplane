@@ -29,6 +29,8 @@ __all__ = ["lessons_source", "run_offers"]
 _log = logging.getLogger(__name__)
 _DEFAULT_LESSONS = Path("knowledge") / "entries.jsonl"
 _LISTED = 20
+_NO = frozenset({"", "n", "no", "none", "no thanks", "no thank you"})
+_YES = frozenset({"y", "yes", "yes please"})
 _NEXT_INDEX = "agentplane index"
 
 
@@ -119,14 +121,24 @@ def _ask_protected(state_dir: Path, ask_line: Callable[[str], str]) -> tuple[str
         for path in proposal:
             sys.stderr.write(_shown(f"  {path}") + "\n")
     take = "y takes the list above, or " if proposal else ""
-    answer = ask_line(
-        f"Which files decide who may do what? ({take}paths with commas, Enter for none) "
-    )
-    if answer.lower() in {"", "n", "no", "none"}:
-        return ()
-    if _said_yes(answer.lower()):
-        return tuple(proposal)
-    return protected.parse_protected_list(answer)
+    question = f"Which files decide who may do what? ({take}paths with commas, Enter for none) "
+    for _ in range(2):
+        answer = ask_line(question)
+        word = answer.strip("\"' .!").lower()
+        if word in _NO:
+            return ()
+        if word in _YES:
+            return tuple(proposal)
+        listed = answer.replace('"', "").replace("'", "")
+        if not any(_is_several(item.strip()) for item in listed.split(",")):
+            return protected.parse_protected_list(listed)
+        question = "Separate paths with commas. Which files? (Enter for none) "
+    return ()
+
+
+def _is_several(item: str) -> bool:
+    """True for an item that looks like more than one path: it holds a space or ``;``."""
+    return any(char.isspace() or char == ";" for char in item)
 
 
 def _scanned(state_dir: Path) -> list[str]:

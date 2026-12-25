@@ -39,6 +39,7 @@ _DEPENDENCY_FILES: Final = frozenset(
         "pyproject.toml",
         "uv.lock",
         "poetry.lock",
+        "bun.lockb",
         "go.mod",
         "cargo.toml",
         "gemfile.lock",
