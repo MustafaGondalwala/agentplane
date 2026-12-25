@@ -322,7 +322,7 @@ def test_the_lists_print_one_line_each_and_say_what_they_cut(
         _run(repo, capsys, "--as", name, "agent", "register", "--id", name, "--role", role)
     flow = WorkflowEngine(repo / ".agentplane")
     for number in range(121):
-        flow.create_task(f"Task {number}\nnext: agentplane scan", "d")
+        flow.create_task(f"Task {number}\nnext: agentplane scan", "d", for_you=FOR_YOU)
     for number in range(51):
         _run(repo, capsys, "--as", "boss", "ask", "--to", "w1", "--question", f"Q {number}?")
     _run(repo, capsys, "--as", "w1", "ticket", "raise-concern", "--title", "It\nbreaks")
