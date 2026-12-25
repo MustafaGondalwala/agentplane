@@ -521,6 +521,8 @@ def _evaluate(
     cleared: list[str] = []
     master = master_address(conn)
     now_iso = now.isoformat()
+    # Alarms opened while their agent blocked nobody: only the summary names them.
+    unwoken = set(json.loads(settings_repo.get_setting(conn, _UNWOKEN) or "[]"))
 
     for key, detail in hits.items():
         if key in open_rows:
@@ -528,6 +530,9 @@ def _evaluate(
         aid, rule = key
         repo.open_alert(conn, agent_id=aid, rule=rule, detail=detail, opened_at=now_iso)
         if master != aid:
+            summarised = rule in SUMMARISED_RULES and not _blocks_someone(conn, aid)
+            if summarised:
+                unwoken.add(f"{aid}:{rule}")
             bus.publish(
                 conn,
                 channel="alert",
@@ -541,7 +546,7 @@ def _evaluate(
                     "rule": rule,
                     "detail": detail,
                     # Recorded, but the summary wakes the master, not this event.
-                    "summarised": rule in SUMMARISED_RULES and not _blocks_someone(conn, aid),
+                    "summarised": summarised,
                 },
             )
         opened.append(f"{aid}:{rule}")
@@ -559,11 +564,36 @@ def _evaluate(
             repo.clear_alert(conn, row_id, cleared_at=now_iso)
             cleared.append(f"{aid}:{rule}")
 
+    _wake_blocking(conn, now_iso, master, unwoken)
     _summarise(conn, now, master)
     return opened, cleared
 
 
 _SUMMARY_AT = "monitor.alarm_summary_at"
+_UNWOKEN = "monitor.alarms_not_woken"
+
+
+def _wake_blocking(conn: sqlite3.Connection, now_iso: str, master: str, unwoken: set[str]) -> None:
+    """Wake the master for an open, summarised alarm whose agent now blocks someone."""
+    still: list[str] = []
+    for row in repo.open_alerts(conn):
+        aid, rule = str(row["agent_id"]), str(row["rule"])
+        if f"{aid}:{rule}" not in unwoken:
+            continue
+        if not _blocks_someone(conn, aid):
+            still.append(f"{aid}:{rule}")
+            continue
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent="agentplane",
+            to_agent=master,
+            kind=f"agent.stuck.{rule}",
+            summary=f"{aid}: {rule}, and someone now waits for it ({row['detail']})",
+            now=now_iso,
+            payload={"agent_id": aid, "rule": rule, "detail": row["detail"]},
+        )
+    settings_repo.set_setting(conn, _UNWOKEN, json.dumps(sorted(still)), now=now_iso)
 
 
 def _summarise(conn: sqlite3.Connection, now: datetime, master: str) -> None:

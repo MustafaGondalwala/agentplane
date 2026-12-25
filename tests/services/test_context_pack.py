@@ -534,7 +534,8 @@ def test_active_lists_other_agents_and_their_paths(tmp_path: Path) -> None:
         "worker-1", module="cards", root=root, state_dir=state, listener_health=_Listening("peer")
     ).text
     active = text.split("## active")[1]
-    assert "peer [coding] busy: src/peer.py" in active
+    # The one status, not the "busy" the agent set itself.
+    assert "peer [coding] waiting: src/peer.py" in active
     assert "src/worker-1.py" not in active
     assert "gone" not in active
 
@@ -579,7 +580,7 @@ def test_agents_that_are_not_listening_are_counted_not_listed(tmp_path: Path) ->
     health = _Listening("boss")
     packed = pack("worker-1", module="cards", root=root, state_dir=state, listener_health=health)
     active = packed.text.split("## active")[1]
-    assert "boss [coding] active" in active
+    assert "boss [coding] waiting" in active
     assert "old-" not in active
     assert "50 more not listening or working. All agents: agentplane status" in active
     whole = pack(
@@ -590,7 +591,7 @@ def test_agents_that_are_not_listening_are_counted_not_listed(tmp_path: Path) ->
         state_dir=state,
         listener_health=health,
     )
-    assert "old-49 [coding] active" in whole.text
+    assert "old-49 [coding] gone" in whole.text
 
 
 def test_entries_keep_their_summary_up_to_five_then_show_titles(tmp_path: Path) -> None:
@@ -778,7 +779,7 @@ def test_working_agents_are_listed_without_a_listener_or_hooks(tmp_path: Path) -
     packed = pack("newcomer", module="cards", root=root, state_dir=state, listener_health=health)
     active = packed.text.split("## active")[1]
     for name in ("idle-worker", "tester-1", "tester-2", "boss"):
-        assert f"{name} [coding] active" in active
+        assert f"{name} [coding] " in active
     line = next(row for row in active.splitlines() if row.startswith("busy-worker "))
     for task_id in ("task_a", "task_b", "task_c"):
         assert task_id in line
@@ -797,8 +798,7 @@ def test_a_silent_assignee_is_kept_for_a_day_then_counted(tmp_path: Path) -> Non
     text = pack("newcomer", module="cards", root=root, state_dir=state).text
     active = text.split("## active")[1]
     assert (
-        "thinking [coding] active: no owned paths (working on: task_thinking; silent since "
-        in active
+        "thinking [coding] gone: no owned paths (working on: task_thinking; silent since " in active
     )
     assert "gone [" not in active
     assert "1 more not listening or working." in active

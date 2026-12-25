@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentplane.services import delivery
+from agentplane.services import bus, delivery
 from agentplane.services.talk import Talk
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents, events, sessions
@@ -51,6 +51,28 @@ def test_a_new_message_is_named_once_and_stays_unread(tmp_path: Path) -> None:
     assert delivery.notice(tmp_path, "chat-1", clock=lambda: NOW) is None
     with read_connection(tmp_path) as conn:
         assert events.get_cursor(conn, "worker-1") == 0
+
+
+def test_a_question_behind_many_quiet_events_is_still_named(tmp_path: Path) -> None:
+    talk = _setup(tmp_path)
+    with write_connection(tmp_path) as conn:
+        # More than two pages of events that wake nobody.
+        for number in range(450):
+            bus.publish(
+                conn,
+                channel="talk",
+                from_agent="master-1",
+                to_agent="worker-1",
+                kind="note.fyi",
+                summary=f"note {number}",
+                now=NOW.isoformat(),
+            )
+    assert delivery.notice(tmp_path, "chat-1", clock=lambda: NOW) is None
+    talk.ask("master-1", "worker-1", "look")
+
+    note = delivery.notice(tmp_path, "chat-1", clock=lambda: NOW)
+
+    assert note is not None and "1 new for you (ask.new from master-1)" in note
 
 
 def test_an_unbound_chat_or_no_database_says_nothing(tmp_path: Path) -> None:

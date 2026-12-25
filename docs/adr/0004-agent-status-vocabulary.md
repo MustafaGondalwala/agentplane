@@ -72,10 +72,11 @@ The three vocabularies stay as data. What `agentplane status`, `agent list`, the
 | Status | When |
 |---|---|
 | `working` | Its hooks say it is busy or running a tool. |
+| `gone` | Its session ended, and nothing happened since, even with a listener still running. |
 | `waiting` | It waits for a person and did something in the last 24 hours, or it is idle and listening now. |
-| `working` | It ran a command in the last 10 minutes and its session has not ended. |
+| `working` | It ran a command in the last 10 minutes. |
 | `waiting` | It has a listener. |
-| `gone` | Its session ended, or nothing for 24 hours. |
+| `gone` | Nothing for 24 hours. |
 | `not reachable` | Anything else. |
 
 Only `not reachable` and `gone` can raise the `deaf` or `stale` alarm, and a `gone` agent only while someone waits for it.

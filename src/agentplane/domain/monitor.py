@@ -73,15 +73,17 @@ def agent_status(
     """
     if state in ("busy", "in_tool"):
         return "working"
+    if ended:
+        return "gone"
     if (state == "waiting_human" and active_age_min < GONE_AFTER_MINUTES) or (
         listening_now and state == "idle"
     ):
         return "waiting"
-    if not ended and recently_active(active_age_min):
+    if recently_active(active_age_min):
         return "working"
     if listener_up:
         return "waiting"
-    if ended or active_age_min >= GONE_AFTER_MINUTES:
+    if active_age_min >= GONE_AFTER_MINUTES:
         return "gone"
     return "not reachable"
 

@@ -508,3 +508,25 @@ def test_a_gone_agent_that_blocks_nobody_raises_no_alarm(
     _sweep(tmp_path, clock, lh)
 
     assert _master_wakes(tmp_path) == []
+
+
+def test_an_alarm_that_starts_to_block_someone_wakes_the_master_once(tmp_path: Path) -> None:
+    clock = Clock()
+    lh = _quiet_agents(tmp_path, clock, "dev-1")
+    blocks = {"now": False}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(monitor, "_blocks_someone", lambda _conn, _agent: blocks["now"])
+        patch.setattr(monitor, "_unheard", lambda *_args, **_kwargs: 1)
+        _sweep(tmp_path, clock, lh)
+        assert [kind for kind, _ in _master_wakes(tmp_path)] == ["agent.stuck.summary"]
+
+        blocks["now"] = True
+        clock.advance(1)
+        _sweep(tmp_path, clock, lh)
+        clock.advance(1)
+        _sweep(tmp_path, clock, lh)
+
+    assert [kind for kind, _ in _master_wakes(tmp_path)] == [
+        "agent.stuck.summary",
+        "agent.stuck.deaf",
+    ]

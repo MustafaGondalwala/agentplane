@@ -155,7 +155,7 @@ def pack(
         ),
         "open-work": _open_work(kind, value, tasks, tickets, threads, database_missing),
         "handoffs": _handoffs(root, kind, value, tasks),
-        "active": _active(agent, others)
+        "active": _active(agent, others, _words(others, state_dir, listener_health))
         if section == "active"
         else _live(agent, others, state_dir, listener_health),
     }
@@ -450,14 +450,25 @@ def _cited(evidence: object) -> list[str]:
     return out
 
 
-def _active(agent: str, others: Sequence[Mapping[str, Any]]) -> str:
+def _active(
+    agent: str, others: Sequence[Mapping[str, Any]], words: Mapping[str, str] | None = None
+) -> str:
+    """One line each; ``words`` holds the one status, the declared one stands in for it."""
     lines: list[str] = []
     for row in others:
         if row["agent_id"] == agent or row["status"] in _INACTIVE:
             continue
         owned = ", ".join(str(item) for item in row["owned_paths"]) or "no owned paths"
-        lines.append(f"{row['agent_id']} [{row['role']}] {row['status']}: {owned}")
+        word = (words or {}).get(str(row["agent_id"]), row["status"])
+        lines.append(f"{row['agent_id']} [{row['role']}] {word}: {owned}")
     return "\n".join(lines)
+
+
+def _words(
+    others: Sequence[Mapping[str, Any]], state_dir: Path, listener_health: ListenerHealth | None
+) -> dict[str, str]:
+    """The one status of each agent; nothing to look up in an empty registry."""
+    return _signs(state_dir, listener_health)[4] if others else {}
 
 
 def _signs(
@@ -467,9 +478,10 @@ def _signs(
     Callable[[Mapping[str, Any]], bool],
     Callable[[Mapping[str, Any]], bool],
     dict[str, list[tuple[str, datetime | None]]],
+    dict[str, str],
 ]:
-    """The one rule for which agents count as here: ``sign_of_life``, ``present``, ``shown``
-    and the unfinished work they rest on."""
+    """The one rule for which agents count as here: ``sign_of_life``, ``present``, ``shown``,
+    the unfinished work they rest on and the status word of each."""
     seen = {
         str(row["agent_id"]): row
         for row in monitor.status(state_dir=state_dir, listener_health=listener_health)["agents"]
@@ -510,7 +522,8 @@ def _signs(
             if last or moved
         )
 
-    return sign_of_life, present, shown, work
+    words = {name: str(row["agent_status"]) for name, row in seen.items()}
+    return sign_of_life, present, shown, work, words
 
 
 def live_agent_ids(
@@ -522,7 +535,7 @@ def live_agent_ids(
     declared = [row for row in rows if row["status"] not in _INACTIVE]
     if not declared:
         return set()
-    _, _, shown, _ = _signs(state_dir, listener_health)
+    _, _, shown, _, _ = _signs(state_dir, listener_health)
     return {str(row["agent_id"]) for row in declared if shown(row)}
 
 
@@ -538,12 +551,12 @@ def _live(
     ]
     if not declared:
         return ""
-    sign_of_life, present, shown, work = _signs(state_dir, listener_health)
+    sign_of_life, present, shown, work, words = _signs(state_dir, listener_health)
 
     listed = [row for row in declared if shown(row)]
     lines: list[str] = []
     for row in listed:
-        line = _active(agent, [row])
+        line = _active(agent, [row], words)
         notes: list[str] = []
         items = sorted({item for item, _ in work.get(str(row["agent_id"]), []) if item})
         if items:

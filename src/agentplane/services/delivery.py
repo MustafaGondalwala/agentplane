@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, utc_now
@@ -20,6 +21,7 @@ __all__ = ["notice"]
 
 _log = logging.getLogger(__name__)
 _NAMED = 3
+_PAGE = 200
 
 
 def notice(state_dir: Path, session_id: str, *, clock: Clock | None = None) -> str | None:
@@ -33,23 +35,33 @@ def notice(state_dir: Path, session_id: str, *, clock: Clock | None = None) -> s
                 return None
             told = f"hook:{agent}"
             seen = max(events.get_cursor(conn, agent), events.get_cursor(conn, told))
-            _, rows = events.poll_events(
-                conn,
-                from_seq=seen,
-                addresses=agents.addresses(conn, agent),
-                exclude_sender=agent,
-                channels=[],
-                task_id=None,
-                limit=100,
-            )
-        new = [row for row in rows if bus.is_wake_event(row)]
-        if not new:
+            addresses = agents.addresses(conn, agent)
+            new: list[dict[str, Any]] = []
+            last = seen
+            # To the end: many quiet events must not hide a question behind them.
+            while True:
+                _, rows = events.poll_events(
+                    conn,
+                    from_seq=last,
+                    addresses=addresses,
+                    exclude_sender=agent,
+                    channels=[],
+                    task_id=None,
+                    limit=_PAGE,
+                )
+                new += [row for row in rows if bus.is_wake_event(row)]
+                if rows:
+                    last = int(rows[-1]["seq"])
+                if len(rows) < _PAGE:
+                    break
+        if last == seen:
             return None
         with write_connection(state_dir) as conn:
-            last = max(int(row["seq"]) for row in new)
             events.set_cursor(conn, told, last, now=iso((clock or utc_now)()))
     except (OSError, sqlite3.Error) as exc:
         _log.warning("hook could not look for new messages: %s", exc)
+        return None
+    if not new:
         return None
     named = "; ".join(f"{row['kind']} from {row['from_agent']}" for row in new[:_NAMED])
     return f"agentplane: {len(new)} new for you ({named}). Run: agentplane --as {agent} sync"

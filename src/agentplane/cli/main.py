@@ -340,6 +340,19 @@ log = logging.getLogger(__name__)
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 
 
+def _with_statuses(args: argparse.Namespace, result: Any, sdir: Path) -> Any:
+    """``agent list`` rows with the one status, unless the database may not be read."""
+    if args.no_fallback:
+        return result
+    try:
+        seen = monitor.status(state_dir=sdir, listener_health=FileListenerHealth(sdir))["agents"]
+    except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
+        log.debug("agent list without statuses, the database could not be read: %s", exc)
+        return result
+    words = {str(row["agent_id"]): row["agent_status"] for row in seen}
+    return [{**row, "agent_status": words.get(str(row["agent_id"]))} for row in result]
+
+
 def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
     """The registry with the context pack's rule, else what the answer itself says.
 
@@ -2619,6 +2632,8 @@ def main(
                 result = "\n".join([str(result), *hints])
                 hints = []
             footer = result.pop(_FOOTER, "") if isinstance(result, dict) else ""
+            if rc == 0 and resolved is not None and args.cmd == "agent" and args.ag_cmd == "list":
+                result = _with_statuses(args, result, resolved.state_dir)
             short = None if as_json or rc != 0 else _short_text(args, result, resolved)
             if short is not None:
                 # The next: lines come first: they are what an agent acts on.
