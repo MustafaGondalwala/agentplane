@@ -6,7 +6,7 @@ import { GateDecision } from "../components/GateDecision";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
 import { TaskUsagePanel } from "../components/TaskUsage";
-import { formatTime, projectHref, requestId } from "../format";
+import { formatTime, projectHref, requestId, waitingFor } from "../format";
 import { COLUMN_LABEL, stageName } from "../model/board";
 import { useProject } from "../project-context";
 
@@ -49,6 +49,7 @@ export function TaskView({
   onRetryPulls,
   onDecide,
   onLink,
+  now = Date.now(),
 }: {
   projectId: string;
   projectName: string;
@@ -64,10 +65,14 @@ export function TaskView({
   onRetryPulls: () => void;
   onDecide: (gate: 1 | 2, decision: "approved" | "changes_requested" | "rejected", note: string, head: string | null) => Promise<void>;
   onLink: (number: number) => Promise<void>;
+  /** The clock the waiting time counts from; tests pass one. */
+  now?: number;
 }) {
   const task = detail?.task ?? null;
   const current = task ? stepIndex(task) : 0;
   const gate = task?.state === "plan_review" ? 1 : task?.state === "final_gate" ? 2 : null;
+  const pending = gate ? (detail?.pending_gates.find((item) => item.gate === gate) ?? null) : null;
+  const waiting = pending ? waitingFor(pending.requested_at, now) : null;
   // Gate 2 text and the pull request box appear only once development has started (stepIndex 3+).
   const started = current >= 3;
   // An unknown task shows one error, the task's own, so the pull request box appears only for a loaded task.
@@ -142,8 +147,16 @@ export function TaskView({
             <ErrorState title="Could not load this task." message={error} asOf={asOf} onRetry={onRetry} />
           ) : null}
           <p>
-            {task.task_id} · {task.module || "no module"} · {task.assignee || "unassigned"}
+            {task.module || "no module"} · {task.assignee || "unassigned"}
           </p>
+          <details>
+            <summary>Details</summary>
+            <p class="muted mono">
+              task {task.task_id}
+              {pending ? ` · gate ${pending.gate_id}` : ""}
+              {pending?.requested_at ? ` · requested ${formatTime(pending.requested_at)}` : ""}
+            </p>
+          </details>
           {task.state !== "cancelled" ? (
             <p class="stepper" aria-hidden="true">
               {STEPS.map((step, index) => (
@@ -161,6 +174,11 @@ export function TaskView({
               {detail?.description ? <p>Task: {detail.description}</p> : null}
               {plans}
             </>
+          ) : null}
+          {gate && waiting ? (
+            <p>
+              Gate {gate} · {waiting}
+            </p>
           ) : null}
           {gate ? (
             <GateDecision
