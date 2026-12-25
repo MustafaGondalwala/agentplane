@@ -202,6 +202,8 @@ export interface TicketSummary {
   /** Server-derived stale flag (severity age limit). */
   stale: boolean;
   task_id: string | null;
+  /** State of the linked task, when the ticket follows one (T-66 shows "planning" etc.). */
+  task_state?: string | null;
   pr_numbers: number[];
   knowledge_ids: string[];
 }

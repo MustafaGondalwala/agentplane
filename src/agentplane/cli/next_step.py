@@ -413,6 +413,24 @@ def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
     )
 
 
+def _previous_work_note(conn: sqlite3.Connection, task_id: str, worker: str) -> str:
+    """When a task was reassigned, tell the new owner where the old work is."""
+    earlier = events.previous_work(conn, task_id)
+    if not earlier:
+        return ""
+    old = earlier[0]
+    folder = _clean(old.get("folder") or "")
+    branch = _clean(old.get("branch") or "")
+    if not (folder or branch):
+        return ""
+    handover = _cmd(worker, f"handover --task {task_id}")
+    more = f"; {len(earlier) - 1} more earlier owner(s) there" if len(earlier) > 1 else ""
+    return (
+        f" Continue from the previous owner work (folder {folder or 'unknown'}, "
+        f"branch {branch or 'unknown'}; never deleted or moved); read {handover}{more}."
+    )
+
+
 def _shared_files(conn: sqlite3.Connection, task_id: str) -> str:
     """What to tell the human when the waiting plan names files of other open plans."""
     waiting = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "pending_approval"]
@@ -445,11 +463,12 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
             )
         ]
     if state in ("assigned", "planning") and worker:
+        note = _previous_work_note(conn, task_id, worker)
         return [
             (
                 actor_for(state, worker=worker, master=master),
                 f"read the task: {show} then send your plan (write no code yet): "
-                f"{plan_command(worker, task_id)}",
+                f"{plan_command(worker, task_id)}{note}",
             )
         ]
     if state == "plan_review":
@@ -465,11 +484,12 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
     if state == "in_progress":
         start = _start_of_work(conn, task_id)
         lesson = _lesson_request(conn, task_id, worker, master, start)
+        note = _previous_work_note(conn, task_id, worker) if worker else ""
         return [
             (
                 actor_for(state, worker=worker, master=master),
                 f"{start} {_goal(conn, task)} Read the plan and any findings: {show} Do each step "
-                f"and run its check, then: {work_command(worker, task_id)}{lesson}",
+                f"and run its check, then: {work_command(worker, task_id)}{note}{lesson}",
             )
         ]
     if state == "in_review":

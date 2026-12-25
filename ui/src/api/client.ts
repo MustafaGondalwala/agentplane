@@ -102,10 +102,9 @@ async function parseBody(response: Response): Promise<unknown> {
 export const LOAD_NOT_ANSWERED = "The daemon is not answering. Start it again, then press Retry.";
 /** A write whose answer never came may still have reached the daemon. */
 export const SAVE_NOT_ANSWERED = "The daemon is not answering. Your decision may not have been saved. Reload to check.";
+/** One line for a person who is signed out: the one command that gives a new link. */
 export const SIGNED_OUT =
-  "You are signed out because the daemon restarted or the session ended. To get a new link, "
-  + "stop and start the daemon in a terminal: kill \"$(head -n 1 ~/.config/agentplane/daemon.pid)\", "
-  + "then run agentplane serve --detach";
+  "You are signed out. In a terminal, run agentplane serve --detach --restart, then open the dashboard link it prints.";
 
 function errorFrom(body: unknown, response: Response): ApiClientError {
   const record = isRecord(body) ? body : {};

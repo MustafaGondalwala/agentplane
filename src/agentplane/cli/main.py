@@ -35,6 +35,7 @@ from agentplane.cli import (
     goal_verbs,
     handover_verbs,
     init_offers,
+    lesson_verbs,
     next_step,
     render,
     search_format,
@@ -685,6 +686,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start the daemon in the background and return",
     )
+    sp_serve.add_argument(
+        "--restart",
+        action="store_true",
+        help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
+    )
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
@@ -782,6 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_restore = add(know_sub, "restore", help="Confirm a needs_review entry again")
     sp_restore.add_argument("--id", required=True)
     sp_restore.add_argument("--evidence", nargs="*", default=[], help="path or path:start-end")
+    lesson_verbs.add_parsers(know_sub, add)
 
     # sync & listen & status
     sp_sync = add(sub, "sync", help="Sync unread events, tasks, gates, and inbox")
@@ -1010,6 +1017,8 @@ def _run_command(
                 yes=bool(args.yes),
                 lock_dir=(cfg or default_config_path()).parent,
                 ask=_answer,
+                ask_line=_typed,
+                human_via=terminal_human(claimed),
                 clock=clock,
             )
         )
@@ -1184,6 +1193,8 @@ def _run_command(
             argv.append("--rotate")
         if args.detach:
             argv.append("--detach")
+        if args.restart:
+            argv.append("--restart")
         if cfg is not None:
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
@@ -1434,13 +1445,16 @@ def _run_command(
         if args.know_cmd == "sweep-evidence":
             return 0, store.sweep_evidence(resolved.repo_path), resolved
         if args.know_cmd == "restore":
+            by, at_terminal = lesson_verbs.lesson_actor(args, env)
             entry = store.restore(
                 args.id,
-                by=_identity(args, env),
+                by=by,
                 root=resolved.repo_path,
                 evidence=args.evidence,
+                at_terminal=at_terminal,
             )
             return 0, entry.as_dict(), resolved
+        return 0, lesson_verbs.run(args, store, resolved.repo_path, env), resolved
 
     if cmd == "agent":
         if args.ag_cmd == "grant":
@@ -1793,7 +1807,7 @@ def _doctor_dashboard(config_path: Path | None) -> dict[str, Any]:
     return _check(
         "dashboard",
         True,
-        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(pid, port, config_path)}",
+        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(port, config_path)}",
         None,
     )
 
@@ -2211,8 +2225,13 @@ def _init_next_steps(
 
 def _answer(prompt: str) -> str:
     """The lower-cased answer to a yes/no question. End of input is an empty answer, i.e. no."""
+    return _typed(prompt).lower()
+
+
+def _typed(prompt: str) -> str:
+    """A typed line, case kept. End of input is an empty answer."""
     try:
-        return input(prompt).strip().lower()
+        return input(prompt).strip()
     except EOFError:
         sys.stderr.write("\n")
         return ""

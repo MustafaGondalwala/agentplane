@@ -36,7 +36,8 @@ function TicketLinks({
 }) {
   const parts: Array<{ href: string; label: string }> = [];
   if (ticket.task_id) {
-    parts.push({ href: projectHref(projectId, "tasks", ticket.task_id), label: `task ${ticket.task_id}` });
+    const state = ticket.task_state ? ` (${ticket.task_state})` : "";
+    parts.push({ href: projectHref(projectId, "tasks", ticket.task_id), label: `task ${ticket.task_id}${state}` });
   }
   for (const number of ticket.pr_numbers) {
     parts.push({ href: `#pr-${number}`, label: `PR #${number}` });
@@ -289,6 +290,13 @@ export function TicketView({
             <StatusPill tone={stateTone(ticket.state)}>{ticketStateLabel(ticket.state)}</StatusPill>{" "}
             · owner {ticket.owner || "—"} · QA {ticket.qa_agent || "—"}
           </p>
+          {ticket.task_id ? (
+            <p>
+              Task{" "}
+              <a href={projectHref(projectId, "tasks", ticket.task_id)}>{ticket.task_id}</a>
+              {ticket.task_state ? ` · ${ticket.task_state}` : ""}
+            </p>
+          ) : null}
           {ticket.state === "fixed" ? <p>Waiting for {ticket.qa_agent || "QA"} to verify.</p> : null}
           {ticket.state === "deferred" ? (
             <p>

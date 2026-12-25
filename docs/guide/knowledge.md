@@ -14,3 +14,37 @@ agentplane --as <agent-id> knowledge restore --id <entry-id> --evidence src/app.
 
 Without `--evidence` the lesson's own references are read again. Entries are never edited: `restore` adds a new
 active entry, which has a new id, and marks the old one `superseded`.
+
+## Keep, merge, drop and retire
+
+```sh
+agentplane --as <agent-id> knowledge queue
+agentplane --as <agent-id> knowledge keep --id <id> --rule useful --reason "It stops a known mistake."
+agentplane --as <agent-id> knowledge merge --id <id> --into <entry-id> --rule duplicate --reason "Same rule."
+agentplane --as <agent-id> knowledge drop --id <id> --rule one-task --reason "It is about one task only."
+agentplane --as <agent-id> knowledge retire --id <entry-id> --rule outdated --reason "The code changed."
+agentplane --as <agent-id> knowledge log
+agentplane --as <agent-id> knowledge undo --id <action-id> --reason "It was still true."
+```
+
+`queue` lists proposals nobody decided and lessons that need a new check. A kept lesson reads
+`WHEN ... DO ... BECAUSE ...`, has at most 45 words and cites a file of the repository. For a proposal in
+another form, give `--lesson` with the wording and `--at path:start-end` with the evidence. `merge` keeps the
+wording of the kept lesson and the evidence of both.
+
+| Action | Rules |
+|---|---|
+| keep | `useful` |
+| merge | `duplicate` |
+| drop | `automatic`, `no-evidence`, `one-task`, `outdated`, `no-use`, `contradicts` |
+| retire | `evidence-gone`, `outdated`, `contradicts` |
+
+Who may decide:
+
+- A master, the knowledge agent or you. Nobody decides a lesson they wrote.
+- A lesson a master wrote may also be decided by the tester of its task.
+- Only you, at a terminal without `--as`: a lesson that touches the rules (`AGENTS.md` and other agent files,
+  `.agentplane` settings, CI, secrets, stored data, roles, gates, sign-in), and a lesson you wrote or kept.
+
+Every action is recorded in `.agentplane/knowledge/lesson-actions.jsonl` with who, when, the rule and the
+reason. Nothing is rewritten.

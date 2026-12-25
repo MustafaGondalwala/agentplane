@@ -10,6 +10,7 @@ Ported from the origin ``tickets.TicketDesk``. Three deliberate changes:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from datetime import timedelta
@@ -51,6 +52,7 @@ _ENDED_TASK_STATES: tuple[str, ...] = ("done", "cancelled")
 _WORKING_TASK_STATES: tuple[str, ...] = ("in_progress", "in_review", "final_gate")
 _PLANNING_TASK_STATES: tuple[str, ...] = ("assigned", "planning", "plan_review")
 _LINK_NOTE = "promoted to task {}"
+_SHORT_ID = re.compile(r"^T-(\d+)$", re.IGNORECASE)
 
 
 def _norm_list(items: Sequence[Any] | None) -> list[str]:
@@ -124,7 +126,17 @@ class TicketDesk:
 
     @staticmethod
     def _ticket(conn: sqlite3.Connection, ticket_id: str) -> dict[str, Any]:
-        row = repo.get_ticket(conn, ticket_id)
+        """Find a ticket by its long id (tkt_...) or its short id (T-12, any case)."""
+        key = str(ticket_id).strip()
+        short = _SHORT_ID.match(key)
+        if short:
+            digits = short.group(1)
+            # Longer numbers do not fit the database, so no ticket can have them.
+            row = repo.get_ticket_by_short_n(conn, int(digits)) if len(digits) <= 18 else None
+            if row is None:
+                raise KeyError(f"unknown ticket: {key} (no ticket has that short id)")
+            return row
+        row = repo.get_ticket(conn, key)
         if row is None:
             raise KeyError(f"unknown ticket: {ticket_id}")
         return row
@@ -534,6 +546,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "triage a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             sets: dict[str, Any] = {
                 "root_cause": root_cause.strip(),
                 "acceptance_json": json.dumps(acc),
@@ -559,6 +572,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "assign a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             self._assign_in_conn(conn, tk, actor, owner, note)
             return self._ticket(conn, ticket_id)
 
@@ -567,6 +581,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "unassign a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             self._refuse_while_task_open(conn, tk, "unassign")
             self._move(
                 conn,
@@ -586,6 +601,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "defer a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             self._refuse_while_task_open(conn, tk, "defer")
             self._move(
                 conn,
@@ -604,6 +620,7 @@ class TicketDesk:
         eta_at = self._eta_iso(eta_minutes)
         with write_connection(self.state_dir) as conn:
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             if actor != tk["owner"]:
                 raise PermissionError(f"only the owner ({tk['owner']}) can start {ticket_id}")
             self._refuse_while_task_open(conn, tk, "start")
@@ -630,6 +647,7 @@ class TicketDesk:
         eta_at = self._eta_iso(eta_minutes)
         with write_connection(self.state_dir) as conn:
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             if actor != tk["owner"]:
                 raise PermissionError(
                     f"only the owner ({tk['owner']}) can update the ETA of {ticket_id}"
@@ -671,6 +689,7 @@ class TicketDesk:
             raise ValueError("note is required: say what changed and how it was checked")
         with write_connection(self.state_dir) as conn:
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             if actor != tk["owner"]:
                 raise PermissionError(f"only the owner ({tk['owner']}) can mark {ticket_id} fixed")
             self._refuse_while_task_open(conn, tk, "mark fixed")
@@ -733,6 +752,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_qa(conn, actor, "verify a fix")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             if passed:
                 self._move(conn, tk, actor, "verified", note, allowed_from=("fixed",))
                 self._notify(
@@ -768,6 +788,7 @@ class TicketDesk:
         with write_connection(self.state_dir) as conn:
             self._require_moderator(conn, actor, "close a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             self._move(conn, tk, actor, "closed", note or "closed", allowed_from=("verified",))
             for who in {tk["reporter"], tk["owner"]}:
                 self._notify(
@@ -783,6 +804,7 @@ class TicketDesk:
             if not (is_moderator(conn, actor) or (qa is not None and actor == qa)):
                 raise PermissionError("only a master, the QA agent, or a human can reject a ticket")
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             self._move(conn, tk, actor, "rejected", reason, allowed_from=_OPEN_STATES)
             for who in {tk["reporter"], tk["owner"]}:
                 self._notify(
@@ -795,8 +817,9 @@ class TicketDesk:
             qa = qa_agent(conn)
             if not (is_moderator(conn, actor) or (qa is not None and actor == qa)):
                 raise PermissionError("only a master, the QA agent, or a human can mark duplicates")
-            self._ticket(conn, of_ticket)
+            of_ticket = self._ticket(conn, of_ticket)["ticket_id"]
             tk = self._ticket(conn, ticket_id)
+            ticket_id = tk["ticket_id"]
             if of_ticket == ticket_id:
                 raise ValueError("a ticket cannot duplicate itself")
             self._move(
@@ -813,6 +836,7 @@ class TicketDesk:
     def _promotable(self, conn: sqlite3.Connection, ticket_id: str, actor: str) -> dict[str, Any]:
         self._require_moderator(conn, actor, "promote a ticket to a task")
         tk = self._ticket(conn, ticket_id)
+        ticket_id = tk["ticket_id"]
         if tk["state"] in TERMINAL_STATES:
             raise ValueError(f"ticket {ticket_id} is {tk['state']}; it cannot be promoted")
         if tk["task_id"]:
@@ -831,6 +855,7 @@ class TicketDesk:
         """Record that a ticket was promoted to a full SDLC task (with its own human gates)."""
         with write_connection(self.state_dir) as conn:
             tk = self._promotable(conn, ticket_id, actor)
+            ticket_id = tk["ticket_id"]
             now = self._now()
             repo.update_ticket_fields(conn, ticket_id, {"task_id": task_id, "updated_at": now})
             repo.insert_ticket_event(
@@ -914,7 +939,10 @@ class TicketDesk:
     def show(self, ticket_id: str) -> dict[str, Any]:
         with read_connection(self.state_dir) as conn:
             tk = self._ticket(conn, ticket_id)
-            tk["history"] = repo.ticket_events(conn, ticket_id)
+            tk["history"] = repo.ticket_events(conn, tk["ticket_id"])
+            task_id = tk.get("task_id")
+            task = workflow_repo.get_task(conn, task_id) if task_id else None
+            tk["task_state"] = task["state"] if task is not None else None
             return tk
 
     def list(

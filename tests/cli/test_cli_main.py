@@ -535,6 +535,8 @@ def test_serve_upgrade_uninstall_master_and_self_test(
     monkeypatch.setattr("agentplane.cli.main.serve_main", _fake_serve)
     assert main(["serve", "--port", "9", "--interval", "4", "--rotate"]) == 0
     assert captured["argv"] == ["--port", "9", "--interval", "4.0", "--rotate"]
+    assert main(["serve", "--detach", "--restart"]) == 0
+    assert captured["argv"] == ["--interval", "10.0", "--detach", "--restart"]
 
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
@@ -789,6 +791,13 @@ _SUBCOMMANDS: list[list[str]] = [
     ["context", "--module", "cards"],
     ["knowledge", "needs-review"],
     ["knowledge", "sweep-evidence"],
+    ["knowledge", "queue"],
+    ["knowledge", "log"],
+    ["knowledge", "keep", "--id", "a", "--rule", "r", "--reason", "x"],
+    ["knowledge", "merge", "--id", "a", "--into", "b", "--rule", "r", "--reason", "x"],
+    ["knowledge", "drop", "--id", "a", "--rule", "r", "--reason", "x"],
+    ["knowledge", "retire", "--id", "a", "--rule", "r", "--reason", "x"],
+    ["knowledge", "undo", "--id", "a", "--reason", "x"],
     ["sync"],
     ["listen"],
     ["status"],
