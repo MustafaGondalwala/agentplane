@@ -15,6 +15,7 @@ from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
 from agentplane.mcp.http import McpHttpHandler
+from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents as agents_repo
 
@@ -116,6 +117,49 @@ def plane(tmp_path: Path) -> Any:
 def test_a_bearer_call_is_never_human(plane: _Plane, path: str, body: dict[str, Any]) -> None:
     status, reply = plane.post(f"{BASE}/{path}", body, plane.bearer)
     assert (status, reply["error"]["code"]) == (403, "forbidden")
+
+
+def test_the_review_route_takes_a_lesson(plane: _Plane) -> None:
+    body = {"reviewer": "lead", "verdict": "fail", "lesson": "WHEN a DO b BECAUSE c"}
+    status, reply = plane.post(f"{BASE}/tasks/t/actions/submit-review", body, plane.bearer)
+    assert status == 409, reply
+    assert "passing submit-review" in reply["error"]["message"]
+
+
+def test_a_passing_review_over_rest_proposes_the_lesson(plane: _Plane) -> None:
+    (plane.state.parent / "a.py").write_text("limit = 3\n", encoding="utf-8")
+    wf = WorkflowEngine(plane.state)
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "worker", assigned_by="human", reviewer="lead")
+    plan = wf.submit_plan(
+        tid,
+        "worker",
+        summary="Add a limit to a.py",
+        steps=["a.py: one step"],
+        inputs=["a.py"],
+        outputs=["a.py"],
+        test_plan=["pytest"],
+        files_to_touch=["a.py"],
+    )
+    assert plan["gate"], plan["validation"]
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+    none = {"candidates": [], "none_reason": "nothing new", "used": []}
+    wf.submit_work(tid, "worker", summary="done", knowledge=none, test_summary="pytest: ok")
+    body = {
+        "reviewer": "lead",
+        "verdict": "pass",
+        "summary": "ok",
+        "lesson": "WHEN you add a limit DO test one over it BECAUSE nobody does",
+        "at": "a.py:1",
+    }
+    status, reply = plane.post(f"{BASE}/tasks/{tid}/actions/submit-review", body, plane.bearer)
+    assert status == 200, reply
+    proposed = reply["lesson_proposed"]
+    bank = plane.state / "knowledge"
+    assert proposed in (bank / "candidates.jsonl").read_text("utf-8")
+    assert not (bank / "entries.jsonl").is_file() or proposed not in (
+        bank / "entries.jsonl"
+    ).read_text("utf-8")
 
 
 def test_a_dashboard_session_is_the_human(plane: _Plane) -> None:
