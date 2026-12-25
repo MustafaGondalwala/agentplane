@@ -94,3 +94,18 @@ def test_the_route_is_read_only(tmp_path: Path) -> None:
     router, _ = _project(tmp_path)
     with pytest.raises(NotFoundError):
         router.handle("POST", PATH, body={}, auth="session")
+
+
+def test_a_decided_candidate_no_longer_waits(tmp_path: Path) -> None:
+    router, bank = _project(tmp_path)
+    (bank / "candidates.jsonl").write_text(
+        json.dumps({"id": "know_a", "title": "a"}) + "\n" + json.dumps({"title": "b"}) + "\n",
+        encoding="utf-8",
+    )
+    drop = {"id": "act_1", "action": "drop", "target": "know_a"}
+    (bank / "lesson-actions.jsonl").write_text(json.dumps(drop) + "\n", encoding="utf-8")
+
+    body = _get(router)
+
+    assert [row["title"] for row in body["candidates"]] == ["b"]
+    assert body["candidates"][0]["id"].startswith("cand_")

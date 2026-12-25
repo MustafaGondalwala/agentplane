@@ -42,21 +42,36 @@ from agentplane.domain.knowledge import (
     validate_report,
     validate_status_event,
 )
+from agentplane.domain.lesson_rules import touches_rules
 from agentplane.domain.modules import parse_modules
+from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.ports import SuggestionOutcome
 from agentplane.services.roles import is_moderator
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import knowledge as repo
 from agentplane.storage.repositories import settings as settings_repo
+from agentplane.storage.repositories import workflow as workflow_repo
 
-__all__ = ["KnowledgeStore", "read_bank"]
+__all__ = [
+    "KnowledgeStore",
+    "current_evidence",
+    "decided_candidates",
+    "evidence_paths",
+    "human_kept",
+    "lesson_id",
+    "lesson_refusal",
+    "read_bank",
+]
 
 _log = logging.getLogger(__name__)
 _ENTRIES = "entries.jsonl"
 _CANDIDATES = "candidates.jsonl"
+# Who kept, merged, dropped or retired which lesson, and why. Append-only.
+_ACTIONS = "lesson-actions.jsonl"
 # Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
 _USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
@@ -94,6 +109,8 @@ def read_bank(root: Path, *, limit: int = 50) -> dict[str, Any]:
     warnings: list[str] = []
     entries = _bank_entries(_bank_text(root, directory / _ENTRIES, warnings), warnings)
     candidates = _bank_candidates(_bank_text(root, directory / _CANDIDATES, warnings), warnings)
+    decided = decided_candidates(_parsed(_bank_text(root, directory / _ACTIONS, warnings)))
+    candidates = [row for row in candidates if row["id"] not in decided]
     return {
         "entries": entries[:limit],
         "candidates": candidates[:limit],
@@ -147,7 +164,7 @@ def _bank_candidates(text: str, warnings: list[str]) -> list[dict[str, Any]]:
             continue
         if _automatic_copy(raw):
             continue
-        rows.append(_bank_row(raw, str(raw.get("id") or ""), "proposed"))
+        rows.append(_bank_row(raw, lesson_id(raw), "proposed"))
     if bad:
         warnings.append(f"{_CANDIDATES}: {bad} line(s) could not be read")
     return sorted(rows, key=lambda row: row["at"], reverse=True)
@@ -261,14 +278,23 @@ class KnowledgeStore:
         return entry
 
     def restore(
-        self, entry_id: str, *, by: str, root: Path, evidence: Sequence[str] = ()
+        self,
+        entry_id: str,
+        *,
+        by: str,
+        root: Path,
+        evidence: Sequence[str] = (),
+        at_terminal: bool = False,
+        rule: str = "useful",
+        reason: str = "confirmed again with the evidence as it reads now",
     ) -> KnowledgeEntry:
         """Confirm a ``needs_review`` entry again, with evidence as it reads now.
 
         Appends a copy that supersedes the old entry. ``evidence`` is ``path`` or
         ``path:start-end``; without it the old references are read again, where the
         cited lines are now when they only moved. Only a master, the knowledge agent
-        or the human may do this.
+        or the human may do this, and ``lesson_refusal`` narrows it further. The
+        action is recorded.
         """
         with read_connection(self.state_dir) as conn:
             if not (
@@ -289,18 +315,79 @@ class KnowledgeStore:
         )
         root = _require_path(root, "root")
         refs = [str(ref) for ref in evidence] or _old_references(root, old.get("evidence"))
+        cited = [_read_evidence(root, ref) for ref in refs]
+        with read_connection(self.state_dir) as conn:
+            refusal = lesson_refusal(
+                conn,
+                by,
+                at_terminal=at_terminal,
+                author=str(old.get("author", "")),
+                paths=[*evidence_paths(old.get("evidence")), *evidence_paths(cited)],
+                scopes=_scope_names(old),
+                kept_by_human=human_kept(self.lines(self.actions_path), entry_id),
+            )
+        if refusal:
+            raise PermissionError(refusal)
         keep = ("kind", "scopes", "title", "summary", "author", "subject")
-        return self.supersede(
+        entry = self.supersede(
             {
                 **{key: old[key] for key in keep if key in old},
                 "status": "active",
                 "verified_at": iso(self._clock()),
                 "supersedes": entry_id,
-                "evidence": [_read_evidence(root, ref) for ref in refs],
+                "evidence": cited,
             },
             by=by,
             reason="restored: confirmed again with the evidence as it reads now",
         )
+        self.record_action(
+            "keep",
+            target=entry_id,
+            made=[entry.id],
+            superseded=[{"id": entry_id, "was": "needs_review"}],
+            by=by,
+            rule=rule,
+            reason=reason,
+        )
+        return entry
+
+    @property
+    def actions_path(self) -> Path:
+        """Path of the append-only record of lesson actions."""
+        return self.knowledge_dir / _ACTIONS
+
+    def lines(self, path: Path) -> list[dict[str, Any]]:
+        """The JSON objects of one of this store's files."""
+        return list(_objects(self._file(path)))
+
+    def statuses(self) -> dict[str, str]:
+        """The folded status of every entry."""
+        path = self._file(self.entries_path)
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        return {record.record_id: record.status for record in fold_jsonl(text)}
+
+    def set_status(self, entry_id: str, status: str, *, by: str, reason: str) -> None:
+        """Append one status event for a known entry."""
+        event = validate_status_event(
+            {
+                "type": "status",
+                "id": entry_id,
+                "status": status,
+                "at": iso(self._clock()),
+                "by": by,
+                "reason": reason,
+            }
+        )
+        if not event.ok or event.event is None:
+            raise KnowledgeError("; ".join(event.errors))
+        self._append_both(_ENTRIES, _dumps(event.event.as_dict()))
+
+    def record_action(self, action: str, **fields: Any) -> dict[str, Any]:
+        """Append one line saying who did what to which lesson, and why."""
+        line = {"id": new_id("act"), "action": action, "at": iso(self._clock()), **fields}
+        with self._locked():
+            _append_line(self._file(self.actions_path), _dumps(line))
+        return line
 
     def append_candidate(self, raw: Mapping[str, Any]) -> None:
         """Append one candidate line. This does not rewrite ``entries.jsonl``."""
@@ -918,6 +1005,104 @@ def _evidence_drift(root: Path, evidence: object, read: Callable[[str], str | No
         if actual != expected:
             return f"evidence hash changed: {path_text}"
     return None
+
+
+def lesson_id(raw: Mapping[str, Any]) -> str:
+    """A candidate's own id, else one made from its line, which never changes."""
+    own = str(raw.get("id") or "").strip()
+    return own or "cand_" + hashlib.sha256(_dumps(raw).encode("utf-8")).hexdigest()[:12]
+
+
+def _standing(actions: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The actions nobody has undone."""
+    undone = {line.get("undoes") for line in actions if line.get("action") == "undo"}
+    return [
+        line for line in actions if line.get("action") != "undo" and line.get("id") not in undone
+    ]
+
+
+def decided_candidates(actions: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The ids that no longer wait: an action that stands names them."""
+    return {str(line.get("target", "")) for line in _standing(actions)}
+
+
+def human_kept(actions: Sequence[Mapping[str, Any]], entry_id: str) -> bool:
+    """Whether the human made this entry by keeping or merging."""
+    return any(
+        line.get("by") == HUMAN and entry_id in (line.get("made") or [])
+        for line in _standing(actions)
+    )
+
+
+def evidence_paths(evidence: object) -> list[str]:
+    return [row["path"] for row in _bank_evidence(evidence)]
+
+
+def _scope_names(raw: Mapping[str, Any]) -> list[str]:
+    scopes = raw.get("scopes") or raw.get("scope")
+    return [str(item) for item in scopes] if isinstance(scopes, list) else []
+
+
+def lesson_refusal(
+    conn: sqlite3.Connection,
+    actor: str,
+    *,
+    at_terminal: bool,
+    author: str,
+    paths: Sequence[str],
+    scopes: Sequence[str],
+    kept_by_human: bool,
+    task_id: str = "",
+) -> str | None:
+    """Why ``actor`` may not decide this lesson, or ``None`` when they may.
+
+    ``at_terminal`` says the caller is the human at an interactive terminal; the name
+    ``human`` alone proves nothing.
+    """
+    if actor == HUMAN:
+        return None if at_terminal else "only the human can act as human, at a terminal"
+    if author == HUMAN or kept_by_human:
+        return "the human wrote or kept this lesson, so only the human changes it"
+    if touches_rules(paths, scopes):
+        return "this lesson touches the rules, so only the human decides it, at a terminal"
+    if actor == author:
+        return "nobody decides a lesson they wrote; ask the task's tester or the human"
+    if is_moderator(conn, actor) or actor == settings_repo.get_setting(conn, "knowledge_agent"):
+        return None
+    writer = agents_repo.get_agent(conn, author)
+    if writer and writer["tier"] == "master":
+        task = workflow_repo.get_task(conn, task_id) if task_id else None
+        tester = (task or {}).get("qa_agent") or settings_repo.get_setting(conn, "qa_agent")
+        if actor == tester:
+            return None
+    return "only a master, the knowledge agent or the human can decide a lesson"
+
+
+def current_evidence(root: Path, evidence: object, at: Sequence[str]) -> list[dict[str, Any]]:
+    """The evidence a kept lesson cites, hashed as it reads now.
+
+    ``at`` replaces the stored references. Without it, stored line hashes must still
+    match; lines that only moved are followed.
+    """
+    if not at:
+        drift = _evidence_drift(root, evidence, _working_tree_reader(root))
+        if drift:
+            raise KnowledgeError(f"{drift}; give --at path:start-end")
+        at = _old_references(root, evidence)
+    return [_read_evidence(root, ref) for ref in at]
+
+
+def _parsed(text: str) -> list[dict[str, Any]]:
+    rows = []
+    for line in text.splitlines():
+        try:
+            raw = json.loads(line)
+        except ValueError as exc:
+            _log.warning("skip bad lesson action line: %s", exc)
+            continue
+        if isinstance(raw, dict):
+            rows.append(raw)
+    return rows
 
 
 def _without_time(line: Mapping[str, Any]) -> dict[str, Any]:
