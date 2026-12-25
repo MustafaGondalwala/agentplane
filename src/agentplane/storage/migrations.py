@@ -27,7 +27,9 @@ __all__ = [
     "MIGRATIONS",
     "MigrationCopyError",
     "NewerDatabaseError",
+    "OlderDatabaseError",
     "check_not_newer",
+    "check_not_older",
     "migrate",
     "schema_version",
 ]
@@ -45,6 +47,18 @@ class NewerDatabaseError(RuntimeError):
             f"that knows schema {found}, or restore the copy made before that upgrade: stop the "
             f"daemon, delete plane.db-wal and plane.db-shm, then copy "
             f"backups/plane-before-upgrade.db over plane.db"
+        )
+
+
+class OlderDatabaseError(RuntimeError):
+    """A database written by an older agentplane. Reads refuse it until upgrade."""
+
+    def __init__(self, found: int, program: int) -> None:
+        self.found = found
+        self.program = program
+        super().__init__(
+            f"this database is older than this version (schema {found}, this agentplane "
+            f"needs schema {program}). Nothing was changed. next: agentplane upgrade"
         )
 
 
@@ -225,6 +239,13 @@ def check_not_newer(conn: sqlite3.Connection) -> None:
     found = schema_version(conn)
     if found > LATEST_VERSION:
         raise NewerDatabaseError(found, LATEST_VERSION)
+
+
+def check_not_older(conn: sqlite3.Connection) -> None:
+    """Refuse a database older than this program. Reads only ``user_version``; writes nothing."""
+    found = schema_version(conn)
+    if found < LATEST_VERSION:
+        raise OlderDatabaseError(found, LATEST_VERSION)
 
 
 def _copy_advice(exc: BaseException) -> tuple[str, str]:

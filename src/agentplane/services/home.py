@@ -20,7 +20,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.index_db import index_database_file
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
@@ -126,7 +126,7 @@ def project_overview(
                 if listener_health is None
                 else monitor.deaf_agents(conn, listener_health=listener_health, now=now)
             )
-    except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
+    except (sqlite3.DatabaseError, OSError, NewerDatabaseError, OlderDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
 

@@ -21,6 +21,7 @@ from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
     NewerDatabaseError,
+    OlderDatabaseError,
     schema_version,
 )
 
@@ -114,8 +115,11 @@ def test_a_failed_copy_means_no_migration(tmp_path: Path, monkeypatch: pytest.Mo
         pass
 
     assert "Nothing was migrated" in str(failed.value)
-    with read_connection(state) as conn:
+    conn = sqlite3.connect(str(database_file(state)))
+    try:
         assert schema_version(conn) == LATEST_VERSION - 1
+    finally:
+        conn.close()
     assert not (state / (str(BACKUP_BEFORE_UPGRADE) + ".tmp")).exists()
 
 
@@ -221,6 +225,27 @@ def test_a_link_at_the_temporary_name_cannot_write_outside(tmp_path: Path) -> No
 
     assert outside.read_bytes() == b"outside, untouched"
     assert (state / BACKUP_BEFORE_UPGRADE).is_file()
+
+
+def test_reads_and_try_writes_refuse_an_older_database(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    _old_database(state)
+    before = database_file(state).read_bytes()
+
+    with pytest.raises(OlderDatabaseError) as refused, read_connection(state):
+        pass
+    assert "agentplane upgrade" in str(refused.value)
+    with pytest.raises(OlderDatabaseError), try_write_connection(state):
+        pass
+    assert database_file(state).read_bytes() == before
+
+
+def test_a_write_still_migrates_an_older_database(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    _old_database(state)
+
+    with write_connection(state) as conn:
+        assert schema_version(conn) == LATEST_VERSION
 
 
 def test_a_link_to_a_missing_file_creates_nothing_outside(tmp_path: Path) -> None:

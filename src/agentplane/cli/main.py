@@ -17,7 +17,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -163,6 +163,7 @@ from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
     NewerDatabaseError,
+    OlderDatabaseError,
     schema_version,
 )
 from agentplane.storage.repo_paths import is_inside
@@ -2070,7 +2071,7 @@ def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
 def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
     if not database_file(resolved.state_dir).exists():
         return _check("listeners", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         agents = agents_repo.list_agents(conn)
     health = FileListenerHealth(resolved.state_dir)
     down = [
@@ -2095,7 +2096,7 @@ def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[
             again,
         )
     try:
-        with read_connection(resolved.state_dir) as conn:
+        with read_connection(resolved.state_dir, allow_older=True) as conn:
             version = schema_version(conn)
     except NewerDatabaseError as err:
         return _check(
@@ -2119,7 +2120,7 @@ def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
     """List who holds rights, so the human can check it. Never fails."""
     if not database_file(resolved.state_dir).exists():
         return _check("roles", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
         address = master_address(conn)
         tiers = {str(agent["agent_id"]): agent["tier"] for agent in agents_repo.list_agents(conn)}
@@ -2636,7 +2637,8 @@ def main(
         )
         if resolved is not None:
             caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
-            record_activity(resolved.state_dir, caller, clock=clk)
+            with suppress(OlderDatabaseError):
+                record_activity(resolved.state_dir, caller, clock=clk)
         if (
             args.cmd == "init"
             and isinstance(result, dict)
@@ -2750,6 +2752,14 @@ def main(
             return 0
         refused: dict[str, Any] = {"found": err.found, "program": err.program}
         _emit_err("schema_newer", message, details=refused, resolved=None, as_json=as_json)
+        return 1
+    except OlderDatabaseError as err:
+        message = str(err)
+        if args.cmd == "hook":
+            sys.stderr.write(f"agentplane: {message}\n")
+            return 0
+        refused = {"found": err.found, "program": err.program}
+        _emit_err("schema_older", message, details=refused, resolved=None, as_json=as_json)
         return 1
     except ConfigUnreadableError as err:
         if args.cmd == "doctor":

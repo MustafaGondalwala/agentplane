@@ -20,6 +20,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
     SchemaNewerError,
+    SchemaOlderError,
     UpgradeFailedError,
 )
 from agentplane.api.goal_body import goal_arguments, goal_status
@@ -60,7 +61,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -89,6 +90,8 @@ def _translate_service_error(exc: Exception) -> ApiError:
         return exc
     if isinstance(exc, NewerDatabaseError):
         return SchemaNewerError(str(exc), details={"found": exc.found, "program": exc.program})
+    if isinstance(exc, OlderDatabaseError):
+        return SchemaOlderError(str(exc), details={"found": exc.found, "program": exc.program})
     if isinstance(exc, MigrationCopyError):
         return UpgradeFailedError(str(exc))
     if isinstance(exc, KeyError):

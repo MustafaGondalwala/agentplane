@@ -131,6 +131,14 @@ class SchemaNewerError(ApiError):
     cli_exit = 1
 
 
+class SchemaOlderError(ApiError):
+    """The project database is older than this agentplane; run agentplane upgrade."""
+
+    code = "schema_older"
+    http_status = 409
+    cli_exit = 1
+
+
 class InternalError(ApiError):
     code = "internal"
     http_status = 500
