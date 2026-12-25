@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -440,3 +441,54 @@ def test_a_repeated_files_flag_keeps_every_file(
     rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid), "--files", "changes/x.md")
     assert rc == 0, out
     assert out["plan"]["files_to_touch"] == ["src/a.py", "changes/x.md"]
+
+
+def test_a_pass_for_a_head_github_no_longer_has_is_refused(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new = "ba1ea90" + "0" * 33, "21a61c9" + "0" * 33
+    gh = repo.parent / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"""#!/bin/sh\necho '{{"headRefOid":"{new}"}}'\n""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+
+    def task_verb(actor: str, verb: str, *argv: str) -> tuple[int, Any]:
+        return _run(repo, capsys, "--as", actor, "task", verb, "--id", tid, *argv)
+
+    def link(head: str) -> None:
+        argv = ("--number", "7", "--head", head, "--state", "ready", "--ci", "pass")
+        rc, out = task_verb("dev", "link-pr", *argv)
+        assert rc == 0, out
+
+    for agent in ("rev", "qa"):
+        rc, out = _run(repo, capsys, "agent", "register", "--id", agent, "--role", "coding")
+        assert rc == 0, out
+    with write_connection(repo / ".agentplane") as conn:
+        settings.set_setting(conn, "qa_agent", "qa", now="2026-12-12T00:00:00+00:00")
+    tid, gate = _planned_task(repo, capsys)
+    WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
+    rc, out = task_verb(
+        "dev", "submit-work", "--summary", "done", "--files", "src/a.py", "--tests", "ok",
+        "--knowledge-json", json.dumps({"candidates": [], "none_reason": "nothing new"}),
+    )  # fmt: skip
+    assert rc == 0, out
+
+    link(old)  # the linked head was set back to the old one
+    for verb, argv in (
+        ("submit-qa", ("--verdict", "pass", "--summary", "ok", "--head", old)),
+        ("pr-verdict", ("--number", "7", "--verdict", "PASS", "--head", old)),
+    ):
+        rc, out = task_verb("qa", verb, *argv)
+        assert rc != 0 and f"at '{new}' on GitHub" in out["message"], out
+    rc, out = task_verb("qa", "pr-verdict", "--number", "7", "--verdict", "FAIL", "--head", old)
+    assert rc == 0, out
+
+    link(new)
+    rc, out = task_verb("qa", "submit-qa", "--verdict", "pass", "--summary", "ok", "--head", new)
+    assert rc == 0, out
+
+    gh.write_text("#!/bin/sh\nexit 1\n")  # gh cannot answer: the linked head alone decides
+    link(old)
+    rc, out = task_verb("qa", "pr-verdict", "--number", "7", "--verdict", "PASS", "--head", old)
+    assert rc == 0, out

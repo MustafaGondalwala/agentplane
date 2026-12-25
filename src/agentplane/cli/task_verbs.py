@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from agentplane.cli.verbs import AddParser, json_list, json_object
-from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS
+from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS, resolve_head_sha
 from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
@@ -57,14 +57,14 @@ def _newest_runs(rollup: list[Any]) -> list[dict[str, Any]]:
     return [item for _, item in newest.values()]
 
 
-def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
-    """Read CI status for PR ``number`` with ``gh`` when installed; None if unavailable."""
+def _gh_field(number: int, field: str, *, cwd: Path | None) -> Any:
+    """Read one field of PR ``number`` with ``gh`` when installed; None if unavailable."""
     gh = shutil.which("gh")
     if not gh:
         return None
     try:
         proc = subprocess.run(  # noqa: S603
-            [gh, "pr", "view", str(number), "--json", "statusCheckRollup"],
+            [gh, "pr", "view", str(number), "--json", field],
             capture_output=True,
             text=True,
             timeout=5,
@@ -79,7 +79,26 @@ def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
         data = json.loads(proc.stdout)
     except ValueError:
         return None
-    rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+    return data.get(field) if isinstance(data, dict) else None
+
+
+def _require_github_head(numbers: list[int], given: str, *, cwd: Path | None) -> None:
+    """Refuse a pass for a head the pull request no longer has on GitHub.
+
+    The linked head can be old, or set back to an old one. Without ``gh`` nothing is checked.
+    """
+    for number in numbers:
+        head = _gh_field(number, "headRefOid", cwd=cwd)
+        if head and resolve_head_sha(given, str(head)) is None:
+            raise ValueError(
+                f"QA pass is for head {given.strip()!r} but PR #{number} is at {head!r} on GitHub; "
+                "test that head, link it with task link-pr, then record the pass again"
+            )
+
+
+def _gh_ci_status(number: int, *, cwd: Path | None) -> str | None:
+    """Read CI status for PR ``number`` with ``gh``; None if unavailable."""
+    rollup = _gh_field(number, "statusCheckRollup", cwd=cwd)
     if not isinstance(rollup, list) or not rollup:
         return None
     saw_pending = False
@@ -272,6 +291,8 @@ def run(
             ci=ci,
         )
     if verb == "pr-verdict":
+        if args.verdict == "PASS":
+            _require_github_head([args.number], args.head, cwd=folder)
         return pulls.verdict(
             args.id, args.number, verdict=args.verdict, head_sha=args.head, by=actor
         )
@@ -318,6 +339,10 @@ def run(
             knowledge=args.knowledge_json,
             folder=folder,
         )
+    if verb == "submit-qa" and args.verdict == "pass" and args.head:
+        linked = pulls.records(args.id)["prs"]
+        numbers = [pr["number"] for pr in linked if pr["state"] != "closed"]
+        _require_github_head(numbers, args.head, cwd=folder)
     return wf.submit_review(
         args.id,
         actor,
