@@ -3,6 +3,7 @@ import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeHome } from "../api/normalize";
 import { MasterDid } from "../components/MasterDid";
+import { HomeView } from "./HomePage";
 
 function model(extra: Record<string, unknown> = {}) {
   const did = {
@@ -70,6 +71,13 @@ describe("Master did", () => {
 
     expect(view.textContent).toContain("Approved the result: Fix the count");
     expect(home.attention?.[0]?.master_refusal).toBe("Big: 9 files.");
+  });
+
+  it("shows both on Home", () => {
+    const view = mount(<HomeView phase="ready" model={model()} error={null} onRetry={() => {}} />);
+
+    expect(view.textContent).toContain("yours because: Big: 9 files.");
+    expect(view.textContent).toContain("Master did (1)");
   });
 
   it("sends an approval back with a note", async () => {

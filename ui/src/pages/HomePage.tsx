@@ -3,6 +3,7 @@ import { grantMaster, loadHome } from "../api/client";
 import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
+import { MasterDid } from "../components/MasterDid";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref, waitingFor } from "../format";
@@ -118,6 +119,7 @@ export function HomeView({
       {model ? (
         <div class="stack">
           <MasterPermissions projects={projects} onDone={onRetry} />
+          <MasterDid projects={projects} onDone={onRetry} />
           <section aria-labelledby="attention-heading">
             <h2 id="attention-heading">Attention{model.attention ? ` (${model.attention.length})` : ""}</h2>
             {projects
@@ -141,6 +143,7 @@ export function HomeView({
                       <span>
                         {item.severity === "info" ? "·" : "▲"} {item.kind} · {item.title} · project {item.project}
                         {waiting ? ` · ${waiting}` : ""}
+                        {item.master_refusal ? ` · yours because: ${item.master_refusal}` : ""}
                       </span>{" "}
                       {item.link ? <a href={item.link}>Open</a> : null}
                       {item.kind === "permission" && item.agent_id ? (
