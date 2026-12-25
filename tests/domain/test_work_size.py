@@ -85,10 +85,18 @@ def test_lines_that_cannot_be_counted_are_big() -> None:
     assert _size(Change("src/app/m0.py", None))["size"] == "big"
 
 
-def test_a_deleted_file_is_big_unless_it_is_a_test() -> None:
+def test_a_deleted_file_or_test_is_big() -> None:
     assert _size(Change("src/app/m0.py", 3, deleted=True))["size"] == "big"
     gone = Change("tests/test_a.py", 3, deleted=True)
-    assert _size(Change("src/app/m0.py", 1), gone)["size"] == "small"
+    answer = _size(Change("src/app/m0.py", 1), gone)
+    assert answer == {"size": "big", "reason": "Big: the test tests/test_a.py is deleted."}
+
+
+@pytest.mark.parametrize("path", ["src/app/test_x.py", "src/conftest.py", "src/app/x.spec.ts"])
+def test_an_unplanned_file_only_named_like_a_test_is_not_a_test(path: str) -> None:
+    answer = _size(Change(path, 999))
+    assert answer["size"] == "big"
+    assert answer["reason"].endswith("not in the approved plan.")
 
 
 def test_an_unplanned_file_is_big_and_an_unplanned_test_is_not() -> None:

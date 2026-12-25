@@ -1,0 +1,75 @@
+"""Send back is the human's alone, and Home says why a gate is still theirs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from tests.services.test_master_gate import NOW, Project
+
+from agentplane.api.errors import ForbiddenError
+from agentplane.api.routes import ApiRouter
+from agentplane.cli.project import add_project
+from agentplane.services import master_gate
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import settings
+
+
+@pytest.fixture
+def demo(tmp_path: Path) -> tuple[Project, ApiRouter]:
+    project = Project(tmp_path)
+    config = tmp_path / "config.toml"
+    add_project(project.root, project_id="demo", config_path=config)
+    return project, ApiRouter(config_path=config)
+
+
+def test_only_a_dashboard_session_sends_an_approval_back(
+    demo: tuple[Project, ApiRouter],
+) -> None:
+    project, router = demo
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    path = f"/v1/projects/demo/gates/{project.gates(task_id)[0]['gate_id']}/actions/send-back"
+
+    with pytest.raises(ForbiddenError):
+        router.handle("POST", path, body={"note": "no"}, auth="bearer")
+    assert project.task(task_id)["state"] == "in_progress"
+
+    done = router.handle("POST", path, body={"note": "no"}, auth="session")
+    assert done.status == 200
+    assert project.task(task_id)["state"] == "planning"
+
+
+def test_home_names_the_reason_and_lists_what_the_master_did(
+    demo: tuple[Project, ApiRouter],
+) -> None:
+    project, router = demo
+    big = project.plan(["pyproject.toml"])
+
+    home = router.handle("GET", "/v1/projects").body
+    found = next(p for p in home["projects"] if p["id"] == "demo")
+    gate = next(item for item in home["attention"] if item["kind"] == "gate")
+    assert gate["master_refusal"] == "Big: pyproject.toml is a dependency or build file."
+    assert found["master_did"] == []
+
+    small = project.plan(["src/app/new.py"])
+    master_gate.approve(project.wf, small, "boss")
+    home = router.handle("GET", "/v1/projects").body
+    found = next(p for p in home["projects"] if p["id"] == "demo")
+    assert [(item["task_id"], item["what"]) for item in found["master_did"]] == [(small, "plan")]
+    assert big != small
+
+
+def test_home_says_nothing_about_the_master_with_the_permission_off(
+    demo: tuple[Project, ApiRouter],
+) -> None:
+    project, router = demo
+    project.plan(["pyproject.toml"])
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "master.permission", "off", now=NOW)
+
+    home = router.handle("GET", "/v1/projects").body
+
+    assert [item["master_refusal"] for item in home["attention"] if item["kind"] == "gate"] == [
+        None
+    ]

@@ -37,7 +37,7 @@ function Line({ project, onDone }: { project: ProjectSummary; onDone: () => void
       <span>{sentence(level, project.name)}</span>{" "}
       {level === "off" ? (
         <>
-            {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
+            {button("Let the master approve", "approve")}
         </>
       ) : (
         button("Switch off", "off")
@@ -59,7 +59,7 @@ export function MasterPermissions({ projects, onDone }: { projects: ProjectSumma
         Master permission: {on === 0 ? "off" : `on in ${on} of ${known.length} projects`}
         {on === 0 && known.length > 1 ? ` in all ${known.length} projects` : ""}
       </summary>
-      <p>The master does not act on this yet: every approval still comes to you.</p>
+      <p>With the permission on, the master approves small work that passes every check. The rest comes to you.</p>
       <ul class="home-list">
         {known.map((project) => (
           <Line key={project.id} project={project} onDone={onDone} />

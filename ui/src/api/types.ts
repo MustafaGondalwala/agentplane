@@ -20,6 +20,8 @@ export interface AttentionItem {
   link: string;
   /** The agent the item is about, on a permission item. */
   agent_id?: string;
+  /** With the master permission on: why this gate is still yours. */
+  master_refusal?: string;
   /** On a waiting gate: the task's own title, what is decided, who it is with, how big. */
   task_title?: string;
   what?: "plan" | "result";
@@ -59,6 +61,20 @@ export interface ProjectSummary {
   readable?: boolean;
   // null when the daemon did not say, such as for a project it could not read.
   master_permission?: MasterPermissionLevel | null;
+  master_did?: MasterDidItem[];
+}
+
+/** One approval the master gave in the last week. */
+export interface MasterDidItem {
+  gate_id: string;
+  task_id: string;
+  project: string;
+  title: string;
+  what: "plan" | "result";
+  by: string;
+  at: string;
+  sent_back: boolean;
+  can_send_back: boolean;
 }
 
 export interface CoordinationSummary {

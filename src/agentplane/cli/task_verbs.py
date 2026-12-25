@@ -15,6 +15,7 @@ from typing import Any
 from agentplane.cli.verbs import AddParser, json_list, json_object
 from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS, resolve_head_sha
 from agentplane.domain.workflow import REVIEW_VERDICTS
+from agentplane.services import master_gate
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 
@@ -190,12 +191,16 @@ def add_parsers(add: AddParser, sub: Any) -> None:
                 help='With a pass: propose one lesson, "WHEN ... DO ... BECAUSE ..."',
             )
             sp.add_argument("--at", default=None, help="With --lesson: file:line it is about")
-        if name == "submit-qa":
-            sp.add_argument(
-                "--head",
-                default=None,
-                help="Tested head commit SHA (required when a PR with head_sha is linked)",
-            )
+        sp.add_argument(
+            "--head",
+            default=None,
+            help="Tested head commit SHA (required when a PR with head_sha is linked)"
+            if name == "submit-qa"
+            else "Reviewed head commit SHA (the master cannot approve without it)",
+        )
+
+    sp = add(sub, "master-approve", help="Master: approve a small plan or result, if allowed")
+    sp.add_argument("--id", required=True)
 
     sp = add(sub, "reassign", help="Master or human: change the assignee, reviewer or tester")
     sp.add_argument("--id", required=True)
@@ -290,6 +295,8 @@ def run(
             state=args.state,
             ci=ci,
         )
+    if verb == "master-approve":
+        return master_gate.approve(wf, args.id, actor)
     if verb == "pr-verdict":
         if args.verdict == "PASS":
             _require_github_head([args.number], args.head, cwd=folder)
