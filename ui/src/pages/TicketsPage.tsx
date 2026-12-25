@@ -8,6 +8,7 @@ import { ageBetween, formatTime, projectHref, requestId } from "../format";
 import { ticketGroup, ticketStateLabel } from "../model/board";
 import { filterTickets, groupTicketsByModule, ticketShortId } from "../model/tickets";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 const FILTERS: Array<{ id: TicketFilter | "all"; label: string }> = [
   { id: "all", label: "All states" },
@@ -98,8 +99,11 @@ export function TicketsView({
   const groups = groupTicketsByModule(rows);
   return (
     <>
-      <h1 class="page-title">{projectName} · Tickets</h1>
-      <p class="lede">Grouped by module, then by state. Short ids, age, owner, ETA, and links to task, PRs, and knowledge.</p>
+      <PageHeader
+        title="Problems"
+        sentence="These are the problems your agents reported."
+        hint="Filter them, then open one to read its history."
+      />
       <div class="filters">
         {FILTERS.map((item) => (
           <button
@@ -275,9 +279,12 @@ export function TicketView({
   return (
     <>
       <p>
-        <a href={projectHref(projectId, "tickets")}>Tickets</a>
+        <a href={projectHref(projectId, "tickets")}>Problems</a>
       </p>
-      <h1 class="page-title">{projectName} · {ticket ? ticket.title : "Ticket"}</h1>
+      <PageHeader
+        title={ticket ? ticket.title : "Problem"}
+        sentence="This is one problem an agent reported, with its history."
+      />
       {phase === "loading" && !detail ? <LoadingState label="Loading ticket…" /> : null}
       {phase === "error" && !detail ? (
         <ErrorState title="Could not load this ticket." message={error} asOf={asOf} onRetry={onRetry} />

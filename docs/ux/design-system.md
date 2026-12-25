@@ -23,36 +23,84 @@ All text pairs were measured with the WCAG 2.x relative-luminance formula. Requi
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#F7F8FA` | `#0B0F14` | Page background |
-| `--surface` | `#FFFFFF` | `#111827` | Cards, tables |
-| `--surface-2` | `#EEF1F5` | `#1F2937` | Table header, hover, selected row |
-| `--border` | `#7A8491` | `#6B7280` | Dividers, input borders (UI, 3:1) |
-| `--text` | `#111827` | `#F3F4F6` | Body text |
-| `--text-muted` | `#4B5563` | `#9CA3AF` | Secondary text, timestamps |
-| `--accent` | `#1D4ED8` | `#60A5FA` | Primary actions, links, focus ring |
-| `--ok` | `#166534` | `#4ADE80` | Passed, approved, up |
-| `--warn` | `#92400E` | `#FBBF24` | Attention, deaf, stale, ETA passed |
-| `--danger` | `#B91C1C` | `#F87171` | Failed, rejected, down, destructive |
-| `--info` | `#075985` | `#7DD3FC` | Informational, live connection |
-| `--focus` | `#1D4ED8` | `#93C5FD` | Focus ring (2 px outline, offset 2 px) |
+| `--bg` | `#F7F7F8` | `#0E0F12` | Page background |
+| `--surface` | `#FFFFFF` | `#18191E` | Cards, lists, header, inputs |
+| `--surface-2` | `#F1F1F4` | `#212329` | Folded lines, insets, disabled button |
+| `--surface-hover` | `#F5F5F7` | `#1E1F25` | Row or quiet button under the pointer |
+| `--selected` | `#EBEBF0` | `#272930` | Current menu item and tab |
+| `--hairline` | `#E7E7EC` | `#2B2D35` | Dividers and card edges |
+| `--border` | `#858792` | `#737685` | Edge of a control only (3:1) |
+| `--text` | `#1A1B1F` | `#EDEEF1` | Titles and reading text |
+| `--text-muted` | `#5F616B` | `#A3A6B1` | Quiet line, captions |
+| `--accent` | `#4F46E5` | `#5B5BD6` | Filled button, current-menu icon |
+| `--accent-hover` | `#4338CA` | `#6663DB` | Filled button under the pointer |
+| `--on-accent` | `#FFFFFF` | `#FFFFFF` | Text on the filled button |
+| `--accent-text` | `#4338CA` | `#AAB4FF` | Text links, text on the accent tint |
+| `--accent-tint` | `#EEF0FF` | `#1F2147` | Accent pill, the page sentence |
+| `--focus` | `#4F46E5` | `#8F97FF` | Focus ring |
+| `--ok` | `#1A7F4B` | `#3FB97A` | Dot or icon: ok |
+| `--ok-text` | `#17693F` | `#74D9A3` | Pill and message text: ok |
+| `--ok-tint` | `#E3F4EA` | `#12301F` | Pill fill: ok |
+| `--warn` | `#B45309` | `#E0A23A` | Dot or icon: warn |
+| `--warn-text` | `#8A4B0B` | `#F0BE6A` | Pill and message text: warn |
+| `--warn-tint` | `#FDF0D9` | `#33250D` | Pill fill: warn |
+| `--danger` | `#C8322B` | `#F26A60` | Dot or icon: danger |
+| `--danger-text` | `#B42318` | `#FF9A91` | Pill and message text: danger |
+| `--danger-tint` | `#FDECEA` | `#3A1715` | Pill fill: danger |
+| `--danger-fill` | `#C8322B` | `#C4413A` | Filled danger button in a confirm dialog |
+| `--info` | `#2563EB` | `#6AA1FF` | Dot or icon: info |
+| `--info-text` | `#1D4FBF` | `#9DBEFF` | Pill and message text: info |
+| `--info-tint` | `#E8F0FE` | `#14254A` | Pill fill: info |
+| `--neutral` | `#858792` | `#737685` | Dot or icon: neutral |
+| `--neutral-text` | `#4A4C55` | `#C5C7CF` | Pill and message text: neutral |
+| `--neutral-tint` | `#F1F1F4` | `#272930` | Pill fill: neutral |
+| `--mark-1-bg` | `#E3ECFF` | `#1B2A4D` | Agent mark back |
+| `--mark-1-text` | `#2B4EA8` | `#A9C2FF` | Agent mark letters |
+| `--mark-2-bg` | `#EEE7FF` | `#2A2150` | Agent mark back |
+| `--mark-2-text` | `#5B3BB0` | `#C9B8FF` | Agent mark letters |
+| `--mark-3-bg` | `#DDF3EF` | `#12332F` | Agent mark back |
+| `--mark-3-text` | `#0F5F56` | `#7FD6C8` | Agent mark letters |
+| `--mark-4-bg` | `#FCEFD6` | `#33270F` | Agent mark back |
+| `--mark-4-text` | `#7A4A05` | `#EFC377` | Agent mark letters |
+| `--mark-5-bg` | `#FCE7F1` | `#3A1B2B` | Agent mark back |
+| `--mark-5-text` | `#9B2C63` | `#F5A8CB` | Agent mark letters |
+| `--mark-6-bg` | `#E1F3E6` | `#15301F` | Agent mark back |
+| `--mark-6-text` | `#1F6B3A` | `#86D8A4` | Agent mark letters |
+| `--mark-7-bg` | `#E8EAEE` | `#2A2D35` | Agent mark back |
+| `--mark-7-text` | `#3D4350` | `#C5C7CF` | Agent mark letters |
 
 Measured contrast (text on background):
 
 | Pair | Light | Dark |
 |---|---|---|
-| `--text` on `--bg` | 16.7 | 17.5 |
-| `--text` on `--surface-2` | 15.7 | 13.3 |
-| `--text-muted` on `--surface` | 7.6 | 7.0 |
-| `--text-muted` on `--surface-2` | 6.7 | 5.8 |
-| `--accent` on `--surface` | 6.7 | 7.0 |
-| `--ok` on `--surface` | 7.1 | 10.2 |
-| `--warn` on `--surface` | 7.1 | 10.6 |
-| `--danger` on `--surface` | 6.5 | 6.4 |
-| `--info` on `--surface` | 7.6 | 10.6 |
-| `--border` on `--surface` (UI) | 3.8 | 3.7 |
-| `--focus` on `--surface` (UI) | 6.7 | 9.8 |
+| `--text` on `--surface` | 17.2 | 15.1 |
+| `--text-muted` on `--surface-2` | 5.5 | 6.5 |
+| `--text-muted` on `--selected` | 5.2 | 6.0 |
+| `--on-accent` on `--accent` | 6.3 | 5.4 |
+| `--on-accent` on `--accent-hover` | 7.9 | 4.8 |
+| `--accent-text` on `--surface` | 7.9 | 8.9 |
+| `--accent-text` on `--bg` | 7.4 | 9.7 |
+| `--accent-text` on `--accent-tint` | 7.0 | 7.8 |
+| `--text-muted` on `--accent-tint` | 5.4 | 6.3 |
+| `--accent` on `--surface` | 6.3 | 3.3 |
+| `--accent` on `--bg` | 5.9 | 3.6 |
+| `--border` on `--surface` | 3.6 | 3.9 |
+| `--border` on `--bg` | 3.3 | 4.3 |
+| `--border` on `--surface-2` | 3.2 | 3.5 |
+| `--focus` on `--surface` | 6.3 | 6.7 |
+| `--on-accent` on `--danger-fill` | 5.3 | 5.0 |
+| `--ok-text` on `--ok-tint` | 5.9 | 8.3 |
+| `--warn-text` on `--warn-tint` | 6.0 | 8.7 |
+| `--danger-text` on `--danger-tint` | 5.7 | 7.8 |
+| `--info-text` on `--info-tint` | 6.3 | 8.1 |
+| `--neutral-text` on `--neutral-tint` | 7.6 | 8.6 |
+| `--ok` on `--surface` | 5.0 | 7.0 |
+| `--warn` on `--surface` | 5.0 | 7.9 |
+| `--danger` on `--surface` | 5.3 | 5.9 |
+| `--info` on `--surface` | 5.2 | 6.8 |
+| `--neutral` on `--surface` | 3.6 | 3.9 |
 
-All pairs meet the requirement. Lowest text pair in light mode: `--danger` on `--surface-2` at 5.7 (checked). Status pills use text colour on `--surface-2` or on `--surface` only, never on a tinted fill, so these numbers apply.
+All pairs meet the requirement; `tokens.test.ts` computes them again. A pill is its status text on its status tint, with a dot.
 
 Rules:
 - No text below 4.5:1 on any background, including hover and selected states.
@@ -65,20 +113,20 @@ System font stack only (no network fonts; PRD M11). Scale:
 
 | Token | Size / line height | Weight | Use |
 |---|---|---|---|
-| `--t-xs` | 12 / 16 px | 400 | Timestamps, ids (monospace variant for ids) |
-| `--t-sm` | 14 / 20 px | 400 | Table cells, secondary text |
-| `--t-md` | 16 / 24 px | 400 | Body (default) |
-| `--t-lg` | 18 / 26 px | 600 | Section headings (h3) |
-| `--t-xl` | 22 / 30 px | 600 | Page titles (h2) |
-| `--t-2xl` | 28 / 36 px | 700 | Home title only (h1) |
+| `--t-xs` | 12 / 16 px | 400 | Quiet line of a row, captions, pills |
+| `--t-sm` | 14 / 20 px | 400 | Reading text, rows, buttons, menu |
+| `--t-md` | 16 / 24 px | 400 | Card titles, the For you sentences |
+| `--t-lg` | 20 / 28 px | 600 | Section titles |
+| `--t-xl` | 24 / 32 px | 600 | The one sentence first |
+| `--t-2xl` | 30 / 36 px | 700 | Page title (h1) |
 
-Monospace stack for ids, hashes and code (`ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`). Body text is never below 14 px. Minimum zoom: layouts work at 200 % zoom (WCAG 1.4.4).
+Monospace stack for ids, hashes and code (`ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`). Reading text is never below 14 px; quiet lines are never below 12 px. Minimum zoom: layouts work at 200 % zoom (WCAG 1.4.4).
 
 ### 2.3 Spacing, radius, elevation, motion
 
-- Spacing scale (px): 4, 8, 12, 16, 24, 32, 48. Nothing else is used.
-- Radius: 6 px (controls), 8 px (cards). No radius above 8 px.
-- Elevation: one level only, a 1 px `--border` line. No shadows. Dialogs use a backdrop of `rgba(0,0,0,0.5)` in light mode and `rgba(0,0,0,0.7)` in dark mode, with the text still at full contrast.
+- Spacing scale (px): 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64. Nothing else is used.
+- Radius: 4 px (tags), 8 px (controls), 12 px (cards), fully round for pills.
+- Elevation: cards have a hairline and a soft shadow (`--shadow-card`); the decision box and open menus use `--shadow-raised`; only dialogs use `--shadow-overlay`. Dialogs use a backdrop of `rgba(0,0,0,0.5)` in light mode and `rgba(0,0,0,0.7)` in dark mode, with the text still at full contrast.
 - Motion: 120 ms for hover and focus, 200 ms for drawers and dialogs. Under `prefers-reduced-motion: reduce` all transitions are off (WCAG 2.3.3). No looping animations. The "live" dot does not pulse.
 
 ### 2.4 Layout
@@ -165,7 +213,7 @@ Checklist for review by ap-qa. Each item is a testable requirement.
 | 2.4.7 Focus visible | 2 px focus ring, `--focus` token |
 | 2.4.11 Focus not obscured (minimum) | Sticky header never covers a focused element; scroll-padding set |
 | 2.5.7 Dragging movements | No drag interactions in v0.1 |
-| 2.5.8 Target size (minimum) | Controls at least 24 × 24 CSS px |
+| 2.5.8 Target size (minimum) | Buttons, fields, tabs and menu links have a click area at least 44 px high; any other target at least 24 × 24 CSS px |
 | 3.2.2 On input | Filters apply on change of a button or on Enter, never on focus |
 | 3.3.1 Error identification | Errors named in text next to the field |
 | 3.3.2 Labels or instructions | Every field has a label; required marked in text |

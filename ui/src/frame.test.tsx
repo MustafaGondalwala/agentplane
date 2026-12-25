@@ -1,0 +1,123 @@
+import axe from "axe-core";
+import { render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGNED_OUT } from "./api/client";
+import { App } from "./App";
+import { ErrorState } from "./components/states";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+  window.history.pushState({}, "", "/");
+});
+
+async function open(path: string): Promise<HTMLElement> {
+  window.history.pushState({}, "", path);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  await act(async () => {
+    render(<App />, container);
+  });
+  return container;
+}
+
+const texts = (root: Element, selector: string): string[] =>
+  Array.from(root.querySelectorAll(selector), (node) => node.textContent ?? "");
+
+const PAGES = [
+  "/",
+  "/p/core",
+  "/p/core/tasks",
+  "/p/core/tasks/t1",
+  "/p/core/tickets",
+  "/p/core/health",
+  "/p/core/listeners",
+  "/p/core/join",
+  "/p/core/knowledge",
+  "/p/core/talk",
+  "/p/core/gates",
+];
+
+describe("the frame", () => {
+  it("has a menu of five pages and marks the one you are on", async () => {
+    const page = await open("/p/core/tickets");
+
+    expect(texts(page, ".shell-side .shell-nav-link")).toEqual([
+      "Home",
+      "Tasks",
+      "Agents",
+      "Lessons",
+      "Messages",
+    ]);
+    expect(texts(page, ".shell-nav-link.is-current")).toEqual(["Tasks"]);
+    expect(texts(page, ".tabs .tab")).toEqual(["Tasks", "Problems"]);
+    expect(texts(page, ".tab.is-current")).toEqual(["Problems"]);
+  });
+
+  it("keeps the older agent pages as tabs of Agents", async () => {
+    const page = await open("/p/core/listeners");
+
+    expect(texts(page, ".shell-nav-link.is-current")).toEqual(["Agents"]);
+    expect(texts(page, ".tabs .tab")).toEqual(["Health", "Listeners", "Join"]);
+  });
+
+  it.each(PAGES)("starts %s with one sentence and links to no removed page", async (path) => {
+    const page = await open(path);
+
+    const header = page.querySelector("main .page-header");
+    expect(header?.querySelector("h1")).not.toBeNull();
+    expect(header?.querySelectorAll(".page-sentence").length).toBe(1);
+    const links = Array.from(page.querySelectorAll("a"), (link) => link.getAttribute("href") ?? "");
+    expect(links.filter((href) => /\/(search|gates)(\/|\?|$)/.test(href))).toEqual([]);
+  });
+
+  it("opens a project's Home at the project's own address", async () => {
+    const page = await open("/p/core");
+
+    expect(window.location.pathname).toBe("/p/core");
+    expect(page.querySelector("h1")?.textContent).toBe("Home");
+    expect(page.querySelector(".shell-project-name")?.textContent).toBe("core");
+  });
+
+  it("says a project address is unknown instead of showing an empty Home", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ projects: [{ id: "core", name: "core" }] }))),
+    );
+
+    const page = await open("/p/nope");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(page.querySelector("main")?.textContent).toContain("Unknown project nope.");
+    expect(page.querySelector("main")?.textContent).not.toContain("Nothing needs you");
+  });
+
+  it("passes axe on a project page with tabs", async () => {
+    const page = await open("/p/core/health");
+
+    const results = await axe.run(page, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
+  });
+});
+
+describe("signed out", () => {
+  it("says so with the command that gives a new link", () => {
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    render(<ErrorState title="Could not load." message={SIGNED_OUT} asOf="07:10" />, box);
+
+    expect(box.querySelector("h2")?.textContent).toContain("You are signed out.");
+    expect(box.querySelector("code")?.textContent).toBe("agentplane serve --detach --restart");
+    expect(box.textContent).toContain("07:10");
+  });
+});
