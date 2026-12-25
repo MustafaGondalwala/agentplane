@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGNED_OUT } from "./api/client";
 import { App } from "./App";
 import { ErrorState } from "./components/states";
+import { TOKENS } from "./tokens/tokens";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -103,11 +104,36 @@ describe("the frame", () => {
     expect(page.querySelector("main")?.textContent).not.toContain("Nothing needs you");
   });
 
+  it.each(PAGES)("shows one signed-out box, under the header, on %s", async (path) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 401 })),
+    );
+
+    const page = await open(path);
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(page.querySelectorAll(".signed-out").length).toBe(1);
+    expect(page.querySelector(".page-header + .signed-out")).not.toBeNull();
+  });
+
   it("passes axe on a project page with tabs", async () => {
     const page = await open("/p/core/tickets");
 
     const results = await axe.run(page, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe("the colour values of the approved look", () => {
+  it("has the tokens the pages name", () => {
+    for (const name of ["--accent-pressed", "--surface-raised", "--message-bg", "--message-text"]) {
+      expect(TOKENS.color.light).toHaveProperty(name);
+      expect(TOKENS.color.dark).toHaveProperty(name);
+    }
+    expect(TOKENS.size["--content-max"]).toBe("980px");
   });
 });
 

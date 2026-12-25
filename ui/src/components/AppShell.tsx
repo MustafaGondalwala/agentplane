@@ -1,10 +1,11 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import { subscribeConnection } from "../api/useRead";
 import { formatTime, projectHref } from "../format";
 import { ConnectionIndicator, type ConnectionState } from "./ConnectionIndicator";
 import { Icon, type IconName } from "./Icon";
+import { SignedOutContext } from "./states";
 
 /** The five pages of the menu. A page with more than one section shows them as tabs. */
 const NAV: ReadonlyArray<{
@@ -39,6 +40,14 @@ export function AppShell({
   const { route } = useLocation();
   const [connection, setConnection] = useState<ConnectionState>("connected");
   const [lastSeen, setLastSeen] = useState<string | null>(null);
+  // One entry per failed read that is on screen now, so the box leaves with the last of them.
+  const [reports, setReports] = useState<ReadonlyArray<{ asOf: string | null }>>([]);
+  const report = useCallback((asOf: string | null) => {
+    const entry = { asOf };
+    setReports((current) => [...current, entry]);
+    return () => setReports((current) => current.filter((item) => item !== entry));
+  }, []);
+  const signedOut = reports.length ? (reports.find((item) => item.asOf) ?? { asOf: null }) : null;
   document.title = projectId ? `${page} · ${projectName} · agentplane` : `${page} · agentplane`;
 
   useEffect(() => {
@@ -147,7 +156,7 @@ export function AppShell({
               ))}
             </nav>
           ) : null}
-          {children}
+          <SignedOutContext.Provider value={{ signedOut, report }}>{children}</SignedOutContext.Provider>
         </main>
       </div>
     </>

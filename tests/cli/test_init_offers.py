@@ -1,4 +1,4 @@
-"""``init`` offers the search index and the old lessons; neither happens unasked."""
+"""``init`` builds the word index itself; old lessons are never imported unasked."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ import pytest
 
 from agentplane.cli.main import main
 from agentplane.embeddings import get_provider
+from agentplane.services.index import stored_providers
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories.settings import get_setting
 
 START = datetime(2026, 12, 14, tzinfo=UTC)
-INDEX_QUESTION = "Build the search index"
 LESSON_QUESTION = "Import 1 lessons?"
 
 
@@ -88,7 +88,7 @@ def _init(
     )
     captured = capsys.readouterr()
     assert rc == 0, captured.err
-    offers = [q for q in asked if q.startswith((INDEX_QUESTION, "Import"))]
+    offers = [q for q in asked if q.startswith(("Build", "Import"))]
     return json.loads(captured.out.strip().splitlines()[-1])["result"], offers, captured.err
 
 
@@ -96,40 +96,42 @@ def _bank(repo: Path) -> Path:
     return repo / ".agentplane" / "knowledge" / "entries.jsonl"
 
 
-def test_a_no_builds_and_imports_nothing(
+def test_the_word_index_is_built_without_a_question_or_a_model(
     tmp_path: Path,
     repo: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    wanted: list[str] = []
+    monkeypatch.setattr(
+        "agentplane.cli.init_offers.get_provider",
+        lambda name: wanted.append(name) or get_provider("none"),
+    )
+
     result, asked, err = _init(tmp_path, repo, capsys, monkeypatch)
 
-    assert [question.split("?")[0] for question in asked] == [
-        "Build the search index now",
-        "Import 1 lessons",
-    ]
-    assert result["index"] == {"built": False, "next": "agentplane index"}
+    assert [question.split("?")[0] for question in asked] == ["Import 1 lessons"]
+    assert wanted == ["none"]
+    assert result["index"]["built"] is True
+    assert result["index"]["provider"] == "none"
+    assert result["index"]["chunks_total"] > 0
     assert result["lessons"]["imported"] == 0
     assert result["lessons"]["refused"] == 1
     assert "refused line 2 gone?[2J: evidence is not a file" in err
     assert "1 stored no line hash" in err
-    assert not (repo / ".agentplane" / "index.db").exists()
     assert not _bank(repo).exists()
 
 
-def test_a_yes_builds_the_index_and_imports_the_good_lesson_once(
+def test_a_yes_imports_the_good_lesson_once(
     tmp_path: Path,
     repo: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    both = (INDEX_QUESTION, LESSON_QUESTION)
+    both = (LESSON_QUESTION,)
 
     result, _, _ = _init(tmp_path, repo, capsys, monkeypatch, yes_to=both)
 
-    assert result["index"]["built"] is True
-    assert result["index"]["provider"] == "none"
-    assert (repo / ".agentplane" / "index.db").is_file()
     assert result["lessons"]["imported"] == 1
     assert json.loads(_bank(repo).read_text(encoding="utf-8"))["id"] == "keep"
 
@@ -154,7 +156,7 @@ def test_without_a_question_nothing_is_imported(
     result, asked, err = _init(tmp_path, repo, capsys, monkeypatch, *flags, tty=tty)
 
     assert asked == []
-    assert result["index"]["built"] is False
+    assert result["index"]["built"] is True
     assert result["lessons"]["imported"] == 0
     assert f"next, in a terminal: agentplane init {repo} --lessons {repo}" in err
     assert not _bank(repo).exists()
@@ -194,7 +196,40 @@ def test_no_lessons_file_means_no_lesson_offer(
     result, asked, _ = _init(tmp_path, repo, capsys, monkeypatch)
 
     assert "lessons" not in result
-    assert len(asked) == 1
+    assert asked == []
+
+
+def test_no_scan_builds_no_index_and_names_the_next_command(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, _, err = _init(tmp_path, repo, capsys, monkeypatch, "--no-scan")
+
+    assert result["index"] == {"built": False, "next": "agentplane index"}
+    assert "search index not built. next: agentplane index" in err
+    assert not (repo / ".agentplane" / "index.db").exists()
+
+
+def test_init_again_keeps_the_vectors_of_the_index(
+    tmp_path: Path,
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "agentplane.cli.init_offers.get_provider",
+        lambda name: get_provider("stub" if name == "auto" else name),
+    )
+    state = repo / ".agentplane"
+    _init(tmp_path, repo, capsys, monkeypatch, "--index")
+    assert stored_providers(state) == {"stub"}
+
+    again, _, _ = _init(tmp_path, repo, capsys, monkeypatch)
+
+    assert again["index"]["built"] is True
+    assert "stub" in stored_providers(state)
 
 
 def test_a_missing_lessons_file_is_refused_before_anything_is_written(
@@ -224,7 +259,7 @@ def test_a_failed_build_or_import_does_not_fail_init(
     monkeypatch.setattr("agentplane.cli.init_offers.index_service.sync_index", broken)
     (repo / "knowledge" / "entries.jsonl").write_bytes(b"\xff\xfe")
 
-    result, _, err = _init(tmp_path, repo, capsys, monkeypatch, "--index")
+    result, _, err = _init(tmp_path, repo, capsys, monkeypatch)
 
     assert result["index"]["detail"] == "model is gone"
     assert result["lessons"]["imported"] == 0
@@ -258,7 +293,7 @@ def test_many_refused_lessons_are_summed_up(
 
     assert result["lessons"]["refused"] == 23
     assert "and 3 more refused" in err
-    assert len(asked) == 1
+    assert asked == []
 
 
 def test_a_lesson_with_broken_text_is_refused_and_the_others_are_imported(

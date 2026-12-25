@@ -124,3 +124,21 @@ def test_the_master_prompt_writes_for_you_and_leaves_shared_rules_out() -> None:
     command = next(line for line in prompt.splitlines() if "task create" in line)
     for rule in ("worktree", "push", "port", "secret"):
         assert rule not in command
+
+
+@pytest.mark.parametrize(
+    "duty",
+    [
+        "Brainstorm it with the human",
+        "one recommendation",
+        "plan in five parts",
+        "with its size and wait for their yes",
+        "try the change yourself",
+        "`agentplane --as alice knowledge queue`",
+        "Never your own",
+        "one list of what the human must click",
+        '"I suggest next: <step>"',
+    ],
+)
+def test_the_master_prompt_holds_each_duty(duty: str) -> None:
+    assert duty in _prompt("master")
