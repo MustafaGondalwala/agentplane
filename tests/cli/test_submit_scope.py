@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.api.errors import ApiError
 from agentplane.api.routes import ApiRouter
@@ -41,6 +42,8 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     gate = flow.submit_plan(
         tid,
         "dev",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit a.py"],
         inputs=["a.py"],
@@ -68,6 +71,8 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     wider = flow.submit_plan(
         tid,
         "dev",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the wider change the task turned out to need",
         steps=["Edit"],
         inputs=["a.py"],
@@ -96,6 +101,8 @@ def test_the_rest_route_refuses_extra_changes(tmp_path: Path) -> None:
     gate = flow.submit_plan(
         tid,
         "dev",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit a.py"],
         inputs=["a.py"],
@@ -130,6 +137,8 @@ def test_the_command_checks_the_worktree_it_is_run_in(
     gate = flow.submit_plan(
         tid,
         "dev",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit a.py"],
         inputs=["a.py"],

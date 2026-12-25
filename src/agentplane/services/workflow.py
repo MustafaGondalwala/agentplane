@@ -700,6 +700,7 @@ class WorkflowEngine:
         test_plan: list[Any],
         files_to_touch: list[str],
         risks: list[Any] | None = None,
+        parts: Mapping[str, Any] | None = None,
         locked_paths: list[str] | None = None,
         allowed_paths: list[str] | None = None,
         strict_scope: bool = False,
@@ -710,12 +711,16 @@ class WorkflowEngine:
     ) -> dict[str, Any]:
         """Validate and store a plan, and open Gate 1 when it is valid.
 
+        ``parts`` holds the five plain parts (``PLAIN_PARTS`` in the domain); a plan
+        without them is refused.
+
         With ``require_spec``, the repository under ``repo_root`` is read: standards
         refs must resolve under ``docs/standards``, ``how`` ranges must exist, and
         symbols named in ``where`` must be in the step's Python file. A file entry
         that is several paths joined by spaces is refused under the same root. The root
         defaults to the repository that holds the state directory.
         """
+        parts_map: dict[str, Any] = dict(parts) if isinstance(parts, Mapping) else {}
         plan_input = {
             "summary": summary,
             "steps": steps,
@@ -724,6 +729,7 @@ class WorkflowEngine:
             "test_plan": test_plan,
             "files_to_touch": files_to_touch,
             "risks": risks or [],
+            "parts": parts_map,
             "no_code_changes": no_code_changes,
             "require_spec": require_spec,
         }
@@ -781,6 +787,7 @@ class WorkflowEngine:
                 status=plan_status,
                 now=now,
                 require_spec=require_spec,
+                parts_json=_dumps(parts_map),
             )
             plan_dict = repo.get_plan(conn, pid)
             if plan_dict is None:

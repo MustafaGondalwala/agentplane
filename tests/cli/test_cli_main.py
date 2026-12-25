@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
@@ -1406,6 +1407,8 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
     submitted = wf.submit_plan(
         task,
         "planner",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Turn the goal into one work item",
         steps=[step, second],
         inputs=["docs/a.md"],
@@ -2317,6 +2320,8 @@ def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
     wf.assign_task(tid, "worker-1", reviewer="ap-master", qa_agent="qa-2", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="worker-1",
         summary="Plan for testing Gate 2 blockers",
         steps=["step 1"],

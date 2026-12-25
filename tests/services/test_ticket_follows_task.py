@@ -12,6 +12,7 @@ from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import tickets as tickets_repo
+from tests.plan_parts import plain_parts
 from tests.services.test_tickets_service import Clock, RecordingKnowledge, _desk
 from tests.services.test_workflow_service import (
     _none_knowledge,
@@ -51,7 +52,11 @@ class Board:
         self.wf.assign_task(task_id, who, assigned_by="human")
 
     def plan(self, task_id: str, who: str = "ap-core") -> str:
-        return str(self.wf.submit_plan(task_id, who, **_valid_plan_kwargs())["gate"]["gate_id"])
+        return str(
+            self.wf.submit_plan(task_id, who, parts=plain_parts(), **_valid_plan_kwargs())["gate"][
+                "gate_id"
+            ]
+        )
 
     def submit(self, task_id: str) -> None:
         self.wf.submit_work(

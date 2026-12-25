@@ -102,7 +102,8 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     _tool(
         "plane_task",
         "Read tasks, submit plans, create and list goals. Actions: list (optional state, "
-        "assignee); board; submit_plan (task_id, summary, steps, inputs, outputs, test_plan, "
+        "assignee); board; submit_plan (task_id, summary, parts, steps, inputs, outputs, "
+        "test_plan, "
         "files_to_touch; optional risks, no_code_changes, require_spec; the plan's author is "
         "you); create_goal (title; optional description, priority, acceptance, parent_id, "
         "owner); list_goals (optional status).",
@@ -129,6 +130,13 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
             "test_plan": _strings("submit_plan: how the work is checked."),
             "files_to_touch": _strings("submit_plan: paths the work changes."),
             "risks": _strings("submit_plan: what could go wrong."),
+            "parts": {
+                "type": "object",
+                "description": (
+                    "submit_plan: the five plain parts, one sentence each: for_you, notice, "
+                    "risk_and_undo, proof, not_included."
+                ),
+            },
             "no_code_changes": {
                 "type": "boolean",
                 "description": "submit_plan: true when no file changes.",

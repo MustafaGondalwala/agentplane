@@ -159,7 +159,7 @@
     },
     {
       "name": "plane_task",
-      "description": "Read tasks, submit plans, create and list goals. Actions: list (optional state, assignee); board; submit_plan (task_id, summary, steps, inputs, outputs, test_plan, files_to_touch; optional risks, no_code_changes, require_spec; the plan's author is you); create_goal (title; optional description, priority, acceptance, parent_id, owner); list_goals (optional status).",
+      "description": "Read tasks, submit plans, create and list goals. Actions: list (optional state, assignee); board; submit_plan (task_id, summary, parts, steps, inputs, outputs, test_plan, files_to_touch; optional risks, no_code_changes, require_spec; the plan's author is you); create_goal (title; optional description, priority, acceptance, parent_id, owner); list_goals (optional status).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -279,6 +279,10 @@
               "type": "string"
             },
             "description": "submit_plan: what could go wrong."
+          },
+          "parts": {
+            "type": "object",
+            "description": "submit_plan: the five plain parts, one sentence each: for_you, notice, risk_and_undo, proof, not_included."
           },
           "no_code_changes": {
             "type": "boolean",
