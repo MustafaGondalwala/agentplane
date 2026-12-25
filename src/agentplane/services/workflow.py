@@ -767,6 +767,7 @@ class WorkflowEngine:
             anchors["standards_sections"] = _standards_catalog(root)
         with read_connection(self.state_dir) as conn:
             open_plans = repo.open_plans_of_other_tasks(conn, task_id)
+            known = repo.get_task(conn, task_id)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -776,6 +777,7 @@ class WorkflowEngine:
             executor_paths=paths,
             open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
+            code_task=known is not None and known["role"] == "coding",
             **anchors,
         )
         now = self._now()
@@ -790,9 +792,24 @@ class WorkflowEngine:
                 and task["assignee"] == author
                 and any(p["status"] == "approved" for p in repo.plans_for_task(conn, task_id))
             )
-            if task["state"] not in ("assigned", "planning") and not widening:
+            # The assignee may correct a plan that still waits at Gate 1.
+            replacing = task["state"] == "plan_review" and task["assignee"] == author
+            if task["state"] not in ("assigned", "planning") and not widening and not replacing:
                 raise ValueError(f"cannot submit plan in state {task['state']!r}")
             version = repo.max_plan_version(conn, task_id) + 1
+            # A refused plan leaves the waiting one and its gate as they are.
+            if validation["valid"] and (replacing or widening):
+                for waiting in repo.plans_for_task(conn, task_id):
+                    if waiting["status"] == "pending_approval":
+                        repo.set_plan_status(conn, waiting["plan_id"], "replaced")
+                repo.close_pending_gates(
+                    conn,
+                    task_id,
+                    status="replaced",
+                    decided_by=author,
+                    decision_note=f"replaced by plan v{version}",
+                    decided_at=now,
+                )
             plan_status = "pending_approval" if validation["valid"] else "validation_failed"
             repo.insert_plan(
                 conn,
@@ -872,7 +889,7 @@ class WorkflowEngine:
                     payload={"plan_id": pid, "gate_id": gid, "artifact": str(art_path)},
                 )
             else:
-                if not widening:
+                if not widening and not replacing:
                     repo.set_task_state(conn, task_id, "planning", now=now)
                 bus.publish(
                     conn,
@@ -1052,14 +1069,12 @@ class WorkflowEngine:
                 repo.set_plan_status(conn, plan_id, "approved")
                 # Only an approved plan narrows the assigned scope: a revised plan
                 # must still be checked against the paths the task was given.
-                plan = repo.get_plan(conn, plan_id)
-                if plan is not None:
-                    repo.set_owned_paths(
-                        conn,
-                        task_id,
-                        owned_paths_json=_dumps(plan["files_to_touch"]),
-                        now=now,
-                    )
+                repo.set_owned_paths(
+                    conn,
+                    task_id,
+                    owned_paths_json=_dumps(repo.approved_files(conn, task_id)),
+                    now=now,
+                )
             repo.set_task_state_and_lease(
                 conn,
                 task_id,
@@ -1331,7 +1346,9 @@ class WorkflowEngine:
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
-            if task["state"] != "in_review":
+            # A tester who finds a fault after the pass sends the result back from Gate 2.
+            late_fail = task["state"] == "final_gate" and kind == "qa_test" and verdict != "pass"
+            if task["state"] != "in_review" and not late_fail:
                 raise ValueError(
                     f"cannot submit review in state {task['state']!r}; task must be 'in_review'"
                 )
@@ -1428,6 +1445,15 @@ class WorkflowEngine:
             gate_dict: dict[str, Any] | None = None
             blockers: list[str] = []
             assignee = task["assignee"] or master
+            if late_fail:
+                repo.close_pending_gates(
+                    conn,
+                    task_id,
+                    status="changes_requested",
+                    decided_by=reviewer,
+                    decision_note=f"QA {verdict} by {reviewer}: {summary.strip()}",
+                    decided_at=now,
+                )
             if verdict != "pass":
                 repo.set_task_state(conn, task_id, "in_progress", now=now)
                 bus.publish(

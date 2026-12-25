@@ -394,6 +394,15 @@ def _symbols_for_file(symbols: Sequence[Mapping[str, Any]], file_name: str) -> s
     return names
 
 
+def _only_docs(files: Sequence[object]) -> bool:
+    """True when ``files`` names change notes, ``docs/`` and top-level ``.md`` files only."""
+    paths = [str(path).strip().removeprefix("./") for path in files]
+    return bool(paths) and all(
+        path.startswith(("changes/", "docs/")) or ("/" not in path and path.endswith(".md"))
+        for path in paths
+    )
+
+
 def _is_written(value: object) -> bool:
     """A sentence someone wrote: text, not blank, no word of the template left in it."""
     if not isinstance(value, str) or not value.strip():
@@ -418,6 +427,7 @@ def validate_plan(
     outside_root: Sequence[str] | None = None,
     open_plans: Sequence[Mapping[str, Any]] | None = None,
     joined_entries: Sequence[str] | None = None,
+    code_task: bool = False,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
 
@@ -433,6 +443,7 @@ def validate_plan(
     ``open_plans`` are ``{task_id, title, files}`` of other unfinished tasks; a file
     they also name is a warning, never a refusal.
     ``joined_entries`` lists file entries that hold several paths; they are refused.
+    ``code_task`` refuses a file list that names only change notes or documentation.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -491,6 +502,11 @@ def validate_plan(
             f"files_to_touch entry is several paths in one: '{entry}'; pass each path as its "
             "own entry, or list the folder if it is one name"
             for entry in joined_entries
+        )
+    elif code_task and not no_code_changes and _only_docs(files_to_touch):
+        errors.append(
+            "files_to_touch lists only change notes or docs; name every code and test file, "
+            "or set no_code_changes=true for a documentation plan"
         )
     elif files_to_touch or no_code_changes:
         checks_passed += 1

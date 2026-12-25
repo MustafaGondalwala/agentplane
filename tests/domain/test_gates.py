@@ -481,6 +481,24 @@ def test_joined_file_entries_fail_the_files_check() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "files",
+    [["changes/task_1.md"], ["docs/design/cli.md", "./changes/x.md"], ["README.md"]],
+)
+def test_a_code_plan_that_names_only_notes_or_docs_is_refused(files: list[str]) -> None:
+    plan = _plan(files_to_touch=files)
+    refused = validate_plan(plan, code_task=True)
+    assert not refused["valid"]
+    assert any("only change notes or docs" in error for error in refused["errors"])
+    assert validate_plan(plan)["valid"]
+    assert validate_plan({**plan, "no_code_changes": True}, code_task=True)["valid"]
+
+
+def test_a_code_plan_with_one_code_file_passes() -> None:
+    plan = _plan(files_to_touch=["changes/x.md", "src/agentplane/roles/worker.md"])
+    assert validate_plan(plan, code_task=True)["valid"]
+
+
 @pytest.mark.parametrize("key", ["for_you", "notice", "risk_and_undo", "proof", "not_included"])
 def test_a_plan_missing_one_plain_part_is_refused_and_the_part_is_named(key: str) -> None:
     parts = plain_parts()

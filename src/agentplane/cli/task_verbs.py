@@ -135,14 +135,14 @@ def add_parsers(add: AddParser, sub: Any) -> None:
         default={},
         help="The five plain parts: for_you, notice, risk_and_undo, proof, not_included",
     )
-    sp.add_argument("--files", nargs="*", default=[])
+    sp.add_argument("--files", nargs="*", action="extend", default=[])
     sp.add_argument("--require-spec", action="store_true")
     sp.add_argument("--no-code-changes", action="store_true")
 
     sp = add(sub, "submit-work", help="Hand finished work to review and QA")
     sp.add_argument("--id", required=True)
     sp.add_argument("--summary", required=True)
-    sp.add_argument("--files", nargs="*", default=[])
+    sp.add_argument("--files", nargs="*", action="extend", default=[])
     sp.add_argument(
         "--tests",
         nargs="*",
