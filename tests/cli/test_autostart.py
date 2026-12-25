@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,8 @@ from agentplane.cli.autostart import (
     install_autostart,
     uninstall_autostart,
 )
+from agentplane.cli.main import _init_autostart
+from agentplane.cli.project import load_user_config, set_daemon_autostart
 
 
 def test_install_launchd_writes_plist(tmp_path: Path, monkeypatch: object) -> None:
@@ -89,3 +94,96 @@ def test_a_unit_without_a_command_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="cannot read"):
         autostart_config(unit)
+
+
+def _launchd(
+    monkeypatch: pytest.MonkeyPatch, home: Path, *, real_home: Path
+) -> tuple[Path, list[str]]:
+    """Units under ``home``, the password database naming ``real_home``; no real call."""
+    plist = home / "Library" / "LaunchAgents" / f"{autostart_label()}.plist"
+    called: list[str] = []
+
+    def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        called.append(argv[1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(
+        autostart_mod,
+        "autostart_paths",
+        lambda: {"launchd": plist, "systemd": home / ".config" / "systemd" / "user" / "a.service"},
+    )
+    monkeypatch.setattr(autostart_mod, "_real_home", lambda: real_home)
+    monkeypatch.setattr(autostart_mod.subprocess, "run", run)
+    return plist, called
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_another_home_gets_no_unit_and_no_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    plist, called = _launchd(monkeypatch, tmp_path / "scratch", real_home=tmp_path / "me")
+
+    outcome = install_autostart(system=system, bin_path="/bin/ap")
+
+    assert outcome["skipped"] is True
+    assert not (tmp_path / "scratch").exists()
+    assert called == [] and not plist.exists()
+
+
+def test_uninstall_under_another_home_calls_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plist, called = _launchd(monkeypatch, tmp_path / "scratch", real_home=tmp_path / "me")
+    install_autostart(system="Darwin", bin_path="/bin/ap", run=False)
+
+    removed = uninstall_autostart(system="Darwin")
+
+    assert removed["removed"] == [str(plist)]
+    assert called == []
+
+
+def test_a_first_install_unloads_nothing_and_a_second_replaces_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, called = _launchd(monkeypatch, tmp_path, real_home=tmp_path)
+
+    install_autostart(system="Darwin", bin_path="/bin/ap")
+    assert called == ["load"]
+
+    install_autostart(system="Darwin", bin_path="/bin/ap")
+    assert called == ["load", "unload", "load"]
+
+
+def test_an_entry_agentplane_did_not_write_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plist, called = _launchd(monkeypatch, tmp_path, real_home=tmp_path)
+    plist.parent.mkdir(parents=True)
+    plist.write_text("mine", encoding="utf-8")
+
+    assert install_autostart(system="Darwin", bin_path="/bin/ap")["ok"] is False
+    assert uninstall_autostart(system="Darwin")["removed"] == []
+
+    assert plist.read_text(encoding="utf-8") == "mine"
+    assert called == []
+
+
+@pytest.mark.parametrize("flag", ["--yes", "--autostart"])
+def test_without_a_terminal_init_installs_nothing_and_keeps_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    config = tmp_path / "config.toml"
+    set_daemon_autostart(True, config)
+    installed: list[bool] = []
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart", lambda **_kwargs: installed.append(True)
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+
+    outcome = _init_autostart(
+        config_path=config, yes=flag == "--yes", force=flag == "--autostart", skip=False
+    )
+
+    assert outcome["skipped"] is True and "agentplane init --autostart" in outcome["detail"]
+    assert installed == []
+    assert load_user_config(config)["daemon"]["autostart"] is True

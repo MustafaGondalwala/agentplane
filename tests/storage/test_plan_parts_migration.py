@@ -16,7 +16,7 @@ def _plan_columns(conn: sqlite3.Connection) -> dict[str, str]:
 
 def test_a_fresh_database_has_the_parts_column_with_an_empty_default(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == LATEST_VERSION == 9
+        assert schema_version(conn) == LATEST_VERSION
         assert "parts_json" in _plan_columns(conn)
 
 
@@ -26,7 +26,7 @@ def test_an_upgraded_database_gets_the_column_and_keeps_old_plans(tmp_path: Path
         conn.execute("ALTER TABLE plans DROP COLUMN parts_json")
         conn.execute("PRAGMA user_version = 8")
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == 9
+        assert schema_version(conn) == LATEST_VERSION
         assert "parts_json" in _plan_columns(conn)
 
 

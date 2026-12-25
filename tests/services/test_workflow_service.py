@@ -23,6 +23,7 @@ from agentplane.storage.repositories import agents
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -157,7 +158,11 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     assert wf.list_goals(status="todo")[0]["goal_id"] == goal["goal_id"]
 
     task = wf.create_task(
-        "Port workflow", "Port WorkflowEngine", role="coding", goal_id=goal["goal_id"]
+        "Port workflow",
+        "Port WorkflowEngine",
+        role="coding",
+        goal_id=goal["goal_id"],
+        for_you=FOR_YOU,
     )
     assert task["state"] == "intake"
     assert wf.list_goals()[0]["status"] == "doing"
@@ -242,7 +247,7 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
 def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    task = wf.create_task("Task", "Desc")
+    task = wf.create_task("Task", "Desc", for_you=FOR_YOU)
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
@@ -260,7 +265,7 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
     with write_connection(tmp_path) as conn:
         settings.set_setting(conn, "knowledge.require_report", "warn", now=START.isoformat())
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    task = wf.create_task("Task", "Desc")
+    task = wf.create_task("Task", "Desc", for_you=FOR_YOU)
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
@@ -281,7 +286,7 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
 def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    task = wf.create_task("Task", "Desc")
+    task = wf.create_task("Task", "Desc", for_you=FOR_YOU)
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
@@ -316,7 +321,7 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
 
 
 def _in_review(wf: WorkflowEngine, **roles: str) -> str:
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", **roles)
     plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
@@ -400,7 +405,7 @@ def test_the_human_may_record_both_reviews(tmp_path: Path) -> None:
 def test_a_reviewer_only_reassign_does_not_hide_the_old_work(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     wf.reassign_task(tid, "human", assignee="ap-other")
     wf.reassign_task(tid, "human", reviewer="ap-architect")
@@ -425,7 +430,7 @@ def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
     _setup(tmp_path)
     clock = Clock()
     wf = WorkflowEngine(tmp_path, clock=clock)
-    task = wf.create_task("Task", "Desc")
+    task = wf.create_task("Task", "Desc", for_you=FOR_YOU)
     tid = task["task_id"]
     wf.assign_task(tid, "ap-core", assigned_by="human")
 
@@ -451,7 +456,7 @@ def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
 def test_unblock_returns_only_to_the_state_the_task_was_blocked_in(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    tid = wf.create_task("Task", "Desc")["task_id"]
+    tid = wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"]
     wf.assign_task(tid, "ap-core", assigned_by="human")
     wf.block_task(tid, "waiting", actor="master")
 
@@ -471,7 +476,7 @@ def test_sync_agent_and_board_snapshot(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
     goal = wf.create_goal("Goal 1")
-    task = wf.create_task("Task 1", "Desc", goal_id=goal["goal_id"])
+    task = wf.create_task("Task 1", "Desc", goal_id=goal["goal_id"], for_you=FOR_YOU)
     wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
 
     snap = wf.board_snapshot()
@@ -527,6 +532,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
         "Spec the change",
         "Require a work spec",
         owned_paths=["src/**", "tests/**"],
+        for_you=FOR_YOU,
     )
     wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
 
@@ -603,7 +609,7 @@ def test_require_spec_rejects_a_standards_ref_that_does_not_resolve(
     _write_standard(tmp_path / "repo")
     _write_sources(tmp_path / "repo")
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    task_id = wf.create_task("Spec the change", "Require a work spec", for_you=FOR_YOU)["task_id"]
     wf.assign_task(task_id, "ap-core", assigned_by="human")
 
     bad = _submit_spec(wf, task_id, ref, tmp_path / "repo")
@@ -627,7 +633,7 @@ def test_require_spec_reads_standards_from_the_repo_holding_the_state_dir(
     _write_standard(tmp_path)
     _write_sources(tmp_path)
     wf = WorkflowEngine(state, clock=Clock())
-    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    task_id = wf.create_task("Spec the change", "Require a work spec", for_you=FOR_YOU)["task_id"]
     wf.assign_task(task_id, "ap-core", assigned_by="human")
 
     result = _submit_spec(wf, task_id, "docs/standards/style.md#1-runtime-and-typing")
@@ -640,7 +646,7 @@ def _spec_task(tmp_path: Path) -> tuple[WorkflowEngine, str, Path]:
     _setup(repo / ".agentplane")
     _write_sources(repo)
     wf = WorkflowEngine(repo / ".agentplane", clock=Clock())
-    task_id = wf.create_task("Spec the change", "Require a work spec")["task_id"]
+    task_id = wf.create_task("Spec the change", "Require a work spec", for_you=FOR_YOU)["task_id"]
     wf.assign_task(task_id, "ap-core", assigned_by="human")
     return wf, task_id, repo
 
@@ -733,7 +739,7 @@ def test_a_plan_without_require_spec_reads_no_repository_file(
 def test_only_a_moderator_can_assign_a_task(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    tid = wf.create_task("Guarded", "Assign needs a moderator")["task_id"]
+    tid = wf.create_task("Guarded", "Assign needs a moderator", for_you=FOR_YOU)["task_id"]
 
     for by in (None, "", "ap-core", "nobody"):
         with pytest.raises(PermissionError, match="only a master or the human"):
@@ -754,9 +760,9 @@ def test_a_revised_plan_can_add_a_file_inside_the_assigned_paths(tmp_path: Path)
     _write_sources(repo)
     wf = WorkflowEngine(repo / ".agentplane", clock=Clock())
     assigned = ["src/**", "tests/**"]
-    task_id = wf.create_task("Spec the change", "Require a work spec", owned_paths=assigned)[
-        "task_id"
-    ]
+    task_id = wf.create_task(
+        "Spec the change", "Require a work spec", owned_paths=assigned, for_you=FOR_YOU
+    )["task_id"]
     wf.assign_task(task_id, "ap-core", assigned_by="human")
 
     only_test = {**_spec_steps()[1], "depends_on": []}
@@ -784,7 +790,7 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
     wf = WorkflowEngine(sdir, clock=Clock())
     pulls = PullService(sdir, clock=Clock())
 
-    tid = wf.create_task("PR Gate 2", "Test submit-qa + blockers")["task_id"]
+    tid = wf.create_task("PR Gate 2", "Test submit-qa + blockers", for_you=FOR_YOU)["task_id"]
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
@@ -850,7 +856,9 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
     wf = WorkflowEngine(sdir, clock=Clock())
     pulls = PullService(sdir, clock=Clock())
 
-    tid = wf.create_task("Short SHA QA", "Test short sha matching on submit-qa")["task_id"]
+    tid = wf.create_task("Short SHA QA", "Test short sha matching on submit-qa", for_you=FOR_YOU)[
+        "task_id"
+    ]
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
@@ -899,7 +907,9 @@ def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path)
     wf = WorkflowEngine(sdir, clock=Clock())
     pulls = PullService(sdir, clock=Clock())
 
-    tid = wf.create_task("Ambiguous SHA QA", "Refuse shared prefix across two PRs")["task_id"]
+    tid = wf.create_task(
+        "Ambiguous SHA QA", "Refuse shared prefix across two PRs", for_you=FOR_YOU
+    )["task_id"]
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
@@ -941,7 +951,7 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf = WorkflowEngine(sdir, clock=Clock())
 
     # 1) Cancel during Gate 1 closes the pending Gate 1 and refuses later decision
-    t1 = wf.create_task("Gate 1 cancel", "Cancel during plan_review")["task_id"]
+    t1 = wf.create_task("Gate 1 cancel", "Cancel during plan_review", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t1, "ap-core", assigned_by="human")
     p1 = wf.submit_plan(
         t1,
@@ -964,7 +974,7 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert wf.get_task(t1)["state"] == "cancelled"
 
     # 2) Blocking a task with a pending gate refuses gate decision without changing task/gate
-    t2 = wf.create_task("Gate 1 block", "Block during plan_review")["task_id"]
+    t2 = wf.create_task("Gate 1 block", "Block during plan_review", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t2, "ap-core", assigned_by="human")
     p2 = wf.submit_plan(
         t2,
@@ -986,7 +996,7 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert wf.get_task(t2)["gates"][0]["status"] == "pending"
 
     # 3) Cancel during Gate 2 closes the pending Gate 2
-    t3 = wf.create_task("Gate 2 cancel", "Cancel during final_gate")["task_id"]
+    t3 = wf.create_task("Gate 2 cancel", "Cancel during final_gate", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t3, "ap-core", assigned_by="human")
     p3 = wf.submit_plan(
         t3,
@@ -1022,7 +1032,7 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert wf.get_task(t3)["state"] == "cancelled"
 
     # 4) Blocking during Gate 2 refuses Gate 2 decision without changing task/gate
-    t4 = wf.create_task("Gate 2 block", "Block during final_gate")["task_id"]
+    t4 = wf.create_task("Gate 2 block", "Block during final_gate", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t4, "ap-core", assigned_by="human")
     p4 = wf.submit_plan(
         t4,
@@ -1217,7 +1227,7 @@ def test_a_lesson_already_kept_is_not_proposed(tmp_path: Path) -> None:
 
 
 def _planned(wf: WorkflowEngine, title: str, files: list[str]) -> tuple[str, dict[str, Any]]:
-    tid = str(wf.create_task(title, "d")["task_id"])
+    tid = str(wf.create_task(title, "d", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "dev", assigned_by="human")
     result = wf.submit_plan(
         tid,
@@ -1258,7 +1268,7 @@ def test_a_hand_in_without_a_line_for_every_test_plan_item_is_refused(
 ) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path, clock=Clock())
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
@@ -1289,7 +1299,7 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
     state = tmp_path / ".agentplane"
     _setup(state)
     wf = WorkflowEngine(state, clock=Clock())
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human")
     plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
@@ -1312,7 +1322,7 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
 
 def _waiting(wf: WorkflowEngine) -> tuple[str, str]:
     """A task whose first plan waits at Gate 1: the task and the gate."""
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     gate = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())["gate"]
     return tid, str(gate["gate_id"])
@@ -1387,7 +1397,7 @@ def test_a_plan_is_answered_with_matching_lessons_and_review_sees_the_same(
     }
     bank.write_text(json.dumps(lesson) + "\n", encoding="utf-8")
     wf = WorkflowEngine(state)
-    tid = str(wf.create_task("Retry", "d")["task_id"])
+    tid = str(wf.create_task("Retry", "d", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
     words = {**_valid_plan_kwargs(), "summary": "Retry the upload with backoff"}
 
@@ -1412,7 +1422,61 @@ def test_a_plan_is_answered_with_matching_lessons_and_review_sees_the_same(
 def test_a_plan_no_lesson_matches_says_nothing_about_lessons(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path)
-    tid = str(wf.create_task("Task", "d")["task_id"])
+    tid = str(wf.create_task("Task", "d", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     assert "lessons" not in sent["validation"]
+
+
+@pytest.mark.parametrize(
+    ("role", "refused"), [("coding", True), ("core", True), ("docs", False), ("qa", False)]
+)
+def test_a_plan_of_documents_only_is_refused_for_a_role_that_builds(
+    tmp_path: Path, role: str, refused: bool
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    tid = str(wf.create_task("Task", "d", role=role, for_you=FOR_YOU)["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    words = {**_valid_plan_kwargs(), "files_to_touch": ["docs/x.md"]}
+
+    sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **words)
+
+    assert (sent["gate"] is None) is refused
+
+
+def test_work_sent_back_needs_a_new_commit_to_be_handed_in_again(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text(".agentplane/\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    state = repo / ".agentplane"
+    _setup(state)
+    wf = WorkflowEngine(state)
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+
+    def hand_in() -> dict[str, Any]:
+        return wf.submit_work(
+            tid,
+            "ap-core",
+            summary="done",
+            knowledge=_none_knowledge(),
+            test_summary="pytest: passed",
+            folder=repo,
+        )
+
+    hand_in()
+    wf.submit_review(tid, "master", kind="code_review", verdict="fail", summary="no")
+
+    with pytest.raises(ValueError, match="no new commit"):
+        hand_in()
+    assert wf.get_task(tid)["state"] == "in_progress"
+
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "nothing to change, because")
+
+    assert hand_in()["task"]["state"] == "in_review"

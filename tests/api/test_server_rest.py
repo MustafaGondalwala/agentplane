@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
 from agentplane.api.routes import ApiRouter
@@ -334,10 +335,25 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
             srv.port,
             "POST",
             "/v1/projects/proj/tasks",
-            body={"title": "Build API", "description": "REST", "created_by": "ap-core"},
+            body={
+                "title": "Build API",
+                "for_you": FOR_YOU,
+                "description": "REST",
+                "created_by": "ap-core",
+            },
             headers=auth_hdr,
         )
         assert st_t == 200
+        assert b_t["task"]["for_you"] == FOR_YOU
+        st_bare, _, b_bare = _request(
+            srv.port,
+            "POST",
+            "/v1/projects/proj/tasks",
+            body={"title": "Bare", "created_by": "ap-core"},
+            headers=auth_hdr,
+        )
+        assert st_bare >= 400
+        assert "For you" in b_bare["error"]["message"]
         task_id = b_t["task"]["task_id"]
         assert _request(srv.port, "GET", "/v1/projects/proj/tasks", headers=auth_hdr)[0] == 200
         assert (
@@ -454,7 +470,12 @@ def test_goals_are_created_and_listed_over_rest(daemon: Any) -> None:
         srv.port,
         "POST",
         "/v1/projects/demo/tasks",
-        body={"title": "First step", "goal_id": goal_id, "created_by": "ap-master"},
+        body={
+            "title": "First step",
+            "for_you": FOR_YOU,
+            "goal_id": goal_id,
+            "created_by": "ap-master",
+        },
         headers=auth_hdr,
     )
     assert (status, task["task"]["goal_id"]) == (200, goal_id)
@@ -534,7 +555,7 @@ def test_work_item_closes_over_rest_only_with_a_knowledge_report(daemon: Any) ->
     srv, sessions, cfg = daemon
     state = cfg.parent / "demo" / ".agentplane"
     wf = WorkflowEngine(state, clock=lambda: START)
-    task = wf.create_task("Split the goal", "One step")["task_id"]
+    task = wf.create_task("Split the goal", "One step", for_you=FOR_YOU)["task_id"]
     wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/a.py",
@@ -639,7 +660,7 @@ def test_submit_plan_require_spec_over_rest(daemon: Any) -> None:
     hdr = {"Authorization": "Bearer test-bearer"}
     tasks = "/v1/projects/demo/tasks"
     _register(srv.port, sessions, "demo", (("master", "master"),))
-    spec = {"title": "Spec", "created_by": "master"}
+    spec = {"title": "Spec", "for_you": FOR_YOU, "created_by": "master"}
     created = _request(srv.port, "POST", tasks, body=spec, headers=hdr)[2]
     base = f"{tasks}/{created['task']['task_id']}/actions"
     assignment = {"assignee": "ap-core", "assigned_by": "master"}
@@ -716,7 +737,7 @@ def test_rest_in_progress_task_notes_when_assignee_is_not_listening(daemon: Any)
     srv, sessions, cfg = daemon
     _register(srv.port, sessions, "demo", (("master", "master"), ("ap-core", "worker")))
     wf = WorkflowEngine(cfg.parent / "demo" / ".agentplane")
-    tid = wf.create_task("Approved task", "Check listener note")["task_id"]
+    tid = wf.create_task("Approved task", "Check listener note", for_you=FOR_YOU)["task_id"]
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,

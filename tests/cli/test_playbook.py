@@ -196,7 +196,9 @@ def test_a_refused_plan_says_what_to_do_next(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
 
     argv = ["--as", _W, "task", "submit-plan", "--id", plane.task, "--summary", "short"]
@@ -229,7 +231,9 @@ def _start(plane: _Plane, assign: str | None = None) -> None:
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    created = plane.result(f"agentplane --as {_M} task create --title t --paths app.py")
+    created = plane.result(
+        f'agentplane --as {_M} task create --for-you "<for you>" --title t --paths app.py'
+    )
     plane.task = created["task_id"]
     assigned = plane.result(assign or plane.next(created["next"], _M, "task assign"))
     order = plane.result(plane.next(assigned["next"], _M, "ask --to worker-1 --order"))
@@ -292,7 +296,9 @@ def test_a_gate_1_rejection_without_an_order_tells_the_worker_to_tell_the_master
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
     plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
     plane.wake(_M)
@@ -317,7 +323,9 @@ def test_a_question_asked_before_the_rejection_does_not_hide_it_from_the_master(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    plane.task = plane.result(f"agentplane --as {_M} task create --title t")["task_id"]
+    plane.task = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')[
+        "task_id"
+    ]
     plane.run(f"agentplane --as {_M} task assign --id <task> --assignee {_W}")
     plane.run(f'agentplane --as {_W} ask --to {_M} --question "<task>: which file"')
     plane.result(plane.next(plane.wake(_W), _W, "task submit-plan"))
@@ -371,7 +379,7 @@ def test_the_qa_agent_setting_is_not_overridden(
     for agent in (_M, _W):
         plane.run(f"agentplane --as {agent} agent register --id {agent}")
     plane.run(f"agentplane agent grant {_M} --tier master")
-    created = plane.result(f"agentplane --as {_M} task create --title t")
+    created = plane.result(f'agentplane --as {_M} task create --for-you "<for you>" --title t')
 
     assert "--qa" not in plane.next(created["next"], _M, "task assign")
     assert "--qa" not in build_join_prompt(project_id="demo", role="master")
@@ -642,3 +650,20 @@ def test_no_printed_command_holds_a_ready_verdict(
     told = "\n".join(str(line) for line in _to_review(plane))
     assert "--verdict <pass|fail>" in told
     assert "--verdict pass" not in told and "--verdict fail" not in told
+
+
+def test_a_fail_after_gate_2_opened_is_the_testers_word_not_the_humans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plane = _Plane(tmp_path, capsys, monkeypatch)
+    _start(plane)
+    _to_review(plane)
+    engine = WorkflowEngine(plane.repo / ".agentplane")
+    engine.submit_review(plane.task, _M, kind="code_review", verdict="pass", summary="ok")
+    engine.submit_review(plane.task, _M, kind="qa_test", verdict="pass", summary="ok")
+    engine.submit_review(plane.task, _M, kind="qa_test", verdict="fail", summary="broke")
+
+    line = _worker_line(plane)
+
+    assert f'Sent back by {_M} at QA: "broke"' in line
+    assert "The human" not in line

@@ -15,6 +15,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 PLAN = ["src/a.py", "docs"]
 REPORT = {"candidates": [], "none_reason": "Nothing new.", "used": []}
@@ -47,7 +48,7 @@ def _project(tmp_path: Path, *, git: bool = True) -> Path:
 
 def _task(repo: Path, plan: list[str] = PLAN) -> tuple[WorkflowEngine, str]:
     flow = WorkflowEngine(repo / ".agentplane")
-    tid = str(flow.create_task("Change a", "d")["task_id"])
+    tid = str(flow.create_task("Change a", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(tid, "dev", assigned_by="human")
     gate = flow.submit_plan(
         tid,
@@ -521,6 +522,7 @@ def test_the_knowledge_log_the_plane_writes_never_counts(tmp_path: Path) -> None
     _submit(flow, first, [])
     _write(repo, log, "{}\n{}\n")
     flow.submit_review(first, "human", kind="code_review", verdict="fail", summary="again")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "sent back, nothing to change")
     assert _submit(flow, first, [])["task"]["state"] == "in_review"
     assert _submit(flow, second, [])["task"]["state"] == "in_review"
     _write(repo, ".agentplane/modules.toml")

@@ -49,10 +49,13 @@ A checkpoint of the assignee is shown apart, as a claim.
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).
 
-Create the task and assign it. The output of `create` contains `task_id`.
+Create the task and assign it. The output of `create` contains `task_id`. `--for-you` is what you read: at
+most three sentences on what the task gives you, why it matters and how you will know it works, in at most 400 characters and with no file
+names or ids. `--description` holds the steps for the agent.
 
 ```sh
-agentplane --as master task create --title "Add CSV export" --description "Export the rows" --role core
+agentplane --as master task create --title "Add CSV export" --for-you "You can open your rows in a spreadsheet." \
+  --description "Export the rows" --role core
 agentplane --as master task assign --id <task_id> --assignee core-1 --reviewer qa-1 --qa qa-1
 ```
 
@@ -64,11 +67,20 @@ agentplane --as core-1 task submit-plan --id <task_id> \
   --steps-json '["Write the writer","Add a test"]' \
   --inputs-json '["rows"]' --outputs-json '["export.csv"]' \
   --test-plan-json '["unit test for quoting"]' \
+  --risks-json '["A comma in a value could split a column"]' \
+  --parts-json '{"for_you": "You can open your rows in a spreadsheet.",
+    "notice": "A new export command.",
+    "risk_and_undo": "A file could open wrong; revert the change.",
+    "proof": "A test that reads the file back.",
+    "not_included": "Other file formats."}' \
   --files src/export.py tests/test_export.py
 ```
 
 **Gate 1:** open the dashboard, go to the Gate centre and approve, request changes or reject. The task is
 then `in_progress` if you approved it.
+
+Work that was sent back needs a new commit before it can be handed in again. If nothing needs to change,
+make an empty commit that says why (`git commit --allow-empty`).
 
 The assignee submits the work. The knowledge report is required: send candidates, or say why there are
 none.

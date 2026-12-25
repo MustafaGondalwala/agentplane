@@ -14,6 +14,7 @@ from agentplane.services import bus, monitor, talk, workflow
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, events, sessions, settings
 from agentplane.storage.repositories import monitor as monitor_repo
+from tests.task_text import FOR_YOU
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -294,7 +295,7 @@ def test_idle_agent_with_no_open_work_is_not_flagged_stale(tmp_path: Path) -> No
 def test_idle_agent_with_open_task_is_flagged_stale(tmp_path: Path) -> None:
     _setup(tmp_path)
     wf = workflow.WorkflowEngine(tmp_path, clock=Clock(), knowledge=_NullKnowledge())
-    task = wf.create_task("Open", "Open")
+    task = wf.create_task("Open", "Open", for_you=FOR_YOU)
     wf.assign_task(task["task_id"], "ap-core", assigned_by="human")
     clock = Clock()
     clock.advance(120)

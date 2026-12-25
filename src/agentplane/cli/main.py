@@ -558,8 +558,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help=(
-            "Write Claude Code client files and the scanned module map without prompting, and "
-            "install a login item that starts the daemon (skip it with --no-autostart)"
+            "Write Claude Code client files and the scanned module map without prompting; at a "
+            "terminal also install a login item that starts the daemon (skip it with "
+            "--no-autostart)"
         ),
     )
     sp.add_argument(
@@ -570,7 +571,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--autostart",
         action="store_true",
-        help="Install a login/user service so the daemon starts after reboot",
+        help="At a terminal, install a login/user service so the daemon starts after reboot",
     )
     sp.add_argument(
         "--no-autostart",
@@ -1006,7 +1007,11 @@ def _run_command(
         planned = _init_plan(repo, project_id=pid, port=port)
         if not _init_consent(planned, map_offered=bool(scan_info["offered"]), yes=bool(args.yes)):
             command = _init_yes_command(cfg, None if repo == cwd.resolve() else repo)
-            note = "" if command.endswith(" --yes") else " (--autostart adds a login item)"
+            note = (
+                ""
+                if command.endswith(" --yes")
+                else " (in a terminal, --autostart adds a login item)"
+            )
             return 1, {"setup": {"ok": False, "next": command, "note": note}}, None
         sdir.mkdir(parents=True, exist_ok=True)
         # Before the database exists, so it is never visible to ``git add``.
@@ -2396,6 +2401,11 @@ def _init_write_map(state_dir: Path, scan: dict[str, Any], result: ScanResult | 
     sys.stderr.write(f"modules.toml not written. next: {scan['next']}\n")
 
 
+def _at_terminal() -> bool:
+    """True when a person can be at the other end: only then is a login item installed."""
+    return sys.stdin.isatty()
+
+
 def _init_autostart(
     *,
     config_path: Path | None,
@@ -2407,19 +2417,19 @@ def _init_autostart(
     if skip:
         set_daemon_autostart(False, config_path)
         return {"ok": True, "skipped": True, "detail": "autostart skipped (--no-autostart)"}
+    if not _at_terminal():
+        # A script or an agent: nothing is installed and the saved setting stays.
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": f"autostart not installed without a terminal. next: {_NEXT_AUTOSTART}",
+            "next": _NEXT_AUTOSTART,
+        }
     if force or yes:
         outcome = install_autostart(config_path=config_path)
         if outcome.get("ok") and not outcome.get("skipped"):
             set_daemon_autostart(True, config_path)
         return outcome
-    if not sys.stdin.isatty():
-        set_daemon_autostart(False, config_path)
-        return {
-            "ok": True,
-            "skipped": True,
-            "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
-            "next": _NEXT_AUTOSTART,
-        }
     answer = _answer("Install a login item so the daemon starts after reboot? [y/N] ")
     if answer not in {"y", "yes"}:
         set_daemon_autostart(False, config_path)

@@ -110,7 +110,12 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     """Register the write verbs on the ``task`` subparsers."""
     sp = add(sub, "create", help="Create a task")
     sp.add_argument("--title", required=True)
-    sp.add_argument("--description", default="")
+    sp.add_argument(
+        "--for-you",
+        default="",
+        help="For the human, at most 3 sentences: what it gives, why, how to know it works",
+    )
+    sp.add_argument("--description", default="", help="For the agent")
     sp.add_argument("--role", default="coding")
     sp.add_argument("--goal", default=None)
     sp.add_argument("--module", default=None)
@@ -274,6 +279,7 @@ def run(
         return wf.create_task(
             args.title,
             args.description,
+            for_you=args.for_you,
             role=args.role,
             goal_id=args.goal,
             module=args.module,

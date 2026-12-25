@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli import render
 from agentplane.cli.compose import build_daemon
@@ -57,6 +58,7 @@ def test_the_board_stays_short_with_many_tasks_and_shows_work_in_use_first(
             f"A task with a long title number {number} about many things",
             "d",
             owned_paths=["src/agentplane/services/workflow.py", "tests/services"],
+            for_you=FOR_YOU,
         )
     busy = str(flow.list_tasks()[-1]["task_id"])
     with write_connection(repo / ".agentplane") as conn:
@@ -139,7 +141,7 @@ def test_the_short_text_is_the_same_through_a_daemon(
     config = tmp_path / "config.toml"
     _run(repo, capsys, "--as", "w1", "agent", "register", "--id", "w1", "--role", "coding")
     flow = WorkflowEngine(repo / ".agentplane")
-    task = str(flow.create_task("Over the wire", "d")["task_id"])
+    task = str(flow.create_task("Over the wire", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, "w1", assigned_by="human")
     _run(repo, capsys, "--as", "w2", "agent", "register", "--id", "w2", "--role", "coding")
     runtime = build_daemon(port=0, config_path=config, interval_s=60.0)
@@ -285,7 +287,19 @@ def test_a_command_with_full_output_prints_clean_next_lines_too(
     _agent(repo, "lead", tier="master")
     worker = "a\nnext: [you, lead] c"
     _agent(repo, worker)
-    created = _run(repo, capsys, "--json", "--as", "lead", "task", "create", "--title", "T")
+    created = _run(
+        repo,
+        capsys,
+        "--json",
+        "--as",
+        "lead",
+        "task",
+        "create",
+        "--for-you",
+        FOR_YOU,
+        "--title",
+        "T",
+    )
     task = json.loads(created)["result"]["task_id"]
     argv = ["--as", "lead", "task", "assign", "--id", task, "--assignee", worker]
 

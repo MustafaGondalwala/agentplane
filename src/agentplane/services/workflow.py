@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from agentplane.domain.gates import (
+    NON_BUILDING_ROLES,
     heading_slugs,
     render_plan_markdown,
     render_review_markdown,
@@ -29,6 +30,7 @@ from agentplane.domain.gates import (
 from agentplane.domain.knowledge import closing_report
 from agentplane.domain.pulls import ci_is_required, gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
+from agentplane.domain.task_text import for_you_problem
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
     REVIEW_KINDS,
@@ -498,9 +500,14 @@ class WorkflowEngine:
         owned_paths: list[str] | None = None,
         priority: int = 2,
         created_by: str = "human",
+        for_you: str = "",
     ) -> dict[str, Any]:
+        """Create a task. ``for_you`` is read by the human, ``description`` by the agent."""
         if not title or not title.strip():
             raise ValueError("task title is required")
+        problem = for_you_problem(for_you or "")
+        if problem:
+            raise ValueError(problem)
         tid = new_id("task")
         now = self._now()
         art_dir = str(self._artifacts_dir_for(tid))
@@ -513,6 +520,7 @@ class WorkflowEngine:
                 goal_id=goal_id,
                 title=title.strip(),
                 description=(description or "").strip(),
+                for_you=for_you.strip(),
                 role=role,
                 module=module,
                 priority=int(priority),
@@ -778,7 +786,7 @@ class WorkflowEngine:
             executor_paths=paths,
             open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
-            code_task=known is not None and known["role"] == "coding",
+            code_task=known is not None and known["role"] not in NON_BUILDING_ROLES,
             **anchors,
         )
         lessons = lesson_lines(
@@ -1241,6 +1249,15 @@ class WorkflowEngine:
                     f"cannot submit work in state {task['state']!r}; "
                     "task must be 'in_progress' (Gate 1 approved)"
                 )
+            # A task that was handed in before and is in progress again was sent back.
+            earlier = repo.latest_ready_for_review(conn, task_id)
+            if earlier and commit and _loads_dict(earlier["payload_json"]).get("commit") == commit:
+                raise ValueError(
+                    "work refused: it was sent back and there is no new commit "
+                    f"since {commit[:7]}. "
+                    "next: commit the fix, then run submit-work again; if nothing needs to "
+                    "change, make an empty commit that says why (git commit --allow-empty)"
+                )
             approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
             if approved:
                 refusal = evidence_refusal(approved[-1]["test_plan"], test_summary)
@@ -1670,7 +1687,7 @@ class WorkflowEngine:
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
-            task["size"] = work_size.of_plan(self.state_dir, conn, task["plans"])
+            task["size"] = work_size.of_task(self.state_dir, conn, task)
             return task
 
     def list_tasks(
