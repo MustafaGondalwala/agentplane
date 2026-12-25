@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
+from agentplane.cli.project import default_config_path
+
 __all__ = [
     "autostart_config",
     "autostart_label",
@@ -96,7 +98,13 @@ def _written_here(unit: Path) -> bool:
         return False
 
 
-def _refusal(unit: Path, *, run: bool) -> dict[str, Any] | None:
+def _refusal(
+    unit: Path,
+    *,
+    run: bool,
+    config_path: Path | None = None,
+    replace: bool = False,
+) -> dict[str, Any] | None:
     """Why nothing may be installed at ``unit``, or None."""
     if run and not _in_real_home(unit):
         return {
@@ -109,6 +117,25 @@ def _refusal(unit: Path, *, run: bool) -> dict[str, Any] | None:
             "ok": False,
             "detail": f"no login item: {unit} was not written by agentplane and is left alone",
         }
+    if unit.is_file() and not replace:
+        try:
+            theirs_raw = autostart_config(unit)
+        except ValueError:
+            return {
+                "ok": False,
+                "detail": f"no login item: cannot read the config of {unit}; it stays",
+            }
+        default = default_config_path()
+        theirs = (theirs_raw or default).expanduser().resolve()
+        ours = (config_path or default).expanduser().resolve()
+        if theirs != ours and theirs.exists():
+            return {
+                "ok": False,
+                "detail": (
+                    f"the login item starts agentplane with {theirs}; "
+                    "it stays; to change it: agentplane init --autostart"
+                ),
+            }
     return None
 
 
@@ -174,6 +201,7 @@ def install_autostart(
     system: str | None = None,
     bin_path: str | None = None,
     run: bool = True,
+    replace: bool = False,
 ) -> dict[str, Any]:
     """Write and enable the user autostart unit for this OS.
 
@@ -184,7 +212,7 @@ def install_autostart(
     paths = autostart_paths()
     if sys_name == "darwin":
         path = paths["launchd"]
-        refused = _refusal(path, run=run)
+        refused = _refusal(path, run=run, config_path=config_path, replace=replace)
         if refused is not None:
             return {**refused, "kind": "launchd"}
         # Only an entry that was ours before may be unloaded.
@@ -212,7 +240,7 @@ def install_autostart(
         }
     if sys_name == "linux":
         path = paths["systemd"]
-        refused = _refusal(path, run=run)
+        refused = _refusal(path, run=run, config_path=config_path, replace=replace)
         if refused is not None:
             return {**refused, "kind": "systemd"}
         path.parent.mkdir(parents=True, exist_ok=True)

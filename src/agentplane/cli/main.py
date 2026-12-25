@@ -2427,7 +2427,7 @@ def _init_autostart(
             "next": _NEXT_AUTOSTART,
         }
     if force or yes:
-        outcome = install_autostart(config_path=config_path)
+        outcome = install_autostart(config_path=config_path, replace=force)
         if outcome.get("ok") and not outcome.get("skipped"):
             set_daemon_autostart(True, config_path)
         return outcome
@@ -2440,7 +2440,7 @@ def _init_autostart(
             "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
             "next": _NEXT_AUTOSTART,
         }
-    outcome = install_autostart(config_path=config_path)
+    outcome = install_autostart(config_path=config_path, replace=False)
     if outcome.get("ok") and not outcome.get("skipped"):
         set_daemon_autostart(True, config_path)
     return outcome
