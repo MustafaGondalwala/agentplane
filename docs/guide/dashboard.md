@@ -26,7 +26,10 @@ A second tab in the same browser can act too.
 
 The menu has five pages: Home, Tasks (with the tab Problems), Agents (with the tabs Health, Listeners and
 Join), Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
-own address, `/p/<project>`, opens Home with only that project's rows.
+own address, `/p/<project>`, opens Home with only that project's rows. The tab title and the Home menu
+item show how many things wait for you, the same number Home shows. On macOS the user's own daemon can
+show a notification for a new approval or question; turn that off with
+`agentplane settings set notify.desktop off`.
 
 | Page | State today |
 |---|---|

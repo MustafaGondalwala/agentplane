@@ -17,6 +17,7 @@ __all__ = [
     "autostart_label",
     "autostart_paths",
     "install_autostart",
+    "real_home",
     "uninstall_autostart",
 ]
 
@@ -55,6 +56,11 @@ def autostart_config(unit: Path) -> Path | None:
     except (OSError, ExpatError, KeyError, IndexError, TypeError, ValueError) as err:
         raise ValueError(f"cannot read the autostart unit {unit}") from err
     raise ValueError(f"cannot read the autostart unit {unit}")
+
+
+def real_home() -> Path | None:
+    """The user's home from the password database, which ``HOME`` does not change."""
+    return _real_home()
 
 
 def _real_home() -> Path | None:

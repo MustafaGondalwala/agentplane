@@ -141,3 +141,40 @@ def test_scheduler_sweeps_knowledge_evidence_after_a_commit(tmp_path: Path) -> N
         config_path=cfg, clock=clock, knowledge=_NullKnowledge(), controller_tick=hook_calls.append
     )
     assert injected.tick_once()["projects"]["demo"]["knowledge_flagged"] == 0
+
+
+def test_scheduler_notifies_only_when_desktop_notify_is_wired(tmp_path: Path) -> None:
+    from agentplane.services.notify import DesktopNotify
+
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    with write_connection(repo / ".agentplane") as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="dev",
+            role="coding",
+            tier="lead",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=START.isoformat(),
+        )
+    add_project(repo, project_id="demo", config_path=cfg)
+    sent: list[tuple[str, str]] = []
+    notify = DesktopNotify(notify=lambda title, body: sent.append((title, body)))
+    sched = DaemonScheduler(config_path=cfg, clock=Clock(), desktop_notify=notify)
+
+    sched.tick_once()
+    Talk(repo / ".agentplane", knowledge=_NullKnowledge(), clock=Clock()).ask(
+        "dev", "human", "Please look"
+    )
+    sched.tick_once()
+
+    assert sent
+    quiet = DaemonScheduler(config_path=cfg, clock=Clock())
+    quiet.tick_once()
+    assert sent
