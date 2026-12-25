@@ -69,12 +69,16 @@ def test_a_superseded_listener_says_when_another_chat_took_the_name(
         )
     )
     first.start()
+    # Overwrite only after the first listener wrote its own pid, or it takes the name back.
+    mine = f"{os.getpid()}\nchat-a\n"
     deadline = time.monotonic() + 20
-    while not pidfile.is_file() and time.monotonic() < deadline:
+    while not (pidfile.is_file() and pidfile.read_text(encoding="utf-8") == mine):
+        assert time.monotonic() < deadline, "the first listener never wrote its pid file"
         time.sleep(0.01)
     # What a second listener writes: its pid, then its chat.
     pidfile.write_text(f"{os.getppid()}\n{second}\n", encoding="utf-8")
     first.join(timeout=25)
+    assert not first.is_alive(), "the first listener did not stop after another one took over"
     code, message = ended[0]
     assert code == 3
     assert ("another chat now listens as w1" in message) is told
