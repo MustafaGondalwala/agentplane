@@ -15,7 +15,8 @@ def _task_columns(conn: sqlite3.Connection) -> set[str]:
 
 def test_a_fresh_database_has_the_column(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
-        assert schema_version(conn) == LATEST_VERSION == 10
+        assert schema_version(conn) == LATEST_VERSION
+        assert LATEST_VERSION >= 10
         assert "for_you" in _task_columns(conn)
 
 

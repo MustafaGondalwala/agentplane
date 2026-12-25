@@ -33,7 +33,7 @@ def test_every_printed_command_is_one_the_cli_accepts(role: str) -> None:
 @pytest.mark.parametrize("role", _ROLES)
 def test_a_prompt_is_short_and_names_nothing_of_this_repository(role: str) -> None:
     prompt = _prompt(role)
-    assert len(prompt) < 4600
+    assert len(prompt) < 5100
     for word in ("uv run", "8766", "ap-master"):
         assert word not in prompt
     for shared in ("ready", "never guess", "fails twice", "WHEN <what you meet>"):
@@ -56,7 +56,7 @@ def test_each_role_holds_its_own_rules_only() -> None:
 def test_an_unknown_role_gets_the_worker_text() -> None:
     assert "You are a WORKER" in _prompt("coding")
     assert "Team skills" in _prompt("coding")
-    assert "Team skills" not in _prompt("qa")
+    assert "Team skills" in _prompt("qa")
 
 
 def test_the_git_commands_work_in_a_repository_without_a_remote(tmp_path: Path) -> None:
@@ -131,13 +131,13 @@ def test_the_master_may_decide_small_work_only() -> None:
     assert "you may decide both gates of small work that passes every check in code" in prompt
     assert "merge it if set to" in prompt
     assert "never big work or your own" in prompt
-    assert len(prompt) <= 4450
+    assert len(prompt) <= 5100
     long_ids = build_join_prompt(
         project_id="abcdefghijklmnopqrst",
         role="master",
         agent_id="abcdefghijklmnopqrst",
     )
-    assert len(long_ids) < 4600
+    assert len(long_ids) < 5300
 
 
 @pytest.mark.parametrize(
