@@ -31,7 +31,7 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 | Page | State today |
 |---|---|
 | Gate centre (not in the menu, `/p/<project>/gates`) | What is ready for you and what waits for someone else. Gate 1 is decided on the task page, under its plan. Gate 2 lists what blocks it, such as a missing QA pass on a linked pull request |
-| Tasks | Board by whose turn (Not started, Your turn, Agents working, Done in the last 14 days, On hold), or a List with filters. Started work turns amber after 3 days and red after 7 |
+| Tasks | Board by whose turn (Not started, Your turn, Agents working, Done in the last 14 days, On hold), or a List with filters. Every open task is shown. If old finished tasks are left out, the page says: Old finished tasks are left out. Open tasks are all here. Started work turns amber after 3 days and red after 7 |
 | Messages | Threads; ask and close as the human, and reply on threads you are part of |
 | Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
 | Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |

@@ -35,6 +35,7 @@ export function TasksView({
   tasks,
   tickets,
   concerns,
+  cutFinished = false,
   now = Date.now(),
 }: {
   projectId: string;
@@ -42,6 +43,7 @@ export function TasksView({
   tasks: Read<TaskCard[]>;
   tickets: Read<TicketSummary[]>;
   concerns: Read<Concern[]>;
+  cutFinished?: boolean;
   now?: number;
 }) {
   const [tab, setTab] = useState<TasksTab>(first);
@@ -53,10 +55,18 @@ export function TasksView({
     : tasks.data
       ? summaryLine(tasks.data, now)
       : "These are the tasks of this project.";
+  const hint =
+    !problems && tasks.data && cutFinished
+      ? "Old finished tasks are left out. Open tasks are all here."
+      : undefined;
 
   return (
     <>
-      <PageHeader title={problems ? "Problems" : "Tasks"} sentence={sentence} />
+      <PageHeader
+        title={problems ? "Problems" : "Tasks"}
+        sentence={sentence}
+        {...(hint ? { hint } : {})}
+      />
       {problems ? null : (
         <div class="filters">
           {(["board", "list"] as const).map((id) => (
@@ -123,14 +133,16 @@ export function TasksPage({ tab = "board" }: { tab?: TasksTab }) {
   const tasks = useRead(`tasks:${id}`, () => loadTasks(id));
   const tickets = useRead(`tickets:${id}`, () => loadTickets(id));
   const concerns = useRead(`concerns:${id}`, () => loadConcerns(id));
+  const cards: ReadResult<TaskCard[]> = { ...tasks, data: tasks.data?.tasks ?? null };
   return (
     <TasksView
       key={`${id}:${tab}`}
       projectId={id}
       tab={tab}
-      tasks={shown(tasks)}
+      tasks={shown(cards)}
       tickets={shown(tickets)}
       concerns={shown(concerns)}
+      cutFinished={Boolean(tasks.data?.truncated)}
     />
   );
 }
