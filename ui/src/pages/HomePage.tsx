@@ -246,6 +246,8 @@ export function HomeView({
 export function HomePage({ projectId = null }: { projectId?: string | null }) {
   const read = useRead("home", () => loadHome(), (model) => model.as_of || null);
   const projects = (read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }));
+  // The list names every registered project, so a name that is not in it does not exist.
+  const unknown = projectId !== null && read.data !== null && !projects.some((project) => project.id === projectId);
   return (
     <AppShell
       page="Home"
@@ -257,12 +259,19 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
       namePending={false}
       projects={projects}
     >
-      <HomeView
-        phase={read.phase}
-        model={onlyProject(read.data, projectId)}
-        error={read.error}
-        onRetry={read.retry}
-      />
+      {unknown ? (
+        <ErrorState
+          title={`Unknown project ${projectId}.`}
+          message="This page does not show another project's data."
+        />
+      ) : (
+        <HomeView
+          phase={read.phase}
+          model={onlyProject(read.data, projectId)}
+          error={read.error}
+          onRetry={read.retry}
+        />
+      )}
     </AppShell>
   );
 }

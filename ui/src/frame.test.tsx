@@ -87,6 +87,21 @@ describe("the frame", () => {
     expect(page.querySelector(".shell-project-name")?.textContent).toBe("core");
   });
 
+  it("says a project address is unknown instead of showing an empty Home", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ projects: [{ id: "core", name: "core" }] }))),
+    );
+
+    const page = await open("/p/nope");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+
+    expect(page.querySelector("main")?.textContent).toContain("Unknown project nope.");
+    expect(page.querySelector("main")?.textContent).not.toContain("Nothing needs you");
+  });
+
   it("passes axe on a project page with tabs", async () => {
     const page = await open("/p/core/health");
 
