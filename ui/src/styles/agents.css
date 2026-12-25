@@ -81,3 +81,9 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* Every control on this page is a full-size target; rows wrap, so nothing is cut off at 1280 px. */
+.agents-card .btn,
+.agents-card summary {
+  min-height: var(--target-min, 44px);
+}
