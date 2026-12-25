@@ -33,8 +33,9 @@ agentplane self-test
 
 To update, stop the daemon, reinstall with `--reinstall --python 3.12`, run `agentplane upgrade` in each project,
 and start the daemon again. Use the URL from the install step above, or from a clone, pull it and run the same
-command with `.` in place of the URL, inside the clone. When the database is from an older version, `upgrade` first
-copies it to `backups/plane-before-upgrade.db`. The README's Update section has each command, and how to stop and
+command with `.` in place of the URL, inside the clone. When the database is from an older version, a read such as
+`task list` says so in one line and names `agentplane upgrade`. `upgrade` first copies the database to
+`backups/plane-before-upgrade.db`. The README's Update section has each command, and how to stop and
 restart the daemon is in [stop or restart the daemon](troubleshooting.md#stop-or-restart-the-daemon).
 
 Next: [set up a project](init.md).

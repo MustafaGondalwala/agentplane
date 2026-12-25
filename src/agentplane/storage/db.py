@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
-from agentplane.storage.migrations import check_not_newer, migrate
+from agentplane.storage.migrations import check_not_newer, check_not_older, migrate
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
@@ -119,6 +119,7 @@ def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     conn.row_factory = sqlite3.Row
     try:
         check_not_newer(conn)
+        check_not_older(conn)
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
@@ -132,14 +133,19 @@ def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
 
 
 @contextlib.contextmanager
-def read_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
-    """Open an existing database for reads. Takes no write lock and never migrates."""
+def read_connection(state_dir: Path, *, allow_older: bool = False) -> Iterator[sqlite3.Connection]:
+    """Open an existing database for reads. Takes no write lock and never migrates.
+
+    ``allow_older`` is for doctor, which must inspect a database that still needs upgrade.
+    """
     path = database_file(_require_state_dir(state_dir))
     if not path.is_file():
         raise DatabaseNotFoundError(f"plane database does not exist: {path}")
     conn = _open(require_inside(state_dir, path))
     try:
         check_not_newer(conn)
+        if not allow_older:
+            check_not_older(conn)
         yield conn
     finally:
         conn.close()
