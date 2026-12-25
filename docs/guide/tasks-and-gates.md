@@ -134,7 +134,8 @@ Some changes are not counted against the worker:
 For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
 
 To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
-Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+Gate 1. Approval puts the new plan in force, and the files of every approved plan stay allowed; a rejection or
+a request for changes keeps the earlier one.
 
 When a plan names a file that another unfinished task also plans, approved or waiting at Gate 1, the plan
 carries a warning that names that task. It is not refused. You see it on the task page and in the plan file.

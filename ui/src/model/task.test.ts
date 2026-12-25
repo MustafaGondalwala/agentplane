@@ -24,20 +24,23 @@ describe("task model", () => {
   const wide = { files_to_touch: ["a.py", "tests/test_a.py"], steps: ["build", "ship"], test_plan: ["run a", "run b"] };
 
   it("lists what a waiting plan only adds and names a test file without its path", () => {
-    expect(changed(small, wide)).toEqual({ since: "1", added: ["one test file", "step: ship", "check: run b"], removed: [] });
+    const added = ["one test file", "step: ship", "check: run b"];
+    expect(changed(small, wide)).toEqual({ since: "1", added, removed: [], filesStay: false });
   });
 
-  it("lists what a waiting plan only removes", () => {
-    expect(changed(wide, small)).toEqual({ since: "1", added: [], removed: ["one test file", "step: ship", "check: run b"] });
+  it("lists removed steps and checks, never a removed file", () => {
+    const removed = ["step: ship", "check: run b"];
+    expect(changed(wide, small)).toEqual({ since: "1", added: [], removed, filesStay: true });
   });
 
-  it("lists both, and nothing when nothing changed", () => {
+  it("removes no file when a plan lists only new ones, and nothing when nothing changed", () => {
     expect(changed(small, { files_to_touch: ["b.py"], steps: ["build"], test_plan: ["run a"] })).toEqual({
       since: "1",
       added: ["file b.py"],
-      removed: ["file a.py"],
+      removed: [],
+      filesStay: true,
     });
-    expect(changed(wide, wide)).toEqual({ since: "1", added: [], removed: [] });
+    expect(changed(wide, wide)).toEqual({ since: "1", added: [], removed: [], filesStay: false });
   });
 
   it("counts a file of any approved plan as not new and compares removals with the last", () => {
@@ -49,7 +52,7 @@ describe("task model", () => {
       },
     });
 
-    expect(planChanges(plans)).toEqual({ since: "2", added: ["file c.py"], removed: ["file b.css"] });
+    expect(planChanges(plans)).toEqual({ since: "2", added: ["file c.py"], removed: [], filesStay: true });
     expect(currentPlan(plans)?.id).toBe("3");
     expect(planChanges(plans.slice(0, 2))).toBeNull();
   });

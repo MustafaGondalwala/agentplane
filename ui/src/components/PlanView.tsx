@@ -19,7 +19,11 @@ export function PlanAdds({ changes }: { changes: PlanChanges }) {
     <section class="card task-changes" aria-labelledby="changes-heading">
       <h2 id="changes-heading">What changed since you approved {changes.since ? `plan ${changes.since}` : "the plan"}</h2>
       {rows.length === 0 ? (
-        <p>Nothing was added or removed: the files, steps and checks are the same.</p>
+        <p>
+          {changes.filesStay
+            ? "No step or check was added or removed, and no file was added."
+            : "Nothing was added or removed: the files, steps and checks are the same."}
+        </p>
       ) : (
         <ul>
           {rows.map(({ word, text }) => (
@@ -29,6 +33,7 @@ export function PlanAdds({ changes }: { changes: PlanChanges }) {
           ))}
         </ul>
       )}
+      {changes.filesStay ? <p>The files you approved before stay allowed.</p> : null}
       <p class="muted">Worked out from the plans, not written by an agent.</p>
     </section>
   );
