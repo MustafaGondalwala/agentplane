@@ -2,6 +2,7 @@ import { LocationProvider, useLocation } from "preact-iso";
 import { loadProject, loadProjects, SIGNED_OUT } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
+import { PageHeader } from "./components/PageHeader";
 import { ErrorState } from "./components/states";
 import { GatesPage } from "./pages/GatesPage";
 import { HealthPage } from "./pages/HealthPage";
@@ -38,8 +39,7 @@ function NotFound() {
       namePending={false}
       projects={[]}
     >
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </AppShell>
   );
 }
@@ -59,8 +59,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "join") return <JoinPage />;
   return (
     <>
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </>
   );
 }
@@ -90,9 +89,9 @@ function ProjectFrame({
       projects={(list.data ?? []).map((item) => ({ id: item.id, name: item.name }))}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <ProjectProvider id={projectId} name={project.data?.name ?? projectId}>

@@ -89,6 +89,20 @@ export function blocked(records: PullRequestRecords | null, assignee: string, te
   });
 }
 
+/** Who sent the handed-in work back while it is being fixed; null when nobody did. */
+export function sentBackBy(detail: TaskDetail): "tester" | "reviewer" | "you" | null {
+  const { task, delivered, decisions } = detail;
+  if (task.state !== "in_progress" || !delivered?.hand_in) return null;
+  const { test, review, hand_in } = delivered;
+  if (test.verdict && test.verdict !== "pass") return "tester";
+  if (review.verdict && review.verdict !== "pass") return "reviewer";
+  const since = hand_in.at ?? "";
+  const asked = decisions.some(
+    (item) => item.gate === 2 && item.decided_by === "human" && item.decision === "changes_requested" && item.at > since,
+  );
+  return asked ? "you" : null;
+}
+
 /** Whose turn it is, in one sentence. */
 export function turnSentence(detail: TaskDetail, held: boolean, now = Date.now()): string {
   const { task } = detail;
@@ -106,7 +120,14 @@ export function turnSentence(detail: TaskDetail, held: boolean, now = Date.now()
   if (task.state === "blocked") return `Blocked${task.blocked_reason ? `: ${task.blocked_reason}` : ""}.`;
   if (task.state === "intake") return "Waiting for the master to assign this task.";
   const worker = task.assignee || "an assignee";
-  if (task.state === "assigned" || task.state === "planning") return `Waiting for ${worker} to send a plan.`;
+  if (task.state === "assigned" || task.state === "planning") {
+    return detail.plans[detail.plans.length - 1]?.status === "changes_requested"
+      ? `You asked for changes. ${worker} is writing a new plan.`
+      : `Waiting for ${worker} to send a plan.`;
+  }
+  const sender = sentBackBy(detail);
+  if (sender === "you") return `You asked for changes. ${worker} is fixing it.`;
+  if (sender) return `The ${sender} sent it back. ${worker} is fixing it.`;
   return task.next_action || `Waiting for ${worker}.`;
 }
 

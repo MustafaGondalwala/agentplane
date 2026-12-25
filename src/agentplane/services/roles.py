@@ -56,6 +56,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "usage.read_antigravity",
     protected.SETTING,
     MASTER_PERMISSION,
+    "notify.desktop",
 )
 
 
@@ -143,6 +144,8 @@ def change_setting(
             raise ValueError(f"{key} must be one of {MASTER_PERMISSIONS}")
         if value != "off" and human_via != "dashboard":
             raise PermissionError(f"only the human can raise {key}: use a dashboard session")
+    if key == "notify.desktop" and value not in ("on", "off"):
+        raise ValueError("notify.desktop must be on or off")
     if key == protected.SETTING:
         value = ",".join(protected.parse_protected_list(value))
     old = get_setting(conn, key)

@@ -48,7 +48,7 @@ export function PlanView({ plan }: { plan: TaskPlan }) {
     .map((warning) => `Warning: ${warning}`)];
   return (
     <section class="card task-plan" aria-labelledby={`plan-${plan.id}`}>
-      <h2 id={`plan-${plan.id}`}>{plan.version ? `Plan ${plan.version} in plain words` : "The plan"}</h2>
+      <h2 id={`plan-${plan.id}`}>{plan.version ? `Plan ${plan.version}${plan.status === "changes_requested" ? ", you asked for changes" : " in plain words"}` : "The plan"}</h2>
       {written.length > 0 ? (
         written.map(([key, heading]) => (
           <div key={key}>

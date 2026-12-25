@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { decideGate, linkPullRequest, loadPulls, loadTask } from "../api/client";
 import type { LoadPhase, PullRequestRecords, TaskDetail } from "../api/types";
 import { useRead } from "../api/useRead";
+import { DeliveredCard } from "../components/Delivered";
 import { expectedHead, GateDecision } from "../components/GateDecision";
 import { PageHeader } from "../components/PageHeader";
 import { PlanAdds, PlanView, ShownLessons } from "../components/PlanView";
@@ -12,7 +13,7 @@ import { TaskFilesPanel } from "../components/TaskFiles";
 import { TaskUsagePanel } from "../components/TaskUsage";
 import { formatTime, projectHref, requestId, shortSha } from "../format";
 import { stageName } from "../model/board";
-import { blocked, currentPlan, planChanges, turnSentence } from "../model/task";
+import { blocked, currentPlan, planChanges, sentBackBy, turnSentence } from "../model/task";
 import { useProject } from "../project-context";
 import "../styles/task.css";
 
@@ -80,7 +81,11 @@ export function TaskView({
   const sentence = detail ? turnSentence(detail, holds.length > 0, now) : "This page shows one task.";
   // With nothing to decide, the server's line names who acts (review, a blocked task).
   const next = task && !gate && task.next_action !== sentence ? task.next_action : "";
-  const hint = gate ? (holds.length === 0 ? "Read what it gives you and the plan, then decide." : "") : next;
+  const sentBack = detail ? sentBackBy(detail) : null;
+  const read = gate === 2 ? "Read what was delivered, then decide." : "Read what it gives you and the plan, then decide.";
+  const hint = gate ? (holds.length === 0 ? read : "") : sentBack ? "Nothing is needed from you." : next;
+  const showDelivered = Boolean(sentBack) || ["in_review", "final_gate", "done"].includes(task?.state ?? "");
+  const finished = task?.state === "done" || task?.state === "cancelled";
   return (
     <>
       <p>
@@ -121,6 +126,9 @@ export function TaskView({
             </details>
           ) : null}
           {changes ? <PlanAdds changes={changes} /> : null}
+          {showDelivered && detail.delivered ? (
+            <DeliveredCard delivered={detail.delivered} hasPull={(pulls?.prs.length ?? 0) > 0} finished={finished} />
+          ) : null}
           {gate ? (
             <GateDecision
               projectName={projectName}
@@ -153,7 +161,7 @@ export function TaskView({
               error={pullsError}
               asOf={pullsAsOf}
               onRetry={onRetryPulls}
-              onLink={onLink}
+              {...(finished ? {} : { onLink })}
               sayWhy={gate !== 2}
             />
           ) : null}
