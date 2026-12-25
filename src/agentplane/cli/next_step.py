@@ -479,7 +479,11 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
                 f"human: approve Gate 1 for {task_id} in the dashboard. You cannot approve it."
                 f"{_shared_files(conn, task_id)}",
             ),
-            (worker, f"write no code yet. Wait for Gate 1: {_cmd(worker, 'listen')}"),
+            (
+                worker,
+                "write no code yet. A wrong plan? Send it again and it replaces this one. "
+                f"Wait for Gate 1: {_cmd(worker, 'listen')}",
+            ),
         ]
     if state == "in_progress":
         start = _start_of_work(conn, task_id)
