@@ -1010,6 +1010,8 @@ def _run_command(
                 yes=bool(args.yes),
                 lock_dir=(cfg or default_config_path()).parent,
                 ask=_answer,
+                ask_line=_typed,
+                human_via=terminal_human(claimed),
                 clock=clock,
             )
         )
@@ -2211,8 +2213,13 @@ def _init_next_steps(
 
 def _answer(prompt: str) -> str:
     """The lower-cased answer to a yes/no question. End of input is an empty answer, i.e. no."""
+    return _typed(prompt).lower()
+
+
+def _typed(prompt: str) -> str:
+    """A typed line, case kept. End of input is an empty answer."""
     try:
-        return input(prompt).strip().lower()
+        return input(prompt).strip()
     except EOFError:
         sys.stderr.write("\n")
         return ""

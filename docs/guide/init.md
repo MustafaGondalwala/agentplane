@@ -39,6 +39,8 @@ to run instead. After a yes it does the following:
    folder whose name starts with `next:` or `#`, which would read as an order or a header in a context pack.
 5. Starts the daemon on `127.0.0.1:8766`.
 
+6. Asks which files decide who may do what (see [Protected files](#protected-files)).
+
 `init` ends with the files to commit and the `agentplane join` commands for the lead, a worker and a tester. The one-time dashboard link
 comes last, and only on a terminal. With a daemon already running there is no new link; `init` prints the two
 steps that restart it. `--yes` also installs a login item unless `--no-autostart` is given. A daemon started
@@ -54,6 +56,36 @@ a chat is told to ask the human.
 Without a module map, a new chat's context pack carries a short project overview from the scan (what it
 is, languages, main folders, how to run and test) and the active knowledge entries, newest first. Entries
 of scope `general` reach every chat. When something is missing, the pack names the command that fixes it.
+
+## Protected files
+
+A change to a protected file is big work, never small. agentplane does not yet act on this:
+nothing is blocked today.
+
+Every project protects these:
+
+- agent and team rules: `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.cursor/rules`, and the settings and
+  scripts in `.agentplane/` (not its knowledge or artifacts)
+- CI and release: `.github/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`, deploy folders and
+  release or deploy scripts
+- secrets and keys: `.env*`, `*.pem`, `*.key`, `id_*`, `secrets*`, `credentials*`
+- stored data: `migrations/`, files with `migration` in the name, `schema.*`, `*.sql`
+- infrastructure: `terraform/`, `*.tf`, `k8s/`, `helm/`, `docker-compose*`, `Dockerfile*`, `*.dockerfile`
+- dependencies and build: lock files (`*.lock`, `go.sum`), package manifests, `requirements*.txt`, `Makefile`
+- `.gitignore`
+- login and permission code: `auth`, `permission` or `security` anywhere in the path
+
+Test files are left out of the `migration`, `auth`, `permission` and `security` matches. The name
+match is wide on purpose (`auth` also matches `author`).
+
+Each project adds its own list. At a terminal, `init` shows the files whose names suggest they decide
+rights. Type `y` to take that list, type paths or globs with commas, or press Enter for none. With
+`--yes` or without a terminal nothing is stored. Only the human can change the list, later too:
+
+```sh
+agentplane settings set protected.paths 'src/app/roles.py,src/app/flow/**'
+agentplane settings show
+```
 
 ## Keep local state out of git
 
