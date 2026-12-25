@@ -119,6 +119,10 @@ export interface ControllerRow {
   eta: { owed_item_id: string; eta_at: string; late_by_s: number } | null;
   nudge: { last_sent_at: string | null; next_allowed_at: string | null } | null;
   quarantined: boolean;
+  /** working, waiting, not reachable or gone: the one status, from activity. */
+  agent_status?: string;
+  /** When a second chat last took this name, within the last day. */
+  name_clash_at?: string | null;
 }
 
 export interface ControllerSummary {
@@ -503,3 +507,9 @@ export interface KnowledgeModel extends ReadMeta {
 }
 
 export type LoadPhase = "loading" | "error" | "ready";
+
+/** The files a project protects: the built-in kinds and the list only the human sets. */
+export interface ProtectedList {
+  built_in: string[];
+  paths: string[];
+}

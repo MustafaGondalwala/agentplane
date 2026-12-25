@@ -15,6 +15,7 @@ from typing import Final
 from agentplane.domain.modules import path_matches
 
 __all__ = [
+    "BUILT_IN_KINDS",
     "SETTING",
     "is_test_path",
     "parse_protected_list",
@@ -23,6 +24,18 @@ __all__ = [
 ]
 
 SETTING: Final = "protected.paths"
+
+# What the built-in patterns protect, in the words ``protected_reason`` gives.
+BUILT_IN_KINDS: Final = (
+    "an agent or team rule file",
+    "a CI or release file",
+    "a secrets or key file",
+    "a database migration or schema",
+    "an infrastructure file",
+    "a dependency or build file",
+    "a git ignore file",
+    "login or permission code",
+)
 
 _TEST_FOLDERS: Final = frozenset({"test", "tests", "__tests__"})
 _RULE_FILES: Final = frozenset({"agents.md", "claude.md"})

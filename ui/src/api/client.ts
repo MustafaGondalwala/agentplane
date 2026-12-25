@@ -9,6 +9,7 @@ import {
   normalizeHome,
   normalizeJoin,
   normalizeProject,
+  normalizeProtected,
   normalizeKnowledge,
   normalizeProjectHealth,
   normalizeProjectList,
@@ -49,6 +50,7 @@ import type {
   ThreadSummary,
   TicketDetail,
   TicketSummary,
+  ProtectedList,
 } from "./types";
 
 export class ApiClientError extends Error {
@@ -477,4 +479,17 @@ export async function controllerAction(
 export async function loadJoin(projectId: string, role: string): Promise<JoinView> {
   const path = `${projectPath(projectId, "join")}?role=${encodeURIComponent(role)}`;
   return normalizeJoin(await requestJson(path, { projectId }));
+}
+
+export async function loadProtected(projectId: string): Promise<ProtectedList> {
+  return normalizeProtected(await requestJson(projectPath(projectId, "settings"), { projectId }));
+}
+
+/** Replace the project's protected list. The daemon accepts this from the human only. */
+export async function setProtectedPaths(projectId: string, paths: string[]): Promise<void> {
+  await requestJson(projectPath(projectId, "settings"), {
+    method: "POST",
+    projectId,
+    body: { key: "protected.paths", value: paths.join(",") },
+  });
 }

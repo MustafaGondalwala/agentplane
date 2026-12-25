@@ -25,6 +25,7 @@ import type {
   KnowledgeEvidence,
   KnowledgeKind,
   KnowledgeModel,
+  ProtectedList,
   KnowledgeStatus,
   ListenerState,
   ObservedState,
@@ -393,6 +394,8 @@ function mapControllerRow(row: Record<string, unknown>): ControllerRow | null {
     nudge,
     quarantined: row.quarantined === true,
     violations: mergeViolations(row),
+    agent_status: str(row.agent_status, "unknown"),
+    name_clash_at: strOrNull(row.name_clash_at),
   };
 }
 
@@ -1045,5 +1048,18 @@ export function normalizeKnowledge(body: unknown): KnowledgeModel {
     total_entries: numOrNull(row.total_entries) ?? undefined,
     total_candidates: numOrNull(row.total_candidates) ?? undefined,
     warnings: Array.isArray(row.warnings) ? row.warnings.map((value) => str(value)) : [],
+  };
+}
+
+export function normalizeProtected(body: unknown): ProtectedList {
+  const row = isRecord(body) ? body : {};
+  const settings = isRecord(row.settings) ? row.settings : {};
+  const builtIn = Array.isArray(row.protected_built_in) ? row.protected_built_in : [];
+  return {
+    built_in: builtIn.filter((item): item is string => typeof item === "string"),
+    paths: str(settings["protected.paths"])
+      .split(",")
+      .map((path) => path.trim())
+      .filter(Boolean),
   };
 }
