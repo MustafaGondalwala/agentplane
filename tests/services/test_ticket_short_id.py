@@ -108,3 +108,106 @@ def test_a_promoted_ticket_shows_its_task_and_the_task_state(
         task = workflow_repo.get_task(conn, task_id)
     assert task is not None
     assert desk.show(short_id)["task_state"] == task["state"]
+
+
+# -- write commands by short id -------------------------------------------------------------------
+
+Env = tuple[TicketDesk, Path, Clock, WorkflowEngine]
+SPELLINGS = pytest.mark.parametrize("prefix", ["T-", "t-"])
+
+
+def _typed(short_id: str, prefix: str) -> str:
+    return prefix + short_id.removeprefix("T-")
+
+
+def _triaged(desk: TicketDesk, ticket_id: str, **kwargs: str) -> None:
+    desk.triage(ticket_id, MASTER, root_cause="race", acceptance=["works"], **kwargs)
+
+
+def _events(desk: TicketDesk, long_id: str) -> int:
+    return len(desk.show(long_id)["history"])
+
+
+@SPELLINGS
+def test_the_owner_and_qa_steps_change_the_ticket_by_short_id(
+    desk_and_state: Env, prefix: str
+) -> None:
+    desk, _state, _clock, _wf = desk_and_state
+    long_id, short_id = _filed(desk)
+    typed = _typed(short_id, prefix)
+
+    _triaged(desk, typed)
+    assert desk.show(long_id)["state"] == "triaged"
+    desk.assign(typed, MASTER, "worker-b")
+    assert desk.show(long_id)["owner"] == "worker-b"
+    desk.unassign(typed, MASTER)
+    assert desk.show(long_id)["owner"] is None
+    desk.assign(typed, MASTER, "worker-b")
+
+    before = _events(desk, long_id)
+    desk.update_eta(typed, "worker-b", eta_minutes=30)
+    assert desk.show(long_id)["eta_at"] is not None
+    assert _events(desk, long_id) == before + 1
+    desk.start(typed, "worker-b", eta_minutes=10)
+    assert desk.show(long_id)["state"] == "fixing"
+    report: dict[str, object] = {"candidates": [], "none_reason": "test", "used": []}
+    desk.mark_fixed(typed, "worker-b", note="done", knowledge=report)
+    assert desk.show(long_id)["state"] == "fixed"
+    desk.verify(typed, "ap-qa", passed=True, note="checked")
+    assert desk.show(long_id)["state"] == "verified"
+    desk.close(typed, MASTER)
+    assert desk.show(long_id)["state"] == "closed"
+
+
+@SPELLINGS
+def test_defer_and_reject_change_the_ticket_by_short_id(desk_and_state: Env, prefix: str) -> None:
+    desk, _state, _clock, _wf = desk_and_state
+    long_id, short_id = _filed(desk)
+    typed = _typed(short_id, prefix)
+
+    desk.defer(typed, MASTER, reason="later")
+    assert desk.show(long_id)["state"] == "deferred"
+    _triaged(desk, typed)
+    desk.reject(typed, MASTER, reason="not a bug")
+    assert desk.show(long_id)["state"] == "rejected"
+
+
+@SPELLINGS
+def test_duplicate_by_short_id_stores_the_long_ids(desk_and_state: Env, prefix: str) -> None:
+    desk, _state, _clock, _wf = desk_and_state
+    first_long, first_short = _filed(desk)
+    long_id, short_id = _filed(desk)
+
+    desk.mark_duplicate(_typed(short_id, prefix), MASTER, of_ticket=_typed(first_short, prefix))
+    shown = desk.show(long_id)
+    assert shown["state"] == "duplicate"
+    assert shown["duplicate_of"] == first_long
+
+
+@SPELLINGS
+def test_a_ticket_cannot_duplicate_itself_under_another_id(
+    desk_and_state: Env, prefix: str
+) -> None:
+    desk, _state, _clock, _wf = desk_and_state
+    long_id, short_id = _filed(desk)
+    typed = _typed(short_id, prefix)
+
+    for ticket_id, of_ticket in ((typed, long_id), (long_id, typed)):
+        with pytest.raises(ValueError, match="cannot duplicate itself"):
+            desk.mark_duplicate(ticket_id, MASTER, of_ticket=of_ticket)
+    assert desk.show(long_id)["state"] == "reported"
+
+
+@SPELLINGS
+def test_promote_by_short_id_links_one_task_once(desk_and_state: Env, prefix: str) -> None:
+    desk, _state, _clock, wf = desk_and_state
+    long_id, short_id = _filed(desk)
+    typed = _typed(short_id, prefix)
+    _triaged(desk, long_id)
+    task_id = str(wf.create_task("Fix login", "Desc")["task_id"])
+
+    desk.check_promotable(typed, MASTER)
+    desk.link_task(typed, MASTER, task_id)
+    assert desk.show(long_id)["task_id"] == task_id
+    with pytest.raises(ValueError, match="already promoted"):
+        desk.check_promotable(typed, MASTER)
