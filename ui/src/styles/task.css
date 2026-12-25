@@ -31,3 +31,10 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.task-changes p,
+.task-changes ul,
+.task-plan p,
+.task-lessons ul {
+  margin: 0;
+}

@@ -79,10 +79,13 @@ export function GateDecision({
       <h2 id="gate-decision-heading">
         {heading ?? `Gate ${gate} · waiting for your decision`}
       </h2>
-      <p class="muted">
-        Project {projectName}. The approve button stays visible when it cannot be used.
-        {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
-      </p>
+      {heading ? null : (
+        <p class="muted">
+          Project {projectName}. The approve button stays visible when it cannot be used.
+          {head ? ` Approval is checked against head ${shortSha(head)}.` : ""}
+        </p>
+      )}
+      {heading && head ? <p class="muted">Approval is checked against version {shortSha(head)}.</p> : null}
       {noPrs ? <p class="muted">No pull request is linked to this task.</p> : null}
       {approveReason && gate === 2 ? <p id={reasonId} class="banner banner--warn">▲ {blockedReason ?? approveReason}</p> : null}
       {size ? <p class="task-size">{size.reason}</p> : null}
