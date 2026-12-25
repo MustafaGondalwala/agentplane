@@ -41,6 +41,8 @@ export type MasterPermissionLevel = "off" | "approve" | "approve_and_merge";
 export interface ProjectSummary {
   has_master?: boolean;
   indexed?: boolean;
+  tickets_open?: number | null;
+  threads_open?: number | null;
   id: string;
   name: string;
   repo_label: string;

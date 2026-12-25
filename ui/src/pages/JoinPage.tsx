@@ -4,6 +4,7 @@ import type { JoinView } from "../api/types";
 import { useRead } from "../api/useRead";
 import { ErrorState, LoadingState } from "../components/states";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 // Wrap long lines so the page never grows past the screen.
 const WRAP = { whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxWidth: "100%", overflowX: "auto" } as const;
@@ -49,10 +50,11 @@ export function JoinPage() {
   const read = useRead(`join:${id}:${role}`, () => loadJoin(id, role));
   return (
     <>
-      <h1 class="page-title">{name} · Join</h1>
-      <p>
-        The exact text a new chat gets from agentplane join for this role. Copy it into the chat.
-      </p>
+      <PageHeader
+        title="Join"
+        sentence="Add an agent by pasting one text into a new chat."
+        hint="Pick its role, then copy the text below."
+      />
       <label>
         Role{" "}
         <select value={role} onChange={(event) => setRole((event.target as HTMLSelectElement).value)}>

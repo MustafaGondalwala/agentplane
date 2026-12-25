@@ -1,5 +1,4 @@
-/* Home only. Token names from the decided look; the fallbacks hold until the frame ships them. */
-.home-summary,
+/* Home only. Token names from the frame. */
 .home-card,
 .home-list,
 .home-fold {
@@ -9,19 +8,10 @@
   box-shadow: var(--shadow-card, none);
 }
 
-.home-summary,
 .home-card {
   padding: var(--sp-16) var(--sp-24);
 }
 
-.home-summary-first {
-  margin: 0;
-  font-size: var(--t-xl);
-  line-height: var(--t-xl-lh);
-  font-weight: var(--t-xl-w);
-}
-
-.home-summary-rest,
 .home-note {
   margin: var(--sp-4) 0 0;
   color: var(--text-muted);
@@ -161,14 +151,6 @@ a.home-row-title:focus-visible {
   padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-16);
   border-radius: var(--radius-control);
   background: var(--surface-2);
-}
-
-/* With no side menu, the content would fall into the menu's narrow column. */
-.shell-main:only-child {
-  grid-column: 1 / -1;
-  width: 100%;
-  max-width: var(--content-max, 920px);
-  margin: 0 auto;
 }
 
 /* One plain sentence under the permission line, and for a missing index. */

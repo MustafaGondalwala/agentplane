@@ -205,6 +205,8 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     repo_label: str(row.repo_label, str(row.repo_path)),
     ...(typeof row.has_master === "boolean" ? { has_master: row.has_master } : {}),
     ...(typeof row.indexed === "boolean" ? { indexed: row.indexed } : {}),
+    tickets_open: numOrNull(row.tickets_open),
+    threads_open: numOrNull(row.threads_open),
     open_tasks: numOrNull(row.open_tasks),
     pending_gates: numOrNull(row.pending_gates),
     agents_active: numOrNull(row.agents_active),

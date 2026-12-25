@@ -3,10 +3,19 @@ import { grantMaster, loadHome } from "../api/client";
 import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
-import { FirstRun, NoIndex, NotStarted, StuckList, Summary, WaitingRow, waitingItems } from "../components/HomeRows";
+import {
+  FirstRun,
+  homeSentence,
+  NoIndex,
+  NotStarted,
+  StuckList,
+  WaitingRow,
+  waitingItems,
+} from "../components/HomeRows";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref } from "../format";
+import { PageHeader } from "../components/PageHeader";
 import "../styles/home.css";
 
 function count(value: number | null): string {
@@ -61,6 +70,29 @@ function AllowButton({ item, onDone }: { item: AttentionItem; onDone: () => void
   );
 }
 
+/** Only the rows of one project, when the address names one. */
+export function onlyProject(model: HomeModel | null, projectId: string | null): HomeModel | null {
+  if (!model || !projectId) return model;
+  const own = model.projects.find((project) => project.id === projectId);
+  return {
+    ...model,
+    attention: model.attention?.filter((item) => item.project === projectId) ?? null,
+    in_progress: model.in_progress.filter((item) => item.project === projectId),
+    stuck: (model.stuck ?? []).filter((item) => item.project === projectId),
+    not_started: (model.not_started ?? []).filter((item) => item.project === projectId),
+    projects: model.projects.filter((project) => project.id === projectId),
+    // The totals are across every project; a project's Home shows its own row.
+    coordination:
+      model.coordination && own
+        ? {
+            agents_active: own.agents_active,
+            tickets_open: own.tickets_open ?? null,
+            threads_open: own.threads_open ?? null,
+          }
+        : null,
+  };
+}
+
 export function HomeView({
   phase,
   model,
@@ -88,7 +120,7 @@ export function HomeView({
     projects.every((project) => project.has_master === false && !project.open_tasks);
   return (
     <>
-      <h1 class="page-title">Home</h1>
+      <PageHeader title="Home" {...homeSentence(model, now, firstRun)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -100,7 +132,7 @@ export function HomeView({
       ) : null}
       {model ? (
         <div class="stack">
-          {firstRun ? <FirstRun /> : <Summary model={model} waiting={waiting} now={now} />}
+          {firstRun ? <FirstRun /> : null}
           {firstRun ? null : (
             <section aria-labelledby="attention-heading" class="home-block">
               <h2 id="attention-heading">Waits for you{model.attention ? ` (${waiting.length})` : ""}</h2>
@@ -182,7 +214,7 @@ export function HomeView({
                     {projects.map((project) => (
                       <tr key={project.id}>
                         <th scope="row">
-                          <a href={projectHref(project.id, "gates")}>{project.name}</a>
+                          <a href={projectHref(project.id, "")}>{project.name}</a>
                         </th>
                         <td data-label="Id" class="mono">{project.id}</td>
                         <td data-label="Open tasks">{count(project.open_tasks)}</td>
@@ -235,18 +267,35 @@ export function HomeView({
   );
 }
 
-export function HomePage() {
+export function HomePage({ projectId = null }: { projectId?: string | null }) {
   const read = useRead("home", () => loadHome(), (model) => model.as_of || null);
+  const projects = (read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }));
+  // The list names every registered project, so a name that is not in it does not exist.
+  const unknown = projectId !== null && read.data !== null && !projects.some((project) => project.id === projectId);
   return (
     <AppShell
       page="Home"
       section={null}
-      projectId={null}
-      projectName="All projects"
+      projectId={projectId}
+      projectName={
+        projectId ? (projects.find((project) => project.id === projectId)?.name ?? projectId) : "All projects"
+      }
       namePending={false}
-      projects={(read.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))}
+      projects={projects}
     >
-      <HomeView phase={read.phase} model={read.data} error={read.error} onRetry={read.retry} />
+      {unknown ? (
+        <ErrorState
+          title={`Unknown project ${projectId}.`}
+          message="This page does not show another project's data."
+        />
+      ) : (
+        <HomeView
+          phase={read.phase}
+          model={onlyProject(read.data, projectId)}
+          error={read.error}
+          onRetry={read.retry}
+        />
+      )}
     </AppShell>
   );
 }

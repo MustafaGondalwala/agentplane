@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizeHome } from "../api/normalize";
-import { HomeView } from "./HomePage";
+import { HomeView, onlyProject } from "./HomePage";
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
@@ -42,9 +42,11 @@ describe("Home rows", () => {
       not_started: [{ id: "f", project: "demo", title: "Free", link: "/p/demo/tasks/f" }],
     });
 
-    expect(view.querySelector(".home-summary")!.textContent).toBe(
-      "2 decisions wait for you; the oldest has waited 4 days.1 task is stuck and 1 has not started. " +
-        "Start with the oldest decision below.",
+    expect(view.querySelector(".page-sentence")!.textContent).toBe(
+      "2 decisions wait for you; the oldest has waited 4 days.",
+    );
+    expect(view.querySelector(".page-hint")!.textContent).toBe(
+      "1 task is stuck and 1 has not started. Start with the oldest decision below.",
     );
     const [first, second] = [...view.querySelectorAll("[aria-labelledby=attention-heading] li")];
     expect(first!.textContent).toBe("DemoBigPlan: Old onefrom dev-1 · waiting 4 daysRead and decide");
@@ -99,6 +101,28 @@ describe("Home rows", () => {
     expect(view.querySelector(".home-index")!.textContent).toBe(
       "No search index yet for Demo: run agentplane index in its folder, so agents find code faster.",
     );
+  });
+
+  it("keeps a project Home to its own lists and counts", () => {
+    const row = (project: string) => ({ id: project, project, title: project, why: "quiet", since: ago(5), link: `/p/${project}` });
+    const model = normalizeHome(
+      {
+        projects: [
+          { id: "demo", name: "Demo", agents_active: 1, tickets_open: 2, threads_open: 3 },
+          { id: "two", name: "Two", agents_active: 5, tickets_open: 6, threads_open: 7 },
+        ],
+        coordination: { agents_active: 6, tickets_open: 8, threads_open: 10 },
+        stuck: [row("demo"), row("two")],
+        not_started: [row("demo"), row("two")],
+      },
+      null,
+    );
+
+    const own = onlyProject(model, "demo")!;
+
+    expect(own.stuck!.map((item) => item.project)).toEqual(["demo"]);
+    expect(own.not_started!.map((item) => item.project)).toEqual(["demo"]);
+    expect(own.coordination).toEqual({ agents_active: 1, tickets_open: 2, threads_open: 3 });
   });
 
   it("still shows the rows of a daemon that sends no new fields", () => {

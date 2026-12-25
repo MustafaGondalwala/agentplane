@@ -13,31 +13,44 @@ function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
 
-export function Summary({ model, waiting, now }: { model: HomeModel; waiting: AttentionItem[]; now: number }) {
+/** What the top of Home says: one sentence, and what to do about it. */
+export function homeSentence(
+  model: HomeModel | null,
+  now: number,
+  firstRun: boolean,
+): { sentence: string; hint?: string } {
+  if (!model) return { sentence: "This is what needs you, across your work." };
+  if (firstRun) {
+    return {
+      sentence: "Nothing has started yet. Tell the master your first goal, in its chat.",
+      hint: "The master is the chat that plans the work, asks other agents, and brings each plan and result back here for your yes.",
+    };
+  }
+  if (model.attention === null) return { sentence: "What waits for you could not be loaded." };
+  const waiting = waitingItems(model);
   const times = waiting.map((item) => Date.parse(item.since)).filter((time) => !Number.isNaN(time));
   const oldest = times.length ? waitingFor(new Date(Math.min(...times)).toISOString(), now) : null;
   const stuck = model.stuck?.length ?? 0;
   const free = model.not_started?.length ?? 0;
-  const first =
-    model.attention === null
-      ? "What waits for you could not be loaded."
-      : waiting.length === 0
-        ? "Nothing waits for you."
-        : `${waiting.length} ${plural(waiting.length, "decision waits", "decisions wait")} for you` +
-          (oldest ? `; the oldest has waited ${oldest.replace("waiting ", "")}.` : ".");
   const rest = [
     stuck ? `${stuck} ${plural(stuck, "task is", "tasks are")} stuck` : "",
     free ? `${free} ${plural(free, "has", "have")} not started` : "",
   ].filter(Boolean);
-  return (
-    <div class="home-summary">
-      <p class="home-summary-first">{first}</p>
-      <p class="home-summary-rest">
-        {rest.length ? `${rest.join(" and ")}. ` : ""}
-        {waiting.length ? "Start with the oldest decision below." : ""}
-      </p>
-    </div>
-  );
+  const hint = [
+    rest.length ? `${rest.join(" and ")}.` : "",
+    waiting.length ? "Start with the oldest decision below." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const unreadable = model.projects.some((project) => project.readable === false);
+  const sentence =
+    waiting.length === 0
+      ? unreadable
+        ? "A project could not be read, so this list may be incomplete."
+        : "Nothing waits for you."
+      : `${waiting.length} ${plural(waiting.length, "decision waits", "decisions wait")} for you` +
+        (oldest ? `; the oldest has waited ${oldest.replace("waiting ", "")}.` : ".");
+  return hint ? { sentence, hint } : { sentence };
 }
 
 function Row({ project, size, children, action }: {
@@ -161,13 +174,6 @@ export function FirstRun() {
   }
   return (
     <>
-      <div class="home-summary">
-        <p class="home-summary-first">Nothing has started yet. Tell the master your first goal, in its chat.</p>
-        <p class="home-summary-rest">
-          The master is the chat that plans the work, asks other agents, and brings each plan and result back here for
-          your yes.
-        </p>
-      </div>
       <section aria-labelledby="start-heading" class="home-card">
         <h2 id="start-heading">How to start</h2>
         <p>1. Open a new chat in this project and paste this line. That chat becomes the master.</p>

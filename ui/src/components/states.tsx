@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { SIGNED_OUT } from "../api/client";
 
 export function LoadingState({ label }: { label: string }) {
   return (
@@ -30,6 +31,18 @@ export function ErrorState({
   asOf?: string | null;
   onRetry?: () => void;
 }) {
+  if (message === SIGNED_OUT) {
+    return (
+      <div class="signed-out" role="alert">
+        <h2>▲ You are signed out.</h2>
+        <p>
+          In a terminal, run <code>agentplane serve --detach --restart</code>, then open the dashboard
+          link it prints.
+        </p>
+        {asOf ? <p class="muted">Showing the last good data from {asOf}.</p> : null}
+      </div>
+    );
+  }
   return (
     <div class="state-error" role="alert">
       <p>

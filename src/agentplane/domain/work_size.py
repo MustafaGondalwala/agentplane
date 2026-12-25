@@ -76,6 +76,10 @@ def _unknown(path: str, folders: Collection[str]) -> bool:
     )
 
 
+def _many(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def _files_size(files: Sequence[str], extra: Sequence[str]) -> dict[str, str]:
     """The rules that hold for a plan and for a real change: protected files and the count."""
     for path in files:
@@ -84,8 +88,8 @@ def _files_size(files: Sequence[str], extra: Sequence[str]) -> dict[str, str]:
             return big(f"Big: {path} is {reason}.")
     counted = [p for p in files if not (is_test_path(p) or _is_doc(p))]
     if len(counted) > MAX_FILES:
-        return big(f"Big: {len(counted)} files outside tests and docs, over {MAX_FILES}.")
-    return _small(f"Small: {len(counted)} files outside tests and docs, none protected.")
+        return big(f"Big: {_many(len(counted), 'file')} outside tests and docs, over {MAX_FILES}.")
+    return _small(f"Small: {_many(len(counted), 'file')} outside tests and docs, none protected.")
 
 
 def plan_size(
@@ -152,5 +156,5 @@ def change_size(
             return big(f"Big: the changed lines of {change.path} cannot be counted.")
         lines += change.lines
     if lines > MAX_LINES:
-        return big(f"Big: {lines} changed lines outside tests and docs, over {MAX_LINES}.")
-    return _small(f"Small: {lines} changed lines outside tests and docs, none protected.")
+        return big(f"Big: {_many(lines, 'changed line')} outside tests and docs, over {MAX_LINES}.")
+    return _small(f"Small: {_many(lines, 'changed line')} outside tests and docs, none protected.")
