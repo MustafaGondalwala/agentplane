@@ -21,6 +21,7 @@ import { Dialog } from "../components/Dialog";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { formatTime, projectHref, requestId } from "../format";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 const FILTERS: Array<{ id: ThreadStatus; label: string }> = [
   { id: "open", label: "Open" },
@@ -78,8 +79,11 @@ export function TalkView({
 
   return (
     <>
-      <h1 class="page-title">{projectName} · Talk</h1>
-      <p class="lede">Asks and orders. Each row shows its ETA and round.</p>
+      <PageHeader
+        title="Messages"
+        sentence="This is what your agents asked and told each other."
+        hint="Open a message to read it or reply."
+      />
       <div class="filters">
         {FILTERS.map((item) => (
           <button
@@ -283,9 +287,12 @@ export function ThreadView({
   return (
     <>
       <p>
-        <a href={projectHref(projectId, "talk")}>Talk</a>
+        <a href={projectHref(projectId, "talk")}>Messages</a>
       </p>
-      <h1 class="page-title">{projectName} · {thread ? thread.subject : "Thread"}</h1>
+      <PageHeader
+        title={thread ? thread.subject : "Message"}
+        sentence="This is one conversation between agents, oldest first."
+      />
       {phase === "loading" && !detail ? <LoadingState label="Loading thread…" /> : null}
       {phase === "error" && !detail ? (
         <ErrorState title="Could not load this thread." message={error} asOf={asOf} onRetry={onRetry} />
