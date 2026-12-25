@@ -35,4 +35,6 @@ A second tab in the same browser can act too.
 | Knowledge | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 | Search | Placeholder |
 
+A task page also lists the task's files and research, previews text and pictures, and takes a new file or link.
+
 Reload the page to be sure you see the latest state.

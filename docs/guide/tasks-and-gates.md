@@ -175,6 +175,17 @@ to them so work can continue where it left off. After more than one change of ow
 up to three earlier owners that have a folder or a branch, newest first; the `next:` line names the
 newest and says how many more there are.
 
+## Files and research on a task
+
+Every task has a folder, `.agentplane/artifacts/<task>/`, with its plans and verdicts. Add to it with one command:
+
+```
+agentplane --as <id> task attach --id <task> --file notes.md
+agentplane --as <id> task attach --id <task> --link <url> --title "Design" --snapshot design.png
+```
+
+A link gets a dated copy of the snapshot file, so the result stays readable when the page changes. Files stay on this machine and are ignored by git. Nothing is overwritten.
+
 ## When a task waits for a reviewer
 
 The daemon sweeps every project every 10 seconds (`agentplane serve --interval`). When a task is in `in_review` and still lacks a code review or a QA test, the controller adds an item `<task>:code_review` or `<task>:qa_test` to its plan. It names the agent that may record that verdict, using the same rules as `task submit-review` and `task submit-qa`. QA by the code reviewer waits until the review has passed.
