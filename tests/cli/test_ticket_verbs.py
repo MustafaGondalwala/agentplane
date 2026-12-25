@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.main import main
 
@@ -85,7 +86,7 @@ def test_report_reject_duplicate_decline_and_promote(run: Any) -> None:
     assert "only a master" in err["message"]
     rc, tasks = run("", "task", "list")
     assert tasks == []
-    promoted = _ok(run, "master", "promote", "--id", third)
+    promoted = _ok(run, "master", "promote", "--id", third, "--for-you", FOR_YOU)
     assert promoted["ticket"]["task_id"] == promoted["task"]["task_id"]
     assert promoted["task"]["priority"] == 0
 
@@ -113,7 +114,7 @@ def test_promote_refusal_creates_no_task(run: Any, state: str, message: str) -> 
         for title in ("one", "two")
     )
     if state == "promoted":
-        _ok(run, "master", "promote", "--id", tid)
+        _ok(run, "master", "promote", "--id", tid, "--for-you", FOR_YOU)
     elif state == "rejected":
         _ok(run, "qa", "reject", "--id", tid, "--reason", "no")
     elif state == "duplicate":
@@ -129,7 +130,7 @@ def test_promote_refusal_creates_no_task(run: Any, state: str, message: str) -> 
     before = run("", "task", "list")[1]
     linked = _ok(run, "", "show", "--id", tid)["task_id"]
 
-    rc, err = run("master", "ticket", "promote", "--id", tid)
+    rc, err = run("master", "ticket", "promote", "--id", tid, "--for-you", FOR_YOU)
 
     assert rc == 1
     assert message in err["message"]
@@ -169,3 +170,16 @@ def test_unassign_and_defer_from_the_cli(run: Any) -> None:
     assert freed["owner"] is None
     parked = _ok(run, "master", "defer", "--id", tid, "--reason", "after 1.1")
     assert parked["state"] == "deferred"
+
+
+def test_promote_needs_for_you_and_the_task_carries_it(run: Any) -> None:
+    report = ("report", "--title", "one", "--severity", "minor", "--evidence", "log")
+    tid = _ok(run, "qa", *report)["ticket_id"]
+
+    rc, err = run("master", "ticket", "promote", "--id", tid)
+    assert rc == 1
+    assert "For you" in err["message"]
+    assert run("", "task", "list")[1] == []
+
+    promoted = _ok(run, "master", "promote", "--id", tid, "--for-you", FOR_YOU)
+    assert promoted["task"]["for_you"] == FOR_YOU

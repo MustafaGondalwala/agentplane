@@ -57,6 +57,61 @@ def autostart_config(unit: Path) -> Path | None:
     raise ValueError(f"cannot read the autostart unit {unit}")
 
 
+def _real_home() -> Path | None:
+    """The user's home from the password database, which ``HOME`` does not change."""
+    try:
+        import pwd
+
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def _in_real_home(unit: Path) -> bool:
+    """True when ``unit`` lies where launchd or systemd of this user looks for it.
+
+    Both are one per user account: loading a unit from any other folder replaces the
+    real one of the same name.
+    """
+    home = _real_home()
+    if home is None:
+        return False
+    folder = (
+        home / "Library" / "LaunchAgents"
+        if unit.suffix == ".plist"
+        else home / ".config" / "systemd" / "user"
+    )
+    return unit.parent.resolve() == folder.resolve()
+
+
+def _written_here(unit: Path) -> bool:
+    """True when ``unit`` reads as one this module writes."""
+    try:
+        if unit.suffix == ".plist":
+            data = plistlib.loads(unit.read_bytes())
+            argv = [str(part) for part in data["ProgramArguments"]]
+            return data["Label"] == _LABEL and argv[1:3] == ["serve", "--detach"]
+        return "Description=agentplane local daemon" in unit.read_text(encoding="utf-8")
+    except (OSError, ExpatError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _refusal(unit: Path, *, run: bool) -> dict[str, Any] | None:
+    """Why nothing may be installed at ``unit``, or None."""
+    if run and not _in_real_home(unit):
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": "no login item: HOME is not your home folder",
+        }
+    if unit.is_file() and not _written_here(unit):
+        return {
+            "ok": False,
+            "detail": f"no login item: {unit} was not written by agentplane and is left alone",
+        }
+    return None
+
+
 def _agentplane_bin() -> str:
     """Prefer the running interpreter's console script when present."""
     candidate = Path(sys.executable).resolve().parent / "agentplane"
@@ -129,15 +184,21 @@ def install_autostart(
     paths = autostart_paths()
     if sys_name == "darwin":
         path = paths["launchd"]
+        refused = _refusal(path, run=run)
+        if refused is not None:
+            return {**refused, "kind": "launchd"}
+        # Only an entry that was ours before may be unloaded.
+        replaces = path.is_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(_launchd_plist(bin_path=binary, config_path=config_path), encoding="utf-8")
         os.chmod(path, 0o644)
         loaded = False
         if run:
             launchctl = _tool("launchctl")
-            subprocess.run(  # noqa: S603 - fixed argv
-                [launchctl, "unload", str(path)], check=False, capture_output=True
-            )
+            if replaces:
+                subprocess.run(  # noqa: S603 - fixed argv
+                    [launchctl, "unload", str(path)], check=False, capture_output=True
+                )
             result = subprocess.run(  # noqa: S603 - fixed argv
                 [launchctl, "load", str(path)], check=False, capture_output=True, text=True
             )
@@ -151,6 +212,9 @@ def install_autostart(
         }
     if sys_name == "linux":
         path = paths["systemd"]
+        refused = _refusal(path, run=run)
+        if refused is not None:
+            return {**refused, "kind": "systemd"}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(_systemd_unit(bin_path=binary, config_path=config_path), encoding="utf-8")
         os.chmod(path, 0o644)
@@ -184,7 +248,9 @@ def uninstall_autostart(*, system: str | None = None, run: bool = True) -> dict[
     removed: list[str] = []
     if sys_name == "darwin":
         path = paths["launchd"]
-        if run and path.is_file():
+        if path.is_file() and not _written_here(path):
+            return {"ok": True, "kind": "launchd", "removed": removed}
+        if run and path.is_file() and _in_real_home(path):
             subprocess.run(  # noqa: S603 - fixed argv
                 [_tool("launchctl"), "unload", str(path)], check=False, capture_output=True
             )
@@ -194,7 +260,9 @@ def uninstall_autostart(*, system: str | None = None, run: bool = True) -> dict[
         return {"ok": True, "kind": "launchd", "removed": removed}
     if sys_name == "linux":
         path = paths["systemd"]
-        if run and path.is_file():
+        if path.is_file() and not _written_here(path):
+            return {"ok": True, "kind": "systemd", "removed": removed}
+        if run and path.is_file() and _in_real_home(path):
             subprocess.run(  # noqa: S603 - fixed argv
                 [_tool("systemctl"), "--user", "disable", "--now", f"{_LABEL}.service"],
                 check=False,

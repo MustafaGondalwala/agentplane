@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import listener_pid_path
@@ -479,7 +480,7 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
         payload = {"actor": "worker", "note": "patched", "knowledge": _REPORT}
     else:
         flow = WorkflowEngine(state, knowledge=store)
-        item = str(flow.create_task("Build it", "One change")["task_id"])
+        item = str(flow.create_task("Build it", "One change", for_you=FOR_YOU)["task_id"])
         flow.assign_task(item, "worker", assigned_by="human")
         gate = flow.submit_plan(
             item,

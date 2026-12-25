@@ -20,6 +20,7 @@ from typing import Any, cast
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
@@ -69,6 +70,8 @@ def _stub_daemon_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     )
     # The real default port may be busy on the machine running the tests.
     monkeypatch.setattr("agentplane.cli.main.port_blocked", lambda _port, _config: None)
+    # A person at a terminal: without one, init installs no login item.
+    monkeypatch.setattr("agentplane.cli.main._at_terminal", lambda: True)
     monkeypatch.setattr("agentplane.cli.main.install_autostart", _install)
     monkeypatch.setattr("agentplane.cli.main.uninstall_autostart", _uninstall)
     monkeypatch.setattr(
@@ -1332,7 +1335,9 @@ def test_daemon_client_stays_in_the_project_of_the_current_directory(
     first, second, stranger = (tmp_path / name / "app" for name in ("x", "y", "z"))
     for repo, title in ((first, "first task"), (second, "second task"), (stranger, "third")):
         (repo / ".agentplane").mkdir(parents=True)
-        WorkflowEngine(repo / ".agentplane", clock=lambda: START).create_task(title, "d")
+        WorkflowEngine(repo / ".agentplane", clock=lambda: START).create_task(
+            title, "d", for_you=FOR_YOU
+        )
     add_project(first, project_id="app", config_path=cfg)
     add_project(second, project_id="app-two", config_path=cfg)
     runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0, clock=lambda: START)
@@ -1400,7 +1405,7 @@ def test_work_commands_take_a_plan_to_an_ordered_packet(
         encoding="utf-8",
     )
     wf = WorkflowEngine(state, clock=lambda: START)
-    task = wf.create_task("Split the goal", "One step")["task_id"]
+    task = wf.create_task("Split the goal", "One step", for_you=FOR_YOU)["task_id"]
     wf.assign_task(task, "planner", assigned_by="human")
     step = {
         "file": "src/alpha/a.py",
@@ -2066,7 +2071,7 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     from agentplane.services.workflow import WorkflowEngine
 
     wf = WorkflowEngine(sdir, knowledge=ks)
-    t_cancel = wf.create_task("t1", "d1", created_by="ap-master")["task_id"]
+    t_cancel = wf.create_task("t1", "d1", created_by="ap-master", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t_cancel, "core-1", assigned_by="ap-master")
     rc_s, _ = _run_json(
         ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
@@ -2080,7 +2085,7 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     assert rc_c == 0
     assert "task.cancelled" in msg_c
 
-    t_block = wf.create_task("t2", "d2", created_by="ap-master")["task_id"]
+    t_block = wf.create_task("t2", "d2", created_by="ap-master", for_you=FOR_YOU)["task_id"]
     wf.assign_task(t_block, "core-1", assigned_by="ap-master")
     rc_s2, _ = _run_json(
         ["--config", str(cfg), "--as", "core-1", "sync", "--advance", "--limit", "50"],
@@ -2327,7 +2332,7 @@ def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
     wf = WorkflowEngine(sdir, knowledge=KnowledgeStore(repo, sdir))
     pulls = PullService(sdir)
 
-    tid = wf.create_task("Gate 2 blockers", "Test next_step")["task_id"]
+    tid = wf.create_task("Gate 2 blockers", "Test next_step", for_you=FOR_YOU)["task_id"]
     wf.assign_task(tid, "worker-1", reviewer="ap-master", qa_agent="qa-2", assigned_by="human")
     plan = wf.submit_plan(
         tid,

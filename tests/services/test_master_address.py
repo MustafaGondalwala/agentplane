@@ -11,6 +11,7 @@ from agentplane.services.talk import Talk, inbox_items, waiting_items
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
+from tests.task_text import FOR_YOU
 
 _NOW = "2026-12-14T10:00:00+00:00"
 
@@ -115,7 +116,7 @@ def test_an_agent_registered_as_master_keeps_its_own_threads(tmp_path: Path) -> 
 def test_a_refused_assign_names_the_next_step(tmp_path: Path) -> None:
     _agent(tmp_path, "master-1", role="master")
     engine = WorkflowEngine(tmp_path)
-    task_id = engine.create_task("Greet", "greet")["task_id"]
+    task_id = engine.create_task("Greet", "greet", for_you=FOR_YOU)["task_id"]
 
     with pytest.raises(PermissionError) as refused:
         engine.assign_task(task_id, "worker-1", assigned_by="master-1")

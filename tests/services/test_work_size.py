@@ -19,6 +19,7 @@ from tests.services.test_workflow_service import (
     _none_knowledge,
     _setup,
 )
+from tests.task_text import FOR_YOU
 
 
 def _git(root: Path, *args: str) -> None:
@@ -46,7 +47,7 @@ def project(tmp_path: Path) -> tuple[Path, WorkflowEngine]:
 
 
 def _approved(wf: WorkflowEngine, files: list[str]) -> str:
-    task_id = str(wf.create_task("Change a", "Desc")["task_id"])
+    task_id = str(wf.create_task("Change a", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(
         task_id, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
@@ -80,7 +81,7 @@ def _hand_in(wf: WorkflowEngine, task_id: str, files: list[str]) -> dict[str, An
 
 def test_task_show_gives_the_size_of_the_plan(project: tuple[Path, WorkflowEngine]) -> None:
     root, wf = project
-    bare = str(wf.create_task("No plan", "Desc")["task_id"])
+    bare = str(wf.create_task("No plan", "Desc", for_you=FOR_YOU)["task_id"])
     assert wf.get_task(bare)["size"] is None
 
     task_id = _approved(wf, ["src/a.py"])
@@ -126,7 +127,7 @@ def test_a_refused_second_plan_does_not_set_the_size(
     project: tuple[Path, WorkflowEngine],
 ) -> None:
     _root, wf = project
-    task_id = str(wf.create_task("Change a", "Desc")["task_id"])
+    task_id = str(wf.create_task("Change a", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(
         task_id, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )

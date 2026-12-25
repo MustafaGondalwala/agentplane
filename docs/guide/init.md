@@ -13,8 +13,9 @@ agentplane init --no-autostart
 ```
 
 - `--no-autostart` skips the login item that would start the daemon after a reboot.
-- `--yes` writes the Claude Code files without asking. **Without `--no-autostart`, `--yes` also installs
-  the login item.**
+- `--yes` writes the Claude Code files without asking. **At a terminal, `--yes` also installs the login
+  item unless `--no-autostart` is given.** A script or an agent has no terminal and installs none; run
+  `agentplane init --autostart` in a terminal to add it.
 
 `init` first scans the repository and shows what it would change, then asks once. A no, end of input, or a
 run without a terminal and without `--yes` writes nothing, starts no daemon and exits 1, naming the command
@@ -43,7 +44,7 @@ to run instead. After a yes it does the following:
 
 `init` ends with the files to commit and the `agentplane join` commands for the lead, a worker and a tester. The one-time dashboard link
 comes last, and only on a terminal. With a daemon already running there is no new link; `init` prints the two
-steps that restart it. `--yes` also installs a login item unless `--no-autostart` is given. A daemon started
+steps that restart it. The login item is one per user account, so it is also left alone when `HOME` is not your home folder. A daemon started
 with `agentplane serve` in the foreground, on the configured port, counts as running.
 
 `init` and `uninstall` change only a block in `AGENTS.md` that is exactly what `init` wrote. A marker line

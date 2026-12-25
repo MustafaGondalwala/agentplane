@@ -17,6 +17,7 @@ from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents, events, sessions, settings
+from tests.task_text import FOR_YOU
 
 NOW = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=8)
@@ -118,7 +119,7 @@ def test_a_listening_agent_is_not_hidden(state: Path) -> None:
 
 def _task(state: Path, agent: str) -> str:
     flow = WorkflowEngine(state, clock=_long_ago)
-    task = str(flow.create_task("T", "d")["task_id"])
+    task = str(flow.create_task("T", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, agent, assigned_by="human")
     return task
 
@@ -126,7 +127,7 @@ def _task(state: Path, agent: str) -> str:
 def _review(state: Path, agent: str) -> str:
     _register(state, "doer", seen=NOW)
     flow = WorkflowEngine(state, clock=_long_ago)
-    task = str(flow.create_task("T", "d")["task_id"])
+    task = str(flow.create_task("T", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, "doer", reviewer=agent, assigned_by="human")
     return task
 

@@ -13,6 +13,7 @@ from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import events
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -39,7 +40,7 @@ def _in_review(state: Path, *, qa: str | None = "qa") -> tuple[WorkflowEngine, P
                 now=NOW.isoformat(),
             )
     flow = WorkflowEngine(state, clock=lambda: NOW)
-    task = str(flow.create_task("Ship it", "One change")["task_id"])
+    task = str(flow.create_task("Ship it", "One change", for_you=FOR_YOU)["task_id"])
     flow.assign_task(task, "worker", reviewer="arch", qa_agent=qa, assigned_by="human")
     gate1 = flow.submit_plan(
         task,

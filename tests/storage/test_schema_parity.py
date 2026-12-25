@@ -69,6 +69,8 @@ def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path
             if obj["name"] == "plans":
                 sql = sql.replace(", require_spec INTEGER NOT NULL DEFAULT 0", "")
                 sql = sql.replace(", parts_json TEXT NOT NULL DEFAULT '{}'", "")
+            if obj["name"] == "tasks":
+                sql = sql.replace(", for_you TEXT NOT NULL DEFAULT ''", "")
             if obj["name"] == "tickets":
                 sql = sql.replace(", short_n INTEGER", "")
             live["sql"] = sql

@@ -45,10 +45,13 @@ A checkpoint of the assignee is shown apart, as a claim.
 
 Register `master`, `core-1` and a QA agent `qa-1` as in [Run two chats](two-chats.md).
 
-Create the task and assign it. The output of `create` contains `task_id`.
+Create the task and assign it. The output of `create` contains `task_id`. `--for-you` is what you read: at
+most three sentences on what the task gives you, why it matters and how you will know it works, in at most 400 characters and with no file
+names or ids. `--description` holds the steps for the agent.
 
 ```sh
-agentplane --as master task create --title "Add CSV export" --description "Export the rows" --role core
+agentplane --as master task create --title "Add CSV export" --for-you "You can open your rows in a spreadsheet." \
+  --description "Export the rows" --role core
 agentplane --as master task assign --id <task_id> --assignee core-1 --reviewer qa-1 --qa qa-1
 ```
 

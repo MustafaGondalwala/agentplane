@@ -14,6 +14,7 @@ from agentplane.services.checkpoints import list_checkpoints, write_checkpoint
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, talk
+from tests.task_text import FOR_YOU
 
 _NOW = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
@@ -42,7 +43,7 @@ def _board(repo: Path) -> Path:
             )
     engine = WorkflowEngine(state, clock=_clock)
     for title, module in (("first", "cards"), ("second", None)):
-        task = engine.create_task(title, "d", module=module)
+        task = engine.create_task(title, "d", module=module, for_you=FOR_YOU)
         engine.assign_task(task["task_id"], "ada", assigned_by="boss")
     return state
 
@@ -163,15 +164,15 @@ def test_git_add_all_never_stages_a_handover_agentplane_wrote(tmp_path: Path) ->
 def test_work_added_later_is_written_and_a_long_item_only_once(tmp_path: Path) -> None:
     state = _board(tmp_path)
     engine = WorkflowEngine(state, clock=_clock)
-    long = engine.create_task("t" * 300, "d")
+    long = engine.create_task("t" * 300, "d", for_you=FOR_YOU)
     engine.assign_task(long["task_id"], "ada", assigned_by="boss")
 
     assert signoff.at_session_end(state, "ada", clock=_clock) is not None
     assert signoff.at_session_end(state, "ada", clock=_clock) is None
-    extra = engine.create_task("added later", "d")
+    extra = engine.create_task("added later", "d", for_you=FOR_YOU)
     engine.assign_task(extra["task_id"], "ada", assigned_by="boss")
     for _ in range(4):
-        task = engine.create_task("more", "d")
+        task = engine.create_task("more", "d", for_you=FOR_YOU)
         engine.assign_task(task["task_id"], "ada", assigned_by="boss")
         assert signoff.at_session_end(state, "ada", clock=_clock) is not None
     assert signoff.at_session_end(state, "ada", clock=_clock) is None

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
 
 from agentplane.api.errors import ApiError
 from agentplane.api.routes import ApiRouter
@@ -37,7 +38,7 @@ def test_submit_work_exits_1_with_the_files_and_the_next_step(
     _git(repo, "commit", "-q", "-m", "base")
     (repo / ".agentplane").mkdir()
     flow = WorkflowEngine(repo / ".agentplane")
-    tid = str(flow.create_task("Change a", "d")["task_id"])
+    tid = str(flow.create_task("Change a", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(tid, "dev", assigned_by="human")
     gate = flow.submit_plan(
         tid,
@@ -96,7 +97,7 @@ def test_the_rest_route_refuses_extra_changes(tmp_path: Path) -> None:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "base")
     flow = WorkflowEngine(repo / ".agentplane")
-    tid = str(flow.create_task("Change a", "d")["task_id"])
+    tid = str(flow.create_task("Change a", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(tid, "dev", assigned_by="human")
     gate = flow.submit_plan(
         tid,
@@ -132,7 +133,7 @@ def test_the_command_checks_the_worktree_it_is_run_in(
     _git(repo, "commit", "-q", "-m", "base")
     (repo / ".agentplane").mkdir()
     flow = WorkflowEngine(repo / ".agentplane")
-    tid = str(flow.create_task("Change a", "d")["task_id"])
+    tid = str(flow.create_task("Change a", "d", for_you=FOR_YOU)["task_id"])
     flow.assign_task(tid, "dev", assigned_by="human")
     gate = flow.submit_plan(
         tid,
