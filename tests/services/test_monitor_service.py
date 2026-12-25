@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentplane.services import monitor, talk, workflow
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents, sessions, settings
+from agentplane.storage.repositories import monitor as monitor_repo
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -306,6 +310,7 @@ def test_listening_agent_without_hook_events_shows_listening_not_offline(tmp_pat
     assert row_up["observed_activity"] == "listening"
 
     down = StubListenerHealth({"ap-core": {"health": "down"}})
+    clock.advance(15)
     st_down = monitor.status(state_dir=tmp_path, clock=clock, listener_health=down)
     row_down = next(a for a in st_down["agents"] if a["agent_id"] == "ap-core")
     assert row_down["observed_activity"] == "offline"
@@ -319,6 +324,86 @@ def test_listening_agent_without_hook_events_is_listening_not_offline(tmp_path: 
     assert row_up["observed_activity"] == "listening"
 
     down = StubListenerHealth({"ap-core": {"health": "down", "down_since": START.isoformat()}})
-    st_down = monitor.status(state_dir=tmp_path, clock=Clock(), listener_health=down)
+    later = Clock()
+    later.advance(15)
+    st_down = monitor.status(state_dir=tmp_path, clock=later, listener_health=down)
     row_down = next(a for a in st_down["agents"] if a["agent_id"] == "ap-core")
     assert row_down["observed_activity"] == "offline"
+
+
+def _row(state: Path, clock: Clock, lh: StubListenerHealth) -> dict[str, Any]:
+    rows = monitor.status(state_dir=state, clock=clock, listener_health=lh)["agents"]
+    return next(row for row in rows if row["agent_id"] == "ap-core")
+
+
+@pytest.mark.parametrize(("ended", "shown"), [(3, "up"), (15, "down")])
+def test_a_listener_that_just_ended_still_counts(tmp_path: Path, ended: int, shown: str) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    clock.advance(30)
+    since = (clock() - timedelta(minutes=ended)).isoformat()
+    lh = StubListenerHealth({"ap-core": {"health": "down", "down_since": since}})
+
+    assert _row(tmp_path, clock, lh)["listener"] == shown
+
+
+def _ran_a_command(state: Path, at: datetime) -> None:
+    with write_connection(state) as conn:
+        conn.execute(
+            "UPDATE agents SET last_seen = ? WHERE agent_id = 'ap-core'", (at.isoformat(),)
+        )
+
+
+@pytest.mark.parametrize("with_hooks", [False, True])
+def test_an_agent_that_just_ran_a_command_is_not_offline_stale_or_deaf(
+    tmp_path: Path, with_hooks: bool
+) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    talk.Talk(tmp_path, knowledge=_NullKnowledge(), clock=clock).ask("master", "ap-core", "look")
+    with write_connection(tmp_path) as conn:
+        if with_hooks:
+            _hook_event(conn, clock())
+    clock.advance(60)
+    _ran_a_command(tmp_path, clock() - timedelta(minutes=1))
+    lh = StubListenerHealth({"ap-core": {"health": "down", "down_since": START.isoformat()}})
+
+    result = monitor.sweep(
+        state_dir=tmp_path, clock=clock, listener_health=lh, background_jobs=StubBackgroundJobs()
+    )
+    row = _row(tmp_path, clock, lh)
+
+    assert not [name for name in result["opened"] if name.startswith("ap-core:")]
+    assert row["observed_activity"] == "quiet"
+    assert row["listener"] == "down"
+
+
+def _hook_event(conn: sqlite3.Connection, at: datetime) -> None:
+    ts = at.isoformat()
+    monitor_repo.upsert_presence(
+        conn,
+        agent_id="ap-core",
+        session_id=None,
+        runtime="claude",
+        state="idle",
+        state_since=ts,
+        last_event="stop",
+        last_event_at=ts,
+        last_tool=None,
+        tool_started_at=None,
+        last_mcp_at=None,
+        updated_at=ts,
+    )
+
+
+def test_a_session_that_ended_after_the_last_command_stays_offline(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    clock.advance(30)
+    _ran_a_command(tmp_path, clock() - timedelta(minutes=5))
+    with write_connection(tmp_path) as conn:
+        _hook_event(conn, clock() - timedelta(minutes=2))
+        conn.execute("UPDATE presence SET state = 'offline' WHERE agent_id = 'ap-core'")
+    down = StubListenerHealth({"ap-core": {"health": "down"}})
+
+    assert _row(tmp_path, clock, down)["observed_activity"] == "offline"

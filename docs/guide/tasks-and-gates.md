@@ -189,4 +189,8 @@ quarantined), else the live master active most recently. With none live, it is t
 that is not offline or quarantined, and the first registered one only when no activity is known. A verdict of the other
 kind starts a new cycle for a still-pending item, so its nudge and escalation counts restart.
 
+An agent counts as listening for 10 minutes after its listener ends, because a listener ends on every wake.
+One that ran a command in the last 10 minutes is not shown as offline and is not flagged as deaf or stale.
+So a listener that really died is noticed after 10 minutes.
+
 An agent with no open work (no unfinished task or ticket, no verdict owed) is not flagged as stale, even when its listener is down. An open thread does not count as work here; a thread whose receiver has no listener is still reported by the controller's inbox rule.

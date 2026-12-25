@@ -12,7 +12,9 @@ from agentplane.domain.monitor import (
     ROLLUP_RETENTION_DAYS,
     RULES,
     STATE_FOR,
+    listening,
     personal_items,
+    recently_active,
 )
 
 
@@ -42,3 +44,14 @@ def test_personal_items_drops_shared_master_work() -> None:
         {"kind": "ask", "action": "reply"},
         {"kind": "ticket", "action": "start"},
     ]
+
+
+def test_a_listener_counts_while_up_or_just_ended() -> None:
+    assert listening("up", ended_min_ago=float("inf"))
+    assert listening("down", ended_min_ago=3)
+    assert not listening("down", ended_min_ago=15)
+
+
+def test_recently_active_takes_the_newest_sign_of_life() -> None:
+    assert recently_active(float("inf"), 1)
+    assert not recently_active(float("inf"), 15)

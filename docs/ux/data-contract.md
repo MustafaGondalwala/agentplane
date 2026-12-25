@@ -70,7 +70,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 **`HomeAttention`** (ranked across projects)
 - `items[]`: `{id, project, kind (gate | alert | ticket | thread | mismatch | permission), severity (blocker | warn | info), title, since, link}`
 - Home also lists: an expired (escalated) question (`thread`; the human answers it), a blocked task and a task without an owner (`alert`), and an agent the `deaf` rule names (`alert`). Each title says who must do what.
-- `deaf` rule: listener down and something for that agent alone waiting, both for `stuck_deaf_minutes`. An agent whose hooks say it is busy or running a tool is not deaf until it counts as stale, nor is one active within `stuck_deaf_minutes`.
+- `deaf` rule: something for that agent alone waiting for `stuck_deaf_minutes`, its listener ended and its last command or hook event both older than that and than 10 minutes. An agent whose hooks say it is busy or running a tool is not deaf until it counts as stale. An agent counts as listening for 10 minutes after its listener ends.
 - A `permission` item also has `agent_id`: an agent that registered with role `master` and has tier `worker`. Home offers an Allow button that posts `{tier: "master"}` to `POST /v1/projects/{project}/agents/{agent}/actions/grant`, which takes the human only.
 - Refresh: `gate.*`, `alert.*`, `ticket.*`, `thread.escalated`, `listener.*`.
 
