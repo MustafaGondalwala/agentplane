@@ -292,17 +292,9 @@ class KnowledgeStore:
 
         Appends a copy that supersedes the old entry. ``evidence`` is ``path`` or
         ``path:start-end``; without it the old references are read again, where the
-        cited lines are now when they only moved. Only a master, the knowledge agent
-        or the human may do this, and ``lesson_refusal`` narrows it further. The
-        action is recorded.
+        cited lines are now when they only moved. ``lesson_refusal`` says who may do
+        this, as for the other lesson actions. The action is recorded.
         """
-        with read_connection(self.state_dir) as conn:
-            if not (
-                is_moderator(conn, by) or by == settings_repo.get_setting(conn, "knowledge_agent")
-            ):
-                raise PermissionError(
-                    "only a master, the knowledge agent or the human can restore a lesson"
-                )
         waiting = {str(row["record_id"]) for row in self.needs_review_queue()}
         if entry_id not in waiting:
             raise KnowledgeError(
@@ -313,21 +305,30 @@ class KnowledgeStore:
             for line in _objects(self._file(self.entries_path))
             if line.get("type") != "status" and str(line.get("id", "")).strip() == entry_id
         )
+        kept_by_human = human_kept(self.lines(self.actions_path), entry_id)
+        task_id = self._first_ref(entry_id)
+
+        def allow(paths: Sequence[str]) -> None:
+            with read_connection(self.state_dir) as conn:
+                refusal = lesson_refusal(
+                    conn,
+                    by,
+                    at_terminal=at_terminal,
+                    author=str(old.get("author", "")),
+                    paths=paths,
+                    scopes=_scope_names(old),
+                    kept_by_human=kept_by_human,
+                    task_id=task_id,
+                )
+            if refusal:
+                raise PermissionError(refusal)
+
+        # Refuse before any file is read, then again with the files now cited.
+        allow(evidence_paths(old.get("evidence")))
         root = _require_path(root, "root")
         refs = [str(ref) for ref in evidence] or _old_references(root, old.get("evidence"))
         cited = [_read_evidence(root, ref) for ref in refs]
-        with read_connection(self.state_dir) as conn:
-            refusal = lesson_refusal(
-                conn,
-                by,
-                at_terminal=at_terminal,
-                author=str(old.get("author", "")),
-                paths=[*evidence_paths(old.get("evidence")), *evidence_paths(cited)],
-                scopes=_scope_names(old),
-                kept_by_human=human_kept(self.lines(self.actions_path), entry_id),
-            )
-        if refusal:
-            raise PermissionError(refusal)
+        allow([*evidence_paths(old.get("evidence")), *evidence_paths(cited)])
         keep = ("kind", "scopes", "title", "summary", "author", "subject")
         entry = self.supersede(
             {
@@ -341,7 +342,7 @@ class KnowledgeStore:
             reason="restored: confirmed again with the evidence as it reads now",
         )
         self.record_action(
-            "keep",
+            "restore",
             target=entry_id,
             made=[entry.id],
             superseded=[{"id": entry_id, "was": "needs_review"}],
@@ -350,6 +351,34 @@ class KnowledgeStore:
             reason=reason,
         )
         return entry
+
+    def _first_ref(self, entry_id: str) -> str:
+        """The task or ticket the lesson behind an entry came from, "" when none is known.
+
+        Follows what the entry supersedes, else the action that made it, back to the
+        first candidate.
+        """
+        entries = {
+            str(raw.get("id", "")): raw
+            for raw in self.lines(self.entries_path)
+            if raw.get("type") != "status"
+        }
+        candidates = {lesson_id(raw): raw for raw in self.lines(self.candidates_path)}
+        made_from = {
+            str(made): str(action.get("target", ""))
+            for action in _standing(self.lines(self.actions_path))
+            for made in action.get("made") or []
+        }
+        key, seen = entry_id, set()
+        while key and key not in seen:
+            seen.add(key)
+            if key in candidates:
+                return str(candidates[key].get("ref_id", ""))
+            raw = entries.get(key, {})
+            if raw.get("ref_id"):
+                return str(raw["ref_id"])
+            key = str(raw.get("supersedes") or made_from.get(key, ""))
+        return ""
 
     @property
     def actions_path(self) -> Path:
