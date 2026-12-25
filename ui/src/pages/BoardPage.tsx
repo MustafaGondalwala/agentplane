@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/
 import { formatTime, projectHref } from "../format";
 import { BOARD_COLUMNS, COLUMN_LABEL, columnForCard, type BoardColumnId } from "../model/board";
 import { useProject } from "../project-context";
+import { PageHeader } from "../components/PageHeader";
 
 function CardBody({ projectId, card }: { projectId: string; card: TaskCard }) {
   return (
@@ -54,8 +55,11 @@ export function BoardView({
 
   return (
     <>
-      <h1 class="page-title">{projectName} · Board</h1>
-      <p class="lede">Tasks grouped by stage. Gate 1 and Gate 2 are the human gates.</p>
+      <PageHeader
+        title="Tasks"
+        sentence="These are the tasks of this project, grouped by stage."
+        hint="Open a task to read its plan and decide."
+      />
       {phase === "loading" && !cards ? <LoadingState label="Loading tasks…" /> : null}
       {phase === "error" ? (
         <ErrorState title="Could not load tasks." message={error} asOf={asOf} onRetry={onRetry} />
