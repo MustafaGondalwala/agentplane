@@ -10,11 +10,13 @@ export function PageHeader({
   title,
   sentence,
   hint,
+  tone = "calm",
   children,
 }: {
   title: ComponentChildren;
   sentence: string;
   hint?: string;
+  tone?: "decide" | "wait" | "calm";
   children?: ComponentChildren;
 }) {
   const signedOut = useContext(SignedOutContext)?.signedOut;
@@ -22,7 +24,7 @@ export function PageHeader({
     <>
       <header class="page-header">
         <h1 class="page-title">{title}</h1>
-        <div class="page-intro">
+        <div class={`page-intro page-intro--${tone}`}>
           <p class="page-sentence">{sentence}</p>
           {hint ? <p class="page-hint">{hint}</p> : null}
         </div>

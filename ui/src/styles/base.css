@@ -34,27 +34,44 @@ a {
 .shell-header {
   background-color: var(--surface);
   border-bottom: 1px solid var(--hairline);
-  padding: var(--sp-8) var(--sp-24);
+  height: var(--header-h);
 }
 
 .shell-header-inner {
   display: flex;
   align-items: center;
-  gap: var(--sp-24);
-  min-height: 44px;
+  gap: var(--sp-20);
+  height: 100%;
+  padding: 0 var(--sp-24);
 }
 
 .shell-brand {
-  font-size: var(--t-lg);
-  line-height: var(--t-lg-lh);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--t-md);
+  line-height: var(--t-md-lh);
+  font-weight: 600;
   color: var(--text);
   text-decoration: none;
 }
 
+.shell-brand::before {
+  content: "a";
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
 .shell-main {
-  padding: var(--sp-32) var(--sp-32) var(--sp-48);
+  padding: 36px var(--sp-40) 72px;
 }
 
 
@@ -84,34 +101,53 @@ a {
 .conn-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-8);
+  gap: 7px;
   margin-left: auto;
-  padding: var(--sp-4) var(--sp-12);
-  border-radius: var(--radius-pill);
-  background-color: var(--surface-2);
+  color: var(--text-muted);
   font-size: var(--t-sm);
   line-height: var(--t-sm-lh);
-  font-weight: 600;
+  font-weight: 500;
+}
+
+.conn-pill::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--neutral);
+  flex: none;
 }
 
 .conn-pill--ok {
-  color: var(--ok-text);
-  background-color: var(--ok-tint);
+  color: var(--text-muted);
+}
+
+.conn-pill--ok::before {
+  background: var(--ok);
 }
 
 .conn-pill--info {
-  color: var(--info-text);
-  background-color: var(--info-tint);
+  color: var(--text-muted);
+}
+
+.conn-pill--info::before {
+  background: var(--info);
 }
 
 .conn-pill--warn {
-  color: var(--warn-text);
-  background-color: var(--warn-tint);
+  color: var(--text-muted);
+}
+
+.conn-pill--warn::before {
+  background: var(--warn);
 }
 
 .conn-pill--danger {
-  color: var(--danger-text);
-  background-color: var(--danger-tint);
+  color: var(--text-muted);
+}
+
+.conn-pill--danger::before {
+  background: var(--danger);
 }
 
 .conn-pill--neutral {

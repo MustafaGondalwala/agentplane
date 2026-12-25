@@ -105,7 +105,7 @@ export function HomeView({
   const hidden = projects.reduce((sum, project) => sum + (project.agents_hidden ?? 0), 0);
   return (
     <>
-      <PageHeader title="Home" {...homeSentence(model)} />
+      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -260,9 +260,9 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
       projects={projects}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <HomeView
