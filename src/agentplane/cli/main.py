@@ -578,6 +578,32 @@ def _port_number(text: str) -> int:
     return port
 
 
+def _show_as_required(parser: argparse.ArgumentParser) -> None:
+    """Show ``--as`` as required in usage and help.
+
+    The flag stays optional because AGENT_PLANE_AGENT_ID may supply the id.
+    """
+    for action in parser._actions:
+        if "--as" in action.option_strings:
+            action.help = "Acting agent id; required unless AGENT_PLANE_AGENT_ID is set"
+    usage = parser.format_usage()
+    if usage.startswith("usage: "):
+        usage = usage[len("usage: ") :]
+    parser.usage = usage.replace("[--as AS_AGENT]", "--as AS_AGENT", 1)
+
+
+def _mark_as_required(parser: argparse.ArgumentParser, *names: str) -> None:
+    """Mark ``--as`` required on the named subcommands of ``parser``."""
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if not isinstance(choices, dict):
+            continue
+        for name in names:
+            child = choices.get(name)
+            if isinstance(child, argparse.ArgumentParser):
+                _show_as_required(child)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``agentplane`` argument parser."""
     shared = _global_parent()
@@ -1030,7 +1056,30 @@ def build_parser() -> argparse.ArgumentParser:
     add(sub, "doctor", help="Check project, database, and user token config")
     sp_usage = add(sub, "usage", help="Tokens per agent and model per day, and per task")
     sp_usage.add_argument("--days", type=int, default=7)
+
+    for parser in (sp_cp, sp_ctx, sp_sync, sp_listen, sp_ask, sp_rep):
+        _show_as_required(parser)
+    _mark_as_required(sp_ag, "heartbeat")
+    _mark_as_required(sp_th, "close", "extend")
+    ticket_cmds = _subcommand_names(sp_tk) - {"list", "show", "concerns"}
+    _mark_as_required(sp_tk, *sorted(ticket_cmds))
+    _mark_as_required(sp_work, "assign", "block", "close")
+    _mark_as_required(sp_goal, "create")
+    task_cmds = _subcommand_names(sp_ts) - {"list", "show", "pending-gates", "board"}
+    _mark_as_required(sp_ts, *sorted(task_cmds))
+    _mark_as_required(sp_bus, "publish", "poll")
+    know_cmds = _subcommand_names(sp_know) - {"needs-review", "sweep-evidence", "queue", "log"}
+    _mark_as_required(sp_know, *sorted(know_cmds))
     return p
+
+
+def _subcommand_names(parser: argparse.ArgumentParser) -> set[str]:
+    """The subcommand names registered on ``parser``."""
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict):
+            return set(choices)
+    return set()
 
 
 def _run_command(
