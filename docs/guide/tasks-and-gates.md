@@ -11,6 +11,9 @@ the QA verdict on linked pull requests, and Gate 2 is held back with `next:` ins
 linked pull request is a draft, has failing CI, or lacks a current QA pass). Cancelling a task closes any
 pending gates on it, and a gate decision is refused when the task is no longer in that gate's state.
 
+The project rules (`AGENTS.md`, rule 2) let a master with your permission to approve decide both gates
+of small work, never big work or its own. The program does not yet let it: today only you can.
+
 ## Commands
 
 ```sh

@@ -124,3 +124,11 @@ def test_the_master_prompt_writes_for_you_and_leaves_shared_rules_out() -> None:
     command = next(line for line in prompt.splitlines() if "task create" in line)
     for rule in ("worktree", "push", "port", "secret"):
         assert rule not in command
+
+
+def test_the_master_may_decide_small_work_only() -> None:
+    prompt = _prompt("master")
+    assert "you may decide both gates of small work" in prompt
+    assert "merge if set to" in prompt
+    assert "never big work or your own" in prompt
+    assert len(prompt) < 4600
