@@ -205,6 +205,10 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# The plan and verdict files the plane writes itself; a card counts the others.
+_WRITTEN_HERE = re.compile(r"^(plan_v\d+|(code_review|qa_test)_rev_\w+)\.md$")
+
+
 def _loads_dict(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -1691,10 +1695,29 @@ class WorkflowEngine:
         if not database_file(self.state_dir).exists():
             return []
         with read_connection(self.state_dir) as conn:
-            return _with_next(
+            tasks = _with_next(
                 conn,
                 repo.list_tasks(conn, state=state, assignee=assignee, goal_id=goal_id, limit=limit),
             )
+            for task in tasks:
+                self._add_card_fields(conn, task)
+            return tasks
+
+    def _add_card_fields(self, conn: sqlite3.Connection, task: dict[str, Any]) -> None:
+        """What a card of the Tasks page shows beyond the task itself."""
+        task_id = str(task["task_id"])
+        task["size"] = work_size.of_plan(self.state_dir, conn, repo.plans_for_task(conn, task_id))
+        pulls = pulls_repo.list_for_task(conn, task_id)
+        newest = max(pulls, key=lambda pull: int(pull["number"]), default=None)
+        task["pr"] = (
+            {"number": newest["number"], "state": newest["state"]} if newest is not None else None
+        )
+        folder = self._artifacts_dir_for(task_id)
+        task["files"] = (
+            sum(1 for f in folder.iterdir() if f.is_file() and not _WRITTEN_HERE.match(f.name))
+            if folder.is_dir()
+            else 0
+        )
 
     def pending_gates(self, *, gate_type: str | None = None) -> list[dict[str, Any]]:
         if not database_file(self.state_dir).exists():

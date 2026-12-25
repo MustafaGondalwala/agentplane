@@ -1,0 +1,133 @@
+.tabs,
+.filters,
+.plain-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.tab,
+.filter {
+  min-height: var(--target-min);
+  padding: 0 var(--sp-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.filter {
+  border-radius: var(--radius-pill);
+}
+
+.tab[aria-pressed="true"],
+.filter[aria-pressed="true"] {
+  background: var(--selected);
+  font-weight: var(--w-semibold);
+}
+
+.sentence-first {
+  font-size: var(--t-xl);
+  line-height: var(--t-xl-lh);
+  font-weight: var(--t-xl-w);
+}
+
+.tasks-note,
+.plain-card-quiet {
+  color: var(--text-muted);
+  font-size: var(--t-xs);
+  line-height: var(--t-xs-lh);
+}
+
+.turn-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-16);
+  align-items: start;
+}
+
+.turn-col {
+  min-width: 0;
+}
+
+.plain-card {
+  margin-bottom: var(--sp-12);
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.plain-card p {
+  margin: var(--sp-4) 0 0;
+}
+
+.plain-card-title {
+  color: var(--text);
+  font-weight: var(--w-medium);
+}
+
+.plain-card-for-you {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--t-sm);
+}
+
+.plain-card.is-amber {
+  border-color: var(--warn);
+}
+
+.plain-card.is-red {
+  border-color: var(--danger);
+}
+
+.plain-card.is-amber .plain-card-turn,
+.plain-row-age.is-amber {
+  color: var(--warn-text);
+}
+
+.plain-card.is-red .plain-card-turn,
+.plain-row-age.is-red {
+  color: var(--danger-text);
+}
+
+.badge {
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--radius-pill);
+  background: var(--neutral-tint);
+  color: var(--neutral-text);
+  font-size: var(--t-xs);
+}
+
+.badge-big {
+  background: var(--warn-tint);
+  color: var(--warn-text);
+}
+
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plain-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-16);
+  min-height: var(--row-min);
+  padding: var(--sp-8) var(--sp-16);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.plain-row p {
+  margin: 0;
+}
+
+.folded > summary {
+  min-height: var(--target-min);
+  cursor: pointer;
+}

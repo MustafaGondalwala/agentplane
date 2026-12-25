@@ -346,6 +346,11 @@ export interface TaskCard {
   updated_at: string;
   prev_state: TaskState | null;
   blocked_reason: string | null;
+  for_you?: string;
+  role?: string;
+  size?: "small" | "big" | null;
+  pr?: { number: number; state: string } | null;
+  files?: number;
 }
 
 export interface PlanValidation {

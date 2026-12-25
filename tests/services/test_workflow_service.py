@@ -17,6 +17,7 @@ from agentplane.services import bus
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.context import pack
 from agentplane.services.knowledge import KnowledgeStore, read_bank
+from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents
@@ -1426,3 +1427,22 @@ def test_a_plan_no_lesson_matches_says_nothing_about_lessons(tmp_path: Path) -> 
     wf.assign_task(tid, "ap-core", assigned_by="human")
     sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     assert "lessons" not in sent["validation"]
+
+
+def test_the_task_list_carries_what_a_card_shows(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    tid = str(wf.create_task("Task", "d", for_you=FOR_YOU)["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
+    (tmp_path / "artifacts" / tid / "notes.md").write_text("found\n", encoding="utf-8")
+
+    (card,) = wf.list_tasks()
+
+    assert card["size"]["size"] in ("small", "big")
+    assert card["pr"] is None
+    assert card["files"] == 1
+
+    PullService(tmp_path).link(tid, number=4, state="draft", by="ap-core")
+
+    assert wf.list_tasks()[0]["pr"] == {"number": 4, "state": "draft"}

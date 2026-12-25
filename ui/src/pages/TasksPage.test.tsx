@@ -1,0 +1,100 @@
+import { render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { normalizeTaskCards, normalizeTickets } from "../api/normalize";
+import type { TaskCard, TicketSummary } from "../api/types";
+import { TasksView, type Read, type TasksTab } from "./TasksPage";
+
+const NOW = Date.parse("2026-12-25T12:00:00Z");
+
+const CARDS = normalizeTaskCards({
+  tasks: [
+    {
+      task_id: "task_1a2b3c4d5e",
+      title: "Export rows",
+      for_you: "You can open your rows.",
+      state: "plan_review",
+      assignee: "dev-1",
+      role: "coding",
+      size: { size: "big", reason: "6 files" },
+      pr: { number: 4, state: "draft" },
+      files: 2,
+      updated_at: "2026-12-21T12:00:00Z",
+    },
+    { task_id: "task_9f8e7d6c5b", title: "Old task", state: "in_progress", assignee: "dev-2", updated_at: "2026-12-14T12:00:00Z" },
+  ],
+});
+
+const TICKETS = normalizeTickets({
+  tickets: [
+    { ticket_id: "tkt_aaaaaaaaaa", short_id: "T-2", title: "Closed one", state: "closed", severity: "minor", updated_at: "2026-12-24T12:00:00Z" },
+    { ticket_id: "tkt_bbbbbbbbbb", short_id: "T-3", title: "Open one", state: "reported", severity: "major", updated_at: "2026-12-25T11:00:00Z" },
+  ],
+});
+
+function ready<T>(data: T): Read<T> {
+  return { phase: "ready", data, error: null, asOf: null, retry: () => {} };
+}
+
+function mount(tab: TasksTab, tasks: Read<TaskCard[]> = ready(CARDS), tickets: Read<TicketSummary[]> = ready(TICKETS)) {
+  const container = document.body.appendChild(document.createElement("div"));
+  render(<TasksView projectId="core" tab={tab} tasks={tasks} tickets={tickets} now={NOW} />, container);
+  return container;
+}
+
+afterEach(() => {
+  for (const child of [...document.body.children]) {
+    render(null, child);
+    child.remove();
+  }
+});
+
+describe("Tasks page", () => {
+  it("shows plain cards with no ids", () => {
+    const text = mount("board").textContent ?? "";
+    for (const shown of [
+      "Export rows",
+      "You can open your rows.",
+      "Read the plan · waiting 4 days",
+      "Code · from dev-1",
+      "Big",
+      "Pull request · draft",
+      "2 files",
+      "Old task",
+      "Stuck · 11 days",
+    ]) {
+      expect(text).toContain(shown);
+    }
+    expect(text).not.toContain("task_");
+  });
+
+  it("switches to the list and filters it", () => {
+    const view = mount("list");
+    expect(view.querySelectorAll(".plain-row").length).toBe(2);
+    const stuck = [...view.querySelectorAll("button")].find((b) => b.textContent === "Stuck (1)");
+    void act(() => stuck?.click());
+    expect(view.querySelectorAll(".plain-row").length).toBe(1);
+    expect(view.textContent).toContain("Old task");
+  });
+
+  it("lists open problems first and folds the closed ones", () => {
+    const text = mount("problems").textContent ?? "";
+    expect(text).toContain("Problems (1)");
+    expect(text).toContain("T-3 · major");
+    expect(text.indexOf("Open one")).toBeLessThan(text.indexOf("Closed one"));
+    expect(text).not.toContain("tkt_");
+  });
+
+  it("has an empty, loading and error state", () => {
+    const loading: Read<never> = { phase: "loading", data: null, error: null, asOf: null, retry: () => {} };
+    const failed: Read<never> = { phase: "error", data: null, error: "no", asOf: null, retry: () => {} };
+    for (const tab of ["board", "list"] as const) {
+      expect(mount(tab, ready([])).textContent).toContain("No tasks yet");
+      expect(mount(tab, loading).textContent).toContain("Loading tasks");
+      expect(mount(tab, failed).textContent).toContain("Could not load tasks.");
+    }
+    expect(mount("problems", ready(CARDS), ready([])).textContent).toContain("No problems are open.");
+    expect(mount("problems", ready(CARDS), loading).textContent).toContain("Loading problems");
+    expect(mount("problems", ready(CARDS), failed).textContent).toContain("Could not load problems.");
+  });
+});
