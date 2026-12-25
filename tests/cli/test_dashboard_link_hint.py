@@ -20,7 +20,7 @@ def test_doctor_gives_the_dashboard_address_and_the_human_steps(
     assert check["name"] == "dashboard"
     assert check["ok"] is True
     assert "http://127.0.0.1:18794/" in check["detail"]
-    assert "run in a terminal: agentplane serve --detach --restart" in check["detail"]
+    assert "run in a terminal: agentplane dashboard" in check["detail"]
     assert "kill" not in check["detail"]
     assert "pair#" not in check["detail"]
 

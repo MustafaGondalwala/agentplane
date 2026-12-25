@@ -76,6 +76,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import (
     _new_link_hint,
+    dashboard_main,
     port_blocked,
     port_busy_detail,
     port_open,
@@ -752,6 +753,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
     )
 
+    sp_dashboard = add(
+        sub,
+        "dashboard",
+        help="From a terminal: restart the daemon, print a new dashboard link, and open it",
+    )
+    sp_dashboard.add_argument("--port", type=int)
+
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
     sp_un.add_argument("--purge", action="store_true", help="Also delete the project state files")
@@ -1271,6 +1279,12 @@ def _run_command(
         if cfg is not None:
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
+
+    if cmd == "dashboard":
+        argv = [] if args.port is None else ["--port", str(args.port)]
+        if cfg is not None:
+            argv.extend(["--config", str(cfg)])
+        return dashboard_main(argv), None, None
 
     if cmd == "self-test":
         return 0, _run_self_test(clock), None
@@ -2699,7 +2713,7 @@ def main(
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
             _emit_hook(args.runtime, result)
             return rc
-        if args.cmd not in ("mcp", "serve"):
+        if args.cmd not in ("mcp", "serve", "dashboard"):
             hints: list[str] = []
             if rc == 0 and resolved is not None:
                 me = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""

@@ -72,10 +72,9 @@ button { min-height:44px; min-width:72px; border:0; border-radius:8px; backgroun
 <main>
 <div class="card"><h1 id="status" role="status">Signing in…</h1></div>
 <div id="help" hidden>
-  <div class="command"><code id="command">agentplane serve --detach --restart</code>
+  <div class="command"><code id="command">agentplane dashboard</code>
     <button type="button" id="copy">Copy</button></div>
-  <p class="note">In a terminal, run agentplane serve --detach --restart, then open the link it
-  prints. A link works once, for 10 minutes.</p>
+  <p class="note">In a terminal, run agentplane dashboard. A link works once, for 10 minutes.</p>
 </div>
 </main>
 <script>

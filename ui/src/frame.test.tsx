@@ -240,7 +240,7 @@ describe("signed out", () => {
     render(<ErrorState title="Could not load." message={SIGNED_OUT} asOf="07:10" />, box);
 
     expect(box.querySelector("h2")?.textContent).toContain("You are signed out.");
-    expect(box.querySelector("code")?.textContent).toBe("agentplane serve --detach --restart");
+    expect(box.querySelector("code")?.textContent).toBe("agentplane dashboard");
     expect(box.textContent).toContain("07:10");
   });
 });
