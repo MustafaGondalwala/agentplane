@@ -85,7 +85,14 @@ def test_fresh_project_init_register_pack_has_overview_and_general_entry(
     text = reg["pack"]["text"]
     assert "A tiny recipe organiser." in text
     assert "python" in text and "test: pytest" in text
-    assert "ship-gotcha" in text
+    assert "ship-gotcha" not in text
+    section = _run(
+        ["--as", "w1", "context", "--role", "coding", "--section", "knowledge"],
+        tmp_path,
+        repo,
+        capsys,
+    )
+    assert "ship-gotcha" in section["text"]
     assert "Be kind." in text
 
 

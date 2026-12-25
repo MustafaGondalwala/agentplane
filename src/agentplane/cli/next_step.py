@@ -264,6 +264,14 @@ def _lesson_offer(conn: sqlite3.Connection, task_id: str) -> str:
     )
 
 
+def _shown_lessons(conn: sqlite3.Connection, task_id: str) -> str:
+    """The lessons stored with the latest approved plan, as the assignee saw them."""
+    approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
+    validation = approved[-1].get("validation") if approved else None
+    lessons = validation.get("lessons") if isinstance(validation, dict) else None
+    return "".join(f" | {line}" for line in lessons or [])
+
+
 def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -> list[Line]:
     """Who records each verdict still missing; QA by the reviewer waits for the review."""
     task_id = str(task["task_id"])
@@ -274,6 +282,7 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
     ]
     qa_head = heads[0] if len(set(heads)) == 1 else ("<sha>" if heads else None)
     lines: list[Line] = []
+    lessons = _shown_lessons(conn, task_id)
     for _kind, verb, who in pending_reviews(conn, task, master):
         if who is None:
             cmd = _verdict_command("human", verb, task_id, head_sha=qa_head)
@@ -293,7 +302,7 @@ def _review_lines(conn: sqlite3.Connection, task: dict[str, Any], master: str) -
                 "file it lists, then git diff (a diff does not show new files). Run the checks, "
                 "do not edit any file, rerun two evidence lines "
                 f"({_cmd(who, f'handover --task {task_id}')}), then record pass or fail: "
-                f"{_verdict_command(who, verb, task_id, head_sha=qa_head)}{lesson}",
+                f"{_verdict_command(who, verb, task_id, head_sha=qa_head)}{lesson}{lessons}",
             )
         )
     if not lines:
