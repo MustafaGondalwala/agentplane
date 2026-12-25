@@ -1,0 +1,33 @@
+/* Task page only; colours and spacing come from the shared tokens. */
+.task-changes,
+.task-plan,
+.task-lessons {
+  display: grid;
+  gap: var(--sp-8);
+}
+
+.task-plan h3 {
+  margin: var(--sp-8) 0 0;
+  font-size: var(--t-sm);
+}
+
+.task-size {
+  color: var(--text-muted);
+}
+
+.task-stop summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.task-earlier dl {
+  margin: var(--sp-8) 0;
+}
+
+.task-earlier dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
