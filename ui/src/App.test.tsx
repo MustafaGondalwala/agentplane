@@ -67,3 +67,24 @@ describe("ConnectionIndicator", () => {
     expect(container.textContent).toBe("No updates for 60 s");
   });
 });
+
+describe("ProjectRoute when daemon is down", () => {
+  it("renders a single error card and Retry button instead of duplicating with the page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    window.history.pushState({}, "", "/p/demo/tasks");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    render(<App />, container);
+
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[role="alert"]').length).toBe(1);
+    });
+    const retries = Array.from(container.querySelectorAll("button")).filter(
+      (btn) => btn.textContent?.trim() === "Retry",
+    );
+    expect(retries.length).toBe(1);
+  });
+});
