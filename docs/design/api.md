@@ -127,6 +127,12 @@ Paging is not implemented. No route reads `after`, and a list response that has 
 - `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
 - Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR reads `gate2_ready: true` and can be approved from the dashboard or the API.
 
+## Task files
+
+- `GET /v1/projects/{id}/tasks/{t}/files` returns `{files: [{name, size, modified, kind}], links: [{url, title, by, at, snapshot}]}`; `kind` is `text`, `image` or `other`.
+- `GET .../files/{name}` returns `{file}` as data for a preview: `text` (the first 200,000 bytes, with `truncated`), or `base64` for a picture, or neither. A file is never served as a page.
+- `POST .../files` body `{author?, name, content_base64}` adds a file, or `{author?, url, title, name?, content_base64?}` adds a link with an optional snapshot. `author` defaults to `human` for a browser session only. This route takes a body of 8 MB; nothing is overwritten.
+
 ## 8. Dispatch packet
 
 Lane F returns one packet for a chat to paste into its client's subagent tool. The daemon does not start that process. The shape is `domain/work_spec.py` and [ADR-0007](../adr/0007-work-spec-and-dispatch-packet.md). `DispatchService.packet` and `DispatchService.block` implement the service side.

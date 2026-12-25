@@ -9,6 +9,7 @@ import { PlanAdds, PlanView, ShownLessons } from "../components/PlanView";
 import { Decisions, EarlierOwners, EarlierPlans } from "../components/TaskHistory";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
+import { TaskFilesPanel } from "../components/TaskFiles";
 import { TaskUsagePanel } from "../components/TaskUsage";
 import { formatTime, projectHref, requestId, shortSha } from "../format";
 import { stageName } from "../model/board";
@@ -166,6 +167,7 @@ export function TaskView({
           ) : null}
           {plan ? <PlanView plan={plan} /> : <p>No plan has been submitted.</p>}
           {plan ? <ShownLessons plan={plan} /> : null}
+          <TaskFilesPanel projectId={projectId} taskId={task.task_id} />
           {detail.usage ? <TaskUsagePanel usage={detail.usage} /> : null}
           <EarlierPlans plans={detail.plans} shown={plan} />
           <EarlierOwners work={detail.earlier_work} />

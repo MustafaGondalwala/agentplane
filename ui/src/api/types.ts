@@ -595,3 +595,31 @@ export interface KnowledgeModel extends ReadMeta {
 }
 
 export type LoadPhase = "loading" | "error" | "ready";
+
+export interface TaskFile {
+  name: string;
+  size: number;
+  modified: string;
+  kind: "text" | "image" | "other";
+}
+
+export interface TaskLink {
+  url: string;
+  title: string;
+  by: string;
+  at: string;
+  snapshot: string;
+}
+
+export interface TaskFiles {
+  files: TaskFile[];
+  links: TaskLink[];
+}
+
+export interface TaskFilePreview {
+  name: string;
+  kind: TaskFile["kind"];
+  text: string | null;
+  truncated: boolean;
+  base64: string | null;
+}

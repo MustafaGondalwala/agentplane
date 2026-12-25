@@ -61,6 +61,9 @@ import type {
   WorkSize,
   Delivered,
   WorkCheck,
+  TaskFile,
+  TaskFilePreview,
+  TaskFiles,
 } from "./types";
 
 const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
@@ -1154,5 +1157,42 @@ export function normalizeKnowledge(body: unknown): KnowledgeModel {
     total_entries: numOrNull(row.total_entries) ?? undefined,
     total_candidates: numOrNull(row.total_candidates) ?? undefined,
     warnings: Array.isArray(row.warnings) ? row.warnings.map((value) => str(value)) : [],
+  };
+}
+
+function fileKind(value: unknown): TaskFile["kind"] {
+  return oneOf<TaskFile["kind"]>(value, ["text", "image", "other"], "other");
+}
+
+export function normalizeTaskFiles(body: unknown): TaskFiles {
+  const row = isRecord(body) ? body : {};
+  return {
+    files: asRows(row.files).map((file) => ({
+      name: str(file.name),
+      size: numOrNull(file.size) ?? 0,
+      modified: str(file.modified),
+      kind: fileKind(file.kind),
+    })),
+    links: asRows(row.links)
+      .map((link) => ({
+        url: str(link.url),
+        title: str(link.title),
+        by: str(link.by),
+        at: str(link.at),
+        snapshot: str(link.snapshot),
+      }))
+      // The server checks this too; a link is never anything but a web address.
+      .filter((link) => /^https?:\/\//.test(link.url)),
+  };
+}
+
+export function normalizeTaskFile(body: unknown): TaskFilePreview {
+  const row = isRecord(body) && isRecord(body.file) ? body.file : {};
+  return {
+    name: str(row.name),
+    kind: fileKind(row.kind),
+    text: typeof row.text === "string" ? row.text : null,
+    truncated: row.truncated === true,
+    base64: typeof row.base64 === "string" ? row.base64 : null,
   };
 }
