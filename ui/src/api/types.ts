@@ -64,6 +64,8 @@ export interface JoinView {
   agent_id: string;
   module: string | null;
   prompt: string;
+  /** Set when the id given is already registered; the join still goes on. */
+  warning: string | null;
   context: { text: string; tokens: number; omitted: string[] };
 }
 
@@ -342,6 +344,7 @@ export interface PlanValidation {
   total: number;
   scope_violations: string[];
   lock_conflicts: string[];
+  warnings: string[];
 }
 
 export interface TaskPlan {

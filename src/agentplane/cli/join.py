@@ -4,20 +4,46 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Iterable
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from agentplane.cli.listen import FileListenerHealth
 from agentplane.cli.next_step import plan_command, work_command
 from agentplane.cli.skill_verbs import skill_lines
 from agentplane.domain.agents import validate_agent_id
 from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repositories import agents as agents_repo
 
-__all__ = ["build_join_prompt", "join_payload"]
+__all__ = ["build_join_prompt", "join_payload", "suggested_agent_id"]
 
 _ROLE_FILES: frozenset[str] = frozenset({"master", "worker", "qa", "research"})
 _NO_SKILLS: frozenset[str] = frozenset({"master", "qa", "research"})
+
+
+def suggested_agent_id(role: str, registered: Iterable[str]) -> str:
+    """The lowest ``<role>-N`` (N from 1) that no registered agent uses.
+
+    A name that is registered is taken even when its chat stopped: its listener is
+    gone, but reusing the name would still take over its messages.
+    """
+    pattern = re.compile(rf"{re.escape(role)}-([1-9][0-9]*)")
+    taken = {int(m.group(1)) for aid in registered if (m := pattern.fullmatch(aid))}
+    number = 1
+    while number in taken:
+        number += 1
+    return f"{role}-{number}"
+
+
+def _taken_warning(agent_id: str, listening: bool) -> str:
+    """Text for a person who gave a name that is already registered. It never refuses."""
+    if listening:
+        return (
+            f"{agent_id} is already used by a listening chat. Two chats on one name: the first "
+            "one stops getting its messages. Pick another id, or go on to take over the name."
+        )
+    return f"{agent_id} is already registered. Going on takes over its name."
 
 
 def build_join_prompt(
@@ -35,8 +61,8 @@ def build_join_prompt(
     role in ``agentplane/roles``; an unknown role gets the worker text. Sentences are
     short so a small model follows them.
     """
-    raw_id = agent_id if agent_id is not None and agent_id != "" else f"{role}-1"
-    aid = raw_id if allow_existing else validate_agent_id(raw_id)
+    given = agent_id or f"{role}-1"
+    aid = given if allow_existing else validate_agent_id(given)
     quoted = shlex.quote(aid)
     plane = f"agentplane --as {quoted}"
     register = f"{plane} agent register --id {quoted} --role {shlex.quote(role)}"
@@ -138,7 +164,7 @@ def _master_setup(plane: str, aid: str) -> str:
         "and wait: "
         f"`agentplane agent grant {aid} --tier master` (or click Allow on the dashboard Home)\n"
         f"3. `{plane} agent list`. No worker there? Ask the human to open a new chat and paste "
-        "the output of `agentplane join --role coding --id worker-1`.\n"
+        "the output of `agentplane join --role coding`, which picks a free name.\n"
     )
 
 
@@ -159,19 +185,30 @@ def join_payload(
     module: str | None = None,
     state_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """JSON shape for ``agentplane --json join``."""
-    raw_id = agent_id if agent_id is not None and agent_id != "" else f"{role}-1"
-    allow_existing = False
+    """JSON shape for ``agentplane --json join``.
+
+    Without an id the suggestion is the lowest free ``<role>-N``. With an id that is
+    already registered, the chat is still accepted and ``warning`` says so; nothing is
+    refused.
+    """
+    explicit = agent_id is not None and agent_id != ""
+    registered: list[str] = []
     if state_dir is not None and database_file(state_dir).exists():
         with read_connection(state_dir) as conn:
-            allow_existing = agents_repo.get_agent(conn, raw_id) is not None
-    aid = raw_id if allow_existing else validate_agent_id(raw_id)
+            registered = [str(row["agent_id"]) for row in agents_repo.list_agents(conn)]
+    raw_id = agent_id if explicit and agent_id is not None else suggested_agent_id(role, registered)
+    taken = raw_id in registered
+    warning: str | None = None
+    if explicit and taken and state_dir is not None:
+        listening = FileListenerHealth(state_dir).state(raw_id).get("health") == "up"
+        warning = _taken_warning(raw_id, listening)
+    aid = raw_id if taken else validate_agent_id(raw_id)
     prompt = build_join_prompt(
         project_id=project_id,
         role=role,
         agent_id=aid,
         module=module,
-        allow_existing=allow_existing,
+        allow_existing=taken,
     )
     return {
         "project_id": project_id,
@@ -179,4 +216,5 @@ def join_payload(
         "agent_id": aid,
         "module": module,
         "prompt": prompt,
+        "warning": warning,
     }

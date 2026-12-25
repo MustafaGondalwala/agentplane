@@ -685,6 +685,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start the daemon in the background and return",
     )
+    sp_serve.add_argument(
+        "--restart",
+        action="store_true",
+        help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
+    )
 
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
@@ -1010,6 +1015,8 @@ def _run_command(
                 yes=bool(args.yes),
                 lock_dir=(cfg or default_config_path()).parent,
                 ask=_answer,
+                ask_line=_typed,
+                human_via=terminal_human(claimed),
                 clock=clock,
             )
         )
@@ -1184,6 +1191,8 @@ def _run_command(
             argv.append("--rotate")
         if args.detach:
             argv.append("--detach")
+        if args.restart:
+            argv.append("--restart")
         if cfg is not None:
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
@@ -1793,7 +1802,7 @@ def _doctor_dashboard(config_path: Path | None) -> dict[str, Any]:
     return _check(
         "dashboard",
         True,
-        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(pid, port, config_path)}",
+        f"dashboard at http://127.0.0.1:{port}/; {_new_link_hint(port, config_path)}",
         None,
     )
 
@@ -2211,8 +2220,13 @@ def _init_next_steps(
 
 def _answer(prompt: str) -> str:
     """The lower-cased answer to a yes/no question. End of input is an empty answer, i.e. no."""
+    return _typed(prompt).lower()
+
+
+def _typed(prompt: str) -> str:
+    """A typed line, case kept. End of input is an empty answer."""
     try:
-        return input(prompt).strip().lower()
+        return input(prompt).strip()
     except EOFError:
         sys.stderr.write("\n")
         return ""
@@ -2557,6 +2571,9 @@ def main(
                 return 1
         if args.cmd == "join" and not as_json and isinstance(result, dict):
             # Paste prompt only — no project banner (humans copy the whole stdout).
+            # A warning goes to stderr so it is never pasted into the chat.
+            if result.get("warning"):
+                sys.stderr.write(f"warning: {result['warning']}\n")
             sys.stdout.write(str(result.get("prompt") or ""))
             return rc
         if args.cmd == "skill" and not as_json and isinstance(result, dict):

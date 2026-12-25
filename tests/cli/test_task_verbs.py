@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.plan_parts import plain_parts, plain_risks
 
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import build_parser, main
@@ -75,6 +76,10 @@ def _plan_args(task_id: str) -> list[str]:
         one,
         "--files",
         "src/a.py",
+        "--parts-json",
+        json.dumps(plain_parts()),
+        "--risks-json",
+        json.dumps(plain_risks()),
     ]
 
 
@@ -237,6 +242,61 @@ def test_submit_plan_require_spec_exits_1_with_the_errors_or_opens_gate_1(
         runtime.stop()
 
 
+def test_work_sent_back_offers_the_reviewer_a_lesson(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out = _run(repo, capsys, "agent", "register", "--id", "rev", "--role", "coding")
+    assert rc == 0, out
+    tid, gate = _planned_task(repo, capsys)
+    WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
+    (repo / "notes.py").write_text("limit = 3\n", encoding="utf-8")
+    work = (
+        "--as", "dev", "task", "submit-work", "--id", tid, "--summary", "done", "--tests", "x: ok",
+        "--knowledge-json", json.dumps({"candidates": [], "none_reason": "nothing new"}),
+    )  # fmt: skip
+    review = ("--as", "rev", "task", "submit-review", "--id", tid, "--summary")
+
+    rc, first = _run(repo, capsys, *work)
+    assert rc == 0, first
+    assert "--lesson" not in json.dumps(first["next"])
+    rc, out = _run(repo, capsys, *review, "no limit check", "--verdict", "fail")
+    assert rc == 0, out
+    rc, again = _run(repo, capsys, *work)
+    assert rc == 0, again
+    (line,) = [entry for entry in again["next"] if "submit-review" in entry]
+    assert 'sent back before: "no limit check"' in line
+    assert "propose a lesson" in line
+    assert "--lesson" in line
+
+    lesson = "WHEN you add a limit DO test one over it BECAUSE nobody does"
+    rc, out = _run(
+        repo, capsys, *review, "ok", "--verdict", "pass",
+        "--lesson", lesson, "--at", "notes.py:1",
+    )  # fmt: skip
+    assert rc == 0, out
+    bank = repo / ".agentplane" / "knowledge"
+    assert out["lesson_proposed"] in (bank / "candidates.jsonl").read_text("utf-8")
+    entries = bank / "entries.jsonl"
+    assert not entries.is_file() or out["lesson_proposed"] not in entries.read_text("utf-8")
+
+
+def test_the_next_line_tells_the_master_about_a_shared_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _planned_task(repo, capsys)
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "Second")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    rc, out = _run(repo, capsys, "--as", "dev", *_plan_args(tid))
+    assert rc == 0, out
+    (line,) = [entry for entry in out["next"] if "approve Gate 1" in entry]
+    assert f'Tell them too: "also in the open plan of {first} (T): src/a.py"' in line
+
+
 @pytest.mark.parametrize(
     ("flags", "lines"),
     [
@@ -260,3 +320,26 @@ def test_a_value_with_line_breaks_stays_one_item() -> None:
     assert blank == "pytest: 3 passed\ninit: ok\nfuzz: ok"
     assert evidence_refusal(["a", "b", "c"], blank) is None
     assert evidence_lines(["a: ok", "", "c: ok"]) == "a: ok\n\nc: ok"
+
+
+def test_submit_plan_without_the_parts_is_refused_and_names_the_missing_part(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, task = _run(repo, capsys, "--as", "master", "task", "create", "--title", "T")
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    argv = _plan_args(tid)[: _plan_args(tid).index("--parts-json")]  # no parts, no risks
+    rc, out = _run(repo, capsys, "--as", "dev", *argv)
+    assert rc != 0
+    assert "plan part missing: for_you" in json.dumps(out)
+
+
+def test_submit_plan_with_the_parts_opens_gate_1(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, gate_id = _planned_task(repo, capsys)
+    assert gate_id.startswith("gate_")

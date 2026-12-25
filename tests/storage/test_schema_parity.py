@@ -68,6 +68,7 @@ def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path
             sql = str(live["sql"])
             if obj["name"] == "plans":
                 sql = sql.replace(", require_spec INTEGER NOT NULL DEFAULT 0", "")
+                sql = sql.replace(", parts_json TEXT NOT NULL DEFAULT '{}'", "")
             if obj["name"] == "tickets":
                 sql = sql.replace(", short_n INTEGER", "")
             live["sql"] = sql
@@ -78,3 +79,4 @@ def test_latest_migration_adds_the_knowledge_index_and_work_items(tmp_path: Path
             assert live[: len(expected)] == expected
         assert any(column[1] == "acceptance" for column in columns["work_items"])
         assert any(column[1] == "require_spec" for column in columns["plans"])
+        assert any(column[1] == "parts_json" for column in columns["plans"])

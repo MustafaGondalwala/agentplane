@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from agentplane.domain.gates import (
     heading_slugs,
@@ -27,7 +27,7 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.pulls import gate2_blockers, head_moved, resolve_head_sha
+from agentplane.domain.pulls import ci_is_required, gate2_blockers, head_moved, resolve_head_sha
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import (
     GATE_DECISIONS,
@@ -42,10 +42,14 @@ from agentplane.services.ports import KnowledgeSink
 from agentplane.services.roles import is_moderator, master_address, qa_agent
 from agentplane.services.scan import file_symbols
 from agentplane.services.scope import (
+    agent_folder,
     approval_baseline,
     check_submission,
+    commit_line,
     head_of,
     submitted_head,
+    uncommitted,
+    worktrees,
 )
 from agentplane.services.task_next import held_action, next_action_for
 from agentplane.storage.db import (
@@ -66,6 +70,19 @@ __all__ = ["WorkflowEngine", "pending_reviews"]
 log = logging.getLogger(__name__)
 
 
+@runtime_checkable
+class _LessonSink(Protocol):
+    """A knowledge sink that can take a reviewer's lesson as a proposal."""
+
+    def prepare_lesson(
+        self, text: str, at: str, *, author: str, task_id: str, commit: str | None = None
+    ) -> Mapping[str, Any]:
+        """The proposal. Writes nothing."""
+
+    def propose_lesson(self, proposal: Mapping[str, Any]) -> str | None:
+        """Add it and return its id; ``None`` when this lesson is already there."""
+
+
 class _NullKnowledge:
     """No-op knowledge sink used when no knowledge service is wired."""
 
@@ -77,21 +94,6 @@ class _NullKnowledge:
         files: Any,
         source: str,
         ref_id: str,
-        now: str,
-    ) -> None:
-        return None
-
-    def propose(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: Any,
         now: str,
     ) -> None:
         return None
@@ -308,11 +310,13 @@ def _with_next(conn: sqlite3.Connection, tasks: list[dict[str, Any]]) -> list[di
         )
         if held:
             # Every verdict is in: what stands in the way is on the pull requests.
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             task["next_action"] = (
                 held_action(
                     pulls_repo.list_for_task(conn, str(task["task_id"])),
                     worker=str(task.get("assignee") or "") or master,
                     tester=str(task.get("qa_agent") or "") or master,
+                    ci_required=require_ci,
                 )
                 or task["next_action"]
             )
@@ -614,11 +618,28 @@ class WorkflowEngine:
                 raise KeyError(f"unknown task: {task_id}")
             if task["state"] in ("done", "cancelled"):
                 raise ValueError(f"{task_id} is {task['state']!r}")
-            new_assignee = assignee or task["assignee"]
+            old_assignee = task["assignee"]
+            new_assignee = assignee or old_assignee
             if (reviewer or task["reviewer"]) == new_assignee:
                 raise ValueError("reviewer must differ from the assignee")
             if qa_agent and qa_agent == new_assignee:
                 raise ValueError("the tester must differ from the assignee")
+            old_work: dict[str, Any] | None = None
+            if assignee and old_assignee and assignee != old_assignee:
+                repo_root = self.state_dir.absolute().parent
+                old_agent = agents_repo.get_agent(conn, str(old_assignee))
+                old_folder = agent_folder(repo_root, str(old_assignee), old_agent)
+                trees = worktrees(repo_root)
+                old_branch = trees.get(old_folder.resolve()) if old_folder else None
+                old_work = {
+                    "agent": str(old_assignee),
+                    "folder": str(old_folder) if old_folder else None,
+                    "branch": old_branch,
+                    "last_commit": (
+                        commit_line(old_folder, old_branch or "HEAD") if old_folder else None
+                    ),
+                    "uncommitted": uncommitted(old_folder) if old_folder else None,
+                }
             repo.reassign_task(
                 conn,
                 task_id,
@@ -634,6 +655,9 @@ class WorkflowEngine:
                 for k, v in (("assignee", assignee), ("reviewer", reviewer), ("qa_agent", qa_agent))
                 if v
             }
+            payload: dict[str, Any] = {**changes, "note": note, "state": task["state"]}
+            if old_work is not None:
+                payload["old_work"] = old_work
             for who in sorted(set(changes.values())):
                 bus.publish(
                     conn,
@@ -646,7 +670,7 @@ class WorkflowEngine:
                     + f" (state={task['state']}){': ' + note if note else ''}",
                     now=now,
                     task_id=task_id,
-                    payload={**changes, "note": note, "state": task["state"]},
+                    payload=payload,
                 )
             updated = repo.get_task(conn, task_id)
             if updated is None:
@@ -700,6 +724,7 @@ class WorkflowEngine:
         test_plan: list[Any],
         files_to_touch: list[str],
         risks: list[Any] | None = None,
+        parts: Mapping[str, Any] | None = None,
         locked_paths: list[str] | None = None,
         allowed_paths: list[str] | None = None,
         strict_scope: bool = False,
@@ -710,12 +735,16 @@ class WorkflowEngine:
     ) -> dict[str, Any]:
         """Validate and store a plan, and open Gate 1 when it is valid.
 
+        ``parts`` holds the five plain parts (``PLAIN_PARTS`` in the domain); a plan
+        without them is refused.
+
         With ``require_spec``, the repository under ``repo_root`` is read: standards
         refs must resolve under ``docs/standards``, ``how`` ranges must exist, and
         symbols named in ``where`` must be in the step's Python file. A file entry
         that is several paths joined by spaces is refused under the same root. The root
         defaults to the repository that holds the state directory.
         """
+        parts_map: dict[str, Any] = dict(parts) if isinstance(parts, Mapping) else {}
         plan_input = {
             "summary": summary,
             "steps": steps,
@@ -724,6 +753,7 @@ class WorkflowEngine:
             "test_plan": test_plan,
             "files_to_touch": files_to_touch,
             "risks": risks or [],
+            "parts": parts_map,
             "no_code_changes": no_code_changes,
             "require_spec": require_spec,
         }
@@ -735,6 +765,8 @@ class WorkflowEngine:
         if require_spec:
             anchors = _read_anchors(root, steps)
             anchors["standards_sections"] = _standards_catalog(root)
+        with read_connection(self.state_dir) as conn:
+            open_plans = repo.open_plans_of_other_tasks(conn, task_id)
         validation = validate_plan(
             plan_input,
             locked_paths=locked_paths,
@@ -742,6 +774,7 @@ class WorkflowEngine:
             strict_scope=strict_scope,
             require_spec=require_spec,
             executor_paths=paths,
+            open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
             **anchors,
         )
@@ -778,6 +811,7 @@ class WorkflowEngine:
                 status=plan_status,
                 now=now,
                 require_spec=require_spec,
+                parts_json=_dumps(parts_map),
             )
             plan_dict = repo.get_plan(conn, pid)
             if plan_dict is None:
@@ -1099,7 +1133,8 @@ class WorkflowEngine:
                     "Gate 2 cannot be approved: the pull request head changed after this "
                     "page was loaded. Reload the page and review the new commit."
                 )
-            blockers = gate2_blockers(pulls)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+            blockers = gate2_blockers(pulls, ci_required=require_ci)
             if blockers:
                 raise ValueError(f"Gate 2 cannot be approved: {'; '.join(blockers)}")
             repo.set_task_state_and_lease(
@@ -1116,20 +1151,6 @@ class WorkflowEngine:
                 now=now,
                 task_id=task_id,
                 payload={"gate_id": gate_id, "gate_type": "final_go_ahead", "note": note},
-            )
-            work = repo.latest_ready_for_review(conn, task_id)
-            work_files = _loads_dict(work["payload_json"]).get("changed_files", []) if work else []
-            summary_prefix = str(work["summary"]) if work else str(task["title"])
-            self._knowledge.propose(
-                conn,
-                source="task",
-                ref_id=task_id,
-                author=assignee or decided_by,
-                title=task["title"],
-                summary=summary_prefix + (f" | Gate 2 note: {note}" if note else ""),
-                kind_hint="decision",
-                evidence=[task_id, *work_files],
-                now=now,
             )
         elif decision == "changes_requested":
             repo.set_task_state(conn, task_id, "in_progress", now=now)
@@ -1285,7 +1306,10 @@ class WorkflowEngine:
         test_results: list[Any] | None = None,
         allow_self_review: bool = False,
         head_sha: str | None = None,
+        lesson: str | None = None,
+        at: str | None = None,
     ) -> dict[str, Any]:
+        """Record a verdict. A passing code review may propose one lesson, citing ``at``."""
         if kind not in REVIEW_KINDS:
             raise ValueError(f"invalid review kind: {kind!r}; expected {REVIEW_KINDS}")
         if verdict not in REVIEW_VERDICTS:
@@ -1294,6 +1318,8 @@ class WorkflowEngine:
             raise ValueError("reviewer is required")
         now = self._now()
         rid = new_id("rev")
+        # Checked before anything is recorded: a bad lesson must not cost the verdict.
+        prepared = self._prepare_lesson(task_id, reviewer, kind, verdict, lesson, at)
 
         with write_connection(self.state_dir) as conn:
             task = repo.get_task(conn, task_id)
@@ -1422,7 +1448,7 @@ class WorkflowEngine:
                     conn, task, requested_by=reviewer, last_review_id=rid, now=now
                 )
 
-            result = {
+            result: dict[str, Any] = {
                 "task": repo.get_task(conn, task_id),
                 "review": rev_dict,
                 "gate": gate_dict,
@@ -1436,7 +1462,47 @@ class WorkflowEngine:
             done=f"{kind} {verdict}: {summary}",
             clock=self._clock,
         )
+        # Outside the transaction: the store opens its own.
+        if prepared:
+            result.update(self._propose_lesson(*prepared))
         return result
+
+    def _prepare_lesson(
+        self,
+        task_id: str,
+        reviewer: str,
+        kind: str,
+        verdict: str,
+        lesson: str | None,
+        at: str | None,
+    ) -> tuple[_LessonSink, Mapping[str, Any]] | None:
+        if lesson is None and at is None:
+            return None
+        if kind != "code_review" or verdict != "pass":
+            raise ValueError("a lesson is proposed only with a passing submit-review")
+        if not lesson or not at:
+            raise ValueError("a lesson needs both --lesson and --at file:line")
+        store = self._knowledge
+        if not isinstance(store, _LessonSink):
+            raise ValueError("this project has no knowledge store to propose a lesson to")
+        with read_connection(self.state_dir) as conn:
+            work = repo.latest_ready_for_review(conn, task_id)
+        commit = _loads_dict(work["payload_json"]).get("commit") if work else None
+        proposal = store.prepare_lesson(
+            lesson, at, author=reviewer, task_id=task_id, commit=str(commit) if commit else None
+        )
+        return store, proposal
+
+    def _propose_lesson(self, store: _LessonSink, proposal: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            proposed = store.propose_lesson(proposal)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            log.warning("the lesson was not proposed: %s", exc)
+            return {"warnings": [f"the verdict is recorded, the lesson was not proposed: {exc}"]}
+        if proposed is None:
+            return {"warnings": ["a lesson with this WHEN and DO is already kept or proposed"]}
+        # A proposal waits until the master keeps it after its checks (knowledge plan K6).
+        return {"lesson_proposed": proposed}
 
     def block_task(self, task_id: str, reason: str, *, actor: str | None = None) -> dict[str, Any]:
         """Master/human: stop a task. Its state is remembered for unblock."""
@@ -1587,9 +1653,13 @@ class WorkflowEngine:
             return []
         with read_connection(self.state_dir) as conn:
             gates = repo.pending_gates(conn, gate_type=gate_type)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             for gate in gates:
                 gate["blockers"] = (
-                    gate2_blockers(pulls_repo.list_for_task(conn, gate["task_id"]))
+                    gate2_blockers(
+                        pulls_repo.list_for_task(conn, gate["task_id"]),
+                        ci_required=require_ci,
+                    )
                     if gate["gate_type"] == "final_go_ahead"
                     else []
                 )
@@ -1719,7 +1789,8 @@ def maybe_open_gate2(
     latest_by_kind = latest_verdicts(conn, task_id)
     if latest_by_kind.get("code_review") != "pass" or latest_by_kind.get("qa_test") != "pass":
         return None, []
-    blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id))
+    require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+    blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id), ci_required=require_ci)
     if blockers:
         return None, blockers
     if any(

@@ -14,6 +14,7 @@ from typing import Any
 from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
 
 __all__ = [
+    "SHARED_FILES",
     "heading_slugs",
     "render_plan_markdown",
     "render_review_markdown",
@@ -22,7 +23,33 @@ __all__ = [
 ]
 
 _MIN_SUMMARY_CHARS = 10
-_BASE_CHECKS = 7
+# The seven checks every plan has, plus one per plain part and one for the risk list.
+_BASE_CHECKS = 13
+# The five plain parts every plan opens with: key in the plan's "parts", and the label.
+PLAIN_PARTS: tuple[tuple[str, str], ...] = (
+    ("for_you", "what changes for you and why"),
+    ("notice", "what you will notice"),
+    ("risk_and_undo", "the risk and how to undo it"),
+    ("proof", "how we prove it"),
+    ("not_included", "what is not included"),
+)
+# The words still to be written in the submit-plan command, as printed and as the
+# start-task skill shows it.
+_UNFILLED = (
+    "<for you>",
+    "<notice>",
+    "<risk and undo>",
+    "<proof>",
+    "<not included>",
+    "<what changes for you>",
+    "<what you will notice>",
+    "<the risk and how to undo it>",
+    "<how we prove it>",
+    "<what is not included>",
+    "<risk, and how to undo it>",
+)
+# How the warning about a file of another open plan begins.
+SHARED_FILES = "also in the open plan of"
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
 _WHERE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _BACKTICKED = re.compile(r"`([^`]*)`")
@@ -367,6 +394,13 @@ def _symbols_for_file(symbols: Sequence[Mapping[str, Any]], file_name: str) -> s
     return names
 
 
+def _is_written(value: object) -> bool:
+    """A sentence someone wrote: text, not blank, no word of the template left in it."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not any(word in value for word in _UNFILLED)
+
+
 def validate_plan(
     plan: Mapping[str, Any],
     *,
@@ -382,6 +416,7 @@ def validate_plan(
     mapped_files: Sequence[str] | None = None,
     existing_files: Sequence[str] | None = None,
     outside_root: Sequence[str] | None = None,
+    open_plans: Sequence[Mapping[str, Any]] | None = None,
     joined_entries: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Check a submitted plan: concrete steps, I/O contract, test plan and clean paths.
@@ -395,6 +430,8 @@ def validate_plan(
     ``mapped_files`` limits the symbol check to the files the caller read symbols
     from. ``existing_files`` turns on the refusal of changes to missing files.
     ``outside_root`` lists paths that leave the repository; they are refused.
+    ``open_plans`` are ``{task_id, title, files}`` of other unfinished tasks; a file
+    they also name is a warning, never a refusal.
     ``joined_entries`` lists file entries that hold several paths; they are refused.
     """
     errors: list[str] = []
@@ -408,6 +445,20 @@ def validate_plan(
         checks_passed += 1
     else:
         errors.append("summary must be at least 10 characters describing what will change")
+
+    raw_parts = plan.get("parts")
+    parts: Mapping[str, Any] = raw_parts if isinstance(raw_parts, Mapping) else {}
+    for key, label in PLAIN_PARTS:
+        if _is_written(parts.get(key)):
+            checks_passed += 1
+        else:
+            errors.append(f"plan part missing: {key} ({label}); give one plain sentence for it")
+
+    risks = plan.get("risks")
+    if isinstance(risks, list) and risks and all(_is_written(risk) for risk in risks):
+        checks_passed += 1
+    else:
+        errors.append("risks must name at least one risk; risk_and_undo says how to undo it")
 
     steps = _as_nonempty_items(plan.get("steps"))
     if steps:
@@ -457,6 +508,18 @@ def validate_plan(
         errors.append(f"path lock overlap: {desc}")
     else:
         checks_passed += 1
+
+    for other in open_plans or []:
+        theirs = [str(path) for path in other.get("files") or []]
+        shared = [
+            str(path)
+            for path in files_to_touch
+            if any(_paths_overlap(str(path), taken) for taken in theirs)
+        ]
+        if shared:
+            warnings.append(
+                f"{SHARED_FILES} {other['task_id']} ({other['title']}): {', '.join(shared)}"
+            )
 
     if allowed_paths:
         checks_total += 1
@@ -520,6 +583,8 @@ def _fmt_list(items: Sequence[Any], *, numbered: bool = False) -> list[str]:
 def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> str:
     """Render a task execution plan, its I/O contract and its test contract as Markdown."""
     val = plan.get("validation") or {}
+    raw_parts = plan.get("parts")
+    parts: Mapping[str, Any] = raw_parts if isinstance(raw_parts, Mapping) else {}
     lines = [
         f"# Plan v{plan['version']} — {task['title']} (`{task['task_id']}`)",
         "",
@@ -530,6 +595,21 @@ def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> st
         f"- **Validation:** {'PASS' if val.get('valid') else 'FAIL'} "
         f"({val.get('checks_passed', 0)}/{val.get('checks_total', 0)} checks)",
         f"- **Created:** {plan['created_at']}",
+        "",
+        "## For you",
+        str(parts.get("for_you") or "_missing_"),
+        "",
+        "## What you will notice",
+        str(parts.get("notice") or "_missing_"),
+        "",
+        "## Risk and undo",
+        str(parts.get("risk_and_undo") or "_missing_"),
+        "",
+        "## How we prove it",
+        str(parts.get("proof") or "_missing_"),
+        "",
+        "## What is not included",
+        str(parts.get("not_included") or "_missing_"),
         "",
         "## Summary",
         plan["summary"],

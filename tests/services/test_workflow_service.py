@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,10 +12,16 @@ from typing import Any
 import pytest
 
 from agentplane.domain.gates import validate_plan
+from agentplane.services import bus
 from agentplane.services.checkpoints import list_checkpoints
+from agentplane.services.context import pack
+from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import workflow as workflow_repo
+from tests.plan_parts import plain_parts, plain_risks
 
 START = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 
@@ -160,6 +169,8 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     bad_plan = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="",
         steps=[],
         inputs=[],
@@ -171,7 +182,9 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
     assert bad_plan["gate"] is None
     assert bad_plan["task"]["state"] == "planning"
 
-    good_plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    good_plan = wf.submit_plan(
+        task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs()
+    )
     assert good_plan["validation"]["valid"] is True
     assert good_plan["task"]["state"] == "plan_review"
     gate1_id = good_plan["gate"]["gate_id"]
@@ -216,7 +229,7 @@ def test_goal_and_full_sdlc_lifecycle(tmp_path: Path) -> None:
 
     g2 = wf.decide_gate(gate2_id, decision="approved", decided_by="human", note="ship it")
     assert g2["task"]["state"] == "done"
-    assert knowledge.proposed[0]["kind_hint"] == "decision"
+    assert knowledge.proposed == []
     assert wf.list_goals(status="done")[0]["progress_pct"] == 100.0
 
     full = wf.get_task(task["task_id"])
@@ -232,7 +245,7 @@ def test_submit_work_requires_knowledge_report_when_setting_on(tmp_path: Path) -
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     with pytest.raises(ValueError, match="knowledge report required"):
         wf.submit_work(task["task_id"], "ap-core", summary="done", test_summary="pytest: passed")
@@ -250,7 +263,7 @@ def test_submit_work_warns_when_report_missing_and_mode_warn(tmp_path: Path) -> 
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     submitted = wf.submit_work(
         task["task_id"], "ap-core", summary="done", test_summary="pytest: passed"
@@ -271,11 +284,11 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
     wf.assign_task(
         task["task_id"], "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human"
     )
-    plan = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="changes_requested", note="add tests")
     assert wf.get_task(task["task_id"])["state"] == "planning"
 
-    plan2 = wf.submit_plan(task["task_id"], "ap-core", **_valid_plan_kwargs())
+    plan2 = wf.submit_plan(task["task_id"], "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan2["gate"]["gate_id"], decision="approved")
     wf.submit_work(
         task["task_id"],
@@ -304,7 +317,7 @@ def test_review_failure_and_gate_rework_return_to_in_progress(tmp_path: Path) ->
 def _in_review(wf: WorkflowEngine, **roles: str) -> str:
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", **roles)
-    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
     wf.submit_work(
         tid, "ap-core", summary="done", knowledge=_none_knowledge(), test_summary="pytest: passed"
@@ -381,6 +394,30 @@ def test_the_human_may_record_both_reviews(tmp_path: Path) -> None:
 
     _review(wf, tid, "human", "code_review")
     assert _review(wf, tid, "human", "qa_test")["task"]["state"] == "final_gate"
+
+
+def test_a_reviewer_only_reassign_does_not_hide_the_old_work(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    wf.reassign_task(tid, "human", assignee="ap-other")
+    wf.reassign_task(tid, "human", reviewer="ap-architect")
+
+    with write_connection(tmp_path) as conn:
+        moved, kept = [
+            json.loads(row["payload_json"])
+            for row in conn.execute(
+                "SELECT payload_json FROM events WHERE kind = 'task.reassigned' AND task_id = ? "
+                "ORDER BY seq",
+                (tid,),
+            )
+        ]
+        found = events_repo.previous_work(conn, tid)
+
+    assert moved["old_work"]["agent"] == "ap-core"
+    assert "old_work" not in kept
+    assert found == [moved["old_work"]]
 
 
 def test_leases_block_unblock_reassign_and_cancel(tmp_path: Path) -> None:
@@ -495,6 +532,7 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     free_text = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        parts=plain_parts(),
         **_valid_plan_kwargs(),
         require_spec=True,
     )
@@ -505,6 +543,8 @@ def test_require_spec_rejects_free_text_and_accepts_a_structured_plan(tmp_path: 
     structured = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=_spec_steps(),
         inputs=["docs/spec.md"],
@@ -532,6 +572,8 @@ def _submit_spec(
     return wf.submit_plan(
         task_id,
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=steps,
         inputs=["docs/spec.md"],
@@ -608,6 +650,8 @@ def _submit_steps(
     return wf.submit_plan(
         task_id,
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Implement feature X with a work spec",
         steps=steps,
         inputs=["docs/spec.md"],
@@ -743,6 +787,8 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing Gate 2 blockers",
         steps=["step 1"],
@@ -771,19 +817,23 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
             tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="wrong000"
         )
 
-    # submit-qa records PASS on PR #44, but Gate 2 is withheld because PR #44 is still a draft
+    # submit-qa records PASS on PR #44, but Gate 2 waits while draft and CI is pending
     qa_res = wf.submit_review(
         tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="abc1234"
     )
     assert qa_res["gate"] is None
     assert qa_res["task"]["state"] == "in_review"
-    assert qa_res["gate2_blockers"] == ["#44 is a draft"]
+    assert qa_res["gate2_blockers"] == ["#44 is a draft", "#44 has pending CI"]
     pr_rec = pulls.records(tid)["prs"][0]
     assert pr_rec["qa"]["verdict"] == "PASS"
     assert pr_rec["qa"]["head_sha"] == "abc1234"
 
-    # Marking PR #44 ready opens Gate 2 automatically
+    # Marking PR #44 ready still withholds Gate 2 while CI is pending
     pulls.link(tid, 44, by="ap-core", state="ready")
+    assert wf.get_task(tid)["state"] == "in_review"
+
+    # Reporting passing CI opens Gate 2 automatically
+    pulls.link(tid, 44, by="ap-core", ci="pass")
     task_after = wf.get_task(tid)
     assert task_after["state"] == "final_gate"
     assert any(
@@ -803,6 +853,8 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing short SHA QA",
         steps=["step 1"],
@@ -821,7 +873,7 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
         knowledge={"candidates": [], "none_reason": "none", "used": []},
     )
     full_sha = "deadbeef0123456789abcdef0123456789abcdef"
-    pulls.link(tid, 45, by="ap-core", head_sha=full_sha, state="ready")
+    pulls.link(tid, 45, by="ap-core", head_sha=full_sha, state="ready", ci="pass")
     wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
 
     with pytest.raises(ValueError, match="is for head"):
@@ -850,6 +902,8 @@ def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path)
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
         tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for testing ambiguous short SHA",
         steps=["step 1"],
@@ -890,6 +944,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t1, "ap-core", assigned_by="human")
     p1 = wf.submit_plan(
         t1,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t1",
         steps=["step 1"],
@@ -911,6 +967,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t2, "ap-core", assigned_by="human")
     p2 = wf.submit_plan(
         t2,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t2",
         steps=["step 1"],
@@ -931,6 +989,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t3, "ap-core", assigned_by="human")
     p3 = wf.submit_plan(
         t3,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t3",
         steps=["step 1"],
@@ -965,6 +1025,8 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     wf.assign_task(t4, "ap-core", assigned_by="human")
     p4 = wf.submit_plan(
         t4,
+        risks=plain_risks(),
+        parts=plain_parts(),
         author="ap-core",
         summary="Plan for t4",
         steps=["step 1"],
@@ -993,6 +1055,200 @@ def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: 
     assert gates_t4[g4_id]["status"] == "pending"
 
 
+LESSON = "WHEN you change a guard DO try the bypass BECAUSE QA tries it first"
+
+
+def _git(repo: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.local", "-c", "commit.gpgsign=false"]
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *identity, *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+    )
+    return done.stdout.decode().strip()
+
+
+def _reviewable(tmp_path: Path) -> tuple[WorkflowEngine, KnowledgeStore, str, Path]:
+    """A task in review whose work is a commit on a branch that main does not have."""
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "a.py").write_text("old = 1\n", encoding="utf-8")
+    (repo / ".gitignore").write_text(".agentplane/\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    state = repo / ".agentplane"
+    _setup(state)
+    store = KnowledgeStore(state / "knowledge", state)
+    wf = WorkflowEngine(state, knowledge=store)
+    tid = _in_review(wf, reviewer="master", qa_agent="qa")
+    _git(repo, "checkout", "-q", "-b", "work")
+    (repo / "src" / "a.py").write_text("new = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "fix")
+    commit = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    with write_connection(state) as conn:
+        bus.publish(
+            conn,
+            channel="review",
+            from_agent="dev",
+            to_agent="master",
+            kind="task.ready_for_review",
+            summary="Work ready for review",
+            now=START.isoformat(),
+            task_id=tid,
+            payload={"commit": commit},
+        )
+    return wf, store, tid, repo
+
+
+def _pass(wf: WorkflowEngine, tid: str, **more: Any) -> dict[str, Any]:
+    return wf.submit_review(tid, "master", kind="code_review", verdict="pass", summary="ok", **more)
+
+
+def _lines(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line.strip()]
+
+
+def _entries(store: KnowledgeStore) -> list[dict[str, Any]]:
+    return _lines(store.entries_path)
+
+
+def _proposals(store: KnowledgeStore) -> list[dict[str, Any]]:
+    return [row for row in _lines(store.candidates_path) if row.get("source") == "review"]
+
+
+def test_a_pass_with_a_lesson_proposes_it_and_keeps_nothing(tmp_path: Path) -> None:
+    wf, store, tid, repo = _reviewable(tmp_path)
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+
+    assert done["review"]["verdict"] == "pass"
+    (proposal,) = _proposals(store)
+    assert proposal["id"] == done["lesson_proposed"]
+    assert (proposal["author"], proposal["ref_id"], proposal["auto"]) == ("master", tid, False)
+    assert proposal["title"] == "WHEN you change a guard DO try the bypass"
+    assert proposal["summary"] == "BECAUSE QA tries it first"
+    (cited,) = proposal["evidence"]
+    assert (cited["path"], cited["start_line"], cited["end_line"]) == ("src/a.py", 1, 1)
+    # The hash is of the reviewed lines, which main does not hold yet.
+    assert cited["line_hash"] == hashlib.sha256(b"new = 2").hexdigest()
+    # A proposal is not a kept lesson: no entry, nothing active, nothing in a pack.
+    assert _entries(store) == []
+    assert store.active() == []
+    packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
+    assert "try the bypass" not in packed.text
+    # Not an automatic copy, so the hiding of K1 leaves it in the waiting list.
+    assert [row["id"] for row in read_bank(repo)["candidates"]] == [done["lesson_proposed"]]
+
+
+def test_a_pass_without_a_lesson_proposes_nothing(tmp_path: Path) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    done = _pass(wf, tid)
+    assert "lesson_proposed" not in done
+    assert _entries(store) == []
+    assert _proposals(store) == []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"lesson": LESSON},
+        {"at": "src/a.py:1"},
+        {"lesson": "remember this", "at": "src/a.py:1"},
+        {"lesson": "WHEN <what> DO <what> BECAUSE <why>", "at": "src/a.py:1"},
+        {"lesson": f"WHEN {'x' * 200} DO y BECAUSE z", "at": "src/a.py:1"},
+        {"lesson": LESSON, "at": "src/a.py:9"},
+        {"lesson": LESSON, "at": "src/none.py:1"},
+    ],
+)
+def test_a_bad_lesson_records_no_verdict(tmp_path: Path, more: dict[str, str]) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    with pytest.raises(ValueError):
+        _pass(wf, tid, **more)
+    assert wf.get_task(tid)["state"] == "in_review"
+    assert wf.get_task(tid)["reviews"] == []
+    assert _entries(store) == []
+    assert _proposals(store) == []
+    assert _pass(wf, tid)["review"]["verdict"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("kind", "verdict", "by"), [("code_review", "fail", "master"), ("qa_test", "pass", "qa")]
+)
+def test_only_a_passing_review_proposes_a_lesson(
+    tmp_path: Path, kind: str, verdict: str, by: str
+) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    with pytest.raises(ValueError, match="passing submit-review"):
+        wf.submit_review(
+            tid, by, kind=kind, verdict=verdict, summary="s", lesson=LESSON, at="src/a.py:1"
+        )
+    assert wf.get_task(tid)["reviews"] == []
+    assert _proposals(store) == []
+
+
+def test_a_lesson_already_proposed_is_not_proposed_again(tmp_path: Path) -> None:
+    wf, store, tid, _ = _reviewable(tmp_path)
+    store.propose_lesson(store.prepare_lesson(LESSON, "src/a.py:1", author="lead", task_id="t0"))
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+    assert done["review"]["verdict"] == "pass"
+    assert "already kept or proposed" in done["warnings"][0]
+    assert "lesson_proposed" not in done
+    assert len(_proposals(store)) == 1
+
+
+def test_a_lesson_already_kept_is_not_proposed(tmp_path: Path) -> None:
+    wf, store, tid, repo = _reviewable(tmp_path)
+    proposal = store.prepare_lesson(LESSON, "src/a.py:1", author="lead", task_id="t0")
+    kept = {key: proposal[key] for key in ("kind", "title", "summary", "scopes", "evidence")}
+    # Same WHEN and DO in other letter case.
+    kept["title"] = kept["title"].replace("guard", "GUARD")
+    store.append_entry({**kept, "author": "lead", "status": "active", "verified_at": "2026-12-24"})
+    done = _pass(wf, tid, lesson=LESSON, at="src/a.py:1")
+    assert "already kept or proposed" in done["warnings"][0]
+    assert _proposals(store) == []
+    assert len(_entries(store)) == 1
+    # A kept lesson does reach the pack, so the check above can fail.
+    packed = pack("dev", task=tid, section="knowledge", root=repo, state_dir=repo / ".agentplane")
+    assert "try the bypass" in packed.text
+
+
+def _planned(wf: WorkflowEngine, title: str, files: list[str]) -> tuple[str, dict[str, Any]]:
+    tid = str(wf.create_task(title, "d")["task_id"])
+    wf.assign_task(tid, "dev", assigned_by="human")
+    result = wf.submit_plan(
+        tid,
+        "dev",
+        parts=plain_parts(),
+        **{**_valid_plan_kwargs(), "files_to_touch": files},
+    )
+    return tid, result
+
+
+@pytest.mark.parametrize("stage", ["waiting", "approved", "done", "cancelled"])
+def test_gate_1_names_another_open_task_that_plans_the_same_file(
+    tmp_path: Path, stage: str
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    first, planned = _planned(wf, "First", ["src/a.py"])
+    if stage != "waiting":
+        wf.decide_gate(planned["gate"]["gate_id"], decision="approved")
+    if stage in ("done", "cancelled"):
+        with write_connection(tmp_path) as conn:
+            workflow_repo.set_task_state(conn, first, stage, now=START.isoformat())
+
+    _, second = _planned(wf, "Second", ["src"])
+
+    assert second["gate"] is not None
+    expected = [f"also in the open plan of {first} (First): src"]
+    assert second["validation"]["warnings"] == (
+        expected if stage in ("waiting", "approved") else []
+    )
+
+
 @pytest.mark.parametrize(
     "tests", ["", "ruff: ok", "ruff: ok\n<command: what it showed>", "ruff: ok\n \n"]
 )
@@ -1004,7 +1260,10 @@ def test_a_hand_in_without_a_line_for_every_test_plan_item_is_refused(
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     plan = wf.submit_plan(
-        tid, "ap-core", **{**_valid_plan_kwargs(), "test_plan": ["ruff", "pytest"]}
+        tid,
+        "ap-core",
+        parts=plain_parts(),
+        **{**_valid_plan_kwargs(), "test_plan": ["ruff", "pytest"]},
     )
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
 
@@ -1031,7 +1290,7 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
     wf = WorkflowEngine(state, clock=Clock())
     tid = str(wf.create_task("Task", "Desc")["task_id"])
     wf.assign_task(tid, "ap-core", reviewer="ap-architect", qa_agent="ap-qa", assigned_by="human")
-    plan = wf.submit_plan(tid, "ap-core", **_valid_plan_kwargs())
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
 
     wf.submit_work(

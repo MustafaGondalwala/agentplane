@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -34,6 +35,8 @@ from agentplane.domain.knowledge import (
     file_reference,
     fold_jsonl,
     match_contract,
+    parse_lesson,
+    parse_line_ref,
     rel_path,
     validate_entry,
     validate_report,
@@ -57,6 +60,8 @@ _CANDIDATES = "candidates.jsonl"
 # Every verdict a report gives lands here, machine-local and git-ignored (ADR-0005).
 _USE_LOG = "knowledge-use.jsonl"
 _REVIEW_VERDICTS = frozenset({"wrong", "outdated"})
+_GIT_TIMEOUT_S = 10
+_COPIED_SOURCES = ("thread", "ticket", "task")
 _LINE_REF = re.compile(r"(?P<path>.+):(?P<start>[0-9]+)-(?P<end>[0-9]+)")
 _locks_guard = threading.Lock()
 _thread_locks: dict[str, threading.Lock] = {}
@@ -140,10 +145,21 @@ def _bank_candidates(text: str, warnings: list[str]) -> list[dict[str, Any]]:
         if not isinstance(raw, dict):
             bad += 1
             continue
+        if _automatic_copy(raw):
+            continue
         rows.append(_bank_row(raw, str(raw.get("id") or ""), "proposed"))
     if bad:
         warnings.append(f"{_CANDIDATES}: {bad} line(s) could not be read")
     return sorted(rows, key=lambda row: row["at"], reverse=True)
+
+
+def _automatic_copy(raw: Mapping[str, Any]) -> bool:
+    """A title the plane copied from a thread, ticket or task, which it no longer does.
+
+    The line stays in the file. What an agent proposed itself has another source, or no
+    ``auto`` mark.
+    """
+    return raw.get("auto") is True and raw.get("source") in _COPIED_SOURCES
 
 
 def _bank_row(raw: Mapping[str, Any], entry_id: str, status: str) -> dict[str, Any]:
@@ -349,6 +365,75 @@ class KnowledgeStore:
             flagged.append({"id": entry_id, "reason": reason, "at": at})
         return flagged
 
+    def prepare_lesson(
+        self, text: str, at: str, *, author: str, task_id: str, commit: str | None = None
+    ) -> dict[str, Any]:
+        """The proposal a reviewer's lesson makes. Nothing is written.
+
+        The lines are read from ``commit``, the work that was reviewed, else from the
+        checkout; their hash goes with the proposal, so whoever keeps it later can see
+        whether they changed. Raises ``KnowledgeError`` for a lesson that cannot be
+        proposed.
+        """
+        title, summary = parse_lesson(text)
+        path, start, end = parse_line_ref(at)
+        root = self.knowledge_dir.parent.parent
+        there = _committed_text(root, commit, path) if commit else None
+        source = there if there is not None else _working_tree_reader(root)(path)
+        if source is None:
+            raise KnowledgeError(f"--at is not a file of the repository: {path}")
+        # Checked as an entry, so a proposal is one that could be kept as it stands.
+        entry = self._require_entry(
+            {
+                "kind": "gotcha",
+                "title": title,
+                "summary": summary,
+                "scopes": self._module_scopes([path]),
+                "evidence": [
+                    {
+                        "path": path,
+                        "start_line": start,
+                        "end_line": end,
+                        "line_hash": evidence_line_hash(source, start, end),
+                    }
+                ],
+                "author": author,
+                "status": "proposed",
+            }
+        ).as_dict()
+        return {
+            "id": new_id("know"),
+            "kind": entry["kind"],
+            "title": entry["title"],
+            "summary": entry["summary"],
+            "scopes": entry["scopes"],
+            "evidence": entry["evidence"],
+            "author": author,
+            "source": "review",
+            "ref_id": task_id,
+            # Written by a person, not copied from an event: K1 does not hide it.
+            "auto": False,
+            "at": iso(self._clock()),
+        }
+
+    def propose_lesson(self, proposal: Mapping[str, Any]) -> str | None:
+        """Add a prepared proposal to the candidates; ``None`` when this lesson is there.
+
+        It is never written to ``entries.jsonl``: it is not active and reaches no
+        context pack until someone keeps it. The same ``WHEN ... DO`` as a kept
+        entry or a waiting proposal is not added again.
+        """
+        title = str(proposal.get("title", "")).casefold()
+        with self._locked():
+            known = [
+                *_objects(self._file(self.entries_path)),
+                *_objects(self._file(self.candidates_path)),
+            ]
+            if any(str(old.get("title", "")).casefold() == title for old in known):
+                return None
+            _append_line(self._file(self.candidates_path), _dumps(dict(proposal)))
+        return str(proposal["id"])
+
     def _entry_bodies(self) -> dict[str, dict[str, Any]]:
         """Latest entry object per id from ``entries.jsonl`` (ignores status event lines)."""
         path = self._file(self.entries_path)
@@ -414,36 +499,6 @@ class KnowledgeStore:
         except (ValueError, sqlite3.Error) as exc:
             _log.warning("no publish reminder for %s %s: %s", source, ref_id, exc)
 
-    def propose(
-        self,
-        conn: object,
-        *,
-        source: str,
-        ref_id: str,
-        author: str,
-        title: str,
-        summary: str,
-        kind_hint: str,
-        evidence: object,
-        now: str,
-    ) -> None:
-        """Append an unverified candidate for something the plane recorded.
-
-        The outcome is not reported here; use :meth:`suggest` for that. A failure is logged
-        and never fails the caller's close, verify or gate decision.
-        """
-        self.suggest(
-            conn,
-            source=source,
-            ref_id=ref_id,
-            author=author,
-            title=title,
-            summary=summary,
-            kind_hint=kind_hint,
-            evidence=evidence,
-            now=now,
-        )
-
     def suggest(
         self,
         conn: object,
@@ -508,7 +563,8 @@ class KnowledgeStore:
             event = (line["source"], line["ref_id"])
             if any((old.get("source"), old.get("ref_id")) == event for old in candidates):
                 return False
-            known = [*_objects(self._file(self.entries_path)), *candidates]
+            shown = [old for old in candidates if not _automatic_copy(old)]
+            known = [*_objects(self._file(self.entries_path)), *shown]
             if any(str(old.get("title", "")).casefold() == title for old in known):
                 return False
             _append_line(path, _dumps(line))
@@ -736,6 +792,23 @@ def _working_tree_reader(root: Path) -> Callable[[str], str | None]:
         return target.read_text(encoding="utf-8", errors="replace")
 
     return read
+
+
+def _committed_text(root: Path, commit: str, path: str) -> str | None:
+    """``path`` as ``commit`` holds it; ``None`` when git cannot say."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        # Fixed argv, no shell; both values only form a "<commit>:./<path>" argument.
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "cat-file", "blob", f"{commit}:./{path}"],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=env,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else None
 
 
 def _read_evidence(root: Path, ref: str) -> dict[str, Any]:

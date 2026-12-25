@@ -16,6 +16,7 @@ from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agent_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import work_items as items_repo
+from tests.plan_parts import plain_parts, plain_risks
 
 START = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 
@@ -150,6 +151,8 @@ def _approve(tmp_path: Path, steps: list[Any]) -> str:
     submitted = wf.submit_plan(
         task["task_id"],
         "ap-core",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Turn the goal into work items",
         steps=steps,
         inputs=["docs/product/roadmap-v0.2.md"],

@@ -5,16 +5,15 @@ The daemon serves the dashboard on `127.0.0.1` only. It is part of the [install]
 ## Pair a browser
 
 Your browser gets in with a one-time link, and only a daemon that is starting makes one. To get a link,
-stop the daemon and start it again from a terminal (add `--port` if you do not use 8766):
+restart the daemon from a terminal (add `--port` if you do not use 8766):
 
 ```sh
-kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"
-agentplane serve --detach
+agentplane serve --detach --restart
 ```
 
 The link is written only to the terminal that runs `serve --detach`, or `serve` in the foreground. The
 daemon log never holds it. If `serve --detach` printed no link, it was not run from a terminal: run the
-steps above again in one. The daemon that the login item starts has no terminal, so use the steps above
+command above again in one. The daemon that the login item starts has no terminal, so use the command above
 after a login.
 
 Open the link. It works **once**, for **10 minutes** after the daemon starts. A browser stays paired for

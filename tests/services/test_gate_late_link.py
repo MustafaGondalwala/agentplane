@@ -12,6 +12,7 @@ from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import events
+from tests.plan_parts import plain_parts, plain_risks
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -43,6 +44,8 @@ def _in_review(state: Path, *, qa: str | None = "qa") -> tuple[WorkflowEngine, P
     gate1 = flow.submit_plan(
         task,
         "worker",
+        risks=plain_risks(),
+        parts=plain_parts(),
         summary="Make the one change the task asks for",
         steps=["Edit src/a.py"],
         inputs=["src/a.py"],

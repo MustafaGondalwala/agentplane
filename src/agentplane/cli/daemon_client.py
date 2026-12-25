@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Mapping
 from http.client import HTTPConnection
 from pathlib import Path
@@ -15,6 +16,9 @@ from agentplane.cli.task_verbs import ADMIN_VERBS, admin_fields, plan_fields
 from agentplane.domain.talk import HUMAN
 
 __all__ = ["execute_over_http"]
+
+# Rows the daemon task list asks for; it must match TASK_LIST_LIMIT in api/routes.py.
+_TASK_LIST_ROWS = 1000
 
 _DB_COMMANDS = frozenset(
     {
@@ -160,8 +164,19 @@ def _http_command(
         _raise_for_status(status, body)
         return 0, body.get("settings", body)
     if cmd == "task" and args.ts_cmd == "list":
-        status, body = _request("GET", f"/v1/projects/{pid}/tasks", port=port, token=token)
+        params: dict[str, str] = {"limit": str(_TASK_LIST_ROWS)}
+        if args.state:
+            params["state"] = args.state
+        if args.assignee:
+            params["assignee"] = args.assignee
+        path = f"/v1/projects/{pid}/tasks?{urlencode(params)}"
+        status, body = _request("GET", path, port=port, token=token)
         _raise_for_status(status, body)
+        if body.get("truncated"):
+            sys.stderr.write(
+                f"showing the first {_TASK_LIST_ROWS} tasks; more match. "
+                "Narrow the list with --state or --assignee.\n"
+            )
         return 0, body.get("tasks", body)
     # Without an identity the direct path runs and reports that one is required.
     if cmd == "task" and args.ts_cmd == "submit-plan" and actor:

@@ -189,6 +189,11 @@ def _apply_v8(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _apply_v9(conn: sqlite3.Connection) -> None:
+    """Store the five plain parts of each plan beside its steps (parts_json)."""
+    _ensure_columns(conn, "plans", {"parts_json": "TEXT NOT NULL DEFAULT '{}'"})
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -198,6 +203,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=6, apply=_apply_v6),
     Migration(version=7, apply=_apply_v7),
     Migration(version=8, apply=_apply_v8),
+    Migration(version=9, apply=_apply_v9),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 

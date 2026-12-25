@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
+from agentplane.domain import protected
 from agentplane.domain.agents import PLANE_TIERS, validate_agent_id
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
@@ -48,6 +49,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "knowledge.require_report",
     "usage.read_transcripts",
     "usage.read_antigravity",
+    protected.SETTING,
 )
 
 
@@ -129,6 +131,8 @@ def change_setting(
             f"only the human can set {key}: use a dashboard session, or run "
             f"'agentplane settings set {key} <value>' at an interactive terminal"
         )
+    if key == protected.SETTING:
+        value = ",".join(protected.parse_protected_list(value))
     old = get_setting(conn, key)
     set_setting(conn, key, value, now=now)
     if old != value:

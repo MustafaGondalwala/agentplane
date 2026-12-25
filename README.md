@@ -101,11 +101,10 @@ the listener, and the chat that asked closes the thread once it has the answer.
 The git install above includes the [web dashboard](docs/guide/dashboard.md); the steps on this page do not need it.
 
 The one-time dashboard link is printed only when the daemon starts from a terminal; it is never written to a log.
-The daemon that the login item starts prints none. To get a link, stop the daemon and start it again:
+The daemon that the login item starts prints none. To get a link, restart the daemon from a terminal:
 
 ```sh
-kill "$(cat ~/.config/agentplane/daemon.pid)"
-agentplane serve --detach
+agentplane serve --detach --restart
 ```
 
 ### If port 8766 is taken
