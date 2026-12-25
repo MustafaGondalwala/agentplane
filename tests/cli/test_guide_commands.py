@@ -8,6 +8,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from tests.task_text import FOR_YOU
+
 from agentplane.cli.main import build_parser
 from agentplane.services.workflow import WorkflowEngine
 
@@ -26,7 +28,9 @@ def _given(value: Any) -> Any:
 
 def test_the_plan_command_of_the_guide_is_accepted(tmp_path: Path) -> None:
     wf = WorkflowEngine(tmp_path)
-    tid = str(wf.create_task("Add CSV export", "Export the rows", role="core")["task_id"])
+    tid = str(
+        wf.create_task("Add CSV export", "Export the rows", role="core", for_you=FOR_YOU)["task_id"]
+    )
     wf.assign_task(tid, "core-1", assigned_by="human")
     command = [tid if word == "<task_id>" else word for word in _plan_command()]
     args = build_parser().parse_args(command[1:])

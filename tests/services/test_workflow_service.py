@@ -1436,7 +1436,7 @@ def test_a_plan_of_documents_only_is_refused_for_a_role_that_builds(
 ) -> None:
     _setup(tmp_path)
     wf = WorkflowEngine(tmp_path)
-    tid = str(wf.create_task("Task", "d", role=role)["task_id"])
+    tid = str(wf.create_task("Task", "d", role=role, for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human")
     words = {**_valid_plan_kwargs(), "files_to_touch": ["docs/x.md"]}
 
@@ -1455,7 +1455,7 @@ def test_work_sent_back_needs_a_new_commit_to_be_handed_in_again(tmp_path: Path)
     state = repo / ".agentplane"
     _setup(state)
     wf = WorkflowEngine(state)
-    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
     wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
     plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
