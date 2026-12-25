@@ -120,6 +120,10 @@ For work committed directly on `main` or `master`, the comparison starts at the 
 To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
 Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
 
+When a plan names a file that another unfinished task also plans, approved or waiting at Gate 1, the plan
+carries a warning that names that task. It is not refused. You see it on the task page and in the plan file.
+It is worked out when the plan is submitted, so of two plans the later one carries it.
+
 Two reviews follow. Neither can come from the assignee, and the agent that records one must be
 registered. The code review comes from the task's `--reviewer`; a task without one accepts any other
 registered agent. The QA test comes from the task's `--qa` agent, or from the `qa_agent` setting when the
@@ -131,6 +135,20 @@ agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary 
 agentplane --as qa-1 task submit-qa --id <task_id> --verdict pass --head <sha> --summary "Ran the tests"
 ```
 
+A reviewer can propose one lesson with a pass, so that another task does not repeat the mistake. When the
+task was sent back before, the reviewer's `next:` line shows why. Nothing is proposed without the option.
+
+```sh
+agentplane --as qa-1 task submit-review --id <task_id> --verdict pass --summary "Reviewed" \
+  --lesson "WHEN you change a guard DO try the bypass BECAUSE QA tries it first" --at src/guard.py:10-14
+```
+
+The lesson becomes a proposal in `.agentplane/knowledge/candidates.jsonl`, not a kept lesson: no agent
+sees it until the master keeps it after its checks. `--at` names lines of the reviewed commit, or of the
+checkout when it has no such file there; the proposal carries the hash of those lines, so a later check sees
+whether they changed. A lesson with the same `WHEN ... DO` as a kept lesson or a waiting proposal is not
+added again; the verdict is still recorded.
+
 When non-closed pull requests with a `head_sha` are linked, `submit-qa` requires `--head` to match the linked head (exact or unambiguous >=7-character prefix, which is stored as the full linked head).
 
 A pull request can also be linked after the QA test. A pass recorded with `--head` for that commit is then
@@ -139,9 +157,10 @@ the tester to record one with `task pr-verdict`. Pass `--head` to `submit-qa` ev
 
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
-ready (not draft) pull request with no failing CI and a QA PASS on its current head (CI that is still pending
-does not block), and it blocks approval when every linked pull request is closed; the reasons are listed next
-to the approve button.
+ready (not draft) pull request with passing CI and a QA PASS on its current head (pending or unknown CI also
+blocks unless the project setting `ci.enabled` is set to `false`; failing CI always blocks), and it blocks
+approval when every linked pull request is closed; the reasons are listed next to the approve button.
+When `--ci` is omitted, `task link-pr` reads CI status from GitHub via `gh` when it is installed.
 
 Blocking, unblocking and cancelling a task have no command. They are the `block`, `unblock` and `cancel`
 routes under `/tasks/<task_id>/actions/` in the daemon's HTTP API.

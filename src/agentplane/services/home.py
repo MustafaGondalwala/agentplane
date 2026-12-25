@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.pulls import gate2_blockers
+from agentplane.domain.pulls import ci_is_required, gate2_blockers
 from agentplane.domain.tickets import TERMINAL_STATES
 from agentplane.services import monitor
 from agentplane.services.clock import Clock, iso, utc_now
@@ -22,6 +22,7 @@ from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import tickets as ticket_repo
 from agentplane.storage.repositories import workflow as workflow_repo
@@ -87,11 +88,15 @@ def project_overview(
                 conn, state=None, assignee=None, goal_id=None, limit=10_000
             )
             gates = workflow_repo.pending_gates(conn, gate_type=None)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
             held = {
                 str(g["gate_id"])
                 for g in gates
                 if g["gate_type"] == "final_go_ahead"
-                and gate2_blockers(pulls_repo.list_for_task(conn, str(g["task_id"])))
+                and gate2_blockers(
+                    pulls_repo.list_for_task(conn, str(g["task_id"])),
+                    ci_required=require_ci,
+                )
             }
             threads = talk_repo.open_threads(conn)
             tickets_open = _tickets_open(conn)

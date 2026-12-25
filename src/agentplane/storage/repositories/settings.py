@@ -44,6 +44,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "usage.read_transcripts": "false",
     # Human only: the same for the transcripts Antigravity keeps.
     "usage.read_antigravity": "false",
+    # When false, pending or unknown CI does not block Gate 2 (failing CI still blocks).
+    "ci.enabled": "true",
 }
 
 
