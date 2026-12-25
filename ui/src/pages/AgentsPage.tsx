@@ -6,6 +6,7 @@ import { useRead } from "../api/useRead";
 import { AddAgent } from "../components/AddAgent";
 import { AgentUsage } from "../components/AgentUsage";
 import { Dialog } from "../components/Dialog";
+import { PageHeader } from "../components/PageHeader";
 import { ProtectedFiles } from "../components/ProtectedFiles";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { formatTime, requestId } from "../format";
@@ -159,18 +160,16 @@ export function AgentsView({
 
   return (
     <>
-      <h1 class="page-title">Agents</h1>
+      <PageHeader
+        title="Agents"
+        sentence={model && rows.length > 0 ? top.sentence : "This is who works on this project."}
+        {...(model && rows.length > 0 ? { hint: top.action } : {})}
+      />
       {phase === "loading" && !model ? <LoadingState label="Loading agents…" /> : null}
       {phase === "error" ? (
         <ErrorState title="Could not load the agents." message={error} onRetry={onRetry} />
       ) : null}
       {model && rows.length === 0 ? <EmptyState title="No agent has joined this project yet. Add the first one below." /> : null}
-      {model && rows.length > 0 ? (
-        <div class="agents-card agents-first">
-          <p class="agents-sentence">{top.sentence}</p>
-          <p class="muted">{top.action}</p>
-        </div>
-      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {failed && !question ? (
         <p class="banner banner--danger" role="alert">
@@ -266,7 +265,7 @@ export function AgentsPage() {
       <AddAgent />
       <details class="agents-card">
         <summary>Token use</summary>
-        <AgentUsage />
+        <AgentUsage hide={new Set((read.data?.rows ?? []).filter((row) => row.hidden).map((row) => row.agent_id))} />
       </details>
       <ProtectedFiles />
     </>

@@ -2,14 +2,12 @@ import { LocationProvider, useLocation } from "preact-iso";
 import { loadProject, loadProjects } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
+import { AgentsPage } from "./pages/AgentsPage";
 import { ErrorState } from "./components/states";
 import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
-import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
-import { JoinPage } from "./pages/JoinPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
-import { ListenersPage } from "./pages/ListenersPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
@@ -23,10 +21,11 @@ export const PAGE_TITLES: Record<string, string> = {
   tickets: "Problems",
   knowledge: "Lessons",
   search: "Search",
-  health: "Health",
-  listeners: "Listeners",
-  join: "Join",
+  agents: "Agents",
 };
+
+// Health, Listeners and Join are one page now; their addresses still open it.
+const MERGED: Record<string, string> = { health: "agents", listeners: "agents", join: "agents" };
 
 function NotFound() {
   return (
@@ -54,9 +53,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "tickets") return <TicketsPage />;
   if (section === "knowledge") return <KnowledgePage />;
   if (section === "search") return <SearchPage />;
-  if (section === "health") return <HealthPage />;
-  if (section === "listeners") return <ListenersPage />;
-  if (section === "join") return <JoinPage />;
+  if (section === "agents") return <AgentsPage />;
   return (
     <>
       <h1 class="page-title">Page not found</h1>
@@ -67,13 +64,14 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
 
 function ProjectFrame({
   projectId,
-  section,
+  section: address,
   detail,
 }: {
   projectId: string;
   section: string;
   detail: string;
 }) {
+  const section = MERGED[address] ?? address;
   const project = useRead(`project:${projectId}`, () => loadProject(projectId));
   const list = useRead("project-list", () => loadProjects());
   const unknown = project.phase === "error" && (project.status === 404 || project.errorCode === "not_found");

@@ -8,12 +8,6 @@
   padding: var(--sp-16) var(--sp-24);
 }
 
-.agents-sentence {
-  font-size: var(--t-xl);
-  font-weight: 600;
-  line-height: var(--t-xl-lh);
-}
-
 .agents-list,
 .agents-paths {
   list-style: none;

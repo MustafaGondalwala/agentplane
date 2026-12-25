@@ -14,7 +14,7 @@ const NAV: ReadonlyArray<{
 }> = [
   { id: "home", label: "Home", tabs: [["", "Home"]] },
   { id: "tasks", label: "Tasks", tabs: [["tasks", "Tasks"], ["tickets", "Problems"]] },
-  { id: "agents", label: "Agents", tabs: [["health", "Health"], ["listeners", "Listeners"], ["join", "Join"]] },
+  { id: "agents", label: "Agents", tabs: [["agents", "Agents"]] },
   { id: "lessons", label: "Lessons", tabs: [["knowledge", "Lessons"]] },
   { id: "messages", label: "Messages", tabs: [["talk", "Messages"]] },
 ];

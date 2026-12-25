@@ -24,8 +24,7 @@ A second tab in the same browser can act too.
 
 ## Pages
 
-The menu has five pages: Home, Tasks (with the tab Problems), Agents (with the tabs Health, Listeners and
-Join), Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
+The menu has five pages: Home, Tasks (with the tab Problems), Agents, Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
 own address, `/p/<project>`, opens Home with only that project's rows.
 
 | Page | State today |
@@ -34,8 +33,7 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 | Tasks | Tasks by state |
 | Messages | Threads; ask and close as the human, and reply on threads you are part of |
 | Problems | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
-| Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
-| Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
+| Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
 | Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
 
 Reload the page to be sure you see the latest state.

@@ -17,12 +17,9 @@ import { mockKnowledge, mockKnowledgeEmpty } from "./api/mocks/knowledge";
 import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
 import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
-import { HealthView } from "./pages/HealthPage";
 import { HomeView } from "./pages/HomePage";
-import { JoinText } from "./pages/JoinPage";
 import { App, PAGE_TITLES } from "./App";
 import { KnowledgeView } from "./pages/KnowledgePage";
-import { ListenersView } from "./pages/ListenersPage";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
@@ -420,126 +417,6 @@ describe("dashboard pages", () => {
     );
     expect(tickets.textContent).toContain("Could not load tickets.");
 
-    const listeners = mount(
-      <ListenersView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-    );
-    expect(listeners.textContent).toContain("Loading controller state…");
-    render(
-      <ListenersView
-        projectName="Core"
-        phase="ready"
-        model={{
-          as_of: "",
-          seq: 1,
-          project_id: "core",
-          project_name: "Core",
-          rows: [],
-          summary: { violations: 0, quarantined: 0, last_reconcile_at: null, stale: false },
-        }}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-      listeners,
-    );
-    expect(listeners.textContent).toContain("No agents are registered");
-    render(
-      <ListenersView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason="Daemon not reachable"
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-      listeners,
-    );
-    expect(listeners.textContent).toContain("Controller state unavailable");
-    expect(listeners.querySelectorAll("[style]").length).toBe(0);
-
-    const health = mount(
-      <HealthView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(health.textContent).toContain("Loading health…");
-    render(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={mockProjectHealthEmpty("core", "Core")}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-      health,
-    );
-    expect(health.textContent).toContain("No agents are registered");
-    render(
-      <HealthView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-      />,
-      health,
-    );
-    expect(health.textContent).toContain("Could not load project health.");
-    expect(health.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("renders the Health controller table, findings, and open alerts from the E1 mock", () => {
-    const model = mockProjectHealth("core", "Core");
-    const health = mount(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={model}
-        error={null}
-        asOf="12 Dec, 06:00"
-        onRetry={noop}
-      />,
-    );
-    expect(health.textContent).toContain("Health");
-    expect(health.textContent).toContain("ap-qa");
-    expect(health.textContent).toContain("deaf");
-    expect(health.textContent).toContain("overdue_eta");
-    expect(health.textContent).toContain("wrong_worktree");
-    expect(health.textContent).toContain("Open alerts");
-    expect(health.textContent).not.toContain("Knowledge health");
-    expect(health.querySelectorAll("[style]").length).toBe(0);
   });
 
   it("normalizes knowledge entries and candidates from nested or bare envelopes", () => {
@@ -754,7 +631,7 @@ describe("dashboard pages", () => {
     expect(mineOnly.textContent).not.toContain("T-12");
   });
 
-  it("shows ETA, rounds, the M13 table, and listener health", () => {
+  it("shows ETA, rounds and the M13 table", () => {
     const talk = mount(
       <TalkView
         projectId="core"
@@ -822,40 +699,6 @@ describe("dashboard pages", () => {
     expect(prs.textContent).toContain("draft");
     expect(prs.textContent).toContain("#23 is a draft");
     expect(prs.textContent).toContain("c02e9f3");
-
-    const listeners = mount(
-      <ListenersView
-        projectName="Core"
-        phase="ready"
-        model={{
-          as_of: "2026-12-07T09:00:00Z",
-          seq: 3,
-          project_id: "core",
-          project_name: "Core",
-          summary: { violations: 1, quarantined: 0, last_reconcile_at: "2026-12-07T09:00:00Z", stale: false },
-          rows: [
-            row({ agent_id: "ap-qa", declared_status: "busy", observed_state: "offline", listener: { state: "down", since: "2026-12-07T08:54:00Z" }, violations: [{ rule: "deaf", text: "1 item waiting", threshold: "2 min", threshold_source: "settings" }] }),
-            row({ agent_id: "ap-ux", declared_status: "busy", observed_state: "active", listener: { state: "up", since: null }, heavy_job: true }),
-          ],
-        }}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-    );
-    expect(listeners.textContent).toContain("busy");
-    expect(listeners.textContent).toContain("offline");
-    expect(listeners.textContent).toContain("active");
-    expect(listeners.textContent).toContain("down");
-    expect(listeners.textContent).toContain("up");
-    expect(listeners.textContent).toContain("deaf");
-    expect(listeners.textContent).toContain("heavy");
   });
 
   it("keeps a blocked task in its previous column and hides cancelled tasks", () => {
@@ -1069,40 +912,6 @@ describe("Home attention wording", () => {
 
     expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
     expect(el.textContent).not.toContain("Nothing needs you right now.");
-  });
-});
-
-describe("Join text", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
-  it("maps the route response and shows the prompt, the copy button and the pack", () => {
-    const view = normalizeJoin({
-      project_id: "demo",
-      role: "qa",
-      agent_id: "qa-1",
-      module: null,
-      prompt: "You are joining agentplane project demo as agent qa-1 (role qa).",
-      context: { text: "module map: none", tokens: 12, omitted: [] },
-    });
-    const el = document.body.appendChild(document.createElement("div"));
-    render(<JoinText view={view} />, el);
-
-    expect(view.agent_id).toBe("qa-1");
-    expect(el.textContent).toContain("You are joining agentplane project demo as agent qa-1");
-    expect(el.textContent).toContain("Context pack (12 tokens)");
-    expect(el.textContent).toContain("module map: none");
-    // The text wraps: a long line must not push the page past the screen.
-    expect(el.querySelectorAll("pre.join-text").length).toBe(2);
-    const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
-    expect(copy).toBeDefined();
-  });
-});
-
-describe("Join page title", () => {
-  it("is a known page, so it is not shown as Not found", () => {
-    expect(PAGE_TITLES.join).toBe("Join");
   });
 });
 
