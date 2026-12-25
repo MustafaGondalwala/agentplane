@@ -213,6 +213,23 @@ def _apply_v10(conn: sqlite3.Connection) -> None:
     _ensure_columns(conn, "tasks", {"for_you": "TEXT NOT NULL DEFAULT ''"})
 
 
+_SKILL_SHOWS_SQL = """
+CREATE TABLE IF NOT EXISTS skill_shows (
+    id INTEGER PRIMARY KEY,
+    skill TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    shown_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skill_shows_skill ON skill_shows (skill);
+"""
+
+
+def _apply_v11(conn: sqlite3.Connection) -> None:
+    """Record each successful skill show so use can be counted."""
+    for statement in _statements(_SKILL_SHOWS_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -224,6 +241,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=8, apply=_apply_v8),
     Migration(version=9, apply=_apply_v9),
     Migration(version=10, apply=_apply_v10),
+    Migration(version=11, apply=_apply_v11),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
