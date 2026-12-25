@@ -9,6 +9,7 @@ __all__ = [
     "CI_STATUSES",
     "PR_STATES",
     "QA_VERDICTS",
+    "ci_is_required",
     "gate2_blockers",
     "head_moved",
     "is_stale",
@@ -18,6 +19,12 @@ __all__ = [
 PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
 CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
 QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
+_CI_DISABLED: frozenset[str] = frozenset({"false", "off", "no", "0"})
+
+
+def ci_is_required(value: str | None) -> bool:
+    """Return False only when the project explicitly disables CI (e.g. ``false``)."""
+    return (value or "").strip().lower() not in _CI_DISABLED
 
 
 def resolve_head_sha(given: str | None, expected: str | None) -> str | None:
@@ -48,13 +55,14 @@ def head_moved(records: Sequence[Mapping[str, Any]], shown: str) -> bool:
     return all(record["head_sha"] != shown for record in records if record["state"] != "closed")
 
 
-def gate2_blockers(records: Sequence[Mapping[str, Any]]) -> list[str]:
+def gate2_blockers(records: Sequence[Mapping[str, Any]], *, ci_required: bool = True) -> list[str]:
     """Return why Gate 2 cannot be approved; empty means nothing stands in the way.
 
     A task with no linked pull request is not blocked. Closed pull requests do not
     count, but when pull requests are linked at least one must be open or merged.
     Each of those needs a QA PASS on its current head, must not be a draft and
-    must not have failing CI.
+    must have passing CI (pending or unknown CI also blocks unless ``ci_required``
+    is False; failing CI always blocks).
     """
     if not records:
         return []
@@ -68,6 +76,9 @@ def gate2_blockers(records: Sequence[Mapping[str, Any]]) -> list[str]:
             blockers.append(f"{name} is a draft")
         if record["ci_status"] == "fail":
             blockers.append(f"{name} has failing CI")
+        elif ci_required and record["ci_status"] != "pass":
+            label = "pending" if record["ci_status"] == "pending" else "unknown"
+            blockers.append(f"{name} has {label} CI")
         if not record.get("qa_verdict"):
             blockers.append(f"{name} has no QA verdict")
         elif is_stale(record):

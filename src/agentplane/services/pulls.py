@@ -15,6 +15,7 @@ from agentplane.domain.pulls import (
     CI_STATUSES,
     PR_STATES,
     QA_VERDICTS,
+    ci_is_required,
     gate2_blockers,
     is_stale,
     resolve_head_sha,
@@ -24,6 +25,7 @@ from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.roles import master_address, qa_agent
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import pulls as pulls_repo
+from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import workflow as tasks_repo
 
 __all__ = ["PullService"]
@@ -43,7 +45,8 @@ class PullService:
         with read_connection(self.state_dir) as conn:
             _task(conn, task_id)
             rows = pulls_repo.list_for_task(conn, task_id)
-        blockers = gate2_blockers(rows)
+            require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
+        blockers = gate2_blockers(rows, ci_required=require_ci)
         return {
             "prs": [_view(row) for row in rows],
             "gate2_ready": not blockers,

@@ -792,19 +792,23 @@ def test_submit_qa_sets_pr_verdict_and_withholds_gate2_until_blockers_clear(
             tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="wrong000"
         )
 
-    # submit-qa records PASS on PR #44, but Gate 2 is withheld because PR #44 is still a draft
+    # submit-qa records PASS on PR #44, but Gate 2 waits while draft and CI is pending
     qa_res = wf.submit_review(
         tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="abc1234"
     )
     assert qa_res["gate"] is None
     assert qa_res["task"]["state"] == "in_review"
-    assert qa_res["gate2_blockers"] == ["#44 is a draft"]
+    assert qa_res["gate2_blockers"] == ["#44 is a draft", "#44 has pending CI"]
     pr_rec = pulls.records(tid)["prs"][0]
     assert pr_rec["qa"]["verdict"] == "PASS"
     assert pr_rec["qa"]["head_sha"] == "abc1234"
 
-    # Marking PR #44 ready opens Gate 2 automatically
+    # Marking PR #44 ready still withholds Gate 2 while CI is pending
     pulls.link(tid, 44, by="ap-core", state="ready")
+    assert wf.get_task(tid)["state"] == "in_review"
+
+    # Reporting passing CI opens Gate 2 automatically
+    pulls.link(tid, 44, by="ap-core", ci="pass")
     task_after = wf.get_task(tid)
     assert task_after["state"] == "final_gate"
     assert any(
@@ -844,7 +848,7 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
         knowledge={"candidates": [], "none_reason": "none", "used": []},
     )
     full_sha = "deadbeef0123456789abcdef0123456789abcdef"
-    pulls.link(tid, 45, by="ap-core", head_sha=full_sha, state="ready")
+    pulls.link(tid, 45, by="ap-core", head_sha=full_sha, state="ready", ci="pass")
     wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
 
     with pytest.raises(ValueError, match="is for head"):
