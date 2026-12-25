@@ -176,3 +176,34 @@ def test_the_size_is_that_of_the_approved_plans_not_of_a_later_one(
     assert both["size"] == "big"
     assert alone is not None
     assert alone["reason"].endswith("This is the plan waiting for approval.")
+
+
+def test_task_show_keeps_the_size_of_the_change_after_a_hand_in(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 400)
+    _git(root, "commit", "-qam", "change")
+
+    result = _hand_in(wf, task_id, ["src/a.py"])
+
+    assert result["size"]["size"] == "big"
+    assert wf.get_task(task_id)["size"] == result["size"]
+
+
+def test_work_committed_before_gate_one_is_measured_without_a_file_list(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 400)
+    _git(root, "commit", "-qam", "change")
+    task_id = _approved(wf, ["src/a.py"])
+
+    result = _hand_in(wf, task_id, [])
+
+    assert result["size"]["size"] == "big", result["size"]
+    assert "400 changed lines" in result["size"]["reason"]
+    assert wf.get_task(task_id)["size"] == result["size"]

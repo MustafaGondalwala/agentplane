@@ -1670,7 +1670,7 @@ class WorkflowEngine:
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
-            task["size"] = work_size.of_plan(self.state_dir, conn, task["plans"])
+            task["size"] = work_size.of_task(self.state_dir, conn, task_id, task["plans"])
             return task
 
     def list_tasks(

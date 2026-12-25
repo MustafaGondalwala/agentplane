@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Sequence
@@ -15,7 +16,7 @@ from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["of_change", "of_plan"]
+__all__ = ["of_change", "of_plan", "of_task"]
 
 _LOG = logging.getLogger(__name__)
 
@@ -58,6 +59,18 @@ def of_plan(
     if waiting:
         answer["reason"] += " This is the plan waiting for approval."
     return answer
+
+
+def of_task(
+    state_dir: Path, conn: sqlite3.Connection, task_id: str, plans: Sequence[dict[str, Any]]
+) -> dict[str, str] | None:
+    """What a task's size is now: of the change last handed in, before that of the plan."""
+    handed_in = repo.latest_ready_for_review(conn, task_id)
+    if handed_in is not None:
+        measured = json.loads(handed_in["payload_json"]).get("size")
+        if measured:
+            return dict(measured)
+    return of_plan(state_dir, conn, plans)
 
 
 def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:
