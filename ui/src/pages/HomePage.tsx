@@ -120,7 +120,7 @@ export function HomeView({
     projects.every((project) => project.has_master === false && !project.open_tasks);
   return (
     <>
-      <PageHeader title="Home" {...homeSentence(model, now, firstRun)} />
+      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -284,9 +284,9 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
       projects={projects}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <HomeView

@@ -4,6 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGNED_OUT } from "./api/client";
 import { App } from "./App";
+import { Dialog } from "./components/Dialog";
 import { ErrorState } from "./components/states";
 import { TOKENS } from "./tokens/tokens";
 
@@ -101,6 +102,102 @@ describe("the frame", () => {
 
     expect(page.querySelector("main")?.textContent).toContain("Unknown project nope.");
     expect(page.querySelector("main")?.textContent).not.toContain("Nothing needs you");
+  });
+
+  it("marks Home decide when something waits and calm when nothing does", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (String(path).includes("/v1/health")) {
+          return new Response(JSON.stringify({ state: "ok", version: "0.1.0" }));
+        }
+        return new Response(
+          JSON.stringify({
+            projects: [],
+            attention: [
+              { id: "g1", project: "core", kind: "gate", severity: "warn", title: "Plan", since: "", link: "" },
+            ],
+            in_progress: [],
+          }),
+        );
+      }),
+    );
+
+    const waiting = await open("/");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(waiting.querySelector(".page-intro")?.className).toContain("page-intro--decide");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (String(path).includes("/v1/health")) {
+          return new Response(JSON.stringify({ state: "ok", version: "0.1.0" }));
+        }
+        return new Response(JSON.stringify({ projects: [], attention: [], in_progress: [] }));
+      }),
+    );
+    document.body.innerHTML = "";
+    const calm = await open("/");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(calm.querySelector(".page-intro")?.className).toContain("page-intro--calm");
+  });
+
+  it.each(["/no-such-page", "/p/core/nope", "/p/nope"])(
+    "gives %s the frame, a heading and no version number",
+    async (path) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify({ projects: [{ id: "core", name: "core" }] }))),
+      );
+
+      const page = await open(path);
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+
+      expect(page.querySelector(".shell-side")).not.toBeNull();
+      expect(page.querySelector("h1")).not.toBeNull();
+      expect(page.querySelector(".page-sentence")).not.toBeNull();
+      expect(page.textContent).not.toMatch(/v0\.1/);
+    },
+  );
+
+  it("puts focus back on the button that opened a dialog after Escape", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open";
+    document.body.appendChild(opener);
+    opener.focus();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const close = () => {
+      render(null, container);
+    };
+    await act(async () => {
+      render(
+        <Dialog
+          title="Confirm"
+          description="Do this?"
+          confirmLabel="Yes"
+          tone="primary"
+          note="none"
+          error={null}
+          pending={false}
+          onCancel={close}
+          onConfirm={close}
+        />,
+        container,
+      );
+    });
+
+    await act(async () => {
+      container.querySelector(".dialog")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(document.activeElement).toBe(opener);
   });
 
   it.each(PAGES)("shows one signed-out box, under the header, on %s", async (path) => {
