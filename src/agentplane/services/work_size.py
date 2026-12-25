@@ -20,6 +20,9 @@ __all__ = ["of_change", "of_plan", "of_task"]
 
 _LOG = logging.getLogger(__name__)
 
+# States in which the work is not handed in, so a plan approved since may widen it.
+_NOT_HANDED_IN = ("planning", "plan_review", "in_progress", "blocked")
+
 
 def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
     return protected.parse_protected_list(settings.get_setting(conn, protected.SETTING))
@@ -62,15 +65,19 @@ def of_plan(
 
 
 def of_task(
-    state_dir: Path, conn: sqlite3.Connection, task_id: str, plans: Sequence[dict[str, Any]]
+    state_dir: Path, conn: sqlite3.Connection, task: dict[str, Any]
 ) -> dict[str, str] | None:
-    """What a task's size is now: of the change last handed in, before that of the plan."""
-    handed_in = repo.latest_ready_for_review(conn, task_id)
-    if handed_in is not None:
-        measured = json.loads(handed_in["payload_json"]).get("size")
-        if measured:
-            return dict(measured)
-    return of_plan(state_dir, conn, plans)
+    """What a task's size is now: of the change last handed in, else of the plan.
+
+    After a send-back the plan may have grown since, so a big plan outweighs a small change.
+    """
+    planned = of_plan(state_dir, conn, task["plans"])
+    handed_in = repo.latest_ready_for_review(conn, task["task_id"])
+    measured = json.loads(handed_in["payload_json"]).get("size") if handed_in else None
+    if not measured:
+        return planned
+    grown = planned is not None and planned["size"] == "big" and measured["size"] == "small"
+    return planned if grown and task["state"] in _NOT_HANDED_IN else dict(measured)
 
 
 def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:
