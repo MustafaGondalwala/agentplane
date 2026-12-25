@@ -17,7 +17,7 @@ This document describes the system as it is built for v0.1: the context it lives
                                   <repo>/.agentplane/plane.db
 ```
 
-- **Human** approves Gate 1 (plan) and Gate 2 (final) and reads the dashboard. Only the human decides gates (F11). The written rules (`AGENTS.md`, rule 2) let a master with that permission decide both gates of small work, never big work or its own; the program does not yet let it.
+- **Human** approves Gate 1 (plan) and Gate 2 (final) and reads the dashboard. Only the human decides gates (F11). The written rules (`AGENTS.md`, rule 2) let a master with that permission decide both gates of small work that passes every check in code, never big work or its own; the program does not yet let it.
 - **Agent chats** coordinate through asks, orders, tickets and tasks. They never launch workers (N1: we coordinate, we do not launch).
 - **Master** (`dev-mcp-agent-1` in this repository) is an agent chat that merges PRs under K16. It is not a service.
 - Out of scope: launching workers, shared-folder locks, background-job registries, domain pipelines (feature inventory F13–F14, F31–F39). Context packs, the knowledge store, the index and work items are described in [ADR-0005](adr/0005-context-and-knowledge-store.md), [ADR-0006](adr/0006-semantic-repo-index.md) and [ADR-0007](adr/0007-work-spec-and-dispatch-packet.md).

@@ -8,7 +8,7 @@ For each goal:
 2. Run the `task assign` command its `next:` line prints, with a registered worker as <agent>. Tasks that depend on each other: one at a time.
 3. Run the order command its `next:` line prints. Then wait with `listen`.
 4. A plan arrives: `{plane} task show --id <task>`. Check it. Tell the human: "Approve Gate 1 for <task> in the dashboard." Only the human can.
-Where the human set your permission to approve, you may decide both gates of small work, and merge if set to; never big work or your own.
+Where the human set your permission to approve, you may decide both gates of small work that passes every check in code, and merge it if set to; never big work or your own.
 5. Work arrives: it is in the worker folder. Read `git -C .worktrees/<worker> diff <main-branch>` and `git -C .worktrees/<worker> status`: open each new file listed there, a diff does not show it. No git? Read the files. Run the checks and rerun two evidence lines from the hand-in, then record:
 `{plane} task submit-review --id <task> --verdict <pass|fail> --summary "<commit, commands run and result>"`
 Then run the submit-qa command if a `next:` line names you for it.

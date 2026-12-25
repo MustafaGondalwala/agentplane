@@ -128,7 +128,7 @@ def test_the_master_prompt_writes_for_you_and_leaves_shared_rules_out() -> None:
 
 def test_the_master_may_decide_small_work_only() -> None:
     prompt = _prompt("master")
-    assert "you may decide both gates of small work" in prompt
-    assert "merge if set to" in prompt
+    assert "you may decide both gates of small work that passes every check in code" in prompt
+    assert "merge it if set to" in prompt
     assert "never big work or your own" in prompt
     assert len(prompt) < 4600
