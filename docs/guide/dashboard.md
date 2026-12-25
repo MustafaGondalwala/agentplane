@@ -40,4 +40,6 @@ own address, `/p/<project>`, opens Home with only that project's rows.
 
 A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), the decision with the work size, the pull request, the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
 
+A task page also lists the task's files and research, previews text and pictures, and takes a new file or link.
+
 Reload the page to be sure you see the latest state.
