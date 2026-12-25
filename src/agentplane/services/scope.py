@@ -26,7 +26,7 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import workflow as repo
 
-__all__ = ["approval_baseline", "changed_files", "check_submission"]
+__all__ = ["approval_baseline", "changed_files", "check_submission", "line_changes"]
 
 log = logging.getLogger(__name__)
 
