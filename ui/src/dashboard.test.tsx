@@ -5,23 +5,19 @@ import { ApiClientError, requestJson } from "./api/client";
 import {
   normalizeController,
   normalizeHome,
-  normalizeKnowledge,
   normalizeProjectHealth,
   normalizeThreads,
 } from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
 import { mockProjectHealth } from "./api/mocks/health";
-import { mockKnowledge, mockKnowledgeEmpty } from "./api/mocks/knowledge";
 import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
 import { GatesView } from "./pages/GatesPage";
-import { HomeView } from "./pages/HomePage";
+import { HomeView, loadMasterDid } from "./pages/HomePage";
 import { App } from "./App";
-import { KnowledgeView } from "./pages/KnowledgePage";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
-import { evidenceLabel, groupEntriesByModule, UNSCOPED_MODULE } from "./model/knowledge";
 import { filterTickets, groupTicketsByModule } from "./model/tickets";
 import type { HomeModel, PullRequestRecords } from "./api/types";
 
@@ -314,115 +310,11 @@ describe("dashboard pages", () => {
     expect(talk.textContent).toContain("Could not load threads.");
   });
 
-  it("normalizes knowledge entries and candidates from nested or bare envelopes", () => {
-    const wrapped = normalizeKnowledge({
-      project_id: "core",
-      project_name: "Core",
-      as_of: "2026-12-12T07:00:00.000Z",
-      knowledge: {
-        entries: [
-          {
-            id: "ux.tokens.contrast",
-            kind: "invariant",
-            scopes: ["ui"],
-            title: "Token text pairs meet WCAG AA",
-            summary: "Stay AA.",
-            evidence: [{ path: "docs/ux/design-system.md", start_line: 40, end_line: 55 }],
-            author: "ap-ux",
-            status: "active",
-          },
-        ],
-        candidates: [{ kind: "gotcha", scopes: ["ui"], title: "No route yet", summary: "Mock until /knowledge.", evidence: [] }],
-      },
-    });
-    expect(wrapped.entries).toHaveLength(1);
-    expect(wrapped.entries[0]?.status).toBe("active");
-    expect(wrapped.candidates[0]?.title).toBe("No route yet");
-
-    const bare = normalizeKnowledge({
-      entries: [{ title: "Only title", kind: "weird", status: "unknown", scopes: [] }],
-      candidates: [],
-    });
-    expect(bare.entries[0]?.kind).toBe("gotcha");
-    expect(bare.entries[0]?.status).toBe("proposed");
-    expect(bare.entries[0]?.id).toBe("Only title");
-  });
-
   it("renders the Search stub with project name and no inline styles", () => {
     const search = mount(<SearchView projectName="Core" />);
     expect(search.textContent).toContain("Core · Search");
     expect(search.textContent).toContain("Run search from the terminal.");
     expect(search.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("groups knowledge by first scope then status and renders empty/loading/error", () => {
-    expect(evidenceLabel("a.md", 1, 3)).toBe("a.md:1-3");
-    expect(evidenceLabel("a.md", null, null)).toBe("a.md");
-
-    const model = mockKnowledge("core", "Core");
-    const groups = groupEntriesByModule(model.entries);
-    expect(groups.map((group) => group.module)).toEqual(["ui", "api", "knowledge"]);
-    expect(groups[0]?.statuses.map((status) => status.status)).toEqual([
-      "proposed",
-      "active",
-      "superseded",
-    ]);
-    expect(groupEntriesByModule([{ ...model.entries[0]!, scopes: [] }])[0]?.module).toBe(UNSCOPED_MODULE);
-
-    const knowledge = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(knowledge.textContent).toContain("Loading knowledge…");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={mockKnowledgeEmpty("core", "Core")}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("No knowledge entries yet.");
-    expect(knowledge.textContent).toContain("No candidates in the queue.");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("Could not load knowledge.");
-    expect(knowledge.querySelectorAll("[style]").length).toBe(0);
-
-    const ready = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={model}
-        error={null}
-        asOf="12 Dec, 07:00"
-        onRetry={noop}
-      />,
-    );
-    expect(ready.textContent).toContain("Lessons");
-    expect(ready.textContent).toContain("Module ui");
-    expect(ready.textContent).toContain("ux.tokens.contrast");
-    expect(ready.textContent).toContain("Candidates");
-    expect(ready.textContent).toContain("Knowledge page has no HTTP route yet");
-    expect(ready.querySelectorAll("[style]").length).toBe(0);
   });
 
   it("keeps live module and short_id; overlays only stale/links", () => {
@@ -740,6 +632,129 @@ describe("Home attention wording", () => {
 
     expect(el.textContent).toContain("Project Broken could not be read, its decisions are missing here.");
     expect(el.textContent).not.toContain("Nothing needs you right now.");
+  });
+});
+
+const masterDidRow = {
+  id: "act_m",
+  action: "keep",
+  rule: "useful",
+  reason: "It stops a known mistake.",
+  by: "boss",
+  at: "",
+  title: "Kept by the master",
+  undone: false,
+  project: "demo",
+};
+
+const emptyReadyHome = () =>
+  normalizeHome({ projects: [{ id: "demo", name: "Demo", open_tasks: 3, has_master: true }], attention: [] }, null);
+
+describe("Home Master did", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+  });
+
+  it("lists what the master did with lessons, and hides what you did", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        masterDid={[
+          masterDidRow,
+          {
+            id: "act_h",
+            action: "drop",
+            rule: "outdated",
+            reason: "Old.",
+            by: "human",
+            at: "",
+            title: "Dropped by you",
+            undone: false,
+            project: "demo",
+          },
+        ]}
+      />,
+    );
+    expect(el.textContent).toContain("Master did");
+    expect(el.textContent).toContain("Kept by the master");
+    expect(el.textContent).toContain("Kept by boss");
+    expect(el.textContent).not.toContain("Dropped by you");
+    expect(el.textContent).not.toContain("by you");
+  });
+
+  it("shows an undo error above the Master did block", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        masterDid={[masterDidRow]}
+        lessonsFailed="too late"
+      />,
+    );
+    expect(el.textContent).toContain("Not changed: too late");
+  });
+
+  it("hides the Master did block when the master did nothing", () => {
+    const el = mount(
+      <HomeView phase="ready" model={emptyReadyHome()} error={null} onRetry={noop} masterDid={[]} />,
+    );
+    expect(el.textContent).not.toContain("Master did");
+    expect(el.textContent).not.toContain("Nothing in the last seven days.");
+  });
+
+  it("names the project on each Master did row when Home shows every project", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        showLessonProject
+        masterDid={[masterDidRow]}
+      />,
+    );
+    expect(el.textContent).toContain("Demo · Kept by the master");
+  });
+
+  it("keeps Master did rows from a readable project when another project cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/projects/bad/lessons")) return new Response("no", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            master: "on",
+            waiting: [],
+            done: [
+              {
+                id: "act_m",
+                action: "keep",
+                rule: "useful",
+                reason: "It stops a known mistake.",
+                by: "boss",
+                at: "",
+                title: "Kept by the master",
+                undone: false,
+              },
+            ],
+            kept: [],
+            drop_rules: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    const rows = await loadMasterDid(["good", "bad"]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.project).toBe("good");
+    expect(rows[0]?.title).toBe("Kept by the master");
   });
 });
 

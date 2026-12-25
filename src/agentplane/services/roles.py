@@ -46,6 +46,8 @@ HumanVia = Literal["dashboard", "terminal"]
 
 MASTER_PERMISSION: Final = "master.permission"
 MASTER_PERMISSIONS: Final[tuple[str, ...]] = ("off", "approve", "approve_and_merge")
+# Whether the master may keep, merge and drop lessons. Off until the human switches it on.
+MASTER_LESSONS: Final = "knowledge.master_lessons"
 
 HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "qa_agent",
@@ -56,6 +58,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     "usage.read_antigravity",
     protected.SETTING,
     MASTER_PERMISSION,
+    MASTER_LESSONS,
     "notify.desktop",
 )
 
@@ -144,6 +147,8 @@ def change_setting(
             raise ValueError(f"{key} must be one of {MASTER_PERMISSIONS}")
         if value != "off" and human_via != "dashboard":
             raise PermissionError(f"only the human can raise {key}: use a dashboard session")
+    if key == MASTER_LESSONS and value not in ("on", "off"):
+        raise ValueError(f"{key} must be on or off")
     if key == "notify.desktop" and value not in ("on", "off"):
         raise ValueError("notify.desktop must be on or off")
     if key == protected.SETTING:

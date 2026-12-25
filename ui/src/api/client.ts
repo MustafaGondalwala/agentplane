@@ -11,6 +11,7 @@ import {
   normalizeProject,
   normalizeProtected,
   normalizeKnowledge,
+  normalizeLessons,
   normalizeProjectHealth,
   normalizeProjectList,
   normalizePulls,
@@ -40,6 +41,7 @@ import type {
   HomeModel,
   MasterPermissionLevel,
   KnowledgeModel,
+  LessonsModel,
   ProjectHealthModel,
   ProjectSummary,
   PullRequestRecords,
@@ -541,6 +543,28 @@ export async function controllerAction(
 export async function loadJoin(projectId: string, role: string): Promise<JoinView> {
   const path = `${projectPath(projectId, "join")}?role=${encodeURIComponent(role)}`;
   return normalizeJoin(await requestJson(path, { projectId }));
+}
+
+export async function loadLessons(projectId: string): Promise<LessonsModel> {
+  return normalizeLessons(await requestJson(projectPath(projectId, "lessons"), { projectId }));
+}
+
+/** The daemon takes these from a dashboard session only: a session is the human. */
+export async function decideLesson(
+  projectId: string,
+  action: "keep" | "drop" | "undo",
+  body: { id?: string; action_id?: string; rule?: string; reason: string },
+): Promise<void> {
+  await requestJson(projectPath(projectId, "lessons", "actions", action), { method: "POST", projectId, body });
+}
+
+/** Let the master keep, merge and drop lessons, or stop it. */
+export async function setMasterLessons(projectId: string, value: "on" | "off"): Promise<void> {
+  await requestJson(projectPath(projectId, "settings"), {
+    method: "POST",
+    projectId,
+    body: { key: "knowledge.master_lessons", value },
+  });
 }
 
 export async function loadProtected(projectId: string): Promise<ProtectedList> {

@@ -37,7 +37,7 @@ show a notification for a new approval or question; turn that off with
 | Messages | Threads; ask and close as the human, and reply on threads you are part of |
 | Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
 | Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
-| Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
+| Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |
 
 A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), what was delivered with who reviewed and tested it, the decision with the work size, the pull request (no link form once the task is done or cancelled), the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
 

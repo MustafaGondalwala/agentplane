@@ -606,6 +606,43 @@ export interface KnowledgeModel extends ReadMeta {
 
 export type LoadPhase = "loading" | "error" | "ready";
 
+export interface LessonWaiting {
+  id: string;
+  title: string;
+  summary: string;
+  status: string;
+  author: string;
+  evidence: string[];
+  /** Only the human may decide it: it touches the rules, or the human wrote or kept it. */
+  yours: boolean;
+}
+
+export interface LessonDecision {
+  id: string;
+  action: string;
+  rule: string;
+  reason: string;
+  by: string;
+  at: string;
+  title: string;
+  undone: boolean;
+}
+
+export interface KeptLesson {
+  id: string;
+  title: string;
+  summary: string;
+  modules: string[];
+}
+
+export interface LessonsModel {
+  master: "on" | "off";
+  waiting: LessonWaiting[];
+  done: LessonDecision[];
+  kept: KeptLesson[];
+  drop_rules: string[];
+}
+
 /** The files a project protects: the built-in kinds and the list only the human sets. */
 export interface ProtectedList {
   built_in: string[];

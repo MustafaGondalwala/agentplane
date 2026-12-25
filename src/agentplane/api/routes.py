@@ -45,6 +45,8 @@ from agentplane.services.context import pack as context_pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.home import home_overview
 from agentplane.services.knowledge import read_bank
+from agentplane.services.lesson_page import lesson_page
+from agentplane.services.lesson_queue import LessonQueue
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
@@ -442,6 +444,8 @@ class ApiRouter:
 
         if tail == ["knowledge"] and method == "GET":
             return read_bank(resolved.repo_path, limit=_clamp_limit(qs))
+        if tail[0] == "lessons":
+            return self._handle_lessons(resolved, method, tail, body, auth)
         if tail[0] == "tickets":
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
@@ -659,6 +663,32 @@ class ApiRouter:
                 )
             }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
+
+    def _handle_lessons(
+        self,
+        resolved: ResolvedProject,
+        method: str,
+        tail: list[str],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        store = knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
+        if tail == ["lessons"] and method == "GET":
+            return lesson_page(resolved.state_dir, resolved.repo_path, store, now=self._clock())
+        if len(tail) == 3 and tail[1] == "actions" and method == "POST":
+            if auth != "session":
+                raise ForbiddenError("a lesson decision here needs a dashboard session")
+            # A dashboard session is the human, as at a terminal.
+            queue = LessonQueue(store, resolved.repo_path, at_terminal=True)
+            reason = str(body.get("reason") or "")
+            if tail[2] == "undo":
+                action_id = str(body.get("action_id") or "")
+                return {"action": queue.undo(action_id, by=HUMAN, reason=reason)}
+            decide = {"keep": queue.keep, "drop": queue.drop}.get(tail[2])
+            if decide is not None:
+                target, rule = str(body.get("id") or ""), str(body.get("rule") or "")
+                return {"action": decide(target, by=HUMAN, rule=rule, reason=reason)}
+        raise NotFoundError(f"unknown lessons route: {method} /{'/'.join(tail)}")
 
     def _handle_tickets(
         self,

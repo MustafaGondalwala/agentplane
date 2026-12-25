@@ -7,7 +7,7 @@ import { PageHeader } from "./components/PageHeader";
 import { ErrorState } from "./components/states";
 import { GatesPage } from "./pages/GatesPage";
 import { HomePage } from "./pages/HomePage";
-import { KnowledgePage } from "./pages/KnowledgePage";
+import { LessonsPage } from "./pages/LessonsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
@@ -51,7 +51,7 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
   if (section === "tickets") return <TasksPage tab="problems" />;
-  if (section === "knowledge") return <KnowledgePage />;
+  if (section === "knowledge") return <LessonsPage />;
   if (section === "search") return <SearchPage />;
   if (section === "agents") return <AgentsPage />;
   return (
