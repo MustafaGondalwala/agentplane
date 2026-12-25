@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["LIMIT", "render"]
+__all__ = ["LIMIT", "render", "render_git"]
 
 LIMIT = 4000
 _NEXT = {
@@ -120,6 +120,10 @@ def _work(data: Mapping[str, Any]) -> list[str]:
         out.append(f"  uncommitted files in {where}: {len(files)} {names}{more}".rstrip())
     count = git["unpushed"]
     out.append(f"  commits on no remote: {'unknown' if count is None else count}")
+    if files or count:
+        out.append("  WORK AT RISK: not safe to hand over until it is committed and pushed")
+    elif files is None:
+        out.append("  work at risk: unknown, do not treat it as safe")
     return out
 
 
@@ -194,3 +198,23 @@ def render(data: Mapping[str, Any]) -> str:
     room = LIMIT - used - len("Goal: \n")
     goal = [f"Goal: {_quoted(data['task']['description'], room - 2)}"] if room > 40 else []
     return "\n".join([*fixed[:3], *goal, *fixed[3:], *kept])[:LIMIT]
+
+
+def render_git(folders: Sequence[Mapping[str, Any]]) -> str:
+    """One block per work tree for ``agentplane git``."""
+    if not folders:
+        return "Nothing to show: no git here, or no commit yet."
+    out = []
+    for facts in folders:
+        who = ", ".join(facts["agents"]) or "no agent"
+        out.append(f"{_quoted(facts['folder'], 200)} ({who}) on {_known(facts['branch'])}")
+        count = facts["unpushed"]
+        only_here = "no remote" if count is None else f"{count} (as of the last fetch or push)"
+        out.append(
+            f"  changed: {len(facts['changed'])}, new: {len(facts['new'])}, "
+            f"commits only on this machine: {only_here}"
+        )
+        if facts["unknown"]:
+            out.append(f"  unknown: {facts['unknown']}")
+        out.append(f"  read at {facts['read_at']}")
+    return "\n".join(out)

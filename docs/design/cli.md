@@ -43,6 +43,7 @@ This table is the design. The parser does not yet implement all of it: `task gat
 | `agentplane ask` | Ask or order another agent. Sender and recipient must be registered ids, `human`, or the master address | F4 |
 | `agentplane reply` | Reply in a thread: `--thread` (or `--id`), `--status` and `--body` required; `working` needs `--eta` in minutes (`5` or `5m`) | F4 |
 | `agentplane thread show \| list \| close \| extend` | Thread lifecycle; `extend` is master or human only after the 20-round stop | F4 |
+| `agentplane git` | Show each work tree with its agents: changed files, new files and commits only on this machine, or why that is unknown. Read only; it starts no filter or file watcher of the project. The same reading runs at hand-in, reassignment, a passing code review and when a chat ends, and tells the master once per change what is at risk | F6 |
 | `agentplane status` | Declared status (`idle`, `busy`, `blocked`) and observed activity | F6, ADR-0004 |
 | `agentplane ticket list \| show \| concerns \| raise-concern \| accept-concern \| decline-concern \| report \| triage \| assign \| start \| eta \| fixed \| verify \| close \| reject \| duplicate \| promote` | QA-gated tickets. `report` and `accept-concern` are open to agents with role `qa`, masters, the `qa_agent` and the human | F7, F8 |
 | `agentplane goal create \| list` | Goals that tasks join with `task create --goal`. `create` takes `--title`, `--description`, `--priority`, `--accept` (repeatable) and `--parent`; `list` takes `--status` and shows task progress | F9 |

@@ -15,6 +15,7 @@ __all__ = [
     "event_stats",
     "get_cursor",
     "insert_event",
+    "latest_payload",
     "latest_seq",
     "list_after_seq",
     "poll_events",
@@ -191,6 +192,17 @@ def latest_block_reasons(conn: sqlite3.Connection, task_ids: list[str]) -> dict[
             payload = {}
         reasons[str(row["task_id"])] = str(payload.get("reason") or "")
     return reasons
+
+
+def latest_payload(
+    conn: sqlite3.Connection, *, kind: str, from_agent: str
+) -> dict[str, Any] | None:
+    """The payload of the newest event of ``kind`` from ``from_agent``."""
+    row = conn.execute(
+        "SELECT payload_json FROM events WHERE kind = ? AND from_agent = ? ORDER BY seq DESC",
+        (kind, from_agent),
+    ).fetchone()
+    return _payload_or_none(row["payload_json"]) if row else None
 
 
 def previous_work(

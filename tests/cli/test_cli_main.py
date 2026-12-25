@@ -804,6 +804,7 @@ _SUBCOMMANDS: list[list[str]] = [
     ["sync"],
     ["listen"],
     ["status"],
+    ["git"],
     ["ask", "--to", "a", "--question", "q"],
     ["reply", "--thread", "t", "--status", "answered", "--body", "b"],
     ["thread", "list"],

@@ -44,7 +44,7 @@ from agentplane.domain.workflow import (
     TASK_STATES,
     evidence_refusal,
 )
-from agentplane.services import bus, signoff, talk, tickets, work_size
+from agentplane.services import bus, git_coordination, signoff, talk, tickets, work_size
 from agentplane.services.clock import Clock, iso, new_id, parse_iso, utc_now
 from agentplane.services.lessons_shown import lesson_lines
 from agentplane.services.ports import KnowledgeSink
@@ -771,7 +771,15 @@ class WorkflowEngine:
             updated = repo.get_task(conn, task_id)
             if updated is None:
                 raise KeyError(f"unknown task: {task_id}")
-            return updated
+        if old_work is not None:
+            git_coordination.look(
+                self.state_dir,
+                str(old_assignee),
+                moment="at reassignment",
+                task_id=task_id,
+                clock=self._clock,
+            )
+        return updated
 
     def acquire_lease(self, task_id: str, owner: str, *, ttl_sec: int = 1800) -> dict[str, Any]:
         now_dt = self._clock()
@@ -1425,6 +1433,14 @@ class WorkflowEngine:
             files=changed_files or [],
             clock=self._clock,
         )
+        git_coordination.look(
+            self.state_dir,
+            author,
+            moment="at hand-in",
+            task_id=task_id,
+            folder=checked,
+            clock=self._clock,
+        )
         return result
 
     def submit_review(
@@ -1606,6 +1622,14 @@ class WorkflowEngine:
             done=f"{kind} {verdict}: {summary}",
             clock=self._clock,
         )
+        if kind == "code_review" and verdict == "pass" and task["assignee"]:
+            git_coordination.look(
+                self.state_dir,
+                str(task["assignee"]),
+                moment="before the test",
+                task_id=task_id,
+                clock=self._clock,
+            )
         # Outside the transaction: the store opens its own.
         if prepared:
             result.update(self._propose_lesson(*prepared))
