@@ -3,15 +3,16 @@ import { loadProject, loadProjects } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
 import { AgentsPage } from "./pages/AgentsPage";
+import { PageHeader } from "./components/PageHeader";
 import { ErrorState } from "./components/states";
-import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
 import { HomePage } from "./pages/HomePage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
-import { TicketPage, TicketsPage } from "./pages/TicketsPage";
+import { TasksPage } from "./pages/TasksPage";
+import { TicketPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
 
 export const PAGE_TITLES: Record<string, string> = {
@@ -37,8 +38,7 @@ function NotFound() {
       namePending={false}
       projects={[]}
     >
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </AppShell>
   );
 }
@@ -46,18 +46,17 @@ function NotFound() {
 function ProjectSection({ section, detail }: { section: string; detail: string }) {
   if (section === "gates") return <GatesPage />;
   if (section === "tasks" && detail) return <TaskPage taskId={detail} />;
-  if (section === "tasks") return <BoardPage />;
+  if (section === "tasks") return <TasksPage />;
   if (section === "talk" && detail) return <ThreadPage threadId={detail} />;
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
-  if (section === "tickets") return <TicketsPage />;
+  if (section === "tickets") return <TasksPage tab="problems" />;
   if (section === "knowledge") return <KnowledgePage />;
   if (section === "search") return <SearchPage />;
   if (section === "agents") return <AgentsPage />;
   return (
     <>
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </>
   );
 }
@@ -86,9 +85,9 @@ function ProjectFrame({
       projects={(list.data ?? []).map((item) => ({ id: item.id, name: item.name }))}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <ProjectProvider id={projectId} name={project.data?.name ?? projectId}>

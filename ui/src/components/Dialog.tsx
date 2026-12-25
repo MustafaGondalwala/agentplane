@@ -26,11 +26,16 @@ export function Dialog({
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const [text, setText] = useState("");
   const noteMissing = note === "required" && text.trim().length === 0;
 
   useEffect(() => {
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
+    return () => {
+      openerRef.current?.focus();
+    };
   }, []);
 
   function onKeyDown(event: KeyboardEvent) {

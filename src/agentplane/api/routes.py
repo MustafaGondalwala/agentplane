@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
     SchemaNewerError,
+    SchemaOlderError,
     UpgradeFailedError,
 )
 from agentplane.api.goal_body import goal_arguments, goal_status
@@ -36,7 +38,7 @@ from agentplane.cli.project import (
 )
 from agentplane.domain.protected import BUILT_IN_KINDS
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, monitor, roster, usage
+from agentplane.services import attachments, bus, controller, monitor, roster, usage
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack as context_pack
@@ -61,7 +63,7 @@ from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -90,6 +92,8 @@ def _translate_service_error(exc: Exception) -> ApiError:
         return exc
     if isinstance(exc, NewerDatabaseError):
         return SchemaNewerError(str(exc), details={"found": exc.found, "program": exc.program})
+    if isinstance(exc, OlderDatabaseError):
+        return SchemaOlderError(str(exc), details={"found": exc.found, "program": exc.program})
     if isinstance(exc, MigrationCopyError):
         return UpgradeFailedError(str(exc))
     if isinstance(exc, KeyError):
@@ -206,6 +210,8 @@ class ApiRouter:
                         "project": None,
                         "attention": overview["attention"],
                         "in_progress": overview["in_progress"],
+                        "stuck": overview["stuck"],
+                        "not_started": overview["not_started"],
                         "coordination": overview["coordination"],
                         "as_of": overview["as_of"],
                     },
@@ -840,6 +846,8 @@ class ApiRouter:
             task = self._with_listener_note(svc.state_dir, svc.get_task(tail[1]))
             task["usage"] = usage.for_task(svc.state_dir, tail[1], clock=self._clock)
             return {"task": task}
+        if len(tail) >= 3 and tail[2] == "files":
+            return _handle_files(svc.state_dir, method, tail, body, auth, self._clock)
         if len(tail) >= 3 and tail[2] == "pulls":
             return self._handle_pulls(
                 PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
@@ -1034,6 +1042,46 @@ def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
         claimed.append(parts[4])
     if any(str(value or "").strip() == HUMAN for value in claimed):
         raise ForbiddenError("only a dashboard session may act as 'human'")
+
+
+def _decoded(value: object) -> bytes:
+    try:
+        return base64.b64decode(str(value or ""), validate=True)
+    except ValueError as exc:
+        raise ValueError("content_base64 is not base64") from exc
+
+
+def _handle_files(
+    state_dir: Path,
+    method: str,
+    tail: list[str],
+    body: dict[str, Any],
+    auth: str | None,
+    clock: Clock,
+) -> dict[str, Any]:
+    """The files and links of one task; a file goes out as data, never as a page."""
+    task_id = tail[1]
+    if method == "GET" and len(tail) == 3:
+        return attachments.list_files(state_dir, task_id)
+    if method == "GET" and len(tail) == 4:
+        return {"file": attachments.read_file(state_dir, task_id, tail[3])}
+    if method == "POST" and len(tail) == 3:
+        author = _caller(body, "author", auth)
+        name = str(body.get("name") or "")
+        data = _decoded(body.get("content_base64"))
+        if body.get("url"):
+            link = attachments.attach_link(
+                state_dir,
+                task_id,
+                str(body["url"]),
+                str(body.get("title") or ""),
+                by=author,
+                snapshot=(name, data) if name else None,
+                clock=clock,
+            )
+            return {"link": link}
+        return {"file": attachments.attach_file(state_dir, task_id, name, data)}
+    raise NotFoundError(f"unknown files route: {method} /{'/'.join(tail)}")
 
 
 def _callers(tail: list[str], body: Mapping[str, Any]) -> set[str]:

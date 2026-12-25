@@ -307,7 +307,7 @@ export function AgentsPage() {
       <AgentsView
         phase={read.phase}
         model={read.data}
-        tasks={tasks.data}
+        tasks={tasks.data?.tasks ?? null}
         error={read.error}
         onRetry={read.retry}
         onAction={act}

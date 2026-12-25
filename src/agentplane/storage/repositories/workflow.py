@@ -755,7 +755,7 @@ def ready_for_review_seq(conn: sqlite3.Connection, task_id: str) -> int:
 
 def latest_ready_for_review(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT summary, payload_json FROM events "
+        "SELECT ts, from_agent, summary, payload_json FROM events "
         "WHERE task_id = ? AND kind = 'task.ready_for_review' ORDER BY seq DESC LIMIT 1",
         (task_id,),
     ).fetchone()

@@ -522,3 +522,9 @@ def test_daemon_keeps_closing_knowledge_reports(tmp_path: Path, close: str) -> N
 
     assert [row["record_id"] for row in store.needs_review_queue()] == ["gotcha-v1"]
     assert "The daemon keeps reports" in store.candidates_path.read_text(encoding="utf-8")
+
+
+def test_build_daemon_does_not_notify_for_a_scratch_config(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    runtime = build_daemon(port=0, config_path=cfg, interval_s=60.0)
+    assert runtime.scheduler._desktop_notify is None
