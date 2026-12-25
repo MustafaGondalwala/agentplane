@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from agentplane.domain.gates import (
+    NON_BUILDING_ROLES,
     heading_slugs,
     render_plan_markdown,
     render_review_markdown,
@@ -785,7 +786,7 @@ class WorkflowEngine:
             executor_paths=paths,
             open_plans=open_plans,
             joined_entries=_joined_entries(root, files_to_touch),
-            code_task=known is not None and known["role"] == "coding",
+            code_task=known is not None and known["role"] not in NON_BUILDING_ROLES,
             **anchors,
         )
         lessons = lesson_lines(
@@ -1247,6 +1248,15 @@ class WorkflowEngine:
                 raise ValueError(
                     f"cannot submit work in state {task['state']!r}; "
                     "task must be 'in_progress' (Gate 1 approved)"
+                )
+            # A task that was handed in before and is in progress again was sent back.
+            earlier = repo.latest_ready_for_review(conn, task_id)
+            if earlier and commit and _loads_dict(earlier["payload_json"]).get("commit") == commit:
+                raise ValueError(
+                    "work refused: it was sent back and there is no new commit "
+                    f"since {commit[:7]}. "
+                    "next: commit the fix, then run submit-work again; if nothing needs to "
+                    "change, make an empty commit that says why (git commit --allow-empty)"
                 )
             approved = [p for p in repo.plans_for_task(conn, task_id) if p["status"] == "approved"]
             if approved:
