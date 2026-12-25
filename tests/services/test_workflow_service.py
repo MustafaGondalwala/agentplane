@@ -1307,3 +1307,61 @@ def test_submitted_work_and_verdicts_leave_a_handover(tmp_path: Path) -> None:
     assert by_agent["ap-core"].summary == f"{tid}: built it"
     assert by_agent["ap-core"].next == ("Write the guide",)
     assert by_agent["ap-architect"].summary == f"{tid}: code_review pass: ok"
+
+
+def _waiting(wf: WorkflowEngine) -> tuple[str, str]:
+    """A task whose first plan waits at Gate 1: the task and the gate."""
+    tid = str(wf.create_task("Task", "Desc")["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    gate = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())["gate"]
+    return tid, str(gate["gate_id"])
+
+
+def test_a_second_plan_replaces_the_one_that_waits(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid, old = _waiting(wf)
+    fixed = {**_valid_plan_kwargs(), "files_to_touch": ["src/y.py"]}
+    new = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **fixed)
+    assert new["task"]["state"] == "plan_review"
+    assert [g["gate_id"] for g in wf.pending_gates()] == [new["gate"]["gate_id"]]
+    assert [p["status"] for p in wf.get_task(tid)["plans"]] == ["replaced", "pending_approval"]
+    with pytest.raises(ValueError, match="already decided: replaced"):
+        wf.decide_gate(old, decision="approved")
+    done = wf.decide_gate(new["gate"]["gate_id"], decision="approved")["task"]
+    assert done["owned_paths"] == ["src/y.py"]
+
+
+def test_a_refused_second_plan_keeps_the_waiting_one(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    _register(tmp_path, "ap-other")
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid, gate = _waiting(wf)
+    docs = {**_valid_plan_kwargs(), "files_to_touch": ["changes/x.md"]}
+    refused = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **docs)
+    assert refused["gate"] is None
+    assert refused["task"]["state"] == "plan_review"
+    with pytest.raises(ValueError, match="cannot submit plan"):
+        wf.submit_plan(tid, "ap-other", parts=plain_parts(), **_valid_plan_kwargs())
+    assert [g["gate_id"] for g in wf.pending_gates()] == [gate]
+    assert wf.get_task(tid)["plans"][0]["status"] == "pending_approval"
+
+
+def test_a_tester_fail_sends_the_result_back_from_gate_2(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path, clock=Clock())
+    tid = _in_review(wf, reviewer="ap-architect", qa_agent="ap-qa")
+    _review(wf, tid, "ap-architect", "code_review")
+    gate = _review(wf, tid, "ap-qa", "qa_test")["gate"]["gate_id"]
+    with pytest.raises(ValueError, match="cannot submit review"):
+        _review(wf, tid, "ap-qa", "qa_test")
+    with pytest.raises(ValueError, match="cannot submit review"):
+        wf.submit_review(tid, "ap-architect", kind="code_review", verdict="fail", summary="no")
+
+    back = wf.submit_review(tid, "ap-qa", kind="qa_test", verdict="fail", summary="it crashes")
+
+    assert back["task"]["state"] == "in_progress"
+    assert wf.pending_gates() == []
+    closed = next(g for g in wf.get_task(tid)["gates"] if g["gate_id"] == gate)
+    assert closed["status"] == "changes_requested"
+    assert closed["decision_note"] == "QA fail by ap-qa: it crashes"
