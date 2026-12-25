@@ -258,6 +258,7 @@ export function normalizeJoin(body: unknown): JoinView {
     agent_id: str(row.agent_id),
     module: strOrNull(row.module),
     prompt: str(row.prompt),
+    warning: strOrNull(row.warning),
     context: {
       text: str(context.text),
       tokens: numOrNull(context.tokens) ?? 0,
