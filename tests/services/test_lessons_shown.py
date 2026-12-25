@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.services import lessons_shown
 from agentplane.services.lessons_shown import lesson_lines
 
 PLAN: list[Any] = ["Retry the upload", [{"do": "add exponential backoff"}]]
@@ -62,4 +63,29 @@ def test_a_bank_that_cannot_be_read_shows_nothing(tmp_path: Path) -> None:
     _bank(tmp_path, json.dumps(_entry("know_1")), "<<<<<<< HEAD")
     assert lesson_lines(tmp_path, ["app.py"], PLAN) == []
     (tmp_path / ".agentplane" / "knowledge" / "entries.jsonl").write_bytes(b"\xff\xfe")
+    assert lesson_lines(tmp_path, ["app.py"], PLAN) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "shown"),
+    [
+        ({"evidence": ["app.py:1"]}, 1),  # the older shape, still a readable citation
+        ({"evidence": [{}]}, 0),
+        ({"evidence": 5}, 0),
+        ({"title": None}, 0),
+    ],
+)
+def test_an_odd_entry_never_raises(tmp_path: Path, changes: dict[str, Any], shown: int) -> None:
+    _bank(tmp_path, json.dumps(_entry("know_1", **changes)))
+    assert len(lesson_lines(tmp_path, ["app.py"], PLAN)) == shown
+
+
+def test_an_error_while_matching_gives_no_lessons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise TypeError("odd")
+
+    _bank(tmp_path, json.dumps(_entry("know_1")))
+    monkeypatch.setattr(lessons_shown, "match", broken)
     assert lesson_lines(tmp_path, ["app.py"], PLAN) == []

@@ -44,13 +44,21 @@ def match(
     said = _words(text)
     found: list[tuple[int, str, Mapping[str, Any]]] = []
     for lesson, own in zip(kept, words, strict=True):
-        if planned.isdisjoint(_path(row["path"]) for row in lesson.get("evidence") or []):
+        if planned.isdisjoint(_cited(lesson.get("evidence"))):
             continue
         shared = [word for word in own & said if sum(word in other for other in words) <= most]
         if len(shared) >= _SHARED_NEEDED:
             found.append((len(shared), str(lesson.get("at", "")), lesson))
     found.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [lesson for _, _, lesson in found[:MAX_SHOWN]]
+
+
+def _cited(evidence: object) -> set[str]:
+    """The files the evidence names; what cannot be read names none."""
+    if not isinstance(evidence, list):
+        return set()
+    paths = (row.get("path") for row in evidence if isinstance(row, Mapping))
+    return {_path(path) for path in paths if isinstance(path, str)}
 
 
 def _words(text: str) -> set[str]:

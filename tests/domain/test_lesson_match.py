@@ -37,6 +37,11 @@ def test_a_planned_file_and_two_shared_words_match() -> None:
         (["app.py"], PLAN, {"status": "superseded"}),
         (["app.py"], PLAN, {"status": "needs_review"}),
         (["app.py"], PLAN, {"evidence": []}),
+        (["app.py"], PLAN, {"evidence": ["app.py:1"]}),
+        (["app.py"], PLAN, {"evidence": [{}]}),
+        (["app.py"], PLAN, {"evidence": [{"path": 5}]}),
+        (["app.py"], PLAN, {"evidence": 5}),
+        (["app.py"], PLAN, {"title": None}),
     ],
 )
 def test_no_match(files: list[str], text: str, changes: dict[str, Any]) -> None:

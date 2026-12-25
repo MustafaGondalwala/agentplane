@@ -7,7 +7,6 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentplane.domain.knowledge import KnowledgeError
 from agentplane.domain.lesson_match import match
 from agentplane.domain.talk import HUMAN
 from agentplane.services.knowledge import read_bank
@@ -28,11 +27,11 @@ def lesson_lines(root: Path, files: Sequence[str], plan_text: object) -> list[st
     """
     try:
         entries = read_bank(root, limit=_ALL)["entries"]
-    except (KnowledgeError, OSError, ValueError) as exc:
+        text = " ".join(_strings(plan_text))
+        return [_line(lesson) for lesson in match(files, text, entries)]
+    except Exception as exc:  # noqa: BLE001  # an odd line must not stop every plan
         _log.warning("no lessons shown, the bank under %s is unreadable: %s", root, exc)
         return []
-    text = " ".join(_strings(plan_text))
-    return [_line(lesson) for lesson in match(files, text, entries)]
 
 
 def _strings(value: object) -> Iterator[str]:
