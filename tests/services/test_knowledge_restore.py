@@ -39,6 +39,7 @@ def _setup(tmp_path: Path) -> tuple[Path, KnowledgeStore, str]:
                 now=NOW,
             )
         settings.set_setting(conn, "knowledge_agent", "curator", now=NOW)
+        settings.set_setting(conn, "knowledge.master_lessons", "on", now=NOW)
     store = KnowledgeStore(state / "knowledge", state)
     entry = store.append_entry(
         {

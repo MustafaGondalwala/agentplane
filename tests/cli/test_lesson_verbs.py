@@ -14,7 +14,7 @@ from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents
+from agentplane.storage.repositories import agents, settings
 
 
 def test_the_commands_keep_list_and_undo(
@@ -37,6 +37,9 @@ def test_the_commands_keep_list_and_undo(
             owned_paths=[],
             metadata={},
             now="2026-12-24T00:00:00+00:00",
+        )
+        settings.set_setting(
+            conn, "knowledge.master_lessons", "on", now="2026-12-24T00:00:00+00:00"
         )
     config = tmp_path / "config.toml"
     add_project(repo, project_id="demo", config_path=config)
