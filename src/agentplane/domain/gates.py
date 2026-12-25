@@ -33,6 +33,21 @@ PLAIN_PARTS: tuple[tuple[str, str], ...] = (
     ("proof", "how we prove it"),
     ("not_included", "what is not included"),
 )
+# The words still to be written in the submit-plan command, as printed and as the
+# start-task skill shows it.
+_UNFILLED = (
+    "<for you>",
+    "<notice>",
+    "<risk and undo>",
+    "<proof>",
+    "<not included>",
+    "<what changes for you>",
+    "<what you will notice>",
+    "<the risk and how to undo it>",
+    "<how we prove it>",
+    "<what is not included>",
+    "<risk, and how to undo it>",
+)
 # How the warning about a file of another open plan begins.
 SHARED_FILES = "also in the open plan of"
 _HOW_RANGE = re.compile(r"^(?P<path>.+?):(?P<start>[1-9]\d*)-(?P<end>[1-9]\d*)$")
@@ -379,6 +394,13 @@ def _symbols_for_file(symbols: Sequence[Mapping[str, Any]], file_name: str) -> s
     return names
 
 
+def _is_written(value: object) -> bool:
+    """A sentence someone wrote: text, not blank, no word of the template left in it."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not any(word in value for word in _UNFILLED)
+
+
 def validate_plan(
     plan: Mapping[str, Any],
     *,
@@ -427,12 +449,13 @@ def validate_plan(
     raw_parts = plan.get("parts")
     parts: Mapping[str, Any] = raw_parts if isinstance(raw_parts, Mapping) else {}
     for key, label in PLAIN_PARTS:
-        if str(parts.get(key) or "").strip():
+        if _is_written(parts.get(key)):
             checks_passed += 1
         else:
             errors.append(f"plan part missing: {key} ({label}); give one plain sentence for it")
 
-    if _as_nonempty_items(plan.get("risks")):
+    risks = plan.get("risks")
+    if isinstance(risks, list) and risks and all(_is_written(risk) for risk in risks):
         checks_passed += 1
     else:
         errors.append("risks must name at least one risk; risk_and_undo says how to undo it")

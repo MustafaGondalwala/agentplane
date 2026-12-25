@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 from tests.plan_parts import plain_parts
 
+from agentplane.cli.next_step import plan_command
 from agentplane.domain.gates import (
     _matches_any_glob,
     _paths_overlap,
@@ -523,3 +527,41 @@ def test_rendered_plan_shows_the_five_parts_before_the_summary() -> None:
     assert positions == sorted(positions)
     assert text.index("## What is not included") < text.index("## Summary")
     assert "Validation:** PASS (13/13 checks)" in text
+
+
+def test_the_printed_template_pasted_as_it_is_is_refused() -> None:
+    parts = {
+        "for_you": "<for you>",
+        "notice": "<notice>",
+        "risk_and_undo": "<risk and undo>",
+        "proof": "<proof>",
+        "not_included": "<not included>",
+    }
+    result = validate_plan(_plan(parts=parts, risks=["<risk and undo>"]))
+    assert not result["valid"]
+    for key in parts:
+        assert any(f"plan part missing: {key} " in error for error in result["errors"])
+    assert any(error.startswith("risks must name") for error in result["errors"])
+
+
+@pytest.mark.parametrize("value", [{"a": 1}, ["a sentence"], 7, True, None, "   "])
+def test_a_part_or_risk_that_is_not_text_is_refused(value: object) -> None:
+    part = validate_plan(_plan(parts={**plain_parts(), "notice": value}))
+    assert not part["valid"]
+    assert any("plan part missing: notice " in error for error in part["errors"])
+    assert not validate_plan(_plan(risks=["a real risk; revert", value]))["valid"]
+
+
+def test_every_template_of_the_submit_command_is_refused() -> None:
+    skill = Path("src/agentplane/skills/start-task/SKILL.md").read_text(encoding="utf-8")
+    for text in (plan_command("dev", "task_1"), skill):
+        parts = json.loads(re.findall(r"--parts-json '([^']*)'", text)[0])
+        risks = json.loads(re.findall(r"--risks-json '([^']*)'", text)[0])
+        errors = validate_plan(_plan(parts=parts, risks=risks))["errors"]
+        assert sum(error.startswith("plan part missing") for error in errors) == 5
+        assert any(error.startswith("risks must name") for error in errors)
+
+
+def test_a_less_than_sign_in_a_real_sentence_passes() -> None:
+    text = "Waits under <5 seconds> stay hidden; a < b is unchanged."
+    assert validate_plan(_plan(parts={**plain_parts(), "notice": text}, risks=[text]))["valid"]
