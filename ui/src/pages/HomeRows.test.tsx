@@ -77,6 +77,30 @@ describe("Home rows", () => {
     expect(view.querySelector("[aria-labelledby=attention-heading]")).toBeNull();
   });
 
+  it("says the limit of the master permission only while it is on", () => {
+    const project = (level: string) => [{ ...projects[0], master_permission: level }];
+    const on = show({ projects: project("approve"), attention: [] });
+    const off = show({ projects: project("off"), attention: [] });
+
+    expect(on.querySelector(".home-limit")!.textContent).toContain("could switch this on without you");
+    expect(on.querySelector("details .home-limit")).toBeNull();
+    expect(off.querySelector(".home-limit")).toBeNull();
+  });
+
+  it("names the projects with no search index in one sentence", () => {
+    const view = show({
+      projects: [
+        { ...projects[0], indexed: false },
+        { id: "two", name: "Two", open_tasks: 1, has_master: true, indexed: true },
+      ],
+      attention: [],
+    });
+
+    expect(view.querySelector(".home-index")!.textContent).toBe(
+      "No search index yet for Demo: run agentplane index in its folder, so agents find code faster.",
+    );
+  });
+
   it("still shows the rows of a daemon that sends no new fields", () => {
     const view = show({ projects: [{ id: "demo", name: "Demo" }], attention: [gate("Plain", 2, {})] });
 

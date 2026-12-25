@@ -3,7 +3,7 @@ import { grantMaster, loadHome } from "../api/client";
 import type { AttentionItem, HomeModel, LoadPhase, ProjectSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { AppShell } from "../components/AppShell";
-import { FirstRun, NotStarted, StuckList, Summary, WaitingRow, waitingItems } from "../components/HomeRows";
+import { FirstRun, NoIndex, NotStarted, StuckList, Summary, WaitingRow, waitingItems } from "../components/HomeRows";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { formatTime, projectHref } from "../format";
@@ -140,6 +140,7 @@ export function HomeView({
           <MasterPermissions projects={projects} onDone={onRetry} />
           <StuckList items={model.stuck ?? []} projects={projects} now={now} />
           <NotStarted items={model.not_started ?? []} projects={projects} />
+          <NoIndex projects={projects} />
           <details class="home-fold">
             <summary>Projects and daemon</summary>
           <section aria-labelledby="progress-heading">

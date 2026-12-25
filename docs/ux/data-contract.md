@@ -78,7 +78,7 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 - `projects[]`: `{id, name, repo_label, open_tasks, pending_gates, agents_active, agents_total, listeners_up, listeners_total, last_activity_at}`; a project with no database has nulls; a project whose database cannot be read has readable false and nulls, and Home says it could not be read.
 - Served by `GET /v1/projects`, which also returns `attention[]` (the waiting gates, as `HomeAttention` items), `in_progress[]` (`{id, project, title, link}` for each task in progress, linking to its task page), `coordination` and `as_of`.
 - A gate item in `attention[]` also carries `task_title`, `what` (`plan` or `result`), `from` (who the task is with) and `size` (`Small`, `Big`, or null without a plan).
-- `stuck[]` (`{id, project, title, why, since, link}`): open tasks that do not wait for the human and have not changed for 3 days, oldest first. `not_started[]` (`{id, project, title, link}`): new tasks with no owner. Each project says `has_master`.
+- `stuck[]` (`{id, project, title, why, since, link}`): open tasks that do not wait for the human and have not changed for 3 days, oldest first. `not_started[]` (`{id, project, title, link}`): new tasks with no owner. Each project says `has_master`, and `indexed` (whether it has a search index); Home names the projects with none in one sentence.
 - Refresh: any event in that project (coalesced per project).
 
 **`CoordinationSummary`**: `agents_active, tickets_open, threads_open` across projects.

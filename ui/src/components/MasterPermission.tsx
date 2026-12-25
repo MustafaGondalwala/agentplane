@@ -37,7 +37,7 @@ function Line({ project, onDone }: { project: ProjectSummary; onDone: () => void
       <span>{sentence(level, project.name)}</span>{" "}
       {level === "off" ? (
         <>
-          {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
+            {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
         </>
       ) : (
         button("Switch off", "off")
@@ -53,6 +53,7 @@ export function MasterPermissions({ projects, onDone }: { projects: ProjectSumma
   if (known.length === 0) return null;
   const on = known.filter((project) => project.master_permission !== "off").length;
   return (
+    <>
     <details class="home-fold">
       <summary id="permission-heading">
         Master permission: {on === 0 ? "off" : `on in ${on} of ${known.length} projects`}
@@ -65,5 +66,12 @@ export function MasterPermissions({ projects, onDone }: { projects: ProjectSumma
         ))}
       </ul>
     </details>
+    {on > 0 ? (
+      <p class="home-limit">
+        A program running as you on this computer could switch this on without you, so switch it off if you see a
+        decision by the master that you did not expect.
+      </p>
+    ) : null}
+    </>
   );
 }

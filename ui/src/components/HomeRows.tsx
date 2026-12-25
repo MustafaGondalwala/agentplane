@@ -139,6 +139,18 @@ export function NotStarted({ items, projects }: { items: InProgressItem[]; proje
   );
 }
 
+/** One sentence for the projects whose code has no search index. */
+export function NoIndex({ projects }: { projects: ProjectSummary[] }) {
+  const without = projects.filter((project) => project.indexed === false).map((project) => project.name);
+  if (without.length === 0) return null;
+  return (
+    <p class="home-index">
+      No search index yet for {without.join(", ")}: run <code>agentplane index</code> in{" "}
+      {without.length === 1 ? "its" : "each"} folder, so agents find code faster.
+    </p>
+  );
+}
+
 const JOIN_MASTER = "agentplane join --role master";
 
 export function FirstRun() {

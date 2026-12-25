@@ -108,3 +108,11 @@ def test_stuck_is_open_quiet_work_that_does_not_wait_for_the_human(tmp_path: Pat
     }
     assert [item["title"] for item in home["not_started"]] == ["Free"]
     assert home["projects"][0]["has_master"] is False
+
+
+def test_a_project_says_whether_it_has_a_search_index(tmp_path: Path) -> None:
+    _task(tmp_path, "Any", stage="in_progress")
+
+    assert _home(tmp_path, days=1)["projects"][0]["indexed"] is False
+    (tmp_path / "index.db").write_bytes(b"")
+    assert _home(tmp_path, days=1)["projects"][0]["indexed"] is True

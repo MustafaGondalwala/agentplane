@@ -170,3 +170,9 @@ a.home-row-title:focus-visible {
   max-width: var(--content-max, 920px);
   margin: 0 auto;
 }
+
+/* One plain sentence under the permission line, and for a missing index. */
+.home-limit,
+.home-index {
+  color: var(--text-muted);
+}

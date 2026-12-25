@@ -19,6 +19,7 @@ from agentplane.services import monitor, work_size
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
+from agentplane.storage.index_db import index_database_file
 from agentplane.storage.migrations import NewerDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
@@ -221,6 +222,7 @@ def project_overview(
             if t.get("state") == "intake" and not t.get("assignee")
         ],
         "has_master": any(a["tier"] == "master" for a in registered),
+        "indexed": index_database_file(state_dir).is_file(),
         "tickets_open": tickets_open,
         "tickets_deferred": tickets_deferred,
         "threads_open": len(threads),
