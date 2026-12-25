@@ -84,7 +84,7 @@ def test_help_and_the_next_hint_name_the_login_item(
     assert main(["init", "--help"]) == 0
     assert "login item" in " ".join(capsys.readouterr().out.split())
     assert _init(tmp_path) == 1
-    assert "(--autostart adds a login item)" in capsys.readouterr().err
+    assert "(in a terminal, --autostart adds a login item)" in capsys.readouterr().err
     assert _init(tmp_path, "--yes", "--no-autostart") == 0
     assert "modules.proposed.toml" in (tmp_path / "app/.agentplane/.gitignore").read_text()
 
