@@ -22,12 +22,29 @@ export interface AttentionItem {
   agent_id?: string;
   /** With the master permission on: why this gate is still yours. */
   master_refusal?: string;
+  /** On a waiting gate: the task's own title, what is decided, who it is with, how big. */
+  task_title?: string;
+  what?: "plan" | "result";
+  from?: string;
+  size?: "Small" | "Big";
+  /** A final approval that cannot be given yet. */
+  held?: boolean;
+}
+
+/** Open work that does not wait for the human and has not changed for days. */
+export interface StuckItem extends InProgressItem {
+  why: string;
+  since: string;
 }
 
 /** What the human lets the master do with small work. */
 export type MasterPermissionLevel = "off" | "approve" | "approve_and_merge";
 
 export interface ProjectSummary {
+  has_master?: boolean;
+  indexed?: boolean;
+  tickets_open?: number | null;
+  threads_open?: number | null;
   id: string;
   name: string;
   repo_label: string;
@@ -100,6 +117,8 @@ export interface InProgressItem {
 export interface HomeModel {
   attention: AttentionItem[] | null;
   in_progress: InProgressItem[];
+  stuck?: StuckItem[];
+  not_started?: InProgressItem[];
   projects: ProjectSummary[];
   coordination: CoordinationSummary | null;
   daemon: DaemonStatus | null;
@@ -135,6 +154,10 @@ export interface ControllerRow {
   eta: { owed_item_id: string; eta_at: string; late_by_s: number } | null;
   nudge: { last_sent_at: string | null; next_allowed_at: string | null } | null;
   quarantined: boolean;
+  /** working, waiting, not reachable or gone: the one status, from activity. */
+  agent_status?: string;
+  /** When a second chat last took this name, within the last day. */
+  name_clash_at?: string | null;
 }
 
 export interface ControllerSummary {
@@ -362,6 +385,17 @@ export interface TaskCard {
   updated_at: string;
   prev_state: TaskState | null;
   blocked_reason: string | null;
+  for_you?: string;
+  role?: string;
+  size?: "small" | "big" | null;
+  pr?: { number: number; state: string } | null;
+  files?: number;
+}
+
+/** Tasks page list: every open task, and whether finished tasks were cut. */
+export interface TaskList {
+  tasks: TaskCard[];
+  truncated: boolean;
 }
 
 export interface PlanValidation {
@@ -372,14 +406,51 @@ export interface PlanValidation {
   warnings: string[];
 }
 
+export interface PlanParts {
+  for_you: string;
+  notice: string;
+  risk_and_undo: string;
+  proof: string;
+  not_included: string;
+}
+
+export interface WorkSize {
+  size: "small" | "big";
+  reason: string;
+}
+
+export interface ReviewRecord {
+  reviewer: string;
+  kind: string;
+  verdict: string;
+  summary: string;
+  at: string;
+}
+
+export interface EarlierWork {
+  agent: string;
+  folder: string;
+  branch: string;
+  commit: string;
+  uncommitted: string[];
+}
+
 export interface TaskPlan {
   id: string;
   version: string;
   summary: string;
   steps: string[];
   test_plan: string;
+  /** The test plan, one check each. */
+  checks: string[];
   files: string[];
   validation: PlanValidation;
+  status: string;
+  created_at: string;
+  /** The five parts for the human; empty strings for a plan written before them. */
+  parts: PlanParts;
+  /** Lessons the plan was shown, as the check printed them. */
+  lessons: string[];
 }
 
 export interface GateDecisionRecord {
@@ -427,6 +498,33 @@ export interface TaskUsage {
   output: number | null;
 }
 
+export interface HandIn {
+  summary: string;
+  by: string;
+  at: string | null;
+  changed_files: string[];
+  test_summary: string;
+  commit: string;
+}
+
+/** The newest review or test of the handed-in work; an empty verdict means not yet. */
+export interface WorkCheck {
+  verdict: string;
+  by: string;
+  at: string | null;
+  note: string;
+  /** It passed work that changed afterwards. */
+  older: boolean;
+  /** The agent that has to give it; empty when nobody is named. */
+  who: string;
+}
+
+export interface Delivered {
+  hand_in: HandIn | null;
+  review: WorkCheck;
+  test: WorkCheck;
+}
+
 export interface TaskDetail extends ReadMeta {
   usage: TaskUsage | null;
   task: TaskCard;
@@ -437,6 +535,10 @@ export interface TaskDetail extends ReadMeta {
   pending_gates: PendingGate[];
   artifacts: string[];
   history: TimelineEntry[];
+  size: WorkSize | null;
+  reviews: ReviewRecord[];
+  earlier_work: EarlierWork[];
+  delivered: Delivered | null;
 }
 
 export type PrState = "draft" | "ready" | "merged" | "closed";
@@ -519,3 +621,74 @@ export interface KnowledgeModel extends ReadMeta {
 }
 
 export type LoadPhase = "loading" | "error" | "ready";
+
+export interface LessonWaiting {
+  id: string;
+  title: string;
+  summary: string;
+  status: string;
+  author: string;
+  evidence: string[];
+  /** Only the human may decide it: it touches the rules, or the human wrote or kept it. */
+  yours: boolean;
+}
+
+export interface LessonDecision {
+  id: string;
+  action: string;
+  rule: string;
+  reason: string;
+  by: string;
+  at: string;
+  title: string;
+  undone: boolean;
+}
+
+export interface KeptLesson {
+  id: string;
+  title: string;
+  summary: string;
+  modules: string[];
+}
+
+export interface LessonsModel {
+  master: "on" | "off";
+  waiting: LessonWaiting[];
+  done: LessonDecision[];
+  kept: KeptLesson[];
+  drop_rules: string[];
+}
+
+/** The files a project protects: the built-in kinds and the list only the human sets. */
+export interface ProtectedList {
+  built_in: string[];
+  paths: string[];
+}
+
+export interface TaskFile {
+  name: string;
+  size: number;
+  modified: string;
+  kind: "text" | "image" | "other";
+}
+
+export interface TaskLink {
+  url: string;
+  title: string;
+  by: string;
+  at: string;
+  snapshot: string;
+}
+
+export interface TaskFiles {
+  files: TaskFile[];
+  links: TaskLink[];
+}
+
+export interface TaskFilePreview {
+  name: string;
+  kind: TaskFile["kind"];
+  text: string | null;
+  truncated: boolean;
+  base64: string | null;
+}

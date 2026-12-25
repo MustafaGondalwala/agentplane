@@ -33,11 +33,11 @@ function Line({ project, onDone }: { project: ProjectSummary; onDone: () => void
   );
 
   return (
-    <li>
+    <li class="home-permission">
       <span>{sentence(level, project.name)}</span>{" "}
       {level === "off" ? (
         <>
-          {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
+            {button("Let the master approve", "approve")} {button("Approve and merge", "approve_and_merge")}
         </>
       ) : (
         button("Switch off", "off")
@@ -51,15 +51,27 @@ function Line({ project, onDone }: { project: ProjectSummary; onDone: () => void
 export function MasterPermissions({ projects, onDone }: { projects: ProjectSummary[]; onDone: () => void }) {
   const known = projects.filter((project) => project.master_permission);
   if (known.length === 0) return null;
+  const on = known.filter((project) => project.master_permission !== "off").length;
   return (
-    <section aria-labelledby="permission-heading">
-      <h2 id="permission-heading">Master permission</h2>
+    <>
+    <details class="home-fold">
+      <summary id="permission-heading">
+        Master permission: {on === 0 ? "off" : `on in ${on} of ${known.length} projects`}
+        {on === 0 && known.length > 1 ? ` in all ${known.length} projects` : ""}
+      </summary>
       <p>With the permission on, the master approves small work that passes every check. The rest comes to you.</p>
-      <ul class="stack">
+      <ul class="home-list">
         {known.map((project) => (
           <Line key={project.id} project={project} onDone={onDone} />
         ))}
       </ul>
-    </section>
+    </details>
+    {on > 0 ? (
+      <p class="home-limit">
+        A program running as you on this computer could switch this on without you, so switch it off if you see a
+        decision by the master that you did not expect.
+      </p>
+    ) : null}
+    </>
   );
 }

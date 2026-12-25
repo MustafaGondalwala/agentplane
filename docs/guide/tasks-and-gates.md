@@ -11,6 +11,9 @@ the QA verdict on linked pull requests, and Gate 2 is held back with `next:` ins
 linked pull request is a draft, has failing CI, or lacks a current QA pass). Cancelling a task closes any
 pending gates on it, and a gate decision is refused when the task is no longer in that gate's state.
 
+The project rules (`AGENTS.md`, rule 2) let a master with your permission to approve decide both gates
+of small work that passes every check in code, never big work or its own. The program does not yet let it: today only you can.
+
 ## Commands
 
 ```sh
@@ -19,6 +22,10 @@ agentplane task show --id <task_id>
 agentplane task board
 agentplane task pending-gates
 ```
+
+`task list`, like `thread list`, `ticket concerns`, `knowledge queue` and `knowledge log`, prints one
+line for each item and at most 50 of them, and says how many it left out. `--json` prints the whole rows.
+`agent list` shows the agents at work; `agent list --all` shows every agent.
 
 `task board` lists open tasks with the paths they hold; add `--json` for the whole board.
 
@@ -130,7 +137,8 @@ Some changes are not counted against the worker:
 For work committed directly on `main` or `master`, the comparison starts at the recorded commit.
 
 To widen a plan, the assignee runs `submit-plan` again while the task is `in_progress`. This opens a new
-Gate 1. Approval puts the new plan in force; a rejection or a request for changes keeps the earlier one.
+Gate 1. Approval puts the new plan in force, and the files of every approved plan stay allowed; a rejection or
+a request for changes keeps the earlier one.
 
 When a plan names a file that another unfinished task also plans, approved or waiting at Gate 1, the plan
 carries a warning that names that task. It is not refused. You see it on the task page and in the plan file.
@@ -213,6 +221,17 @@ uncommitted files on the `task.reassigned` event without moving or deleting the 
 to them so work can continue where it left off. After more than one change of owner, `handover` shows
 up to three earlier owners that have a folder or a branch, newest first; the `next:` line names the
 newest and says how many more there are.
+
+## Files and research on a task
+
+Every task has a folder, `.agentplane/artifacts/<task>/`, with its plans and verdicts. Add to it with one command:
+
+```
+agentplane --as <id> task attach --id <task> --file notes.md
+agentplane --as <id> task attach --id <task> --link <url> --title "Design" --snapshot design.png
+```
+
+A link gets a dated copy of the snapshot file, so the result stays readable when the page changes. Files stay on this machine and are ignored by git. Nothing is overwritten.
 
 ## When a task waits for a reviewer
 

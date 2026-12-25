@@ -1,19 +1,18 @@
 import { LocationProvider, useLocation } from "preact-iso";
-import { loadProject, loadProjects } from "./api/client";
+import { loadProject, loadProjects, SIGNED_OUT } from "./api/client";
 import { useRead } from "./api/useRead";
 import { AppShell } from "./components/AppShell";
+import { AgentsPage } from "./pages/AgentsPage";
+import { PageHeader } from "./components/PageHeader";
 import { ErrorState } from "./components/states";
-import { BoardPage } from "./pages/BoardPage";
 import { GatesPage } from "./pages/GatesPage";
-import { HealthPage } from "./pages/HealthPage";
 import { HomePage } from "./pages/HomePage";
-import { JoinPage } from "./pages/JoinPage";
-import { KnowledgePage } from "./pages/KnowledgePage";
-import { ListenersPage } from "./pages/ListenersPage";
+import { LessonsPage } from "./pages/LessonsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
 import { TalkPage, ThreadPage } from "./pages/TalkPage";
-import { TicketPage, TicketsPage } from "./pages/TicketsPage";
+import { TasksPage } from "./pages/TasksPage";
+import { TicketPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
 
 export const PAGE_TITLES: Record<string, string> = {
@@ -23,10 +22,11 @@ export const PAGE_TITLES: Record<string, string> = {
   tickets: "Problems",
   knowledge: "Lessons",
   search: "Search",
-  health: "Health",
-  listeners: "Listeners",
-  join: "Join",
+  agents: "Agents",
 };
+
+// Health, Listeners and Join are one page now; their addresses still open it.
+const MERGED: Record<string, string> = { health: "agents", listeners: "agents", join: "agents" };
 
 function NotFound() {
   return (
@@ -38,8 +38,7 @@ function NotFound() {
       namePending={false}
       projects={[]}
     >
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </AppShell>
   );
 }
@@ -47,36 +46,36 @@ function NotFound() {
 function ProjectSection({ section, detail }: { section: string; detail: string }) {
   if (section === "gates") return <GatesPage />;
   if (section === "tasks" && detail) return <TaskPage taskId={detail} />;
-  if (section === "tasks") return <BoardPage />;
+  if (section === "tasks") return <TasksPage />;
   if (section === "talk" && detail) return <ThreadPage threadId={detail} />;
   if (section === "talk") return <TalkPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
-  if (section === "tickets") return <TicketsPage />;
-  if (section === "knowledge") return <KnowledgePage />;
+  if (section === "tickets") return <TasksPage tab="problems" />;
+  if (section === "knowledge") return <LessonsPage />;
   if (section === "search") return <SearchPage />;
-  if (section === "health") return <HealthPage />;
-  if (section === "listeners") return <ListenersPage />;
-  if (section === "join") return <JoinPage />;
+  if (section === "agents") return <AgentsPage />;
   return (
     <>
-      <h1 class="page-title">Page not found</h1>
-      <p>That address is not part of the v0.1 dashboard.</p>
+      <PageHeader title="Page not found" sentence="That address is not part of this dashboard." />
     </>
   );
 }
 
 function ProjectFrame({
   projectId,
-  section,
+  section: address,
   detail,
 }: {
   projectId: string;
   section: string;
   detail: string;
 }) {
+  const section = MERGED[address] ?? address;
   const project = useRead(`project:${projectId}`, () => loadProject(projectId));
   const list = useRead("project-list", () => loadProjects());
   const unknown = project.phase === "error" && (project.status === 404 || project.errorCode === "not_found");
+  // With no answer at all the pages would only repeat the error. Signed out keeps them: their header draws the box.
+  const down = project.phase === "error" && !project.data && project.error !== SIGNED_OUT;
   const page = PAGE_TITLES[section] ?? "Not found";
   return (
     <AppShell
@@ -88,20 +87,33 @@ function ProjectFrame({
       projects={(list.data ?? []).map((item) => ({ id: item.id, name: item.name }))}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <ProjectProvider id={projectId} name={project.data?.name ?? projectId}>
-          {project.phase === "error" ? (
+          {down ? (
             <ErrorState
-              title="Could not load the project name."
+              title="Could not load the project."
               message={project.error}
-              onRetry={project.retry}
+              onRetry={() => {
+                project.retry();
+                list.retry();
+              }}
             />
-          ) : null}
-          <ProjectSection section={section} detail={detail} />
+          ) : (
+            <>
+              {project.phase === "error" ? (
+                <ErrorState
+                  title="Could not load the project name."
+                  message={project.error}
+                  onRetry={project.retry}
+                />
+              ) : null}
+              <ProjectSection section={section} detail={detail} />
+            </>
+          )}
         </ProjectProvider>
       )}
     </AppShell>

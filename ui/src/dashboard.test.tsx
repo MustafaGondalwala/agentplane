@@ -5,31 +5,21 @@ import { ApiClientError, requestJson } from "./api/client";
 import {
   normalizeController,
   normalizeHome,
-  normalizeJoin,
-  normalizeKnowledge,
   normalizeProjectHealth,
   normalizeThreads,
 } from "./api/normalize";
 import { AppShell } from "./components/AppShell";
 import { PrTable } from "./components/PrTable";
-import { mockProjectHealth, mockProjectHealthEmpty } from "./api/mocks/health";
-import { mockKnowledge, mockKnowledgeEmpty } from "./api/mocks/knowledge";
+import { mockProjectHealth } from "./api/mocks/health";
 import { enrichTicketsWithMockFields, mockTickets } from "./api/mocks/tickets";
-import { BoardView } from "./pages/BoardPage";
 import { GatesView } from "./pages/GatesPage";
-import { HealthView } from "./pages/HealthPage";
-import { HomeView } from "./pages/HomePage";
-import { JoinText } from "./pages/JoinPage";
-import { App, PAGE_TITLES } from "./App";
-import { KnowledgeView } from "./pages/KnowledgePage";
-import { ListenersView } from "./pages/ListenersPage";
+import { HomeView, loadMasterDid } from "./pages/HomePage";
+import { App } from "./App";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
 import { TalkView } from "./pages/TalkPage";
-import { TicketsView } from "./pages/TicketsPage";
-import { evidenceLabel, groupEntriesByModule, UNSCOPED_MODULE } from "./model/knowledge";
 import { filterTickets, groupTicketsByModule } from "./model/tickets";
-import type { ControllerRow, HomeModel, PullRequestRecords, TaskCard } from "./api/types";
+import type { HomeModel, PullRequestRecords } from "./api/types";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -44,41 +34,6 @@ function mount(node: VNode): HTMLDivElement {
 
 const noop = () => {};
 const asyncNoop = async () => {};
-
-function card(partial: Partial<TaskCard> & Pick<TaskCard, "task_id" | "state">): TaskCard {
-  return {
-    title: partial.task_id,
-    module: "core",
-    assignee: "ap-core",
-    reviewer: "ap-architect",
-    qa_agent: "ap-qa",
-    next_action: "Continue",
-    updated_at: "2026-12-07T09:00:00Z",
-    prev_state: null,
-    blocked_reason: null,
-    ...partial,
-  };
-}
-
-function row(partial: Partial<ControllerRow> & Pick<ControllerRow, "agent_id">): ControllerRow {
-  return {
-    role: "lead",
-    tier: "worker",
-    listener: { state: "up", since: null },
-    last_activity_at: "2026-12-07T09:00:00Z",
-    current_tool: null,
-    declared_status: "idle",
-    observed_state: "quiet",
-    mismatch_text: null,
-    heavy_job: false,
-    inbox: { count: 0, oldest_at: null },
-    violations: [],
-    eta: null,
-    nudge: null,
-    quarantined: false,
-    ...partial,
-  };
-}
 
 describe("read-model normalisation", () => {
   it("maps daemon listener rows onto declared status, observed activity, and listener up or down", () => {
@@ -224,7 +179,7 @@ describe("dashboard pages", () => {
     expect(home.textContent).toContain("Loading projects…");
     home.innerHTML = "";
     render(<HomeView phase="error" model={null} error="500" onRetry={noop} />, home);
-    expect(home.textContent).toContain("Could not load projects.");
+    expect(home.textContent).toContain("Could not load what waits for you.");
     const emptyHome: HomeModel = {
       attention: [],
       in_progress: [],
@@ -300,21 +255,6 @@ describe("dashboard pages", () => {
     );
     expect(gates.textContent).toContain("Could not load gates.");
 
-    const board = mount(
-      <BoardView projectId="core" projectName="Core" phase="loading" cards={null} error={null} asOf={null} onRetry={noop} />,
-    );
-    expect(board.textContent).toContain("Loading tasks…");
-    render(
-      <BoardView projectId="core" projectName="Core" phase="ready" cards={[]} error={null} asOf={null} onRetry={noop} />,
-      board,
-    );
-    expect(board.textContent).toContain("No tasks yet");
-    render(
-      <BoardView projectId="core" projectName="Core" phase="error" cards={null} error="503" asOf={null} onRetry={noop} />,
-      board,
-    );
-    expect(board.textContent).toContain("Could not load tasks.");
-
     const talk = mount(
       <TalkView
         projectId="core"
@@ -368,289 +308,13 @@ describe("dashboard pages", () => {
       talk,
     );
     expect(talk.textContent).toContain("Could not load threads.");
-
-    const tickets = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="loading"
-        tickets={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="loading"
-        concerns={null}
-        concernsError={null}
-        onRetryConcerns={noop}
-      />,
-    );
-    expect(tickets.textContent).toContain("Loading tickets…");
-    render(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={[]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-      />,
-      tickets,
-    );
-    expect(tickets.textContent).toContain("No tickets");
-    render(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="error"
-        tickets={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="error"
-        concerns={null}
-        concernsError="503"
-        onRetryConcerns={noop}
-      />,
-      tickets,
-    );
-    expect(tickets.textContent).toContain("Could not load tickets.");
-
-    const listeners = mount(
-      <ListenersView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-    );
-    expect(listeners.textContent).toContain("Loading controller state…");
-    render(
-      <ListenersView
-        projectName="Core"
-        phase="ready"
-        model={{
-          as_of: "",
-          seq: 1,
-          project_id: "core",
-          project_name: "Core",
-          rows: [],
-          summary: { violations: 0, quarantined: 0, last_reconcile_at: null, stale: false },
-        }}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-      listeners,
-    );
-    expect(listeners.textContent).toContain("No agents are registered");
-    render(
-      <ListenersView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason="Daemon not reachable"
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-      listeners,
-    );
-    expect(listeners.textContent).toContain("Controller state unavailable");
-    expect(listeners.querySelectorAll("[style]").length).toBe(0);
-
-    const health = mount(
-      <HealthView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(health.textContent).toContain("Loading health…");
-    render(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={mockProjectHealthEmpty("core", "Core")}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-      health,
-    );
-    expect(health.textContent).toContain("No agents are registered");
-    render(
-      <HealthView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-      />,
-      health,
-    );
-    expect(health.textContent).toContain("Could not load project health.");
-    expect(health.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("renders the Health controller table, findings, and open alerts from the E1 mock", () => {
-    const model = mockProjectHealth("core", "Core");
-    const health = mount(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={model}
-        error={null}
-        asOf="12 Dec, 06:00"
-        onRetry={noop}
-      />,
-    );
-    expect(health.textContent).toContain("Health");
-    expect(health.textContent).toContain("ap-qa");
-    expect(health.textContent).toContain("deaf");
-    expect(health.textContent).toContain("overdue_eta");
-    expect(health.textContent).toContain("wrong_worktree");
-    expect(health.textContent).toContain("Open alerts");
-    expect(health.textContent).not.toContain("Knowledge health");
-    expect(health.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("normalizes knowledge entries and candidates from nested or bare envelopes", () => {
-    const wrapped = normalizeKnowledge({
-      project_id: "core",
-      project_name: "Core",
-      as_of: "2026-12-12T07:00:00.000Z",
-      knowledge: {
-        entries: [
-          {
-            id: "ux.tokens.contrast",
-            kind: "invariant",
-            scopes: ["ui"],
-            title: "Token text pairs meet WCAG AA",
-            summary: "Stay AA.",
-            evidence: [{ path: "docs/ux/design-system.md", start_line: 40, end_line: 55 }],
-            author: "ap-ux",
-            status: "active",
-          },
-        ],
-        candidates: [{ kind: "gotcha", scopes: ["ui"], title: "No route yet", summary: "Mock until /knowledge.", evidence: [] }],
-      },
-    });
-    expect(wrapped.entries).toHaveLength(1);
-    expect(wrapped.entries[0]?.status).toBe("active");
-    expect(wrapped.candidates[0]?.title).toBe("No route yet");
-
-    const bare = normalizeKnowledge({
-      entries: [{ title: "Only title", kind: "weird", status: "unknown", scopes: [] }],
-      candidates: [],
-    });
-    expect(bare.entries[0]?.kind).toBe("gotcha");
-    expect(bare.entries[0]?.status).toBe("proposed");
-    expect(bare.entries[0]?.id).toBe("Only title");
   });
 
   it("renders the Search stub with project name and no inline styles", () => {
     const search = mount(<SearchView projectName="Core" />);
     expect(search.textContent).toContain("Core · Search");
-    expect(search.textContent).toContain("Search is not wired yet.");
+    expect(search.textContent).toContain("Run search from the terminal.");
     expect(search.querySelectorAll("[style]").length).toBe(0);
-  });
-
-  it("groups knowledge by first scope then status and renders empty/loading/error", () => {
-    expect(evidenceLabel("a.md", 1, 3)).toBe("a.md:1-3");
-    expect(evidenceLabel("a.md", null, null)).toBe("a.md");
-
-    const model = mockKnowledge("core", "Core");
-    const groups = groupEntriesByModule(model.entries);
-    expect(groups.map((group) => group.module)).toEqual(["ui", "api", "knowledge"]);
-    expect(groups[0]?.statuses.map((status) => status.status)).toEqual([
-      "proposed",
-      "active",
-      "superseded",
-    ]);
-    expect(groupEntriesByModule([{ ...model.entries[0]!, scopes: [] }])[0]?.module).toBe(UNSCOPED_MODULE);
-
-    const knowledge = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="loading"
-        model={null}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(knowledge.textContent).toContain("Loading knowledge…");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={mockKnowledgeEmpty("core", "Core")}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("No knowledge entries yet.");
-    expect(knowledge.textContent).toContain("No candidates in the queue.");
-    render(
-      <KnowledgeView
-        projectName="Core"
-        phase="error"
-        model={null}
-        error="503"
-        asOf={null}
-        onRetry={noop}
-      />,
-      knowledge,
-    );
-    expect(knowledge.textContent).toContain("Could not load knowledge.");
-    expect(knowledge.querySelectorAll("[style]").length).toBe(0);
-
-    const ready = mount(
-      <KnowledgeView
-        projectName="Core"
-        phase="ready"
-        model={model}
-        error={null}
-        asOf="12 Dec, 07:00"
-        onRetry={noop}
-      />,
-    );
-    expect(ready.textContent).toContain("Lessons");
-    expect(ready.textContent).toContain("Module ui");
-    expect(ready.textContent).toContain("ux.tokens.contrast");
-    expect(ready.textContent).toContain("Candidates");
-    expect(ready.textContent).toContain("Knowledge page has no HTTP route yet");
-    expect(ready.querySelectorAll("[style]").length).toBe(0);
   });
 
   it("keeps live module and short_id; overlays only stale/links", () => {
@@ -707,54 +371,9 @@ describe("dashboard pages", () => {
       "T-8",
       "T-3",
     ]);
-
-    const view = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={tickets}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-        viewerId="human"
-      />,
-    );
-    expect(view.textContent).toContain("Module ui");
-    expect(view.textContent).toContain("T-12");
-    expect(view.textContent).toContain("Mine");
-    expect(view.textContent).toContain("Stale");
-    const mine = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Mine");
-    expect(mine?.getAttribute("aria-pressed")).toBe("false");
-    const stale = [...view.querySelectorAll("button.chip")].find((el) => el.textContent === "Stale");
-    expect(stale?.getAttribute("aria-pressed")).toBe("false");
-    expect(view.querySelectorAll("[style]").length).toBe(0);
-
-    const mineOnly = mount(
-      <TicketsView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        tickets={filterTickets(tickets, { group: "all", mine: true, stale: false, viewerId: "human" })}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        concernsPhase="ready"
-        concerns={[]}
-        concernsError={null}
-        onRetryConcerns={noop}
-        viewerId="human"
-      />,
-    );
-    expect(mineOnly.textContent).toContain("T-8");
-    expect(mineOnly.textContent).not.toContain("T-12");
   });
 
-  it("shows ETA, rounds, the M13 table, and listener health", () => {
+  it("shows ETA, rounds and the M13 table", () => {
     const talk = mount(
       <TalkView
         projectId="core"
@@ -818,66 +437,10 @@ describe("dashboard pages", () => {
     const prs = mount(
       <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} />,
     );
-    expect(prs.textContent).toContain("stale (PASS on 4bd7a10, head now c02e9f3)");
+    expect(prs.textContent).toContain("stale (PASS, before the last change)");
     expect(prs.textContent).toContain("draft");
     expect(prs.textContent).toContain("#23 is a draft");
-    expect(prs.textContent).toContain("c02e9f3");
-
-    const listeners = mount(
-      <ListenersView
-        projectName="Core"
-        phase="ready"
-        model={{
-          as_of: "2026-12-07T09:00:00Z",
-          seq: 3,
-          project_id: "core",
-          project_name: "Core",
-          summary: { violations: 1, quarantined: 0, last_reconcile_at: "2026-12-07T09:00:00Z", stale: false },
-          rows: [
-            row({ agent_id: "ap-qa", declared_status: "busy", observed_state: "offline", listener: { state: "down", since: "2026-12-07T08:54:00Z" }, violations: [{ rule: "deaf", text: "1 item waiting", threshold: "2 min", threshold_source: "settings" }] }),
-            row({ agent_id: "ap-ux", declared_status: "busy", observed_state: "active", listener: { state: "up", since: null }, heavy_job: true }),
-          ],
-        }}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        actionsDisabledReason={null}
-        onNudge={asyncNoop}
-        onAlert={asyncNoop}
-        onEscalate={asyncNoop}
-        onQuarantine={asyncNoop}
-        onRelease={asyncNoop}
-      />,
-    );
-    expect(listeners.textContent).toContain("busy");
-    expect(listeners.textContent).toContain("offline");
-    expect(listeners.textContent).toContain("active");
-    expect(listeners.textContent).toContain("down");
-    expect(listeners.textContent).toContain("up");
-    expect(listeners.textContent).toContain("deaf");
-    expect(listeners.textContent).toContain("heavy");
-  });
-
-  it("keeps a blocked task in its previous column and hides cancelled tasks", () => {
-    const container = mount(
-      <BoardView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        cards={[
-          card({ task_id: "task_blocked", state: "blocked", prev_state: "in_progress", blocked_reason: "waiting on CI" }),
-          card({ task_id: "task_cancelled", state: "cancelled" }),
-        ]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-      />,
-    );
-    expect(container.textContent).toContain("Blocked: waiting on CI");
-    expect(container.textContent).toContain("task_blocked");
-    expect(container.textContent).not.toContain("task_cancelled");
-    const dev = container.querySelector("#col-dev")?.parentElement;
-    expect(dev?.textContent).toContain("task_blocked");
+    expect(prs.textContent).not.toContain("c02e9f3");
   });
 
   it("shows task loading and error states", () => {
@@ -1072,85 +635,126 @@ describe("Home attention wording", () => {
   });
 });
 
-describe("Join text", () => {
+const masterDidRow = {
+  id: "act_m",
+  action: "keep",
+  rule: "useful",
+  reason: "It stops a known mistake.",
+  by: "boss",
+  at: "",
+  title: "Kept by the master",
+  undone: false,
+  project: "demo",
+};
+
+const emptyReadyHome = () =>
+  normalizeHome({ projects: [{ id: "demo", name: "Demo", open_tasks: 3, has_master: true }], attention: [] }, null);
+
+describe("Home Master did", () => {
   afterEach(() => {
     document.body.innerHTML = "";
+    vi.unstubAllGlobals();
   });
 
-  it("maps the route response and shows the prompt, the copy button and the pack", () => {
-    const view = normalizeJoin({
-      project_id: "demo",
-      role: "qa",
-      agent_id: "qa-1",
-      module: null,
-      prompt: "You are joining agentplane project demo as agent qa-1 (role qa).",
-      context: { text: "module map: none", tokens: 12, omitted: [] },
-    });
-    const el = document.body.appendChild(document.createElement("div"));
-    render(<JoinText view={view} />, el);
-
-    expect(view.agent_id).toBe("qa-1");
-    expect(el.textContent).toContain("You are joining agentplane project demo as agent qa-1");
-    expect(el.textContent).toContain("Context pack (12 tokens)");
-    expect(el.textContent).toContain("module map: none");
-    // The text wraps: a long line must not push the page past the screen.
-    expect(el.querySelectorAll("pre.join-text").length).toBe(2);
-    const copy = [...el.querySelectorAll("button")].find((b) => b.textContent === "Copy prompt");
-    expect(copy).toBeDefined();
-  });
-});
-
-describe("Join page title", () => {
-  it("is a known page, so it is not shown as Not found", () => {
-    expect(PAGE_TITLES.join).toBe("Join");
-  });
-});
-
-describe("Board Done column cap", () => {
-  it("shows the 10 latest finished tasks with a Show all button", async () => {
-    const cards: TaskCard[] = Array.from({ length: 12 }, (_, idx) => {
-      const n = String(idx + 1).padStart(2, "0");
-      return {
-        task_id: `task_done_${n}`,
-        goal_id: null,
-        module: "general",
-        title: `Finished task ${n}`,
-        state: "done",
-        prev_state: "final_gate",
-        priority: 2,
-        assignee: "worker-1",
-        reviewer: "master-1",
-        qa_agent: "qa-1",
-        next_action: "",
-        blocked_reason: null,
-        updated_at: `2026-12-14T10:${n}:00Z`,
-      };
-    });
+  it("lists what the master did with lessons, and hides what you did", () => {
     const el = mount(
-      <BoardView
-        projectId="demo"
-        projectName="Demo"
+      <HomeView
         phase="ready"
-        cards={cards}
+        model={emptyReadyHome()}
         error={null}
-        asOf={null}
-        onRetry={() => {}}
+        onRetry={noop}
+        masterDid={[
+          masterDidRow,
+          {
+            id: "act_h",
+            action: "drop",
+            rule: "outdated",
+            reason: "Old.",
+            by: "human",
+            at: "",
+            title: "Dropped by you",
+            undone: false,
+            project: "demo",
+          },
+        ]}
       />,
     );
-    const doneCol = el.querySelector('section[aria-labelledby="col-done"]');
-    expect(doneCol).not.toBeNull();
-    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(10);
-    expect(doneCol?.textContent).toContain("Finished task 12");
-    expect(doneCol?.textContent).not.toContain("Finished task 01");
-    expect(doneCol?.textContent).not.toContain("No next action recorded.");
-    const btn = [...(doneCol?.querySelectorAll("button") ?? [])].find((b) =>
-      b.textContent?.includes("Show all (12)"),
+    expect(el.textContent).toContain("Master did");
+    expect(el.textContent).toContain("Kept by the master");
+    expect(el.textContent).toContain("Kept by boss");
+    expect(el.textContent).not.toContain("Dropped by you");
+    expect(el.textContent).not.toContain("by you");
+  });
+
+  it("shows an undo error above the Master did block", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        masterDid={[masterDidRow]}
+        lessonsFailed="too late"
+      />,
     );
-    expect(btn).toBeDefined();
-    btn?.click();
-    await Promise.resolve();
-    expect(doneCol?.querySelectorAll("article.task-card").length).toBe(12);
-    expect(doneCol?.textContent).toContain("Finished task 01");
+    expect(el.textContent).toContain("Not changed: too late");
+  });
+
+  it("hides the Master did block when the master did nothing", () => {
+    const el = mount(
+      <HomeView phase="ready" model={emptyReadyHome()} error={null} onRetry={noop} masterDid={[]} />,
+    );
+    expect(el.textContent).not.toContain("Master did");
+    expect(el.textContent).not.toContain("Nothing in the last seven days.");
+  });
+
+  it("names the project on each Master did row when Home shows every project", () => {
+    const el = mount(
+      <HomeView
+        phase="ready"
+        model={emptyReadyHome()}
+        error={null}
+        onRetry={noop}
+        showLessonProject
+        masterDid={[masterDidRow]}
+      />,
+    );
+    expect(el.textContent).toContain("Demo · Kept by the master");
+  });
+
+  it("keeps Master did rows from a readable project when another project cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/projects/bad/lessons")) return new Response("no", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            master: "on",
+            waiting: [],
+            done: [
+              {
+                id: "act_m",
+                action: "keep",
+                rule: "useful",
+                reason: "It stops a known mistake.",
+                by: "boss",
+                at: "",
+                title: "Kept by the master",
+                undone: false,
+              },
+            ],
+            kept: [],
+            drop_rules: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    const rows = await loadMasterDid(["good", "bad"]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.project).toBe("good");
+    expect(rows[0]?.title).toBe("Kept by the master");
   });
 });
 

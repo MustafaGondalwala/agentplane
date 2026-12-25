@@ -8,11 +8,25 @@ from __future__ import annotations
 
 import shlex
 import sqlite3
+from datetime import datetime, timedelta
+from typing import Final
 
+from agentplane.services.clock import iso, parse_iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.repositories import sessions as sessions_repo
+from agentplane.storage.repositories import settings as settings_repo
 
-__all__ = ["bind_on_register", "name_in_use_warning"]
+__all__ = ["bind_on_register", "name_in_use_warning", "recent_name_clash"]
+
+_CLASH: Final = "agents.name_clash."
+_CLASH_SHOWN: Final = timedelta(hours=24)
+
+
+def recent_name_clash(conn: sqlite3.Connection, agent_id: str, *, now: datetime) -> str | None:
+    """When a second chat last took ``agent_id``, if that was within the last day."""
+    found = settings_repo.get_setting(conn, _CLASH + agent_id)
+    at = parse_iso(found)
+    return found if at is not None and now - at < _CLASH_SHOWN else None
 
 
 def name_in_use_warning(
@@ -30,6 +44,8 @@ def name_in_use_warning(
         return ""
     if session_id and sessions_repo.resolve_session(conn, session_id) == agent_id:
         return ""
+    now = iso(utc_now())
+    settings_repo.set_setting(conn, _CLASH + agent_id, now, now=now)
     return (
         f"{agent_id} is already used by a listening chat. If that is not this chat, two chats "
         "now share one name and only one gets its messages: register with another id."

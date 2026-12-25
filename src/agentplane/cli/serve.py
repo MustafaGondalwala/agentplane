@@ -13,7 +13,8 @@ import signal
 import socket
 import sys
 import time
-from collections.abc import Sequence
+import webbrowser
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -33,7 +34,9 @@ __all__ = [
     "daemon_log_path",
     "daemon_pid_path",
     "daemon_runtime_dir",
+    "dashboard_main",
     "main",
+    "open_dashboard_link",
     "port_blocked",
     "port_busy_detail",
     "port_open",
@@ -41,6 +44,7 @@ __all__ = [
 ]
 
 _NEXT_DETACH = "agentplane serve --detach"
+_NEXT_DASHBOARD = "agentplane dashboard"
 # Cold import of the daemon stack on GHA macOS can exceed 20s before bind.
 _WAIT_S = 45.0
 # Extra time after the pidfile appears while build_daemon finishes.
@@ -69,7 +73,7 @@ def daemon_log_path(config_path: Path | None) -> Path:
 
 
 def _restart_command(port: int, config_path: Path | None) -> str:
-    command = f"{_NEXT_DETACH} --restart"
+    command = _NEXT_DASHBOARD
     if port != DEFAULT_PORT:
         command = f"{command} --port {port}"
     if config_path is not None:
@@ -165,7 +169,7 @@ def _stop_for_restart(
     if link_to is None or not link_to.isatty():
         # Without a terminal the new daemon prints no link: the human would lose the old one.
         return (
-            f"nothing was stopped: --restart shows the new link only in a terminal. "
+            f"nothing was stopped: the new dashboard link is shown only in a terminal. "
             f"next: run in a terminal: {command}"
         )
     if _listener_pid(port) != pid:
@@ -239,6 +243,7 @@ def start_detached(
     wait_s: float = _WAIT_S,
     link_to: TextIO | None = None,
     restart: bool = False,
+    opener: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """Start one background daemon, or report the one already recorded in the pidfile.
 
@@ -246,6 +251,7 @@ def start_detached(
 
     When ``link_to`` is a terminal, a new daemon's one-time dashboard link is written
     there. The code reaches the daemon over a pipe, never through a file (ADR-0002 §8).
+    ``opener`` is then called once with that link.
 
     ``restart`` stops the recorded daemon first, and only when the new link can be shown.
     """
@@ -331,16 +337,23 @@ def start_detached(
                     and now - unreadable_since >= _LOG_UNREADABLE_WAIT_S
                 )
                 if _log_ready(log_path, log_offset) or log_gone:
+                    opened: bool | None = None
                     if code and link_to is not None:
-                        link_to.write(f"Open dashboard: http://127.0.0.1:{port}/pair#{code}\n")
+                        link = f"http://127.0.0.1:{port}/pair#{code}"
+                        link_to.write(f"Open dashboard: {link}\n")
                         link_to.flush()
-                    return {
+                        if opener is not None:
+                            opened = opener(link)
+                    started: dict[str, Any] = {
                         "ok": True,
                         "already": False,
                         "pid": pid,
                         "detail": f"daemon started (pid {pid})",
                         "next": None,
                     }
+                    if opened is not None:
+                        started["opened"] = opened
+                    return started
         time.sleep(0.05)
     detail = f"daemon did not stay up. next: {_NEXT_DETACH}"
     notes = [_child_status(spawned), _log_excerpt(log_path)]
@@ -541,6 +554,59 @@ def _serve_child(args: argparse.Namespace) -> int:
     sys.stdout.flush()
     pair_code = "" if os.isatty(0) else os.read(0, 256).decode("ascii", errors="ignore")
     return _serve_foreground(args, pair_code=pair_code)
+
+
+def open_dashboard_link(url: str) -> bool:
+    """Open ``url`` in the system browser. False when no browser starts."""
+    try:
+        return bool(webbrowser.open(url))
+    except (webbrowser.Error, OSError):
+        return False
+
+
+def dashboard_main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for ``agentplane dashboard``: restart, print the link, open the browser."""
+    parser = argparse.ArgumentParser(
+        prog="agentplane dashboard",
+        description=(
+            "Restart the local daemon from a terminal, print a new one-time dashboard "
+            "link, and open it in the browser."
+        ),
+    )
+    parser.add_argument(
+        "--port", type=int, help="Loopback port (default: [daemon] port in the config, else 8766)"
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Path to user config TOML (defaults to ~/.config/agentplane/config.toml).",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    port = configured_port(args.config) if args.port is None else args.port
+    command = _restart_command(port, args.config)
+    if not sys.stdout.isatty():
+        sys.stderr.write(
+            "nothing was stopped: agentplane dashboard shows the new link only in a terminal. "
+            f"next: run in a terminal: {command}\n"
+        )
+        return 1
+    try:
+        outcome = start_detached(
+            port=port,
+            config_path=args.config,
+            link_to=sys.stdout,
+            restart=True,
+            opener=open_dashboard_link,
+        )
+    except ConfigUnreadableError as exc:
+        sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
+        return exc.cli_exit
+    stream = sys.stdout if outcome["ok"] else sys.stderr
+    stream.write(str(outcome["detail"]) + "\n")
+    if outcome["ok"] and outcome.get("opened") is False:
+        sys.stdout.write("The browser did not open. Open the link above.\n")
+    return 0 if outcome["ok"] else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

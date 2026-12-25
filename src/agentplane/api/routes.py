@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from agentplane.api.errors import (
     NotFoundError,
     RateLimitedError,
     SchemaNewerError,
+    SchemaOlderError,
     UpgradeFailedError,
 )
 from agentplane.api.goal_body import goal_arguments, goal_status
@@ -34,14 +36,17 @@ from agentplane.cli.project import (
     modules_toml_text,
     resolve_project,
 )
+from agentplane.domain.protected import BUILT_IN_KINDS
 from agentplane.domain.talk import HUMAN
-from agentplane.services import bus, controller, master_gate, monitor, roster, usage
+from agentplane.services import attachments, bus, controller, master_gate, monitor, roster, usage
 from agentplane.services.activity import record_activity
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.context import pack as context_pack
 from agentplane.services.dispatch import DispatchService
 from agentplane.services.home import home_overview
 from agentplane.services.knowledge import read_bank
+from agentplane.services.lesson_page import lesson_page
+from agentplane.services.lesson_queue import LessonQueue
 from agentplane.services.ports import (
     BackgroundJobs,
     KnowledgeSink,
@@ -55,11 +60,12 @@ from agentplane.services.roles import (
     grant_tier,
     register_agent,
 )
+from agentplane.services.session_binding import recent_name_clash
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import database_file, read_connection, write_connection
-from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError
+from agentplane.storage.migrations import MigrationCopyError, NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import settings as settings_repo
 
@@ -88,6 +94,8 @@ def _translate_service_error(exc: Exception) -> ApiError:
         return exc
     if isinstance(exc, NewerDatabaseError):
         return SchemaNewerError(str(exc), details={"found": exc.found, "program": exc.program})
+    if isinstance(exc, OlderDatabaseError):
+        return SchemaOlderError(str(exc), details={"found": exc.found, "program": exc.program})
     if isinstance(exc, MigrationCopyError):
         return UpgradeFailedError(str(exc))
     if isinstance(exc, KeyError):
@@ -204,6 +212,8 @@ class ApiRouter:
                         "project": None,
                         "attention": overview["attention"],
                         "in_progress": overview["in_progress"],
+                        "stuck": overview["stuck"],
+                        "not_started": overview["not_started"],
                         "coordination": overview["coordination"],
                         "as_of": overview["as_of"],
                     },
@@ -434,6 +444,8 @@ class ApiRouter:
 
         if tail == ["knowledge"] and method == "GET":
             return read_bank(resolved.repo_path, limit=_clamp_limit(qs))
+        if tail[0] == "lessons":
+            return self._handle_lessons(resolved, method, tail, body, auth)
         if tail[0] == "tickets":
             return self._handle_tickets(ticket_svc, method, tail, qs, body)
         if tail[0] == "work":
@@ -460,14 +472,13 @@ class ApiRouter:
                 )
             }
         if tail == ["controller"] and method == "GET":
-            return {
-                "controller": controller.status(
-                    sdir,
-                    clock=self._clock,
-                    listener_health=self._listener_health(sdir),
-                    background_jobs=self._background_jobs,
-                )
-            }
+            found = controller.status(
+                sdir,
+                clock=self._clock,
+                listener_health=self._listener_health(sdir),
+                background_jobs=self._background_jobs,
+            )
+            return {"controller": {**found, "agents": self._with_clashes(sdir, found["agents"])}}
         if len(tail) == 3 and tail[:2] == ["controller", "actions"] and method == "POST":
             if tail[2] != "quarantine":
                 return self._handle_agent_action(sdir, tail[2], body, auth)
@@ -544,6 +555,21 @@ class ApiRouter:
             return controller.release_agent(sdir, agent_id, actor=actor, clock=self._clock)
         raise NotFoundError(f"unknown controller action: {action}")
 
+    def _with_clashes(self, sdir: Path, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Mark each listening agent whose name a second chat took in the last day."""
+        if not database_file(sdir).exists():
+            return rows
+        with read_connection(sdir) as conn:
+            return [
+                {
+                    **row,
+                    "name_clash_at": recent_name_clash(conn, row["agent_id"], now=self._clock()),
+                }
+                if row.get("listener") == "up"
+                else row
+                for row in rows
+            ]
+
     def _handle_agents(
         self, resolved: ResolvedProject, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
@@ -555,7 +581,7 @@ class ApiRouter:
                 listener_health=self._listener_health(sdir),
                 background_jobs=self._background_jobs,
             )
-            return {"agents": st["agents"], "alerts": st["alerts"]}
+            return {"agents": self._with_clashes(sdir, st["agents"]), "alerts": st["alerts"]}
         if method == "POST":
             aid = str(body.get("agent_id") or "").strip()
             if not aid:
@@ -637,6 +663,32 @@ class ApiRouter:
                 )
             }
         raise NotFoundError(f"unknown work route: {'/'.join(tail)}")
+
+    def _handle_lessons(
+        self,
+        resolved: ResolvedProject,
+        method: str,
+        tail: list[str],
+        body: dict[str, Any],
+        auth: str | None,
+    ) -> dict[str, Any]:
+        store = knowledge_store(resolved.repo_path, resolved.state_dir, clock=self._clock)
+        if tail == ["lessons"] and method == "GET":
+            return lesson_page(resolved.state_dir, resolved.repo_path, store, now=self._clock())
+        if len(tail) == 3 and tail[1] == "actions" and method == "POST":
+            if auth != "session":
+                raise ForbiddenError("a lesson decision here needs a dashboard session")
+            # A dashboard session is the human, as at a terminal.
+            queue = LessonQueue(store, resolved.repo_path, at_terminal=True)
+            reason = str(body.get("reason") or "")
+            if tail[2] == "undo":
+                action_id = str(body.get("action_id") or "")
+                return {"action": queue.undo(action_id, by=HUMAN, reason=reason)}
+            decide = {"keep": queue.keep, "drop": queue.drop}.get(tail[2])
+            if decide is not None:
+                target, rule = str(body.get("id") or ""), str(body.get("rule") or "")
+                return {"action": decide(target, by=HUMAN, rule=rule, reason=reason)}
+        raise NotFoundError(f"unknown lessons route: {method} /{'/'.join(tail)}")
 
     def _handle_tickets(
         self,
@@ -824,6 +876,8 @@ class ApiRouter:
             task = self._with_listener_note(svc.state_dir, svc.get_task(tail[1]))
             task["usage"] = usage.for_task(svc.state_dir, tail[1], clock=self._clock)
             return {"task": task}
+        if len(tail) >= 3 and tail[2] == "files":
+            return _handle_files(svc.state_dir, method, tail, body, auth, self._clock)
         if len(tail) >= 3 and tail[2] == "pulls":
             return self._handle_pulls(
                 PullService(svc.state_dir, clock=self._clock), method, tail, body, auth
@@ -991,7 +1045,7 @@ class ApiRouter:
                 k: ("***" if any(p in k.lower() for p in _SECRET_KEY_PARTS) else v)
                 for k, v in raw.items()
             }
-            return {"settings": safe}
+            return {"settings": safe, "protected_built_in": list(BUILT_IN_KINDS)}
         if method == "POST":
             key = str(body.get("key") or "").strip()
             value = str(body.get("value") or "")
@@ -1022,6 +1076,46 @@ def _refuse_human_claim(parts: list[str], body: Mapping[str, Any]) -> None:
         claimed.append(parts[4])
     if any(str(value or "").strip() == HUMAN for value in claimed):
         raise ForbiddenError("only a dashboard session may act as 'human'")
+
+
+def _decoded(value: object) -> bytes:
+    try:
+        return base64.b64decode(str(value or ""), validate=True)
+    except ValueError as exc:
+        raise ValueError("content_base64 is not base64") from exc
+
+
+def _handle_files(
+    state_dir: Path,
+    method: str,
+    tail: list[str],
+    body: dict[str, Any],
+    auth: str | None,
+    clock: Clock,
+) -> dict[str, Any]:
+    """The files and links of one task; a file goes out as data, never as a page."""
+    task_id = tail[1]
+    if method == "GET" and len(tail) == 3:
+        return attachments.list_files(state_dir, task_id)
+    if method == "GET" and len(tail) == 4:
+        return {"file": attachments.read_file(state_dir, task_id, tail[3])}
+    if method == "POST" and len(tail) == 3:
+        author = _caller(body, "author", auth)
+        name = str(body.get("name") or "")
+        data = _decoded(body.get("content_base64"))
+        if body.get("url"):
+            link = attachments.attach_link(
+                state_dir,
+                task_id,
+                str(body["url"]),
+                str(body.get("title") or ""),
+                by=author,
+                snapshot=(name, data) if name else None,
+                clock=clock,
+            )
+            return {"link": link}
+        return {"file": attachments.attach_file(state_dir, task_id, name, data)}
+    raise NotFoundError(f"unknown files route: {method} /{'/'.join(tail)}")
 
 
 def _callers(tail: list[str], body: Mapping[str, Any]) -> set[str]:

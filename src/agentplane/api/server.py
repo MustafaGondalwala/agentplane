@@ -30,6 +30,8 @@ __all__ = ["DaemonServer"]
 log = logging.getLogger(__name__)
 
 _MAX_BODY_BYTES = 4 * 1024 * 1024
+# An attached file of 5 MB, as base64 inside JSON.
+_MAX_ATTACH_BODY_BYTES = 8 * 1024 * 1024
 # The pair exchange needs no credentials and carries one short code.
 _MAX_PAIR_BODY_BYTES = 4 * 1024
 
@@ -70,10 +72,9 @@ button { min-height:44px; min-width:72px; border:0; border-radius:8px; backgroun
 <main>
 <div class="card"><h1 id="status" role="status">Signing in…</h1></div>
 <div id="help" hidden>
-  <div class="command"><code id="command">agentplane serve --detach --restart</code>
+  <div class="command"><code id="command">agentplane dashboard</code>
     <button type="button" id="copy">Copy</button></div>
-  <p class="note">In a terminal, run agentplane serve --detach --restart, then open the link it
-  prints. A link works once, for 10 minutes.</p>
+  <p class="note">In a terminal, run agentplane dashboard. A link works once, for 10 minutes.</p>
 </div>
 </main>
 <script>
@@ -254,7 +255,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
                             since_seq = 0
                         self._send_sse(resolved.state_dir, since_seq=since_seq)
                         return
-                body = self._read_json_body() if method in ("POST", "PUT", "PATCH") else {}
+                attaching = len(parts) == 6 and parts[3] == "tasks" and parts[5] == "files"
+                limit = _MAX_ATTACH_BODY_BYTES if attaching else _MAX_BODY_BYTES
+                body = self._read_json_body(limit) if method in ("POST", "PUT", "PATCH") else {}
                 resp = self.server.router.handle(method, path, query=query, body=body, auth=auth)
                 self._send_json(resp.status, resp.body, extra_headers=resp.headers)
                 return

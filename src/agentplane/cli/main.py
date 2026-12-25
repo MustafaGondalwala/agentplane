@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -76,6 +77,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import (
     _new_link_hint,
+    dashboard_main,
     port_blocked,
     port_busy_detail,
     port_open,
@@ -85,6 +87,7 @@ from agentplane.cli.serve import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
+from agentplane.domain.attachments import MAX_BYTES as MAX_ATTACH_BYTES
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError, ScanResult
 from agentplane.embeddings import get_provider, query_provider
@@ -112,6 +115,7 @@ from agentplane.runtimes.client_config import (
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import (
+    attachments,
     bus,
     controller,
     delivery,
@@ -155,12 +159,14 @@ from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
     read_connection,
+    upgrade_database,
     write_connection,
 )
 from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
     NewerDatabaseError,
+    OlderDatabaseError,
     schema_version,
 )
 from agentplane.storage.repo_paths import is_inside
@@ -242,6 +248,31 @@ def _json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def _database_version(state_dir: Path) -> int:
+    """The schema version of the project database; 0 when there is none yet."""
+    if not database_file(state_dir).is_file():
+        return 0
+    with read_connection(state_dir, allow_older=True) as conn:
+        return schema_version(conn)
+
+
+def _upgrade_if_confirmed(state_dir: Path) -> None:
+    """Upgrade an older database after a person types yes at a terminal. Nothing skips this."""
+    found = _database_version(state_dir)
+    if not 0 < found < LATEST_VERSION:
+        return
+    path = database_file(state_dir)
+    kept = f"{path} stays at schema {found}."
+    if not sys.stdin.isatty():
+        raise ForbiddenError(
+            f"upgrade asks a person and this is not a terminal. {kept} "
+            "next: run agentplane upgrade in a terminal"
+        )
+    if _answer(f"Upgrade {path} from schema {found} to {LATEST_VERSION}? Type yes: ") != "yes":
+        raise ForbiddenError(f"not upgraded: the answer was not yes. {kept}")
+    upgrade_database(state_dir)
+
+
 def _agent_role(state_dir: Path, agent_id: str) -> str:
     """Return the registered role of ``agent_id``, or ``coding``."""
     if not database_file(state_dir).exists():
@@ -281,6 +312,30 @@ def _bind_hint(runtime: str, session_id: str, state_dir: Path) -> str | None:
     return (
         "This chat is not bound to an agentplane agent. Once registered, bind it: agentplane "
         f"bind --agent <your-agent-id> --session {session_id} --runtime {runtime}"
+    )
+
+
+def _attach(
+    args: argparse.Namespace, state_dir: Path, cwd: Path, *, actor: str, clock: Clock
+) -> dict[str, Any]:
+    def read(given: str) -> tuple[str, bytes]:
+        path = cwd / given
+        if not path.is_file():
+            raise ValueError(f"not a file: {given}")
+        if path.stat().st_size > MAX_ATTACH_BYTES:
+            raise ValueError(f"{path.name} is larger than 5 MB")
+        return path.name, path.read_bytes()
+
+    if args.file:
+        return attachments.attach_file(state_dir, args.id, *read(args.file))
+    return attachments.attach_link(
+        state_dir,
+        args.id,
+        args.link,
+        args.title,
+        by=actor,
+        snapshot=read(args.snapshot) if args.snapshot else None,
+        clock=clock,
     )
 
 
@@ -366,7 +421,8 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
             health = FileListenerHealth(sdir)
             seen = monitor.status(state_dir=sdir, listener_health=health)["agents"]
             statuses = {str(row["agent_id"]): str(row["agent_status"]) for row in seen}
-            return render.agent_list(rows, live_agent_ids(rows, sdir, health), statuses)
+            live = live_agent_ids(rows, sdir, health)
+            return render.agent_list(rows, live, statuses, show_all=args.all)
         except (sqlite3.Error, OSError, DatabaseNotFoundError) as exc:
             log.debug("agent list from the answer, the database could not be read: %s", exc)
     live = {
@@ -376,13 +432,13 @@ def _short_agent_list(args: argparse.Namespace, result: Any, sdir: Path) -> str:
         or row.get("observed_activity") == "active"
         or (row.get("tier") == "master" and row.get("observed_activity") == "quiet")
     }
-    return render.agent_list(result, live)
+    return render.agent_list(result, live, show_all=args.all)
 
 
 def _short_text(
     args: argparse.Namespace, result: Any, resolved: ResolvedProject | None
 ) -> str | None:
-    """The short form of a command an agent reads often, or None for every other command."""
+    """The short form of a command read often, or None for every other command."""
     if args.cmd == "search":
         repo = resolved.repo_path if resolved is not None else Path(args.path or ".").expanduser()
         return search_format.text(result, repo.resolve())
@@ -392,8 +448,18 @@ def _short_text(
         return render.sync(result, advanced=bool(args.advance))
     if args.cmd == "task" and args.ts_cmd == "board":
         return render.task_board(result)
+    if args.cmd == "task" and args.ts_cmd == "list":
+        return render.task_list(result)
+    if args.cmd == "thread" and args.th_cmd == "list":
+        return render.thread_list(result)
     if args.cmd == "thread" and args.th_cmd == "show":
         return render.thread_show(result)
+    if args.cmd == "ticket" and args.tk_cmd == "concerns":
+        return render.concern_list(result)
+    if args.cmd == "knowledge" and args.know_cmd == "queue":
+        return render.lesson_queue(result)
+    if args.cmd == "knowledge" and args.know_cmd == "log":
+        return render.lesson_log(result)
     if args.cmd == "ticket" and args.tk_cmd == "list":
         return render.ticket_list(result)
     if args.cmd == "agent" and args.ag_cmd == "list":
@@ -513,6 +579,42 @@ def _port_number(text: str) -> int:
     return port
 
 
+def _show_as_required(parser: argparse.ArgumentParser) -> None:
+    """Show ``--as`` as required in usage and help.
+
+    The flag stays optional because AGENT_PLANE_AGENT_ID may supply the id.
+    """
+    for index, action in enumerate(parser._actions):
+        if "--as" not in action.option_strings:
+            continue
+        owned = copy.copy(action)
+        owned.help = "Acting agent id; required unless AGENT_PLANE_AGENT_ID is set"
+        parser._actions[index] = owned
+        for option in owned.option_strings:
+            parser._option_string_actions[option] = owned
+        for group in parser._action_groups:
+            group._group_actions = [
+                owned if item is action else item for item in group._group_actions
+            ]
+        break
+    usage = parser.format_usage()
+    if usage.startswith("usage: "):
+        usage = usage[len("usage: ") :]
+    parser.usage = usage.replace("[--as AS_AGENT]", "--as AS_AGENT", 1)
+
+
+def _mark_as_required(parser: argparse.ArgumentParser, *names: str) -> None:
+    """Mark ``--as`` required on the named subcommands of ``parser``."""
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if not isinstance(choices, dict):
+            continue
+        for name in names:
+            child = choices.get(name)
+            if isinstance(child, argparse.ArgumentParser):
+                _show_as_required(child)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``agentplane`` argument parser."""
     shared = _global_parent()
@@ -570,7 +672,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--index",
         action="store_true",
-        help="Build the search index without asking (--yes alone does not)",
+        help="Also build search by meaning into the index, with a local model",
     )
     sp.add_argument(
         "--lessons",
@@ -714,6 +816,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
     )
 
+    sp_dashboard = add(
+        sub,
+        "dashboard",
+        help="From a terminal: restart the daemon, print a new dashboard link, and open it",
+    )
+    sp_dashboard.add_argument("--port", type=int)
+
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
     sp_un.add_argument("--purge", action="store_true", help="Also delete the project state files")
@@ -743,7 +852,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ag_reg.add_argument("--parent", default=None)
     sp_ag_reg.add_argument("--runtime", default="cli")
     sp_ag_reg.add_argument("--module", default=None, help="Module for the returned context pack")
-    add(ag_sub, "list")
+    sp_ag_list = add(ag_sub, "list")
+    sp_ag_list.add_argument("--all", action="store_true", help="Also list agents not at work")
     sp_ag_rm = add(ag_sub, "remove", help="Master or human: remove old agents; history stays")
     which = sp_ag_rm.add_mutually_exclusive_group(required=True)
     which.add_argument("--id", help="One agent not seen for 7 days with no open work")
@@ -913,6 +1023,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    sp_ts_attach = add(ts_sub, "attach", help="Attach a file or a link to a task")
+    sp_ts_attach.add_argument("--id", required=True)
+    attached = sp_ts_attach.add_mutually_exclusive_group(required=True)
+    attached.add_argument("--file", default=None, help="md, txt, png, jpg, pdf, csv or json")
+    attached.add_argument("--link", default=None, help="An http or https address")
+    sp_ts_attach.add_argument("--title", default="", help="What the link is")
+    sp_ts_attach.add_argument("--snapshot", default=None, help="A copy of what the link shows")
     task_verbs.add_parsers(add, ts_sub)
 
     # bus
@@ -950,7 +1067,30 @@ def build_parser() -> argparse.ArgumentParser:
     add(sub, "doctor", help="Check project, database, and user token config")
     sp_usage = add(sub, "usage", help="Tokens per agent and model per day, and per task")
     sp_usage.add_argument("--days", type=int, default=7)
+
+    for parser in (sp_cp, sp_ctx, sp_sync, sp_listen, sp_ask, sp_rep):
+        _show_as_required(parser)
+    _mark_as_required(sp_ag, "heartbeat")
+    _mark_as_required(sp_th, "close", "extend")
+    ticket_cmds = _subcommand_names(sp_tk) - {"list", "show", "concerns"}
+    _mark_as_required(sp_tk, *sorted(ticket_cmds))
+    _mark_as_required(sp_work, "assign", "block", "close")
+    _mark_as_required(sp_goal, "create")
+    task_cmds = _subcommand_names(sp_ts) - {"list", "show", "pending-gates", "board"}
+    _mark_as_required(sp_ts, *sorted(task_cmds))
+    _mark_as_required(sp_bus, "publish", "poll")
+    know_cmds = _subcommand_names(sp_know) - {"needs-review", "sweep-evidence", "queue", "log"}
+    _mark_as_required(sp_know, *sorted(know_cmds))
     return p
+
+
+def _subcommand_names(parser: argparse.ArgumentParser) -> set[str]:
+    """The subcommand names registered on ``parser``."""
+    for action in parser._actions:
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict):
+            return set(choices)
+    return set()
 
 
 def _run_command(
@@ -990,6 +1130,9 @@ def _run_command(
         lessons = init_offers.lessons_source(repo, args.lessons, cwd)
         sdir = repo / ".agentplane"
         refuse_symlinked_state_dir(sdir)
+        at = _database_version(sdir)
+        if 0 < at < LATEST_VERSION:
+            raise OlderDatabaseError(at, LATEST_VERSION)  # before any file is written
         pid = preview_project_id(repo, args.project_id, cfg)
         scan_info, scanned = _init_scan(repo, sdir, skip=bool(args.no_scan))
         planned = _init_plan(repo, project_id=pid, port=port)
@@ -1040,6 +1183,7 @@ def _run_command(
                 repo,
                 lessons=lessons,
                 build_index=bool(args.index),
+                skip_index=bool(args.no_scan),
                 yes=bool(args.yes),
                 lock_dir=(cfg or default_config_path()).parent,
                 ask=_answer,
@@ -1225,6 +1369,12 @@ def _run_command(
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
 
+    if cmd == "dashboard":
+        argv = [] if args.port is None else ["--port", str(args.port)]
+        if cfg is not None:
+            argv.extend(["--config", str(cfg)])
+        return dashboard_main(argv), None, None
+
     if cmd == "self-test":
         return 0, _run_self_test(clock), None
 
@@ -1288,6 +1438,7 @@ def _run_command(
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
+        _upgrade_if_confirmed(sdir)
         with write_connection(sdir) as conn:
             version = schema_version(conn)
         return 0, {"schema_version": version}, resolved
@@ -1625,7 +1776,9 @@ def _run_command(
     if cmd == "thread":
         t_svc = Talk(sdir, knowledge=sink, clock=clock)
         if args.th_cmd == "list":
-            return 0, t_svc.list(status=args.status), resolved
+            # The text answer counts what it cuts; --json keeps its own limit.
+            asked = 50 if args.as_json else render.ASKED_ROWS
+            return 0, t_svc.list(status=args.status, limit=asked), resolved
         if args.th_cmd == "show":
             return 0, t_svc.show(args.id), resolved
         if args.th_cmd == "close":
@@ -1651,6 +1804,10 @@ def _run_command(
                 evidence=list(args.evidence),
             )
             return 0, res, resolved
+        if args.tk_cmd == "concerns" and not args.as_json:
+            wanted = None if args.status == "all" else args.status
+            found = tk_svc.list_concerns(status=wanted, limit=render.ASKED_ROWS)
+            return 0, found, resolved
         actor = "" if args.tk_cmd == "concerns" else _identity(args, env)
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
         return 0, ticket_verbs.run(args, tk_svc, wf, actor=actor), resolved
@@ -1710,13 +1867,17 @@ def _run_command(
     if cmd == "task":
         wf = WorkflowEngine(sdir, clock=clock, knowledge=sink)
         if args.ts_cmd == "list":
-            return 0, wf.list_tasks(state=args.state, assignee=args.assignee), resolved
+            asked = 100 if args.as_json else render.ASKED_ROWS
+            found = wf.list_tasks(state=args.state, assignee=args.assignee, limit=asked)
+            return 0, found, resolved
         if args.ts_cmd == "show":
             return 0, wf.get_task(args.id), resolved
         if args.ts_cmd == "pending-gates":
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        if args.ts_cmd == "attach":
+            return 0, _attach(args, sdir, cwd, actor=_identity(args, env), clock=clock), resolved
         pulls = PullService(sdir, clock=clock)
         done = task_verbs.run(args, wf, pulls, actor=_identity(args, env), folder=cwd)
         return 0, done, resolved
@@ -2014,7 +2175,7 @@ def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
 def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
     if not database_file(resolved.state_dir).exists():
         return _check("listeners", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         agents = agents_repo.list_agents(conn)
     health = FileListenerHealth(resolved.state_dir)
     down = [
@@ -2039,7 +2200,7 @@ def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[
             again,
         )
     try:
-        with read_connection(resolved.state_dir) as conn:
+        with read_connection(resolved.state_dir, allow_older=True) as conn:
             version = schema_version(conn)
     except NewerDatabaseError as err:
         return _check(
@@ -2063,7 +2224,7 @@ def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
     """List who holds rights, so the human can check it. Never fails."""
     if not database_file(resolved.state_dir).exists():
         return _check("roles", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
         address = master_address(conn)
         tiers = {str(agent["agent_id"]): agent["tier"] for agent in agents_repo.list_agents(conn)}
@@ -2406,7 +2567,7 @@ def _init_autostart(
             "next": _NEXT_AUTOSTART,
         }
     if force or yes:
-        outcome = install_autostart(config_path=config_path)
+        outcome = install_autostart(config_path=config_path, replace=force)
         if outcome.get("ok") and not outcome.get("skipped"):
             set_daemon_autostart(True, config_path)
         return outcome
@@ -2419,7 +2580,7 @@ def _init_autostart(
             "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
             "next": _NEXT_AUTOSTART,
         }
-    outcome = install_autostart(config_path=config_path)
+    outcome = install_autostart(config_path=config_path, replace=False)
     if outcome.get("ok") and not outcome.get("skipped"):
         set_daemon_autostart(True, config_path)
     return outcome
@@ -2580,7 +2741,8 @@ def main(
         )
         if resolved is not None:
             caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
-            record_activity(resolved.state_dir, caller, clock=clk)
+            with suppress(OlderDatabaseError):
+                record_activity(resolved.state_dir, caller, clock=clk)
         if (
             args.cmd == "init"
             and isinstance(result, dict)
@@ -2641,7 +2803,7 @@ def main(
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
             _emit_hook(args.runtime, result)
             return rc
-        if args.cmd not in ("mcp", "serve"):
+        if args.cmd not in ("mcp", "serve", "dashboard"):
             hints: list[str] = []
             if rc == 0 and resolved is not None:
                 me = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
@@ -2694,6 +2856,14 @@ def main(
             return 0
         refused: dict[str, Any] = {"found": err.found, "program": err.program}
         _emit_err("schema_newer", message, details=refused, resolved=None, as_json=as_json)
+        return 1
+    except OlderDatabaseError as err:
+        message = str(err)
+        if args.cmd == "hook":
+            sys.stderr.write(f"agentplane: {message}\n")
+            return 0
+        refused = {"found": err.found, "program": err.program}
+        _emit_err("schema_older", message, details=refused, resolved=None, as_json=as_json)
         return 1
     except ConfigUnreadableError as err:
         if args.cmd == "doctor":

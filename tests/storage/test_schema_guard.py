@@ -15,12 +15,14 @@ from agentplane.storage.db import (
     database_file,
     read_connection,
     try_write_connection,
+    upgrade_database,
     write_connection,
 )
 from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
     NewerDatabaseError,
+    OlderDatabaseError,
     schema_version,
 )
 
@@ -78,6 +80,8 @@ def test_one_copy_before_a_migration_includes_the_write_ahead_log(tmp_path: Path
     _new_database(state)
     _set_version(state, LATEST_VERSION - 1, marker=True)
 
+    upgrade_database(state)
+
     with write_connection(state) as conn:
         assert schema_version(conn) == LATEST_VERSION
 
@@ -110,12 +114,15 @@ def test_a_failed_copy_means_no_migration(tmp_path: Path, monkeypatch: pytest.Mo
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(migrations.os, "replace", full_disk)
-    with pytest.raises(MigrationCopyError) as failed, write_connection(state):
-        pass
+    with pytest.raises(MigrationCopyError) as failed:
+        upgrade_database(state)
 
     assert "Nothing was migrated" in str(failed.value)
-    with read_connection(state) as conn:
+    conn = sqlite3.connect(str(database_file(state)))
+    try:
         assert schema_version(conn) == LATEST_VERSION - 1
+    finally:
+        conn.close()
     assert not (state / (str(BACKUP_BEFORE_UPGRADE) + ".tmp")).exists()
 
 
@@ -123,14 +130,12 @@ def test_a_second_migration_finds_nothing_to_do_and_copies_nothing(tmp_path: Pat
     state = tmp_path / "state"
     _new_database(state)
     _set_version(state, LATEST_VERSION - 1)
-    with write_connection(state):
-        pass
+    upgrade_database(state)
     copy = state / BACKUP_BEFORE_UPGRADE
     first = copy.read_bytes()
     copy.unlink()
 
-    with write_connection(state):
-        pass
+    upgrade_database(state)
 
     assert not copy.exists() or copy.read_bytes() == first
 
@@ -145,8 +150,8 @@ def test_a_backups_file_gives_a_clear_message_not_a_traceback(tmp_path: Path) ->
     _old_database(state)
     (state / "backups").write_text("a file in the way", encoding="utf-8")
 
-    with pytest.raises(MigrationCopyError) as failed, write_connection(state):
-        pass
+    with pytest.raises(MigrationCopyError) as failed:
+        upgrade_database(state)
 
     message = str(failed.value)
     assert "backups is a file" in message
@@ -161,8 +166,8 @@ def test_a_read_only_backups_folder_says_so(tmp_path: Path) -> None:
     (state / "backups").mkdir()
     (state / "backups").chmod(0o500)
     try:
-        with pytest.raises(MigrationCopyError) as failed, write_connection(state):
-            pass
+        with pytest.raises(MigrationCopyError) as failed:
+            upgrade_database(state)
     finally:
         (state / "backups").chmod(0o700)
 
@@ -180,8 +185,8 @@ def test_a_linked_backups_folder_stops_only_an_upgrade_that_copies(tmp_path: Pat
         pass  # current database: no copy is made, so the link is not checked
 
     _set_version(state, LATEST_VERSION - 1)
-    with pytest.raises(MigrationCopyError) as failed, write_connection(state):
-        pass
+    with pytest.raises(MigrationCopyError) as failed:
+        upgrade_database(state)
     assert "link that leads outside" in str(failed.value)
 
 
@@ -195,8 +200,8 @@ def test_a_full_disk_during_the_copy_says_the_disk_is_full(
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(migrations.os, "replace", full_disk)
-    with pytest.raises(MigrationCopyError) as failed, write_connection(state):
-        pass
+    with pytest.raises(MigrationCopyError) as failed:
+        upgrade_database(state)
     assert "the disk is full" in str(failed.value)
 
 
@@ -216,11 +221,37 @@ def test_a_link_at_the_temporary_name_cannot_write_outside(tmp_path: Path) -> No
     (state / "backups").mkdir()
     (state / "backups" / "plane-before-upgrade.db.tmp").symlink_to(outside)
 
+    upgrade_database(state)
     with write_connection(state) as conn:
         assert schema_version(conn) == LATEST_VERSION
 
     assert outside.read_bytes() == b"outside, untouched"
     assert (state / BACKUP_BEFORE_UPGRADE).is_file()
+
+
+def test_reads_and_try_writes_refuse_an_older_database(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    _old_database(state)
+    before = database_file(state).read_bytes()
+
+    with pytest.raises(OlderDatabaseError) as refused, read_connection(state):
+        pass
+    assert "agentplane upgrade" in str(refused.value)
+    with pytest.raises(OlderDatabaseError), try_write_connection(state):
+        pass
+    assert database_file(state).read_bytes() == before
+
+
+def test_a_write_refuses_an_older_database_and_keeps_its_bytes(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    _old_database(state)
+    before = database_file(state).read_bytes()
+
+    with pytest.raises(OlderDatabaseError), write_connection(state):
+        pass
+
+    assert database_file(state).read_bytes() == before
+    assert not (state / BACKUP_BEFORE_UPGRADE).exists()
 
 
 def test_a_link_to_a_missing_file_creates_nothing_outside(tmp_path: Path) -> None:
@@ -230,8 +261,7 @@ def test_a_link_to_a_missing_file_creates_nothing_outside(tmp_path: Path) -> Non
     (state / "backups").mkdir()
     (state / "backups" / "plane-before-upgrade.db.tmp").symlink_to(outside)
 
-    with write_connection(state):
-        pass
+    upgrade_database(state)
 
     assert not outside.exists()
     assert (state / BACKUP_BEFORE_UPGRADE).is_file()

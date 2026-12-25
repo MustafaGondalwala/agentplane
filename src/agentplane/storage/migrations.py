@@ -27,7 +27,9 @@ __all__ = [
     "MIGRATIONS",
     "MigrationCopyError",
     "NewerDatabaseError",
+    "OlderDatabaseError",
     "check_not_newer",
+    "check_not_older",
     "migrate",
     "schema_version",
 ]
@@ -45,6 +47,19 @@ class NewerDatabaseError(RuntimeError):
             f"that knows schema {found}, or restore the copy made before that upgrade: stop the "
             f"daemon, delete plane.db-wal and plane.db-shm, then copy "
             f"backups/plane-before-upgrade.db over plane.db"
+        )
+
+
+class OlderDatabaseError(RuntimeError):
+    """A database written by an older agentplane. Reads refuse it until upgrade."""
+
+    def __init__(self, found: int, program: int) -> None:
+        self.found = found
+        self.program = program
+        super().__init__(
+            f"this database is older than this version (schema {found}, this agentplane "
+            f"needs schema {program}). Nothing was changed. next: run agentplane upgrade in a "
+            f"terminal and type yes"
         )
 
 
@@ -199,6 +214,23 @@ def _apply_v10(conn: sqlite3.Connection) -> None:
     _ensure_columns(conn, "tasks", {"for_you": "TEXT NOT NULL DEFAULT ''"})
 
 
+_SKILL_SHOWS_SQL = """
+CREATE TABLE IF NOT EXISTS skill_shows (
+    id INTEGER PRIMARY KEY,
+    skill TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    shown_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skill_shows_skill ON skill_shows (skill);
+"""
+
+
+def _apply_v11(conn: sqlite3.Connection) -> None:
+    """Record each successful skill show so use can be counted."""
+    for statement in _statements(_SKILL_SHOWS_SQL):
+        conn.execute(statement)
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=1, apply=_apply_v1),
     Migration(version=2, apply=_apply_v2),
@@ -210,6 +242,7 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
     Migration(version=8, apply=_apply_v8),
     Migration(version=9, apply=_apply_v9),
     Migration(version=10, apply=_apply_v10),
+    Migration(version=11, apply=_apply_v11),
 )
 LATEST_VERSION: Final = MIGRATIONS[-1].version
 
@@ -225,6 +258,13 @@ def check_not_newer(conn: sqlite3.Connection) -> None:
     found = schema_version(conn)
     if found > LATEST_VERSION:
         raise NewerDatabaseError(found, LATEST_VERSION)
+
+
+def check_not_older(conn: sqlite3.Connection) -> None:
+    """Refuse a database older than this program. Reads only ``user_version``; writes nothing."""
+    found = schema_version(conn)
+    if found < LATEST_VERSION:
+        raise OlderDatabaseError(found, LATEST_VERSION)
 
 
 def _copy_advice(exc: BaseException) -> tuple[str, str]:

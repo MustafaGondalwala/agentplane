@@ -265,8 +265,8 @@ def quarantine_agent_rows(
 ) -> tuple[list[str], list[str]]:
     """Mark ``agent_id`` quarantined, clear task leases, and return affected ids."""
     conn.execute(
-        "UPDATE agents SET status = 'quarantined', last_seen = ? WHERE agent_id = ?",
-        (now_iso, agent_id),
+        "UPDATE agents SET status = 'quarantined' WHERE agent_id = ?",
+        (agent_id,),
     )
     task_rows = conn.execute(
         "SELECT task_id FROM tasks WHERE assignee = ? AND state NOT IN ('done', 'cancelled')",
@@ -294,8 +294,7 @@ def quarantine_agent_rows(
 def release_agent_row(conn: sqlite3.Connection, agent_id: str, *, now_iso: str) -> bool:
     """Return a quarantined agent to ``idle``. False when it was not quarantined."""
     cursor = conn.execute(
-        "UPDATE agents SET status = 'idle', last_seen = ? "
-        "WHERE agent_id = ? AND status = 'quarantined'",
-        (now_iso, agent_id),
+        "UPDATE agents SET status = 'idle' WHERE agent_id = ? AND status = 'quarantined'",
+        (agent_id,),
     )
     return cursor.rowcount == 1

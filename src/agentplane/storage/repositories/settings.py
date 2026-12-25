@@ -49,6 +49,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "protected.paths": "",
     # Human only: what the master may do with small work: off, approve, or approve_and_merge.
     "master.permission": "off",
+    # Human only: macOS notifications when a new approval or question waits. on or off.
+    "notify.desktop": "on",
     # When false, pending or unknown CI does not block Gate 2 (failing CI still blocks).
     "ci.enabled": "true",
 }

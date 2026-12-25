@@ -186,10 +186,16 @@ def agent_list(
     result: Sequence[Mapping[str, Any]],
     live: set[str],
     statuses: Mapping[str, str] | None = None,
+    *,
+    show_all: bool = False,
 ) -> str:
-    """The agents that work or listen, masters first; the others are counted."""
+    """The agents that work or listen, masters first; the others are counted.
+
+    ``show_all`` lists every agent, however long that is.
+    """
     rows = sorted(
-        (r for r in result if r["agent_id"] in live), key=lambda r: r.get("tier") != "master"
+        (r for r in result if show_all or r["agent_id"] in live),
+        key=lambda r: (r["agent_id"] not in live, r.get("tier") != "master"),
     )
     # A row of the daemon answer has no role and no paths.
     lines = [
@@ -200,11 +206,12 @@ def agent_list(
         )
         for r in rows
     ]
-    kept = _fitting(lines, _AGENTS_CHARS)
-    out = lines[:kept] or ["no agent is listening or working"]
+    kept = len(lines) if show_all else _fitting(lines, _AGENTS_CHARS)
+    none = "no agents" if show_all else "no agent is listening or working"
+    out = lines[:kept] or [none]
     hidden = len(result) - kept
     if hidden:
-        out.append(f"{hidden} more not shown. All: agentplane --json agent list")
+        out.append(f"{hidden} more not shown. All: agentplane agent list --all")
     return "\n".join(out)
 
 
@@ -218,6 +225,87 @@ def ticket_list(result: Sequence[Mapping[str, Any]]) -> str:
         for t in result
     ]
     return "\n".join(lines or ["no tickets"])
+
+
+_LIST_ROWS = 50
+# The daemon gives at most this many threads, and every list is asked for at most this many.
+_THREAD_CAP = 200
+ASKED_ROWS = 1000
+
+
+def _listing(lines: Sequence[str], name: str, narrow: str) -> str:
+    """The first lines of a list; a cut list says how many are shown of how many."""
+    if not lines:
+        return f"no {name}"
+    out = list(lines[:_LIST_ROWS])
+    total = len(lines)
+    if total > _LIST_ROWS:
+        # A list that filled what was asked for may hold more than was counted.
+        least = "at least " if total >= ASKED_ROWS or total == _THREAD_CAP else ""
+        out.append(f"{_LIST_ROWS} of {least}{total} {name} shown. {narrow}")
+    return "\n".join(out)
+
+
+def task_list(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each task."""
+    lines = [
+        _line(
+            f"{t['task_id']} {t.get('state') or '-'} {t.get('assignee') or '-'}: "
+            f"{_clip(t.get('title'), 80)}"
+        )
+        for t in result
+    ]
+    return _listing(lines, "tasks", "Narrow with --state or --assignee.")
+
+
+def thread_list(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each thread."""
+    lines = [
+        _line(
+            f"{t['thread_id']} {t.get('status') or '-'} {t.get('from_agent')} -> "
+            f"{t.get('to_agent')}: {_clip(t.get('subject'), 80)}"
+        )
+        for t in result
+    ]
+    return _listing(lines, "threads", "Narrow with --status.")
+
+
+def concern_list(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each concern."""
+    lines = [
+        _line(
+            f"{c['concern_id']} {c.get('status') or '-'} {c.get('raised_by') or '-'}: "
+            f"{_clip(c.get('title'), 90)}"
+        )
+        for c in result
+    ]
+    return _listing(lines, "concerns", "Narrow with --status.")
+
+
+def lesson_queue(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each lesson that waits for a decision."""
+    lines = [
+        _line(
+            f"{e['id']} {e.get('status') or '-'} {e.get('author') or '-'}: "
+            f"{_clip(e.get('title'), 90)}" + (" [rules]" if e.get("touches_rules") else "")
+        )
+        for e in result
+    ]
+    out = _listing(lines, "lessons waiting", "All: agentplane --json knowledge queue")
+    return out + "\nFull text: agentplane --json knowledge queue" if lines else out
+
+
+def lesson_log(result: Sequence[Mapping[str, Any]]) -> str:
+    """One line for each lesson action, newest first. The first word is the id undo takes."""
+    lines = [
+        _line(
+            f"{a.get('id')} {str(a.get('at') or '')[:16]} {a.get('action')} "
+            f"{a.get('target') or a.get('undoes') or '-'} by {a.get('by') or '-'}: "
+            f"{_clip(a.get('reason'), 70)}"
+        )
+        for a in result
+    ]
+    return _listing(lines, "actions", "All: agentplane --json knowledge log")
 
 
 def thread_show(result: Mapping[str, Any]) -> str:

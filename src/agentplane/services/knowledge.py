@@ -48,7 +48,7 @@ from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.ports import SuggestionOutcome
-from agentplane.services.roles import is_moderator
+from agentplane.services.roles import MASTER_LESSONS, is_moderator
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import agents as agents_repo
@@ -1097,6 +1097,8 @@ def lesson_refusal(
     if actor == author:
         return "nobody decides a lesson they wrote; ask the task's tester or the human"
     if is_moderator(conn, actor) or actor == settings_repo.get_setting(conn, "knowledge_agent"):
+        if settings_repo.get_setting(conn, MASTER_LESSONS) != "on":
+            return "the human has not switched on the master's lesson work (dashboard, Lessons)"
         return None
     writer = agents_repo.get_agent(conn, author)
     if writer and writer["tier"] == "master":

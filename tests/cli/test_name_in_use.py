@@ -82,3 +82,53 @@ def test_a_superseded_listener_says_when_another_chat_took_the_name(
     code, message = ended[0]
     assert code == 3
     assert ("another chat now listens as w1" in message) is told
+
+
+def _wait_until_pidfile(pidfile: Path, expected: str) -> None:
+    deadline = time.monotonic() + 20
+    while not (pidfile.is_file() and pidfile.read_text(encoding="utf-8") == expected):
+        assert time.monotonic() < deadline, "the first listener never wrote its pid file"
+        time.sleep(0.01)
+
+
+def test_an_empty_pid_file_does_not_stop_the_listener(repo: Path) -> None:
+    state = repo / ".agentplane"
+    pidfile = listener_pid_path(state, "w1")
+    ended: list[tuple[int, str]] = []
+    first = threading.Thread(
+        target=lambda: ended.append(
+            run_listener(state, "w1", timeout_s=30, poll_s=0.05, session_id="chat-a")
+        )
+    )
+    first.start()
+    mine = f"{os.getpid()}\nchat-a\n"
+    _wait_until_pidfile(pidfile, mine)
+    pidfile.write_text("", encoding="utf-8")
+    time.sleep(0.2)
+    assert first.is_alive(), "the listener stopped while its pid file was empty"
+    pidfile.write_text(f"{os.getppid()}\nchat-b\n", encoding="utf-8")
+    first.join(timeout=25)
+    assert not first.is_alive(), "the first listener did not stop after another one took over"
+    code, message = ended[0]
+    assert code == 3
+    assert "another chat now listens as w1" in message
+
+
+def test_a_removed_pid_file_ends_the_listener(repo: Path) -> None:
+    state = repo / ".agentplane"
+    pidfile = listener_pid_path(state, "w1")
+    ended: list[tuple[int, str]] = []
+    first = threading.Thread(
+        target=lambda: ended.append(
+            run_listener(state, "w1", timeout_s=30, poll_s=0.05, session_id="chat-a")
+        )
+    )
+    first.start()
+    mine = f"{os.getpid()}\nchat-a\n"
+    _wait_until_pidfile(pidfile, mine)
+    pidfile.unlink()
+    first.join(timeout=25)
+    assert not first.is_alive(), "the listener did not stop after its pid file was removed"
+    code, message = ended[0]
+    assert code == 3
+    assert "pidfile removed" in message

@@ -21,5 +21,7 @@ agentplane skill show start-task
 
 `skill list` prints one line per skill. `skill show` prints the whole page. Both read the files
 from the installed agentplane package, so nothing is copied into your project.
+`skill show` still works when no project is found. When a project is found, each successful
+`skill show` is counted, and `skill list` prints that count next to the skill name.
 
-`agentplane join` shows the six skills to worker chats, with the same lines as `skill list`.
+`agentplane join` shows the six skills to every chat, with the same lines as `skill list`.

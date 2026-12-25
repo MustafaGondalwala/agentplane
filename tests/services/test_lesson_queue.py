@@ -43,6 +43,7 @@ def _project(tmp_path: Path) -> tuple[Path, KnowledgeStore]:
                 now=NOW,
             )
         settings.set_setting(conn, "qa_agent", "tester", now=NOW)
+        settings.set_setting(conn, "knowledge.master_lessons", "on", now=NOW)
     return repo, KnowledgeStore(state / "knowledge", state)
 
 
@@ -248,3 +249,16 @@ def test_a_keep_of_a_lesson_that_needs_review_is_logged_as_restore(tmp_path: Pat
     action = queue.keep(entry, by="boss", rule="useful", reason=WHY, at=["app.py"])
 
     assert (action["action"], action["target"]) == ("restore", entry)
+
+
+def test_with_the_switch_off_the_master_is_refused_and_the_human_is_not(tmp_path: Path) -> None:
+    repo, store = _project(tmp_path)
+    with write_connection(store.state_dir) as conn:
+        settings.set_setting(conn, "knowledge.master_lessons", "off", now=NOW)
+    lesson = _propose(store)
+
+    with pytest.raises(PermissionError, match="switched on"):
+        LessonQueue(store, repo).keep(lesson, by="boss", rule="useful", reason=WHY)
+
+    LessonQueue(store, repo, at_terminal=True).keep(lesson, by="human", rule="useful", reason=WHY)
+    assert LessonQueue(store, repo).waiting() == []

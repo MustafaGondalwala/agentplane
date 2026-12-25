@@ -5,18 +5,18 @@ The daemon serves the dashboard on `127.0.0.1` only. It is part of the [install]
 ## Pair a browser
 
 Your browser gets in with a one-time link, and only a daemon that is starting makes one. To get a link,
-restart the daemon from a terminal (add `--port` if you do not use 8766):
+run this from a terminal (add `--port` if you do not use 8766):
 
 ```sh
-agentplane serve --detach --restart
+agentplane dashboard
 ```
 
-The link is written only to the terminal that runs `serve --detach`, or `serve` in the foreground. The
-daemon log never holds it. If `serve --detach` printed no link, it was not run from a terminal: run the
-command above again in one. The daemon that the login item starts has no terminal, so use the command above
-after a login.
+It restarts the daemon, prints the link, and opens it in the browser. `agentplane serve --detach --restart`
+still restarts and prints the link, without opening the browser. The link is written only to that
+terminal. The daemon log never holds it. Without a terminal the command stops nothing. The daemon that
+the login item starts has no terminal, so use the command above after a login.
 
-Open the link. It works **once**, for **10 minutes** after the daemon starts. A browser stays paired for
+The link works **once**, for **10 minutes** after the daemon starts. A browser stays paired for
 at most 12 hours, or until the daemon restarts or the token is changed. A session also ends after 2 hours
 without a request. To pair again, repeat the steps above: a restart ends every session.
 
@@ -24,18 +24,23 @@ A second tab in the same browser can act too.
 
 ## Pages
 
-The menu has five pages: Home, Tasks (with the tab Problems), Agents (with the tabs Health, Listeners and
-Join), Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
-own address, `/p/<project>`, opens Home with only that project's rows.
+The menu has five pages: Home, Tasks (with the tab Problems), Agents, Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
+own address, `/p/<project>`, opens Home with only that project's rows. The tab title and the Home menu
+item show how many things wait for you, the same number Home shows. On macOS the user's own daemon can
+show a notification for a new approval or question; turn that off with
+`agentplane settings set notify.desktop off`.
 
 | Page | State today |
 |---|---|
 | Gate centre (not in the menu, `/p/<project>/gates`) | What is ready for you and what waits for someone else. Gate 1 is decided on the task page, under its plan. Gate 2 lists what blocks it, such as a missing QA pass on a linked pull request |
-| Tasks | Tasks by state |
+| Tasks | Board by whose turn (Not started, Your turn, Agents working, Done in the last 14 days, On hold), or a List with filters. Every open task is shown. If old finished tasks are left out, the page says: Old finished tasks are left out. Open tasks are all here. Started work turns amber after 3 days and red after 7 |
 | Messages | Threads; ask and close as the human, and reply on threads you are part of |
-| Problems | Live tickets and concerns. Stale flags and task, pull request and knowledge links are not served yet |
-| Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
-| Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
-| Lessons | Not served yet: the page says so. Entries are in `.agentplane/knowledge/` |
+| Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
+| Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
+| Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |
+
+A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), what was delivered with who reviewed and tested it, the decision with the work size, the pull request (no link form once the task is done or cancelled), the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
+
+A task page also lists the task's files and research, previews text and pictures, and takes a new file or link.
 
 Reload the page to be sure you see the latest state.

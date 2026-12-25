@@ -94,11 +94,11 @@ def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
         page = resp.read().decode("utf-8")
         assert "history.replaceState" in page
         # The expired-link line gives the one command for a new link, and no kill command.
-        assert "run agentplane serve --detach --restart" in page
+        assert "run agentplane dashboard" in page
         # Signing in first; an expired link shows why, with the command ready to copy.
         assert "Signing in" in page
         assert "has expired or was already used" in page
-        assert 'id="command">agentplane serve --detach --restart</code>' in page
+        assert 'id="command">agentplane dashboard</code>' in page
         assert "kill" not in page
     finally:
         conn.close()

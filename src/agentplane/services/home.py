@@ -9,17 +9,19 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from agentplane.domain import master_gate as master_gate_rules
 from agentplane.domain.pulls import ci_is_required, gate2_blockers
 from agentplane.domain.tickets import TERMINAL_STATES
-from agentplane.services import master_gate, monitor
+from agentplane.services import master_gate, monitor, work_size
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.index_db import index_database_file
+from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import pulls as pulls_repo
@@ -35,6 +37,9 @@ _log = logging.getLogger(__name__)
 _CLOSED = frozenset({"done", "cancelled"})
 # The words the human reads for each gate. The link goes to the task page, where the buttons are.
 _GATE_WORDS = {"plan_approval": "Plan to approve", "final_go_ahead": "Final approval"}
+_GATE_WHAT = {"plan_approval": "plan", "final_go_ahead": "result"}
+# An open task with no change for this long is stuck.
+_STUCK_AFTER = timedelta(days=3)
 
 
 def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, Any]:
@@ -54,6 +59,9 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "last_activity_at": None,
         "attention": [],
         "in_progress": [],
+        "stuck": [],
+        "not_started": [],
+        "has_master": False,
         "tickets_open": None,
         "tickets_deferred": None,
         "threads_open": None,
@@ -126,6 +134,7 @@ def project_overview(
                 )
             }
             threads = talk_repo.open_threads(conn)
+            sizes = {str(g["task_id"]): _size(state_dir, conn, str(g["task_id"])) for g in gates}
             tickets_open = _tickets_open(conn)
             tickets_deferred = _tickets_deferred(conn)
             last_at = _last_event_at(conn)
@@ -143,7 +152,7 @@ def project_overview(
             )
             did = master_gate.master_did(conn, tasks, now=now)
         still_yours = _still_yours(state_dir, permission, registered, gates)
-    except (sqlite3.DatabaseError, OSError, NewerDatabaseError) as exc:
+    except (sqlite3.DatabaseError, OSError, NewerDatabaseError, OlderDatabaseError) as exc:
         _log.warning("home: project %s could not be read: %s", project_id, exc)
         return _empty(project_id, name, readable=False)
 
@@ -159,6 +168,7 @@ def project_overview(
         if t.get("state") == "in_progress"
     ]
     titles = {str(t["task_id"]): str(t.get("title") or t["task_id"]) for t in tasks}
+    owners = {str(t["task_id"]): str(t.get("assignee") or "") for t in tasks}
     attention = [
         {
             "id": str(g["gate_id"]),
@@ -171,6 +181,10 @@ def project_overview(
             ),
             "held": str(g["gate_id"]) in held,
             "master_refusal": still_yours.get(str(g["gate_id"])),
+            "task_title": _task_title(titles, g),
+            "what": _GATE_WHAT.get(str(g["gate_type"]), "decision"),
+            "from": owners.get(str(g["task_id"]), ""),
+            "size": sizes.get(str(g["task_id"])),
             "since": str(g.get("created_at") or iso(now)),
             "link": f"/p/{project_id}/tasks/{g['task_id']}",
         }
@@ -217,6 +231,25 @@ def project_overview(
         "last_activity_at": last_at,
         "attention": attention,
         "in_progress": in_progress,
+        "stuck": _stuck_work(
+            project_id,
+            open_tasks,
+            waiting={str(g["task_id"]) for g in gates},
+            reasons=reasons,
+            now=now,
+        ),
+        "not_started": [
+            {
+                "id": str(t["task_id"]),
+                "project": project_id,
+                "title": titles[str(t["task_id"])],
+                "link": f"/p/{project_id}/tasks/{t['task_id']}",
+            }
+            for t in open_tasks
+            if t.get("state") == "intake" and not t.get("assignee")
+        ],
+        "has_master": any(a["tier"] == "master" for a in registered),
+        "indexed": index_database_file(state_dir).is_file(),
         "tickets_open": tickets_open,
         "tickets_deferred": tickets_deferred,
         "threads_open": len(threads),
@@ -251,6 +284,10 @@ def home_overview(
         key=lambda item: (bool(item.get("held")), str(item["since"])),
     )
     in_progress = [item for row in rows for item in row.pop("in_progress")]
+    stuck = sorted(
+        (item for row in rows for item in row.pop("stuck")), key=lambda item: str(item["since"])
+    )
+    not_started = [item for row in rows for item in row.pop("not_started")]
     coordination = {
         "agents_active": sum(int(row["agents_active"] or 0) for row in rows),
         "tickets_open": sum(int(row["tickets_open"] or 0) for row in rows),
@@ -261,9 +298,58 @@ def home_overview(
         "projects": rows,
         "attention": attention,
         "in_progress": in_progress,
+        "stuck": stuck,
+        "not_started": not_started,
         "coordination": coordination,
         "as_of": iso(now),
     }
+
+
+def _size(state_dir: Path, conn: sqlite3.Connection, task_id: str) -> str | None:
+    """``Small`` or ``Big`` for a task with a plan; the reason stays on the task page."""
+    answer = work_size.of_plan(state_dir, conn, workflow_repo.plans_for_task(conn, task_id))
+    return None if answer is None else str(answer["size"]).capitalize()
+
+
+def _stuck_work(
+    project_id: str,
+    open_tasks: Iterable[Mapping[str, Any]],
+    *,
+    waiting: set[str],
+    reasons: Mapping[str, str],
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """Open tasks the human is not asked about that have not changed for a while, and why."""
+    out = []
+    for task in open_tasks:
+        task_id, state = str(task["task_id"]), str(task.get("state"))
+        owner = str(task.get("assignee") or "")
+        since = str(task.get("updated_at") or "")
+        if task_id in waiting or (state == "intake" and not owner):
+            continue
+        if not since or now - datetime.fromisoformat(since) < _STUCK_AFTER:
+            continue
+        if state == "blocked":
+            why = f"Blocked: {reasons.get(task_id) or 'no reason recorded'}"
+        elif state == "planning":
+            why = f"{owner} has not sent a plan"
+        elif state == "in_progress":
+            why = f"In work by {owner}"
+        elif state == "in_review":
+            why = f"Waits for {task.get('reviewer') or 'a reviewer'} to review it"
+        else:
+            why = f"Waits with {owner or 'nobody'}"
+        out.append(
+            {
+                "id": task_id,
+                "project": project_id,
+                "title": str(task.get("title") or task_id),
+                "why": why,
+                "since": since,
+                "link": f"/p/{project_id}/tasks/{task_id}",
+            }
+        )
+    return out
 
 
 def _waiting_masters(

@@ -3,10 +3,9 @@ import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeAgents } from "../api/client";
 import { AgentUsageView } from "../components/AgentUsage";
-import { normalizeController, normalizeHome, normalizeProjectHealth, normalizeUsage } from "../api/normalize";
-import { HealthView } from "./HealthPage";
+import { normalizeController, normalizeHome, normalizeUsage } from "../api/normalize";
+import { AgentsView } from "./AgentsPage";
 import { HomeView } from "./HomePage";
-import { ListenersView } from "./ListenersPage";
 
 const AGENTS = [{ agent_id: "here" }, { agent_id: "gone", hidden: true }];
 
@@ -30,23 +29,15 @@ async function click(container: HTMLElement, label: string) {
   });
 }
 
-function listeners(rows: object[], handlers: { onRemove?: () => Promise<void>; onRemoveOld?: () => Promise<void> }) {
-  const nothing = async () => {};
+function agentsPage(rows: object[], onAction: (action: string, agentId: string) => Promise<void> = async () => {}) {
   return mount(
-    <ListenersView
-      projectName="Core"
+    <AgentsView
       phase="ready"
       model={normalizeController({ rows })}
+      tasks={[]}
       error={null}
-      asOf={null}
       onRetry={() => {}}
-      actionsDisabledReason={null}
-      onNudge={nothing}
-      onAlert={nothing}
-      onEscalate={nothing}
-      onQuarantine={nothing}
-      onRelease={nothing}
-      {...handlers}
+      onAction={onAction}
     />,
   );
 }
@@ -57,61 +48,42 @@ describe("old agents", () => {
     vi.unstubAllGlobals();
   });
 
-  it("are hidden on Listeners until Show all, where one can be removed", async () => {
-    const onRemove = vi.fn(async () => {});
-    const view = listeners(AGENTS, { onRemove, onRemoveOld: async () => {} });
-    expect(view.textContent).not.toContain("gone");
+  it("are folded on Agents, where one can be removed", async () => {
+    const onAction = vi.fn(async () => {});
+    const view = agentsPage(AGENTS, onAction);
+    const folded = [...view.querySelectorAll("details.agents-card")].find((card) =>
+      card.querySelector("summary")?.textContent?.startsWith("Old agents"),
+    ) as HTMLDetailsElement;
+    expect(folded.open).toBe(false);
+    expect(folded.textContent).toContain("gone");
 
-    await click(view, "Show all (1 hidden)");
-    await click(view, "Remove gone");
+    await click(view, "Remove");
     expect(view.querySelector('[role="dialog"]')?.textContent).toContain("stay readable");
     const confirm = view.querySelector<HTMLButtonElement>(".dialog-actions .btn--danger");
     await act(async () => {
       confirm?.click();
     });
 
-    expect(onRemove).toHaveBeenCalledWith("gone");
-    await vi.waitFor(() => expect(view.textContent).toContain("Removed gone."));
+    expect(onAction).toHaveBeenCalledWith("remove", "gone", "", undefined);
+    await vi.waitFor(() => expect(view.textContent).toContain("Done: remove gone."));
   });
 
   it("can all be removed in one step, and a failure stays in the dialog", async () => {
-    const onRemoveOld = vi.fn(async () => {
+    const view = agentsPage(AGENTS, async () => {
       throw new Error("not allowed");
     });
-    const view = listeners(AGENTS, { onRemove: async () => {}, onRemoveOld });
 
     await click(view, "Remove all old agents (1)");
-    await click(view, "Remove 1 agent(s)");
+    await click(view, "Remove all old agents");
 
-    expect(onRemoveOld).toHaveBeenCalled();
-    await vi.waitFor(() => expect(view.querySelector('[role="alert"]')?.textContent).toBe("not allowed"));
+    await vi.waitFor(() => expect(view.querySelector('[role="alert"]')?.textContent).toContain("not allowed"));
   });
 
   it("offer no control when none is hidden", () => {
-    const view = listeners([{ agent_id: "here" }], {});
-    expect(view.textContent).not.toContain("hidden");
+    expect(agentsPage([{ agent_id: "here" }]).textContent).not.toContain("Old agents");
   });
 
-  it("are hidden on Health until Show all", async () => {
-    const view = mount(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={normalizeProjectHealth({ agents: AGENTS })}
-        error={null}
-        asOf={null}
-        onRetry={() => {}}
-      />,
-    );
-    expect(view.textContent).not.toContain("gone");
-
-    await click(view, "Show all (1 hidden)");
-    expect(view.textContent).toContain("gone");
-    await click(view, "Hide old agents (1)");
-    expect(view.textContent).not.toContain("gone");
-  });
-
-  it("are left out of Token use on Health until Show all", async () => {
+  it("are left out of Token use when asked", () => {
     const usage = normalizeUsage({
       usage: {
         not_measured: ["here", "gone"],
@@ -119,22 +91,9 @@ describe("old agents", () => {
       },
     });
     const view = mount(
-      <HealthView
-        projectName="Core"
-        phase="ready"
-        model={normalizeProjectHealth({ agents: AGENTS })}
-        error={null}
-        asOf={null}
-        onRetry={() => {}}
-        tokenUse={(hide) => <AgentUsageView phase="ready" usage={usage} error={null} onRetry={() => {}} hide={hide} />}
-      />,
+      <AgentUsageView phase="ready" usage={usage} error={null} onRetry={() => {}} hide={new Set(["gone"])} />,
     );
-    const lines = () => [...view.querySelectorAll("li .mono")].map((item) => item.textContent);
-    expect(lines()).toEqual(["here"]);
-
-    await click(view, "Show all (1 hidden)");
-
-    expect(lines()).toEqual(["here", "gone"]);
+    expect([...view.querySelectorAll("li .mono")].map((item) => item.textContent)).toEqual(["here"]);
   });
 
   it("are left out of the Home counts until Show all", async () => {

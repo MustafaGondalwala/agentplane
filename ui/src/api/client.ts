@@ -9,12 +9,16 @@ import {
   normalizeHome,
   normalizeJoin,
   normalizeProject,
+  normalizeProtected,
   normalizeKnowledge,
+  normalizeLessons,
   normalizeProjectHealth,
   normalizeProjectList,
   normalizePulls,
   normalizeTaskCards,
   normalizeTaskDetail,
+  normalizeTaskFile,
+  normalizeTaskFiles,
   normalizeUsage,
   normalizeThreadDetail,
   normalizeThreads,
@@ -37,18 +41,23 @@ import type {
   HomeModel,
   MasterPermissionLevel,
   KnowledgeModel,
+  LessonsModel,
   ProjectHealthModel,
   ProjectSummary,
   PullRequestRecords,
   ReplyStatus,
   TaskCard,
   TaskDetail,
+  TaskFilePreview,
+  TaskFiles,
+  TaskList,
   UsageReport,
   ThreadDetail,
   ThreadStatus,
   ThreadSummary,
   TicketDetail,
   TicketSummary,
+  ProtectedList,
 } from "./types";
 
 export class ApiClientError extends Error {
@@ -67,6 +76,19 @@ export class ApiClientError extends Error {
 
 /** The daemon returns 50 rows unless asked, and caps a page at 200 (docs/design/api.md §5). */
 const LIST_LIMIT = 200;
+/** The daemon caps a task page at 1000 rows. */
+const TASK_PAGE_LIMIT = 1000;
+const OPEN_TASK_STATES = [
+  "intake",
+  "assigned",
+  "planning",
+  "plan_review",
+  "in_progress",
+  "in_review",
+  "final_gate",
+  "blocked",
+] as const;
+const FINISHED_TASK_STATES = ["done", "cancelled"] as const;
 
 export function projectPath(project: string, ...parts: string[]): string {
   const encoded = [encodeURIComponent(project), ...parts.map(encodeURIComponent)];
@@ -105,7 +127,7 @@ export const LOAD_NOT_ANSWERED = "The daemon is not answering. Start it again, t
 export const SAVE_NOT_ANSWERED = "The daemon is not answering. Your decision may not have been saved. Reload to check.";
 /** One line for a person who is signed out: the one command that gives a new link. */
 export const SIGNED_OUT =
-  "You are signed out. In a terminal, run agentplane serve --detach --restart, then open the dashboard link it prints.";
+  "You are signed out. In a terminal, run agentplane dashboard.";
 
 function errorFrom(body: unknown, response: Response): ApiClientError {
   const record = isRecord(body) ? body : {};
@@ -197,14 +219,58 @@ export async function loadGates(projectId: string): Promise<GateItem[]> {
   );
 }
 
-export async function loadTasks(projectId: string): Promise<TaskCard[]> {
-  return normalizeTaskCards(await requestJson(`${projectPath(projectId, "tasks")}?limit=${LIST_LIMIT}`, { projectId }));
+function pageTruncated(body: unknown): boolean {
+  return isRecord(body) && body.truncated === true;
+}
+
+function newerCard(left: TaskCard, right: TaskCard): TaskCard {
+  return left.updated_at >= right.updated_at ? left : right;
+}
+
+export async function loadTasks(projectId: string): Promise<TaskList> {
+  const states = [...OPEN_TASK_STATES, ...FINISHED_TASK_STATES];
+  const pages = await Promise.all(
+    states.map((state) =>
+      requestJson(
+        `${projectPath(projectId, "tasks")}?state=${encodeURIComponent(state)}&limit=${TASK_PAGE_LIMIT}`,
+        { projectId },
+      ),
+    ),
+  );
+  const byId = new Map<string, TaskCard>();
+  let truncated = false;
+  for (const [index, body] of pages.entries()) {
+    const state = states[index];
+    if ((state === "done" || state === "cancelled") && pageTruncated(body)) truncated = true;
+    for (const card of normalizeTaskCards(body)) {
+      const previous = byId.get(card.task_id);
+      byId.set(card.task_id, previous ? newerCard(previous, card) : card);
+    }
+  }
+  return { tasks: [...byId.values()], truncated };
 }
 
 export async function loadTask(projectId: string, taskId: string): Promise<TaskDetail> {
   return normalizeTaskDetail(
     await requestJson(projectPath(projectId, "tasks", taskId), { projectId }),
   );
+}
+
+export async function loadTaskFiles(projectId: string, taskId: string): Promise<TaskFiles> {
+  return normalizeTaskFiles(await requestJson(projectPath(projectId, "tasks", taskId, "files"), { projectId }));
+}
+
+export async function loadTaskFile(projectId: string, taskId: string, name: string): Promise<TaskFilePreview> {
+  return normalizeTaskFile(await requestJson(projectPath(projectId, "tasks", taskId, "files", name), { projectId }));
+}
+
+/** A file, a link, or a link with a snapshot file; the daemon names the human as author. */
+export async function attachToTask(
+  projectId: string,
+  taskId: string,
+  body: { name?: string; content_base64?: string; url?: string; title?: string },
+): Promise<void> {
+  await requestJson(projectPath(projectId, "tasks", taskId, "files"), { projectId, method: "POST", body });
 }
 
 export async function loadUsage(projectId: string): Promise<UsageReport> {
@@ -485,5 +551,40 @@ export async function sendBackApproval(projectId: string, gateId: string, note: 
     method: "POST",
     projectId,
     body: withRequest({ note }),
+  });
+}
+
+export async function loadLessons(projectId: string): Promise<LessonsModel> {
+  return normalizeLessons(await requestJson(projectPath(projectId, "lessons"), { projectId }));
+}
+
+/** The daemon takes these from a dashboard session only: a session is the human. */
+export async function decideLesson(
+  projectId: string,
+  action: "keep" | "drop" | "undo",
+  body: { id?: string; action_id?: string; rule?: string; reason: string },
+): Promise<void> {
+  await requestJson(projectPath(projectId, "lessons", "actions", action), { method: "POST", projectId, body });
+}
+
+/** Let the master keep, merge and drop lessons, or stop it. */
+export async function setMasterLessons(projectId: string, value: "on" | "off"): Promise<void> {
+  await requestJson(projectPath(projectId, "settings"), {
+    method: "POST",
+    projectId,
+    body: { key: "knowledge.master_lessons", value },
+  });
+}
+
+export async function loadProtected(projectId: string): Promise<ProtectedList> {
+  return normalizeProtected(await requestJson(projectPath(projectId, "settings"), { projectId }));
+}
+
+/** Replace the project's protected list. The daemon accepts this from the human only. */
+export async function setProtectedPaths(projectId: string, paths: string[]): Promise<void> {
+  await requestJson(projectPath(projectId, "settings"), {
+    method: "POST",
+    projectId,
+    body: { key: "protected.paths", value: paths.join(",") },
   });
 }

@@ -10,17 +10,18 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 
 | Resource | Path | Notes |
 |---|---|---|
-| Projects | `/v1/projects` | Registry: list, register (`project.registered`), show |
+| Projects | `/v1/projects` | Registry: list, register (`project.registered`), show `GET /v1/projects` also carries the Home lists (`attention`, `in_progress`, `stuck`, `not_started`); see docs/ux/data-contract.md §3.1. |
 | Health | `/v1/health` | Daemon version, uptime, database status per project |
 | Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004). Re-registering without `tier` keeps it. Giving or removing tier `master` needs a browser session: `POST …/agents/{agent}/actions/grant` with `{"tier": …}` (ADR-0008). Every row carries `hidden`: not seen for 7 days, no open work and no listener up. A master or the human removes such agents with `POST …/agents/{agent}/actions/remove` or `POST …/agents/actions/remove-old`, body `{actor?}`; the answer is `removal`. Only a browser session removes a master or a quarantined agent. Tasks, threads and events are kept |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |
 | Goals | `/v1/projects/{p}/goals` | `GET` (optional `?status=`) returns `{goals, next}` with task progress per goal; `POST` `{title, description, priority, acceptance, parent_id, owner, created_by}` returns `{goal}`; a field of the wrong JSON type is refused. `owner` is who the goal is for and defaults to `human`; `created_by` is the caller, and a bearer call must send it. A task joins a goal through its `goal_id` |
-| Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources. A new task needs `for_you` (at most three sentences and 400 characters for the human, no file names or ids); `description` is for the agent |
+| Tasks | `/v1/projects/{p}/tasks` | SDLC states; plans, work, reviews, QA verdicts as sub-resources. A new task needs `for_you` (at most three sentences and 400 characters for the human, no file names or ids); `description` is for the agent. The list also gives each task its `size`, newest pull request (`pr`) and `files` count |
 | Gates | `/v1/projects/{p}/gates` | Gate 1 and Gate 2; decided by the human, or by the master through `task master-approve` when the project's permission is on (there is no HTTP route for that). `POST …/gates/{gate}/actions/send-back` `{note}` takes back a master approval and needs a browser session. `decide` needs a browser session with CSRF token; a bearer token gets `403 forbidden`, and `decided_by` is set by the daemon. A Gate 2 approval may send `expected_head_sha`, the head the human was shown; it gets `409` if the linked head has changed. On every route only a browser session is `human`: a bearer call that names `human` as the caller, or leaves out a caller the route would otherwise take to be the human or a moderator, gets `403 forbidden`. These are HTTP rules, not a boundary between processes of the same operating-system user |
 | Knowledge | `/v1/projects/{p}/knowledge` | `GET` only (`?limit=`, default 50, max 200): `entries` with their status and the waiting `candidates`, newest first, with `total_entries`, `total_candidates` and `warnings` for a file or line that cannot be read. Writes nothing |
+| Lessons | `/v1/projects/{p}/lessons` | `GET`: `master` (`on`/`off`), `waiting` (with `yours` when only the human may decide), `done` (last 7 days), `kept` and `drop_rules`. `POST …/lessons/actions/keep` and `drop` `{id, rule, reason}`, `undo` `{action_id, reason}`: dashboard session only, recorded as the human |
 | Events | `/v1/projects/{p}/events` | Event stream (§4) |
-| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote` and `knowledge.require_report` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
+| Settings | `/v1/projects/{p}/settings` | Project settings; secrets are never returned. `qa_agent`, `master_address`, `index.allow_remote`, `knowledge.require_report` and `knowledge.master_lessons` change only from a browser session (ADR-0008); a bearer token gets `403 forbidden` |
 | Health | `/v1/projects/{p}/health` | Same payload as the controller status, under `health`. `GET /v1/health` stays daemon liveness |
 | Usage | `/v1/projects/{p}/usage?days=` | Tokens per day, agent, client and model, and per task, under `usage`; numbers only, with `not_measured_reasons` per agent. `GET …/tasks/{id}` carries the same per-task numbers as `task.usage` |
 | Controller | `/v1/projects/{p}/controller` | Health table, last reconcile, nudges and escalations (M14) |
@@ -30,6 +31,8 @@ State changes are **actions** (`POST …/tickets/{id}/actions/start`), not gener
 `POST …/tasks/{id}/actions/assign` takes `{assignee, reviewer?, qa_agent?, assigned_by}`. `assigned_by` must name the human or a master-tier agent; any other value, or none, is `403 forbidden`.
 
 `POST …/tasks/{id}/actions/submit-review` takes `{reviewer, kind, verdict, summary}`, and with a passing `code_review` the optional pair `lesson` and `at`, which adds one proposed lesson (`lesson_proposed` in the result); the master keeps it later. For `qa_test` the reviewer must be the task's `qa_agent`, or the project's `qa_agent` when the task names none. For `code_review` it must be the task's `reviewer` when one is set. Either way it must be a registered agent and not the assignee, or the human from a browser session; anything else is `403 forbidden`.
+
+`GET …/tasks/{id}` carries `task.delivered`: `hand_in` (summary, who, when, changed files, test lines, commit, or `null`), and `review` and `test`, each the newest verdict with who has to give it. `older` marks a pass of work that changed afterwards.
 
 ## 2. Authentication
 
@@ -124,6 +127,12 @@ Paging is not implemented. No route reads `after`, and a list response that has 
 - `POST .../pulls` body `{number, title?, head_sha?, state?, ci?, actor?}` links or updates one; `actor` defaults to `human` for a browser session only, and a bearer call must name itself. A field left out keeps its value, and a new link without a state is a draft. A new `head_sha` without `ci` resets CI to `pending`. A QA pass that named the linked head is applied to it; when QA passed but the head has no verdict, the answer also has `notice`.
 - `POST .../pulls/{number}/actions/verdict` body `{verdict, head_sha, actor}`; only the task's QA agent, on the linked head.
 - Approving Gate 2 is refused (`invalid_transition`) while a linked PR is not cleared. A task with no linked PR reads `gate2_ready: true` and can be approved from the dashboard or the API.
+
+## Task files
+
+- `GET /v1/projects/{id}/tasks/{t}/files` returns `{files: [{name, size, modified, kind}], links: [{url, title, by, at, snapshot}]}`; `kind` is `text`, `image` or `other`.
+- `GET .../files/{name}` returns `{file}` as data for a preview: `text` (the first 200,000 bytes, with `truncated`), or `base64` for a picture, or neither. A file is never served as a page.
+- `POST .../files` body `{author?, name, content_base64}` adds a file, or `{author?, url, title, name?, content_base64?}` adds a link with an optional snapshot. `author` defaults to `human` for a browser session only. This route takes a body of 8 MB; nothing is overwritten.
 
 ## 8. Dispatch packet
 

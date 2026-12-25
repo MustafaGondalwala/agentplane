@@ -28,7 +28,13 @@ from agentplane.domain.gates import (
     validate_plan,
 )
 from agentplane.domain.knowledge import closing_report
-from agentplane.domain.pulls import ci_is_required, gate2_blockers, head_moved, resolve_head_sha
+from agentplane.domain.pulls import (
+    ci_is_required,
+    gate2_blockers,
+    head_moved,
+    is_stale,
+    resolve_head_sha,
+)
 from agentplane.domain.talk import HUMAN
 from agentplane.domain.task_text import for_you_problem
 from agentplane.domain.workflow import (
@@ -206,6 +212,10 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# The plan and verdict files the plane writes itself; a card counts the others.
+_WRITTEN_HERE = re.compile(r"^(plan_v\d+|(code_review|qa_test)_rev_\w+)\.md$")
+
+
 def _loads_dict(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -297,6 +307,83 @@ def latest_qa_test(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         if payload.get("kind") == "qa_test":
             latest = payload
     return latest
+
+
+def delivered(conn: sqlite3.Connection, task: Mapping[str, Any]) -> dict[str, Any]:
+    """The newest hand-in, and the newest review and test of it, for the one who decides.
+
+    A check is ``older`` when it passed work that changed afterwards: a new hand-in, or
+    for the test a pull request head without a current pass.
+    """
+    task_id = str(task["task_id"])
+    work = repo.latest_ready_for_review(conn, task_id)
+    hand_in = None
+    if work:
+        payload = _loads_dict(work["payload_json"])
+        hand_in = {
+            "summary": str(work["summary"]).removeprefix(f"Work ready for review on {task_id}: "),
+            "by": work["from_agent"],
+            "at": work["ts"],
+            "changed_files": payload.get("changed_files") or [],
+            "test_summary": payload.get("test_summary") or "",
+            "commit": payload.get("commit") or "",
+        }
+    seq = repo.ready_for_review_seq(conn, task_id)
+    current = {
+        _loads_dict(raw).get("review_id") for raw in repo.review_payloads_after(conn, task_id, seq)
+    }
+    newest = {str(row["kind"]): row for row in repo.reviews_for_task(conn, task_id)}
+    result: dict[str, Any] = {"hand_in": hand_in}
+    for name, kind in (("review", "code_review"), ("test", "qa_test")):
+        row = newest.get(kind)
+        check: dict[str, Any] = {"verdict": "", "by": "", "at": None, "note": "", "older": False}
+        if row:
+            check = {
+                "verdict": row["verdict"],
+                "by": row["reviewer"],
+                "at": row["created_at"],
+                "note": row["summary"],
+                "older": row["review_id"] not in current,
+            }
+        if kind == "qa_test":
+            check = _with_pull_verdicts(conn, task_id, check, str(work["ts"]) if work else "")
+        # A fail of older work says nothing about this one: it is not checked yet.
+        if check["older"] and check["verdict"] != "pass":
+            check = {"verdict": "", "by": "", "at": None, "note": "", "older": False}
+        result[name] = {**check, "who": required_reviewer(conn, task, kind) or ""}
+    return result
+
+
+def _with_pull_verdicts(
+    conn: sqlite3.Connection, task_id: str, check: dict[str, Any], handed_in_at: str
+) -> dict[str, Any]:
+    """``check`` of the test, corrected by the verdicts on the linked pull requests."""
+    pulls = [
+        pr
+        for pr in pulls_repo.list_for_task(conn, task_id)
+        if pr["state"] != "closed" and pr["head_sha"]
+    ]
+
+    def given(pr: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "verdict": "pass" if pr["qa_verdict"] == "PASS" else "fail",
+            "by": pr["qa_by"],
+            "at": pr["qa_at"],
+            "note": "",
+            "older": pr["qa_at"] < handed_in_at,
+        }
+
+    for pr in pulls:
+        if pr["qa_verdict"] and (check["at"] is None or pr["qa_at"] > check["at"]):
+            check = given(pr)
+    if check["verdict"] != "pass":
+        return check
+    failed = [pr for pr in pulls if pr["qa_verdict"] == "FAIL" and not is_stale(pr)]
+    if failed:
+        return given(failed[-1])
+    if any(pr["qa_verdict"] != "PASS" or is_stale(pr) for pr in pulls):
+        return {**check, "older": True}
+    return check
 
 
 _REVIEW_VERBS = (("code_review", "submit-review"), ("qa_test", "submit-qa"))
@@ -1757,10 +1844,14 @@ class WorkflowEngine:
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
             _with_next(conn, [task])
+            # Worked out from the project: stored paths may name a folder that has moved.
+            task["artifacts_dir"] = f"{self.state_dir.name}/artifacts/{task_id}"
             task["plans"] = repo.plans_for_task(conn, task_id)
             task["reviews"] = repo.reviews_for_task(conn, task_id)
             task["gates"] = repo.gates_for_task(conn, task_id)
             task["size"] = work_size.of_task(self.state_dir, conn, task)
+            task["earlier_work"] = events_repo.previous_work(conn, task_id)
+            task["delivered"] = delivered(conn, task)
             return task
 
     def list_tasks(
@@ -1774,10 +1865,29 @@ class WorkflowEngine:
         if not database_file(self.state_dir).exists():
             return []
         with read_connection(self.state_dir) as conn:
-            return _with_next(
+            tasks = _with_next(
                 conn,
                 repo.list_tasks(conn, state=state, assignee=assignee, goal_id=goal_id, limit=limit),
             )
+            for task in tasks:
+                self._add_card_fields(conn, task)
+            return tasks
+
+    def _add_card_fields(self, conn: sqlite3.Connection, task: dict[str, Any]) -> None:
+        """What a card of the Tasks page shows beyond the task itself."""
+        task_id = str(task["task_id"])
+        task["size"] = work_size.of_plan(self.state_dir, conn, repo.plans_for_task(conn, task_id))
+        pulls = pulls_repo.list_for_task(conn, task_id)
+        newest = max(pulls, key=lambda pull: int(pull["number"]), default=None)
+        task["pr"] = (
+            {"number": newest["number"], "state": newest["state"]} if newest is not None else None
+        )
+        folder = self._artifacts_dir_for(task_id)
+        task["files"] = (
+            sum(1 for f in folder.iterdir() if f.is_file() and not _WRITTEN_HERE.match(f.name))
+            if folder.is_dir()
+            else 0
+        )
 
     def pending_gates(self, *, gate_type: str | None = None) -> list[dict[str, Any]]:
         if not database_file(self.state_dir).exists():

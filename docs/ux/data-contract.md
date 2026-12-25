@@ -77,6 +77,8 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 **`ProjectList`**
 - `projects[]`: `{id, name, repo_label, open_tasks, pending_gates, agents_active, agents_total, listeners_up, listeners_total, last_activity_at}`; a project with no database has nulls; a project whose database cannot be read has readable false and nulls, and Home says it could not be read.
 - Served by `GET /v1/projects`, which also returns `attention[]` (the waiting gates, as `HomeAttention` items), `in_progress[]` (`{id, project, title, link}` for each task in progress, linking to its task page), `coordination` and `as_of`.
+- A gate item in `attention[]` also carries `task_title`, `what` (`plan` or `result`), `from` (who the task is with) and `size` (`Small`, `Big`, or null without a plan).
+- `stuck[]` (`{id, project, title, why, since, link}`): open tasks that do not wait for the human and have not changed for 3 days, oldest first. `not_started[]` (`{id, project, title, link}`): new tasks with no owner. Each project says `has_master`, and `indexed` (whether it has a search index); Home names the projects with none in one sentence.
 - Refresh: any event in that project (coalesced per project).
 
 **`CoordinationSummary`**: `agents_active, tickets_open, threads_open` across projects.
@@ -96,10 +98,11 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 ### 3.3 Controller (M14)
 
-**`ControllerTable`** (one row per agent) — still used by the Listeners page via `GET /v1/projects/{project}/controller`.
+**`ControllerTable`** (one row per agent) — used by the Agents page via `GET /v1/projects/{project}/controller`.
 - `rows[]`: `{agent_id, role, tier, listener: {state: up|down|none, since}, last_activity_at, current_tool: {name, started_at} | null, declared_status (idle | busy | blocked; set by the agent, proposed), observed_state (active | quiet | offline; derived by the monitor, proposed), mismatch_text (text or null), heavy_job: bool (local-ml lease; a badge, not a status), inbox: {count, oldest_at}, violations[]: {rule, text, threshold, threshold_source (settings | origin_default)}, eta: {owed_item_id, eta_at, late_by_s} | null, nudge: {last_sent_at, next_allowed_at} | null, quarantined: bool}`
 - Monitor-to-`observed_state` mapping (proposed): monitor `busy`, `in_tool` -> `active`; `idle`, `stale` -> `quiet` (`stale` also triggers the `stale` rule violation); `offline`, `unknown` -> `offline`.
 - `summary`: `{violations, quarantined, last_reconcile_at, stale: bool}`
+- `name_clash_at`: on a row whose listener is up, when a second chat took the same name within the last day. `GET …/settings` also returns `protected_built_in`, the built-in kinds of protected file, for the Agents page.
 - `agent_status` (`working` | `waiting` | `not reachable` | `gone`): on each agent row of the status and health answers. It is the one status a screen shows (ADR 0004); `observed_state` stays as data.
 - Refresh: `listener.*`, `tool.*`, `agent.status_changed`, `ask.*`, `ticket.*`, `controller.reconciled` (every 10 s).
 - Sort fixed by the server (violations, then agent id). The UI does not reorder rows while one is expanded.
