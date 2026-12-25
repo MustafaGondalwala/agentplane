@@ -214,7 +214,7 @@ def _wait_for_wake(
     timeout_s: float,
     poll_s: float,
     clk: Clock,
-    session_id: str,
+    session_id: str = "",
 ) -> tuple[int, str]:
     my_pid = os.getpid()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
