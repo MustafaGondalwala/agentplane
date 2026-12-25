@@ -187,3 +187,71 @@ def test_without_a_terminal_init_installs_nothing_and_keeps_the_setting(
     assert outcome["skipped"] is True and "agentplane init --autostart" in outcome["detail"]
     assert installed == []
     assert load_user_config(config)["daemon"]["autostart"] is True
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_another_existing_config_is_refused_without_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    plist, called = _launchd(monkeypatch, tmp_path, real_home=tmp_path)
+    unit = plist if system == "Darwin" else tmp_path / ".config" / "systemd" / "user" / "a.service"
+    real_cfg = tmp_path / "real.toml"
+    scratch_cfg = tmp_path / "scratch.toml"
+    real_cfg.write_text("", encoding="utf-8")
+    scratch_cfg.write_text("", encoding="utf-8")
+
+    first = install_autostart(config_path=real_cfg, system=system, bin_path="/bin/ap")
+    assert first["ok"] is True
+    before = unit.read_text(encoding="utf-8")
+    called.clear()
+
+    refused = install_autostart(config_path=scratch_cfg, system=system, bin_path="/bin/ap")
+    assert refused["ok"] is False
+    assert refused["detail"] == (
+        f"the login item starts agentplane with {real_cfg.resolve()}; "
+        "it stays; to change it: agentplane init --autostart"
+    )
+    assert unit.read_text(encoding="utf-8") == before
+    assert called == []
+
+    same = install_autostart(config_path=real_cfg, system=system, bin_path="/bin/ap")
+    assert same["ok"] is True
+
+    replaced = install_autostart(
+        config_path=scratch_cfg, system=system, bin_path="/bin/ap", replace=True
+    )
+    assert replaced["ok"] is True
+    assert autostart_config(unit) == scratch_cfg.resolve()
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_dead_config_is_replaced_and_default_config_is_protected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    plist, _called = _launchd(monkeypatch, tmp_path, real_home=tmp_path)
+    unit = plist if system == "Darwin" else tmp_path / ".config" / "systemd" / "user" / "a.service"
+    default_cfg = tmp_path / "default.toml"
+    default_cfg.write_text("", encoding="utf-8")
+    monkeypatch.setattr(autostart_mod, "default_config_path", lambda: default_cfg)
+    scratch_cfg = tmp_path / "scratch.toml"
+    scratch_cfg.write_text("", encoding="utf-8")
+
+    # Unit written for default config (None) protects against scratch config.
+    assert install_autostart(config_path=None, system=system, bin_path="/bin/ap")["ok"] is True
+    refused = install_autostart(config_path=scratch_cfg, system=system, bin_path="/bin/ap")
+    assert refused["ok"] is False
+    assert str(default_cfg.resolve()) in refused["detail"]
+
+    # When the config named by the unit no longer exists, the dead item is replaced.
+    dead_cfg = tmp_path / "dead.toml"
+    dead_cfg.write_text("", encoding="utf-8")
+    assert (
+        install_autostart(config_path=dead_cfg, system=system, bin_path="/bin/ap", replace=True)[
+            "ok"
+        ]
+        is True
+    )
+    dead_cfg.unlink()
+    replaced = install_autostart(config_path=scratch_cfg, system=system, bin_path="/bin/ap")
+    assert replaced["ok"] is True
+    assert autostart_config(unit) == scratch_cfg.resolve()
