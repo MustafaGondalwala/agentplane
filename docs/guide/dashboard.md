@@ -24,8 +24,7 @@ A second tab in the same browser can act too.
 
 ## Pages
 
-The menu has five pages: Home, Tasks (with the tab Problems), Agents (with the tabs Health, Listeners and
-Join), Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
+The menu has five pages: Home, Tasks (with the tab Problems), Agents, Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
 own address, `/p/<project>`, opens Home with only that project's rows. The tab title and the Home menu
 item show how many things wait for you, the same number Home shows. On macOS the user's own daemon can
 show a notification for a new approval or question; turn that off with
@@ -37,8 +36,7 @@ show a notification for a new approval or question; turn that off with
 | Tasks | Board by whose turn (Not started, Your turn, Agents working, Done in the last 14 days, On hold), or a List with filters. Every open task is shown. If old finished tasks are left out, the page says: Old finished tasks are left out. Open tasks are all here. Started work turns amber after 3 days and red after 7 |
 | Messages | Threads; ask and close as the human, and reply on threads you are part of |
 | Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
-| Listeners | Which agents are listening; nudge, alert, escalate, quarantine and release |
-| Health | Live project health, and token use per agent: the counts of the last 7 days, or why an agent is not measured |
+| Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
 | Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |
 
 A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), what was delivered with who reviewed and tested it, the decision with the work size, the pull request (no link form once the task is done or cancelled), the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.

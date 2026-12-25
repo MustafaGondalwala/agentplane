@@ -36,6 +36,7 @@ from agentplane.cli.project import (
     modules_toml_text,
     resolve_project,
 )
+from agentplane.domain.protected import BUILT_IN_KINDS
 from agentplane.domain.talk import HUMAN
 from agentplane.services import attachments, bus, controller, monitor, roster, usage
 from agentplane.services.activity import record_activity
@@ -59,6 +60,7 @@ from agentplane.services.roles import (
     grant_tier,
     register_agent,
 )
+from agentplane.services.session_binding import recent_name_clash
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.services.workflow import WorkflowEngine
@@ -470,14 +472,13 @@ class ApiRouter:
                 )
             }
         if tail == ["controller"] and method == "GET":
-            return {
-                "controller": controller.status(
-                    sdir,
-                    clock=self._clock,
-                    listener_health=self._listener_health(sdir),
-                    background_jobs=self._background_jobs,
-                )
-            }
+            found = controller.status(
+                sdir,
+                clock=self._clock,
+                listener_health=self._listener_health(sdir),
+                background_jobs=self._background_jobs,
+            )
+            return {"controller": {**found, "agents": self._with_clashes(sdir, found["agents"])}}
         if len(tail) == 3 and tail[:2] == ["controller", "actions"] and method == "POST":
             if tail[2] != "quarantine":
                 return self._handle_agent_action(sdir, tail[2], body, auth)
@@ -554,6 +555,21 @@ class ApiRouter:
             return controller.release_agent(sdir, agent_id, actor=actor, clock=self._clock)
         raise NotFoundError(f"unknown controller action: {action}")
 
+    def _with_clashes(self, sdir: Path, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Mark each listening agent whose name a second chat took in the last day."""
+        if not database_file(sdir).exists():
+            return rows
+        with read_connection(sdir) as conn:
+            return [
+                {
+                    **row,
+                    "name_clash_at": recent_name_clash(conn, row["agent_id"], now=self._clock()),
+                }
+                if row.get("listener") == "up"
+                else row
+                for row in rows
+            ]
+
     def _handle_agents(
         self, resolved: ResolvedProject, method: str, body: dict[str, Any], auth: str | None
     ) -> dict[str, Any]:
@@ -565,7 +581,7 @@ class ApiRouter:
                 listener_health=self._listener_health(sdir),
                 background_jobs=self._background_jobs,
             )
-            return {"agents": st["agents"], "alerts": st["alerts"]}
+            return {"agents": self._with_clashes(sdir, st["agents"]), "alerts": st["alerts"]}
         if method == "POST":
             aid = str(body.get("agent_id") or "").strip()
             if not aid:
@@ -1025,7 +1041,7 @@ class ApiRouter:
                 k: ("***" if any(p in k.lower() for p in _SECRET_KEY_PARTS) else v)
                 for k, v in raw.items()
             }
-            return {"settings": safe}
+            return {"settings": safe, "protected_built_in": list(BUILT_IN_KINDS)}
         if method == "POST":
             key = str(body.get("key") or "").strip()
             value = str(body.get("value") or "")

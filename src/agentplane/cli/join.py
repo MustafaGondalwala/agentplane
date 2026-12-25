@@ -19,7 +19,6 @@ from agentplane.storage.repositories import agents as agents_repo
 __all__ = ["build_join_prompt", "join_payload", "suggested_agent_id"]
 
 _ROLE_FILES: frozenset[str] = frozenset({"master", "worker", "qa", "research"})
-_NO_SKILLS: frozenset[str] = frozenset({"master", "qa", "research"})
 
 
 def suggested_agent_id(role: str, registered: Iterable[str]) -> str:
@@ -74,7 +73,7 @@ def build_join_prompt(
         else ""
     )
     master = role == "master"
-    skills = "" if role in _NO_SKILLS else _skills_block()
+    skills = _skills_block()
     return (
         f"You are joining agentplane project `{project_id}` as agent `{aid}` "
         f"(role `{role}`).\n"
@@ -169,7 +168,7 @@ def _master_setup(plane: str, aid: str) -> str:
 
 
 def _skills_block() -> str:
-    """Workers only: the team skills, one line each, taken from the skill headers."""
+    """The team skills, one line each, taken from the skill headers."""
     lines = "".join(f"- {name}: {when}\n" for name, when in skill_lines())
     return (
         "\nTeam skills: short guides for common jobs. Before you do one of these, run "

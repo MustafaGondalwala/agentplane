@@ -1,0 +1,88 @@
+/* The Agents page. Token names are those of the design system; the frame defines their values. */
+.agents-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card, none);
+  margin-top: var(--sp-16);
+  padding: var(--sp-16) var(--sp-24);
+}
+
+.agents-list,
+.agents-paths {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.agents-row {
+  border-top: 1px solid var(--hairline, var(--border));
+}
+
+.agents-row summary {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-12);
+  min-height: var(--row-min, 60px);
+}
+
+.agents-name {
+  font-weight: 500;
+}
+
+.agents-about {
+  color: var(--text-muted);
+  flex: 1 1 16rem;
+  font-size: var(--t-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agents-detail {
+  padding-bottom: var(--sp-12);
+}
+
+.agents-roles,
+.agents-line,
+.agents-add-path,
+.agents-paths li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.agents-roles [aria-pressed="true"] {
+  background: var(--accent-tint, var(--surface-2));
+  border-color: var(--accent);
+}
+
+.agents-line code,
+.agents-add-path input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agents-paths li {
+  justify-content: space-between;
+  min-height: var(--target-min, 44px);
+}
+
+.agents-setup {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Every control on this page is a full-size target; rows wrap, so nothing is cut off at 1280 px. */
+.agents-card .btn,
+.agents-card summary {
+  min-height: var(--target-min, 44px);
+}
+
+.agents-about.agents-seen {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
