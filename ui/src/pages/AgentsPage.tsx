@@ -10,7 +10,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ProtectedFiles } from "../components/ProtectedFiles";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { ageBetween, formatTime, requestId } from "../format";
-import { agentsSentence, groupAgents, type AgentEntry, type AgentGroup } from "../model/agents";
+import { agentsSentence, groupAgents, waitsOnlyForYou, type AgentEntry, type AgentGroup } from "../model/agents";
 import { useProject } from "../project-context";
 import "../styles/agents.css";
 
@@ -52,6 +52,10 @@ function AgentRow({
   const row = found.row;
   const id = row.agent_id;
   const status = row.agent_status ?? "unknown";
+  const waitsForYou = waitsOnlyForYou(found);
+  const warnings = waitsForYou
+    ? row.violations.filter((item) => item.rule !== "deaf" && item.rule !== "stale")
+    : row.violations;
   const nudged = row.nudge?.next_allowed_at != null && Date.parse(row.nudge.next_allowed_at) > Date.now();
   const button = (label: string, action: AgentAction, ask: boolean, disabled = false) => (
     <button type="button" class="btn" disabled={disabled} onClick={() => (ask ? onAsk : onNow)(action, id)}>
@@ -68,14 +72,14 @@ function AgentRow({
             {found.line}
           </span>
           {row.quarantined ? <StatusPill tone="danger">quarantined</StatusPill> : null}
-          {row.violations.length > 0 ? (
+          {warnings.length > 0 ? (
             <StatusPill tone="warn">
-              {row.violations.length === 1 ? "1 warning" : `${row.violations.length} warnings`}
+              {warnings.length === 1 ? "1 warning" : `${warnings.length} warnings`}
             </StatusPill>
           ) : null}
           {status === "working" ? (
             <span class="agents-about agents-seen">{lastActive(row.last_activity_at)}</span>
-          ) : (
+          ) : waitsForYou ? null : (
             <StatusPill tone={PILLS[status]?.tone ?? "neutral"}>{PILLS[status]?.word ?? status}</StatusPill>
           )}
         </summary>
@@ -84,7 +88,7 @@ function AgentRow({
             {[row.role, row.tier].filter(Boolean).join(" · ")} · listener {row.listener.state}
             {row.current_tool ? ` · ${row.current_tool.name}` : ""} · {row.inbox.count} waiting for it
           </p>
-          {row.violations.map((item) => (
+          {warnings.map((item) => (
             <p key={item.rule}>▲ {item.text || item.rule}</p>
           ))}
           {row.mismatch_text ? <p class="muted">{row.mismatch_text}</p> : null}
@@ -166,7 +170,15 @@ export function AgentsView({
   const taskList = tasks ?? [];
   const tasksKnown = tasks !== null;
   const groups = groupAgents(rows, taskList, Date.now(), tasksKnown);
-  const alerts = rows.reduce((sum, row) => (row.hidden ? sum : sum + row.violations.length), 0);
+  const alerts = groups
+    .flatMap((group) => group.agents)
+    .reduce((sum, found) => {
+      if (found.row.hidden) return sum;
+      const warnings = waitsOnlyForYou(found)
+        ? found.row.violations.filter((item) => item.rule !== "deaf" && item.rule !== "stale")
+        : found.row.violations;
+      return sum + warnings.length;
+    }, 0);
   const top = tasksKnown
     ? agentsSentence(groups, alerts)
     : { sentence: "This is who works on this project.", action: "" };

@@ -58,6 +58,12 @@ function entry(row: ControllerRow, tasks: readonly TaskCard[], now: number, task
   return { row, line, open: open.length, forYou };
 }
 
+/** Work that only waits for the human: a closed chat is fine, so the row sits in Waiting. */
+export function waitsOnlyForYou(found: AgentEntry): boolean {
+  const status = found.row.agent_status;
+  return found.open > 0 && found.forYou === found.open && (status === "not reachable" || status === "gone");
+}
+
 function groupOf(found: AgentEntry, tasksKnown: boolean): AgentGroupKey {
   const status = found.row.agent_status;
   if (found.row.hidden) return "old";
@@ -68,8 +74,7 @@ function groupOf(found: AgentEntry, tasksKnown: boolean): AgentGroupKey {
   }
   if (found.open === 0) return "idle";
   if (status === "not reachable" || status === "gone") {
-    // Work that only waits for the human is not stuck: a closed chat is fine there.
-    return found.forYou === found.open ? "waiting" : status;
+    return waitsOnlyForYou(found) ? "waiting" : status;
   }
   return "waiting";
 }

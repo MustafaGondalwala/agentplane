@@ -172,6 +172,33 @@ describe("Agents page", () => {
     expect(view.textContent).not.toContain("Nothing for you to do here.");
   });
 
+  it("leaves the not-reachable pill and deaf warning off a Waiting row that only waits for you", () => {
+    const model = normalizeController({
+      controller: {
+        agents: [
+          { agent_id: "busy", agent_status: "working", listener: "up" },
+          {
+            agent_id: "dev-wait",
+            agent_status: "not reachable",
+            listener: "down",
+            violations: [{ rule: "deaf", text: "deaf", threshold: "", threshold_source: "origin_default" }],
+          },
+        ],
+      },
+    });
+    const view = page({
+      model,
+      tasks: [task("busy", "in_progress"), task("dev-wait", "plan_review")],
+    });
+    const wait = [...view.querySelectorAll(".agents-row")].find((row) => row.textContent?.includes("dev-wait"));
+    expect(group(view, "Waiting")).toBe("dev-wait");
+    expect(wait?.textContent).not.toContain("Not reachable");
+    expect(wait?.textContent).not.toContain("1 warning");
+    expect(wait?.textContent).not.toContain("deaf");
+    expect(view.textContent).toContain("Nothing for you to do here.");
+    expect(view.textContent).not.toContain("Open an agent with a warning.");
+  });
+
   it("leaves old-agent warnings out of the hint count", () => {
     const model = normalizeController({
       controller: {

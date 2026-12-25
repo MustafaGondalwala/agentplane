@@ -35,8 +35,7 @@ export function AgentUsageView({
 }) {
   const notMeasured = usage?.not_measured.filter((agent) => !hide?.has(agent.agent_id)) ?? [];
   return (
-    <section aria-labelledby="usage-heading">
-      <h2 id="usage-heading">Token use</h2>
+    <section>
       {phase === "loading" && !usage ? <LoadingState label="Loading token use…" /> : null}
       {phase === "error" ? (
         <ErrorState title="Could not load token use." message={error} onRetry={onRetry} />
