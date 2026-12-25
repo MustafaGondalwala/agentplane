@@ -1,6 +1,7 @@
 export interface ColorTokens {
   readonly "--bg": string;
   readonly "--surface": string;
+  readonly "--surface-raised": string;
   readonly "--surface-2": string;
   readonly "--surface-hover": string;
   readonly "--selected": string;
@@ -10,6 +11,7 @@ export interface ColorTokens {
   readonly "--text-muted": string;
   readonly "--accent": string;
   readonly "--accent-hover": string;
+  readonly "--accent-pressed": string;
   readonly "--on-accent": string;
   readonly "--accent-text": string;
   readonly "--accent-tint": string;
@@ -44,6 +46,8 @@ export interface ColorTokens {
   readonly "--mark-6-text": string;
   readonly "--mark-7-bg": string;
   readonly "--mark-7-text": string;
+  readonly "--message-bg": string;
+  readonly "--message-text": string;
 }
 
 export interface TypeScaleToken {
@@ -59,6 +63,7 @@ export const TOKENS = {
     light: {
       "--bg": "#F7F7F8",
       "--surface": "#FFFFFF",
+      "--surface-raised": "#FFFFFF",
       "--surface-2": "#F1F1F4",
       "--surface-hover": "#F5F5F7",
       "--selected": "#EBEBF0",
@@ -68,6 +73,7 @@ export const TOKENS = {
       "--text-muted": "#5F616B",
       "--accent": "#4F46E5",
       "--accent-hover": "#4338CA",
+      "--accent-pressed": "#3730A3",
       "--on-accent": "#FFFFFF",
       "--accent-text": "#4338CA",
       "--accent-tint": "#EEF0FF",
@@ -82,12 +88,12 @@ export const TOKENS = {
       "--danger-text": "#B42318",
       "--danger-tint": "#FDECEA",
       "--danger-fill": "#C8322B",
-      "--info": "#2563EB",
-      "--info-text": "#1D4FBF",
-      "--info-tint": "#E8F0FE",
+      "--info": "#0E7490",
+      "--info-text": "#0B5F77",
+      "--info-tint": "#DFF2F6",
       "--neutral": "#858792",
       "--neutral-text": "#4A4C55",
-      "--neutral-tint": "#F1F1F4",
+      "--neutral-tint": "#EAEAEF",
       "--mark-1-bg": "#E3ECFF",
       "--mark-1-text": "#2B4EA8",
       "--mark-2-bg": "#EEE7FF",
@@ -102,10 +108,13 @@ export const TOKENS = {
       "--mark-6-text": "#1F6B3A",
       "--mark-7-bg": "#E8EAEE",
       "--mark-7-text": "#3D4350",
+      "--message-bg": "#1A1B1F",
+      "--message-text": "#FFFFFF",
     },
     dark: {
       "--bg": "#0E0F12",
       "--surface": "#18191E",
+      "--surface-raised": "#1F2127",
       "--surface-2": "#212329",
       "--surface-hover": "#1E1F25",
       "--selected": "#272930",
@@ -115,6 +124,7 @@ export const TOKENS = {
       "--text-muted": "#A3A6B1",
       "--accent": "#5B5BD6",
       "--accent-hover": "#6663DB",
+      "--accent-pressed": "#4F4FC4",
       "--on-accent": "#FFFFFF",
       "--accent-text": "#AAB4FF",
       "--accent-tint": "#1F2147",
@@ -129,12 +139,12 @@ export const TOKENS = {
       "--danger-text": "#FF9A91",
       "--danger-tint": "#3A1715",
       "--danger-fill": "#C4413A",
-      "--info": "#6AA1FF",
-      "--info-text": "#9DBEFF",
-      "--info-tint": "#14254A",
+      "--info": "#3BB8D4",
+      "--info-text": "#86D6E8",
+      "--info-tint": "#0E2F38",
       "--neutral": "#737685",
       "--neutral-text": "#C5C7CF",
-      "--neutral-tint": "#272930",
+      "--neutral-tint": "#2C2E36",
       "--mark-1-bg": "#1B2A4D",
       "--mark-1-text": "#A9C2FF",
       "--mark-2-bg": "#2A2150",
@@ -149,6 +159,8 @@ export const TOKENS = {
       "--mark-6-text": "#86D8A4",
       "--mark-7-bg": "#2A2D35",
       "--mark-7-text": "#C5C7CF",
+      "--message-bg": "#1F2127",
+      "--message-text": "#EDEEF1",
     },
   } satisfies { light: ColorTokens; dark: ColorTokens },
   font: {
@@ -183,7 +195,7 @@ export const TOKENS = {
     "--row-min": "60px",
     "--header-h": "56px",
     "--menu-w": "220px",
-    "--content-max": "920px",
+    "--content-max": "980px",
   },
   motion: {
     "--motion-fast": "120ms",

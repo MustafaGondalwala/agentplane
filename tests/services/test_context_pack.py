@@ -943,8 +943,13 @@ def test_the_pack_and_the_session_start_say_how_to_search(tmp_path: Path, indexe
     section = pack("worker-1", role="coding", section="search", root=root, state_dir=state)
 
     if indexed:
-        assert "Search before reading many files: MCP tool plane_search" in section.text
-        assert '`agentplane --as worker-1 search "<words>"`' in section.text
+        assert (
+            section.text.strip()
+            .split("\n")[-1]
+            .startswith(
+                'Search before reading many files: `agentplane --as worker-1 search "<words>"`'
+            )
+        )
     else:
         assert "No search index for this repository yet" in section.text
         assert "plane_search" not in section.text
