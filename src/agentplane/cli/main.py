@@ -17,7 +17,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
@@ -76,6 +76,7 @@ from agentplane.cli.project import (
 )
 from agentplane.cli.serve import (
     _new_link_hint,
+    dashboard_main,
     port_blocked,
     port_busy_detail,
     port_open,
@@ -85,6 +86,7 @@ from agentplane.cli.serve import (
 from agentplane.cli.serve import main as serve_main
 from agentplane.cli.verbs import minutes_value, require_human_terminal, terminal_human
 from agentplane.domain.agents import PLANE_TIERS
+from agentplane.domain.attachments import MAX_BYTES as MAX_ATTACH_BYTES
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError, ScanResult
 from agentplane.embeddings import get_provider, query_provider
@@ -112,6 +114,7 @@ from agentplane.runtimes.client_config import (
 )
 from agentplane.runtimes.hook_events import EVENT_MAP, handle_hook
 from agentplane.services import (
+    attachments,
     bus,
     controller,
     delivery,
@@ -155,12 +158,14 @@ from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
     read_connection,
+    upgrade_database,
     write_connection,
 )
 from agentplane.storage.migrations import (
     LATEST_VERSION,
     MigrationCopyError,
     NewerDatabaseError,
+    OlderDatabaseError,
     schema_version,
 )
 from agentplane.storage.repo_paths import is_inside
@@ -242,6 +247,31 @@ def _json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def _database_version(state_dir: Path) -> int:
+    """The schema version of the project database; 0 when there is none yet."""
+    if not database_file(state_dir).is_file():
+        return 0
+    with read_connection(state_dir, allow_older=True) as conn:
+        return schema_version(conn)
+
+
+def _upgrade_if_confirmed(state_dir: Path) -> None:
+    """Upgrade an older database after a person types yes at a terminal. Nothing skips this."""
+    found = _database_version(state_dir)
+    if not 0 < found < LATEST_VERSION:
+        return
+    path = database_file(state_dir)
+    kept = f"{path} stays at schema {found}."
+    if not sys.stdin.isatty():
+        raise ForbiddenError(
+            f"upgrade asks a person and this is not a terminal. {kept} "
+            "next: run agentplane upgrade in a terminal"
+        )
+    if _answer(f"Upgrade {path} from schema {found} to {LATEST_VERSION}? Type yes: ") != "yes":
+        raise ForbiddenError(f"not upgraded: the answer was not yes. {kept}")
+    upgrade_database(state_dir)
+
+
 def _agent_role(state_dir: Path, agent_id: str) -> str:
     """Return the registered role of ``agent_id``, or ``coding``."""
     if not database_file(state_dir).exists():
@@ -281,6 +311,30 @@ def _bind_hint(runtime: str, session_id: str, state_dir: Path) -> str | None:
     return (
         "This chat is not bound to an agentplane agent. Once registered, bind it: agentplane "
         f"bind --agent <your-agent-id> --session {session_id} --runtime {runtime}"
+    )
+
+
+def _attach(
+    args: argparse.Namespace, state_dir: Path, cwd: Path, *, actor: str, clock: Clock
+) -> dict[str, Any]:
+    def read(given: str) -> tuple[str, bytes]:
+        path = cwd / given
+        if not path.is_file():
+            raise ValueError(f"not a file: {given}")
+        if path.stat().st_size > MAX_ATTACH_BYTES:
+            raise ValueError(f"{path.name} is larger than 5 MB")
+        return path.name, path.read_bytes()
+
+    if args.file:
+        return attachments.attach_file(state_dir, args.id, *read(args.file))
+    return attachments.attach_link(
+        state_dir,
+        args.id,
+        args.link,
+        args.title,
+        by=actor,
+        snapshot=read(args.snapshot) if args.snapshot else None,
+        clock=clock,
     )
 
 
@@ -725,6 +779,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --detach, from a terminal: restart the daemon and print a new dashboard link",
     )
 
+    sp_dashboard = add(
+        sub,
+        "dashboard",
+        help="From a terminal: restart the daemon, print a new dashboard link, and open it",
+    )
+    sp_dashboard.add_argument("--port", type=int)
+
     add(sub, "upgrade", help="Apply database migrations")
     sp_un = add(sub, "uninstall", help="Remove hook and MCP config written by init")
     sp_un.add_argument("--purge", action="store_true", help="Also delete the project state files")
@@ -925,6 +986,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ts_show.add_argument("--id", required=True)
     add(ts_sub, "pending-gates")
     add(ts_sub, "board")
+    sp_ts_attach = add(ts_sub, "attach", help="Attach a file or a link to a task")
+    sp_ts_attach.add_argument("--id", required=True)
+    attached = sp_ts_attach.add_mutually_exclusive_group(required=True)
+    attached.add_argument("--file", default=None, help="md, txt, png, jpg, pdf, csv or json")
+    attached.add_argument("--link", default=None, help="An http or https address")
+    sp_ts_attach.add_argument("--title", default="", help="What the link is")
+    sp_ts_attach.add_argument("--snapshot", default=None, help="A copy of what the link shows")
     task_verbs.add_parsers(add, ts_sub)
 
     # bus
@@ -1002,6 +1070,9 @@ def _run_command(
         lessons = init_offers.lessons_source(repo, args.lessons, cwd)
         sdir = repo / ".agentplane"
         refuse_symlinked_state_dir(sdir)
+        at = _database_version(sdir)
+        if 0 < at < LATEST_VERSION:
+            raise OlderDatabaseError(at, LATEST_VERSION)  # before any file is written
         pid = preview_project_id(repo, args.project_id, cfg)
         scan_info, scanned = _init_scan(repo, sdir, skip=bool(args.no_scan))
         planned = _init_plan(repo, project_id=pid, port=port)
@@ -1238,6 +1309,12 @@ def _run_command(
             argv.extend(["--config", str(cfg)])
         return serve_main(argv), None, None
 
+    if cmd == "dashboard":
+        argv = [] if args.port is None else ["--port", str(args.port)]
+        if cfg is not None:
+            argv.extend(["--config", str(cfg)])
+        return dashboard_main(argv), None, None
+
     if cmd == "self-test":
         return 0, _run_self_test(clock), None
 
@@ -1301,6 +1378,7 @@ def _run_command(
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
+        _upgrade_if_confirmed(sdir)
         with write_connection(sdir) as conn:
             version = schema_version(conn)
         return 0, {"schema_version": version}, resolved
@@ -1738,6 +1816,8 @@ def _run_command(
             return 0, wf.pending_gates(), resolved
         if args.ts_cmd == "board":
             return 0, wf.board_snapshot(), resolved
+        if args.ts_cmd == "attach":
+            return 0, _attach(args, sdir, cwd, actor=_identity(args, env), clock=clock), resolved
         pulls = PullService(sdir, clock=clock)
         done = task_verbs.run(args, wf, pulls, actor=_identity(args, env), folder=cwd)
         return 0, done, resolved
@@ -2035,7 +2115,7 @@ def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
 def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
     if not database_file(resolved.state_dir).exists():
         return _check("listeners", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         agents = agents_repo.list_agents(conn)
     health = FileListenerHealth(resolved.state_dir)
     down = [
@@ -2060,7 +2140,7 @@ def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[
             again,
         )
     try:
-        with read_connection(resolved.state_dir) as conn:
+        with read_connection(resolved.state_dir, allow_older=True) as conn:
             version = schema_version(conn)
     except NewerDatabaseError as err:
         return _check(
@@ -2084,7 +2164,7 @@ def _doctor_roles(resolved: ResolvedProject) -> dict[str, Any]:
     """List who holds rights, so the human can check it. Never fails."""
     if not database_file(resolved.state_dir).exists():
         return _check("roles", True, "no project database", None)
-    with read_connection(resolved.state_dir) as conn:
+    with read_connection(resolved.state_dir, allow_older=True) as conn:
         held = [f"{key}={settings_repo.get_setting(conn, key)}" for key in HUMAN_ONLY_SETTINGS]
         address = master_address(conn)
         tiers = {str(agent["agent_id"]): agent["tier"] for agent in agents_repo.list_agents(conn)}
@@ -2427,7 +2507,7 @@ def _init_autostart(
             "next": _NEXT_AUTOSTART,
         }
     if force or yes:
-        outcome = install_autostart(config_path=config_path)
+        outcome = install_autostart(config_path=config_path, replace=force)
         if outcome.get("ok") and not outcome.get("skipped"):
             set_daemon_autostart(True, config_path)
         return outcome
@@ -2440,7 +2520,7 @@ def _init_autostart(
             "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
             "next": _NEXT_AUTOSTART,
         }
-    outcome = install_autostart(config_path=config_path)
+    outcome = install_autostart(config_path=config_path, replace=False)
     if outcome.get("ok") and not outcome.get("skipped"):
         set_daemon_autostart(True, config_path)
     return outcome
@@ -2601,7 +2681,8 @@ def main(
         )
         if resolved is not None:
             caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
-            record_activity(resolved.state_dir, caller, clock=clk)
+            with suppress(OlderDatabaseError):
+                record_activity(resolved.state_dir, caller, clock=clk)
         if (
             args.cmd == "init"
             and isinstance(result, dict)
@@ -2662,7 +2743,7 @@ def main(
         if args.cmd == "hook" and not as_json and isinstance(result, dict):
             _emit_hook(args.runtime, result)
             return rc
-        if args.cmd not in ("mcp", "serve"):
+        if args.cmd not in ("mcp", "serve", "dashboard"):
             hints: list[str] = []
             if rc == 0 and resolved is not None:
                 me = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
@@ -2715,6 +2796,14 @@ def main(
             return 0
         refused: dict[str, Any] = {"found": err.found, "program": err.program}
         _emit_err("schema_newer", message, details=refused, resolved=None, as_json=as_json)
+        return 1
+    except OlderDatabaseError as err:
+        message = str(err)
+        if args.cmd == "hook":
+            sys.stderr.write(f"agentplane: {message}\n")
+            return 0
+        refused = {"found": err.found, "program": err.program}
+        _emit_err("schema_older", message, details=refused, resolved=None, as_json=as_json)
         return 1
     except ConfigUnreadableError as err:
         if args.cmd == "doctor":

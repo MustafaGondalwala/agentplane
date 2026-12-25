@@ -44,7 +44,7 @@ to run instead. After a yes it does the following:
 
 `init` ends with the files to commit and the `agentplane join` commands for the lead, a worker and a tester. The one-time dashboard link
 comes last, and only on a terminal. With a daemon already running there is no new link; `init` prints the two
-steps that restart it. The login item is one per user account, so it is also left alone when `HOME` is not your home folder. A daemon started
+steps that restart it. The login item is one per user account, so it is also left alone when `HOME` is not your home folder, or when it already starts agentplane with another existing config file (unless you pass `--autostart` on purpose). If that config file no longer exists, the dead login item is replaced. A daemon started
 with `agentplane serve` in the foreground, on the configured port, counts as running.
 
 `init` and `uninstall` change only a block in `AGENTS.md` that is exactly what `init` wrote. A marker line
@@ -165,7 +165,10 @@ in a shell you close afterwards:
 export HOME="$(mktemp -d)"
 ```
 
-`--config` alone is not enough: the login item path still comes from `HOME`. A temporary `HOME` does not
+`--config` alone does not give you a separate login item path, because that path still comes from `HOME`.
+With a real `HOME`, `--yes` and answering `y` leave an existing login item alone when it starts agentplane
+with another existing config file; only `agentplane init --autostart` replaces it on purpose (a dead login
+item whose config file no longer exists is replaced). A temporary `HOME` does not
 separate the port, so [choose another one](#using-another-port) if your real daemon is running. Installed
 commands stay on your `PATH`.
 

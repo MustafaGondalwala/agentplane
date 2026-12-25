@@ -13,7 +13,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
-from agentplane.storage.migrations import check_not_newer, migrate
+from agentplane.storage.migrations import (
+    check_not_newer,
+    check_not_older,
+    migrate,
+    schema_version,
+)
 from agentplane.storage.repo_paths import require_inside
 
 __all__ = [
@@ -22,6 +27,7 @@ __all__ = [
     "database_file",
     "read_connection",
     "try_write_connection",
+    "upgrade_database",
     "write_connection",
 ]
 
@@ -76,23 +82,26 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 @contextlib.contextmanager
 def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
-    """Create or open the database, migrate it, and run one write transaction.
+    """Create or open the database and run one write transaction.
 
+    A new, empty database is set up. An older one is refused and left as it is: only
+    ``upgrade_database`` changes the version of an existing database.
     The transaction commits when the block exits normally and rolls back when it raises.
     """
     state_dir = _require_state_dir(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     conn = _open(require_inside(state_dir, database_file(state_dir)))
     try:
-        # A newer database is refused before the WAL switch or any other write.
+        # A newer or an older database is refused before the WAL switch or any other write.
         check_not_newer(conn)
+        new = schema_version(conn) == 0
+        if not new:
+            check_not_older(conn)
         _enable_wal(conn)
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        # The backups path is checked only if a copy is really made (inside migrate).
-        migrate(
-            conn, backup_to=state_dir / BACKUP_BEFORE_UPGRADE
-        )  # its own write transaction, under the same lock
+        if new:
+            migrate(conn)  # its own write transaction, under the same lock
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
@@ -102,6 +111,21 @@ def write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
         else:
             if conn.in_transaction:
                 conn.execute("COMMIT;")
+    finally:
+        conn.close()
+
+
+def upgrade_database(state_dir: Path) -> None:
+    """Bring an existing database up to this version. Only ``agentplane upgrade`` calls this."""
+    state_dir = _require_state_dir(state_dir)
+    conn = _open(require_inside(state_dir, database_file(state_dir)))
+    try:
+        check_not_newer(conn)
+        _enable_wal(conn)
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        # The backups path is checked only if a copy is really made (inside migrate).
+        migrate(conn, backup_to=state_dir / BACKUP_BEFORE_UPGRADE)
     finally:
         conn.close()
 
@@ -119,6 +143,7 @@ def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
     conn.row_factory = sqlite3.Row
     try:
         check_not_newer(conn)
+        check_not_older(conn)
         conn.execute("BEGIN IMMEDIATE;")
         try:
             yield conn
@@ -132,14 +157,19 @@ def try_write_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
 
 
 @contextlib.contextmanager
-def read_connection(state_dir: Path) -> Iterator[sqlite3.Connection]:
-    """Open an existing database for reads. Takes no write lock and never migrates."""
+def read_connection(state_dir: Path, *, allow_older: bool = False) -> Iterator[sqlite3.Connection]:
+    """Open an existing database for reads. Takes no write lock and never migrates.
+
+    ``allow_older`` is for doctor, which must inspect a database that still needs upgrade.
+    """
     path = database_file(_require_state_dir(state_dir))
     if not path.is_file():
         raise DatabaseNotFoundError(f"plane database does not exist: {path}")
     conn = _open(require_inside(state_dir, path))
     try:
         check_not_newer(conn)
+        if not allow_older:
+            check_not_older(conn)
         yield conn
     finally:
         conn.close()

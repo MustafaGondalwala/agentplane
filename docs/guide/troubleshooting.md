@@ -5,13 +5,14 @@ Start with `agentplane doctor` in the repository. Each failed check names a next
 
 ## Stop or restart the daemon
 
-To restart the background daemon and get a new dashboard link, run in a terminal:
+To restart the background daemon and open a new dashboard link, run in a terminal:
 
 ```sh
-agentplane serve --detach --restart
+agentplane dashboard
 ```
 
-It stops nothing without a terminal. There is no stop command. To stop it, signal the daemon:
+`agentplane serve --detach --restart` still restarts and prints the link. Both stop nothing without a
+terminal. There is no stop command. To stop it, signal the daemon:
 
 ```sh
 kill "$(head -n 1 ~/.config/agentplane/daemon.pid)"

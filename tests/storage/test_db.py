@@ -1,4 +1,4 @@
-"""Connection layer: explicit state dir, WAL, commit and rollback, no-migrate reads."""
+"""Connection layer: explicit state dir, WAL, commit and rollback, no silent upgrades."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from agentplane.storage.db import (
     DatabaseNotFoundError,
     database_file,
     read_connection,
+    upgrade_database,
     write_connection,
 )
+from agentplane.storage.migrations import LATEST_VERSION, OlderDatabaseError, schema_version
 from agentplane.storage.repositories.settings import DEFAULT_SETTINGS, get_setting, set_setting
 
 
@@ -53,3 +55,20 @@ def test_write_connection_uses_wal(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
     assert str(mode).lower() == "wal"
+
+
+def test_only_upgrade_database_changes_the_version(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        assert schema_version(conn) == LATEST_VERSION  # a new database is set up
+        conn.execute("ALTER TABLE tasks DROP COLUMN for_you")
+        conn.execute("PRAGMA user_version = 9")
+
+    with pytest.raises(OlderDatabaseError), write_connection(tmp_path):
+        pass
+    with read_connection(tmp_path, allow_older=True) as conn:
+        assert schema_version(conn) == 9
+
+    upgrade_database(tmp_path)
+
+    with write_connection(tmp_path) as conn:
+        assert schema_version(conn) == LATEST_VERSION

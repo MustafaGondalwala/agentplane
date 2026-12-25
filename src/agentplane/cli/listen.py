@@ -15,7 +15,7 @@ from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.roles import is_moderator
 from agentplane.storage.db import database_file, read_connection
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
@@ -226,15 +226,16 @@ def _wait_for_wake(
         # Check supersession
         try:
             holder = pidfile.read_text(encoding="utf-8").strip().splitlines()
-            current_pid = int(holder[0])
-            if current_pid != my_pid:
-                message = f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
-                if session_id and len(holder) > 1 and holder[1] != session_id:
-                    message += (
-                        f": another chat now listens as {agent_id}. Two chats on one name: "
-                        "tell the human, or join with another name"
-                    )
-                return 3, message
+            if holder:
+                current_pid = int(holder[0])
+                if current_pid != my_pid:
+                    message = f"[LISTEN agent={agent_id}] superseded by pid {current_pid}"
+                    if session_id and len(holder) > 1 and holder[1] != session_id:
+                        message += (
+                            f": another chat now listens as {agent_id}. Two chats on one name: "
+                            "tell the human, or join with another name"
+                        )
+                    return 3, message
         except (OSError, ValueError):
             return 3, f"[LISTEN agent={agent_id}] pidfile removed"
 
@@ -265,7 +266,7 @@ def _wait_for_wake(
                         )
                         if item.get("action") in ("reply", "moderate", "fix", "decide", "verify")
                     ]
-            except NewerDatabaseError as exc:
+            except (NewerDatabaseError, OlderDatabaseError) as exc:
                 return 1, f"[LISTEN agent={agent_id}] {exc}"
             if wake_events or inbox:
                 lines = [

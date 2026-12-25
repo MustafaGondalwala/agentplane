@@ -5,16 +5,19 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from agentplane.cli import listen
 from agentplane.cli.main import build_parser
+from agentplane.storage.db import database_file, write_connection
 
 _LISTENER = (
     "import sys; from pathlib import Path; from agentplane.cli.listen import run_listener; "
@@ -28,6 +31,36 @@ def _until(check: Callable[[], bool], seconds: float = 20.0) -> None:
     while not check():
         assert time.monotonic() < deadline, "timed out"
         time.sleep(0.02)
+
+
+def test_listen_on_an_old_database_ends_with_the_upgrade_line(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    with write_connection(state):
+        pass
+    conn = sqlite3.connect(str(database_file(state)))
+    try:
+        conn.execute("ALTER TABLE tasks DROP COLUMN for_you")
+        conn.execute("PRAGMA user_version = 9")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    pidfile = tmp_path / "listener.pid"
+    pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    rc, message = listen._wait_for_wake(
+        state,
+        "worker-1",
+        pidfile,
+        timeout_s=0.1,
+        poll_s=0.01,
+        clk=lambda: datetime(2026, 12, 6, 10, 0, tzinfo=UTC),
+    )
+
+    assert rc == 1
+    assert "agentplane upgrade" in message
+    assert "Traceback" not in message
 
 
 def test_the_default_timeout_is_two_hours() -> None:

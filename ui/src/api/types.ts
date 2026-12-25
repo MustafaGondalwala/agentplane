@@ -365,6 +365,17 @@ export interface TaskCard {
   updated_at: string;
   prev_state: TaskState | null;
   blocked_reason: string | null;
+  for_you?: string;
+  role?: string;
+  size?: "small" | "big" | null;
+  pr?: { number: number; state: string } | null;
+  files?: number;
+}
+
+/** Tasks page list: every open task, and whether finished tasks were cut. */
+export interface TaskList {
+  tasks: TaskCard[];
+  truncated: boolean;
 }
 
 export interface PlanValidation {
@@ -375,14 +386,51 @@ export interface PlanValidation {
   warnings: string[];
 }
 
+export interface PlanParts {
+  for_you: string;
+  notice: string;
+  risk_and_undo: string;
+  proof: string;
+  not_included: string;
+}
+
+export interface WorkSize {
+  size: "small" | "big";
+  reason: string;
+}
+
+export interface ReviewRecord {
+  reviewer: string;
+  kind: string;
+  verdict: string;
+  summary: string;
+  at: string;
+}
+
+export interface EarlierWork {
+  agent: string;
+  folder: string;
+  branch: string;
+  commit: string;
+  uncommitted: string[];
+}
+
 export interface TaskPlan {
   id: string;
   version: string;
   summary: string;
   steps: string[];
   test_plan: string;
+  /** The test plan, one check each. */
+  checks: string[];
   files: string[];
   validation: PlanValidation;
+  status: string;
+  created_at: string;
+  /** The five parts for the human; empty strings for a plan written before them. */
+  parts: PlanParts;
+  /** Lessons the plan was shown, as the check printed them. */
+  lessons: string[];
 }
 
 export interface GateDecisionRecord {
@@ -430,6 +478,33 @@ export interface TaskUsage {
   output: number | null;
 }
 
+export interface HandIn {
+  summary: string;
+  by: string;
+  at: string | null;
+  changed_files: string[];
+  test_summary: string;
+  commit: string;
+}
+
+/** The newest review or test of the handed-in work; an empty verdict means not yet. */
+export interface WorkCheck {
+  verdict: string;
+  by: string;
+  at: string | null;
+  note: string;
+  /** It passed work that changed afterwards. */
+  older: boolean;
+  /** The agent that has to give it; empty when nobody is named. */
+  who: string;
+}
+
+export interface Delivered {
+  hand_in: HandIn | null;
+  review: WorkCheck;
+  test: WorkCheck;
+}
+
 export interface TaskDetail extends ReadMeta {
   usage: TaskUsage | null;
   task: TaskCard;
@@ -440,6 +515,10 @@ export interface TaskDetail extends ReadMeta {
   pending_gates: PendingGate[];
   artifacts: string[];
   history: TimelineEntry[];
+  size: WorkSize | null;
+  reviews: ReviewRecord[];
+  earlier_work: EarlierWork[];
+  delivered: Delivered | null;
 }
 
 export type PrState = "draft" | "ready" | "merged" | "closed";
@@ -558,4 +637,32 @@ export interface LessonsModel {
   done: LessonDecision[];
   kept: KeptLesson[];
   drop_rules: string[];
+}
+
+export interface TaskFile {
+  name: string;
+  size: number;
+  modified: string;
+  kind: "text" | "image" | "other";
+}
+
+export interface TaskLink {
+  url: string;
+  title: string;
+  by: string;
+  at: string;
+  snapshot: string;
+}
+
+export interface TaskFiles {
+  files: TaskFile[];
+  links: TaskLink[];
+}
+
+export interface TaskFilePreview {
+  name: string;
+  kind: TaskFile["kind"];
+  text: string | null;
+  truncated: boolean;
+  base64: string | null;
 }

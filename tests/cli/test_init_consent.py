@@ -144,3 +144,39 @@ def test_the_previewed_id_is_the_one_init_would_register(tmp_path: Path, repo: P
     with pytest.raises(ValueError, match="invalid project id"):
         preview_project_id(repo, "no spaces", config)
     assert not config.exists()
+
+
+@pytest.mark.parametrize(
+    ("yes", "force", "answer_text", "expected_replace"),
+    [
+        (True, False, "", False),
+        (False, False, "y", False),
+        (False, True, "", True),
+    ],
+    ids=["yes-alone", "prompt-y", "explicit-autostart"],
+)
+def test_init_autostart_passes_replace_only_for_explicit_flag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    yes: bool,
+    force: bool,
+    answer_text: str,
+    expected_replace: bool,
+) -> None:
+    from agentplane.cli.main import _init_autostart
+
+    seen: list[bool] = []
+
+    def fake_install(*, config_path: Path | None = None, replace: bool = False) -> dict[str, Any]:
+        seen.append(replace)
+        return {"ok": True, "kind": "launchd", "path": str(tmp_path / "u.plist")}
+
+    monkeypatch.setattr("agentplane.cli.main.install_autostart", fake_install)
+    monkeypatch.setattr("agentplane.cli.main._at_terminal", lambda: True)
+    monkeypatch.setattr("agentplane.cli.main._answer", lambda _prompt: answer_text)
+
+    config = tmp_path / "c.toml"
+    outcome = _init_autostart(config_path=config, yes=yes, force=force, skip=False)
+
+    assert outcome["ok"] is True
+    assert seen == [expected_replace]

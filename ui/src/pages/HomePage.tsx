@@ -134,7 +134,7 @@ export function HomeView({
     projects.every((project) => project.has_master === false && !project.open_tasks);
   return (
     <>
-      <PageHeader title="Home" {...homeSentence(model, now, firstRun)} />
+      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -205,6 +205,7 @@ export function HomeView({
           <NoIndex projects={projects} />
           <details class="home-fold">
             <summary>Projects and daemon</summary>
+            <div class="stack">
           <section aria-labelledby="progress-heading">
             <h2 id="progress-heading">Approved / in work ({model.in_progress.length})</h2>
             {model.in_progress.length === 0 ? (
@@ -227,8 +228,7 @@ export function HomeView({
               </EmptyState>
             ) : (
               <div class="table-wrap">
-                <table class="data-table">
-                  <caption>Registered projects</caption>
+                <table class="data-table" aria-label="Registered projects">
                   <thead>
                     <tr>
                       <th scope="col">Name</th>
@@ -290,6 +290,7 @@ export function HomeView({
               <p>Daemon status was not returned.</p>
             )}
           </section>
+            </div>
           </details>
         </div>
       ) : null}
@@ -349,9 +350,9 @@ export function HomePage({ projectId = null }: { projectId?: string | null }) {
       projects={projects}
     >
       {unknown ? (
-        <ErrorState
-          title={`Unknown project ${projectId}.`}
-          message="This page does not show another project's data."
+        <PageHeader
+          title="Unknown project"
+          sentence={`Unknown project ${projectId}. This page does not show another project's data.`}
         />
       ) : (
         <HomeView

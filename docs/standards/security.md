@@ -19,6 +19,8 @@ Status: proposed (owner: ap-architect) · Plan: `task_8d54f75715` · Decisions: 
 - Never commit secrets, API keys, `.env` files, personal usernames, local home paths, or unrelated project data.
 - Verify docs and code with a privacy grep before opening any PR.
 
+- Attached task files (`task attach`, the task page) are checked for type, size and name, and a text for common kinds of keys. This catches mistakes only: pictures are not scanned, and the folder is ignored by git.
+
 ## 3. Files that come with a repository
 - A repository can ship any file or folder name as a symbolic link. Resolve a path before reading or writing it, and use it only when it stays inside its repository or state directory (`storage/repo_paths.py`).
 - Scan and index skip every link; a tracked target is listed under its own name.

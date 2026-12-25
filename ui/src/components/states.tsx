@@ -33,8 +33,7 @@ export function SignedOutBox({ asOf }: { asOf: string | null }) {
     <div class="signed-out" role="alert">
       <h2>▲ You are signed out.</h2>
       <p>
-        In a terminal, run <code>agentplane serve --detach --restart</code>, then open the dashboard link
-        it prints.
+        In a terminal, run <code>agentplane dashboard</code>.
       </p>
       {asOf ? <p class="muted">Showing the last good data from {asOf}.</p> : null}
     </div>

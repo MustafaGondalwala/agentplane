@@ -17,11 +17,12 @@ from agentplane.services import controller, monitor, usage
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.knowledge_freshness import FreshnessSweeper
+from agentplane.services.notify import DesktopNotify
 from agentplane.services.ports import BackgroundJobs, KnowledgeSink, ListenerHealthFactory
 from agentplane.services.talk import Talk
 from agentplane.services.tickets import TicketDesk
 from agentplane.storage.db import database_file
-from agentplane.storage.migrations import NewerDatabaseError
+from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 
 __all__ = ["DaemonScheduler"]
 
@@ -42,16 +43,19 @@ class DaemonScheduler:
         background_jobs: BackgroundJobs | None = None,
         controller_tick: Callable[[Path], None] | None = None,
         index_refresh: Callable[[Path], None] | None = None,
+        desktop_notify: DesktopNotify | None = None,
     ) -> None:
         self._config_path = config_path
         self._interval_s = max(0.1, float(interval_s))
         self._clock = clock or utc_now
         self._knowledge = knowledge
         self._newer_logged: set[str] = set()
+        self._older_logged: set[str] = set()
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
         self._index_refresh = index_refresh
+        self._desktop_notify = desktop_notify
         self._freshness: dict[str, FreshnessSweeper] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -128,9 +132,18 @@ class DaemonScheduler:
                     self._newer_logged.add(rec.id)
                     log.warning("scheduler skips project %s: %s", rec.id, exc)
                 summary["projects"][rec.id] = {"skipped": "newer_database"}
+            except OlderDatabaseError as exc:
+                if rec.id not in self._older_logged:
+                    self._older_logged.add(rec.id)
+                    log.warning("scheduler skips project %s: %s", rec.id, exc)
+                summary["projects"][rec.id] = {"skipped": "older_database"}
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
                 log.warning("scheduler tick failed for project %s: %s", rec.id, exc)
                 summary["projects"][rec.id] = {"error": str(exc)}
+        if self._desktop_notify is not None:
+            self._desktop_notify.tick(
+                (rec.id, rec.name, rec.state_dir) for rec in list_projects(self._config_path)
+            )
         return summary
 
     def start(self) -> None:

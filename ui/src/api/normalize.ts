@@ -56,6 +56,15 @@ import type {
   TicketState,
   TicketSummary,
   TimelineEntry,
+  EarlierWork,
+  PlanParts,
+  ReviewRecord,
+  WorkSize,
+  Delivered,
+  WorkCheck,
+  TaskFile,
+  TaskFilePreview,
+  TaskFiles,
 } from "./types";
 
 const HEALTH_ITEM_KINDS: readonly HealthItemKind[] = ["agent", "thread", "ticket", "task", "gate"];
@@ -787,7 +796,17 @@ export function mapTaskCard(row: Record<string, unknown>): TaskCard | null {
     updated_at: str(row.updated_at),
     prev_state: prev ? taskState(prev) : null,
     blocked_reason: strOrNull(row.blocked_reason),
+    for_you: str(row.for_you),
+    role: str(row.role),
+    size: cardSize(row.size),
+    pr: isRecord(row.pr) && typeof row.pr.number === "number" ? { number: row.pr.number, state: str(row.pr.state) } : null,
+    files: typeof row.files === "number" ? row.files : 0,
   };
+}
+
+function cardSize(value: unknown): "small" | "big" | null {
+  const size = isRecord(value) ? value.size : null;
+  return size === "small" || size === "big" ? size : null;
 }
 
 export function normalizeTaskCards(body: unknown): TaskCard[] {
@@ -822,17 +841,56 @@ function stepText(step: unknown): string {
 function mapPlan(row: Record<string, unknown>): TaskPlan | null {
   const id = str(row.id, str(row.plan_id));
   if (!id) return null;
-  const testPlan = Array.isArray(row.test_plan)
-    ? row.test_plan.map((item) => str(item)).filter(Boolean).join("; ")
-    : str(row.test_plan);
+  const checks = (Array.isArray(row.test_plan) ? row.test_plan : [row.test_plan]).map((item) => str(item)).filter(Boolean);
   return {
     id,
     version: str(row.version),
     summary: str(row.summary),
     steps: arr(row.steps).map(stepText).filter(Boolean),
-    test_plan: testPlan,
+    test_plan: checks.join("; "),
+    checks,
     files: arr(row.files_to_touch).map((item) => str(item)).filter(Boolean),
     validation: mapValidation(row.validation),
+    status: str(row.status),
+    created_at: str(row.created_at),
+    parts: mapParts(row.parts),
+    lessons: arr(isRecord(row.validation) ? row.validation.lessons : null).map((item) => str(item)).filter(Boolean),
+  };
+}
+
+function mapParts(value: unknown): PlanParts {
+  const row = isRecord(value) ? value : {};
+  return {
+    for_you: str(row.for_you),
+    notice: str(row.notice),
+    risk_and_undo: str(row.risk_and_undo),
+    proof: str(row.proof),
+    not_included: str(row.not_included),
+  };
+}
+
+function mapSize(value: unknown): WorkSize | null {
+  if (!isRecord(value) || (value.size !== "small" && value.size !== "big")) return null;
+  return { size: value.size, reason: str(value.reason) };
+}
+
+function mapReview(row: Record<string, unknown>): ReviewRecord {
+  return {
+    reviewer: str(row.reviewer),
+    kind: str(row.kind),
+    verdict: str(row.verdict),
+    summary: str(row.summary),
+    at: str(row.created_at),
+  };
+}
+
+function mapEarlierWork(row: Record<string, unknown>): EarlierWork {
+  return {
+    agent: str(row.agent),
+    folder: str(row.folder),
+    branch: str(row.branch),
+    commit: str(row.commit),
+    uncommitted: arr(row.uncommitted).map((item) => str(item)).filter(Boolean),
   };
 }
 
@@ -885,6 +943,35 @@ function mapUsage(value: unknown): TaskUsage | null {
   };
 }
 
+function mapCheck(value: unknown): WorkCheck {
+  const row = isRecord(value) ? value : {};
+  return {
+    verdict: str(row.verdict),
+    by: str(row.by),
+    at: strOrNull(row.at),
+    note: str(row.note),
+    older: row.older === true,
+    who: str(row.who),
+  };
+}
+
+function mapDelivered(value: unknown): Delivered | null {
+  if (!isRecord(value)) return null;
+  const hand = isRecord(value.hand_in) ? value.hand_in : null;
+  return {
+    hand_in: hand && {
+      summary: str(hand.summary),
+      by: str(hand.by),
+      at: strOrNull(hand.at),
+      changed_files: arr(hand.changed_files).map((item) => str(item)).filter(Boolean),
+      test_summary: str(hand.test_summary),
+      commit: str(hand.commit),
+    },
+    review: mapCheck(value.review),
+    test: mapCheck(value.test),
+  };
+}
+
 export function normalizeTaskDetail(body: unknown): TaskDetail {
   const row = isRecord(body) ? body : {};
   const taskRow = isRecord(row.task) ? row.task : row;
@@ -929,6 +1016,10 @@ export function normalizeTaskDetail(body: unknown): TaskDetail {
     pending_gates: pendingGates,
     artifacts: arr(row.artifacts ?? taskRow.artifacts).map((item) => (typeof item === "string" ? item : isRecord(item) ? str(item.name) : "")).filter(Boolean),
     history: mapTimeline(row.history ?? taskRow.history ?? taskRow.reviews),
+    size: mapSize(taskRow.size),
+    reviews: asRows(taskRow.reviews).map(mapReview),
+    earlier_work: asRows(taskRow.earlier_work).map(mapEarlierWork),
+    delivered: mapDelivered(taskRow.delivered),
   };
 }
 
@@ -1101,5 +1192,42 @@ export function normalizeLessons(body: unknown): LessonsModel {
       modules: texts(item.modules),
     })),
     drop_rules: texts(row.drop_rules),
+  };
+}
+
+function fileKind(value: unknown): TaskFile["kind"] {
+  return oneOf<TaskFile["kind"]>(value, ["text", "image", "other"], "other");
+}
+
+export function normalizeTaskFiles(body: unknown): TaskFiles {
+  const row = isRecord(body) ? body : {};
+  return {
+    files: asRows(row.files).map((file) => ({
+      name: str(file.name),
+      size: numOrNull(file.size) ?? 0,
+      modified: str(file.modified),
+      kind: fileKind(file.kind),
+    })),
+    links: asRows(row.links)
+      .map((link) => ({
+        url: str(link.url),
+        title: str(link.title),
+        by: str(link.by),
+        at: str(link.at),
+        snapshot: str(link.snapshot),
+      }))
+      // The server checks this too; a link is never anything but a web address.
+      .filter((link) => /^https?:\/\//.test(link.url)),
+  };
+}
+
+export function normalizeTaskFile(body: unknown): TaskFilePreview {
+  const row = isRecord(body) && isRecord(body.file) ? body.file : {};
+  return {
+    name: str(row.name),
+    kind: fileKind(row.kind),
+    text: typeof row.text === "string" ? row.text : null,
+    truncated: row.truncated === true,
+    base64: typeof row.base64 === "string" ? row.base64 : null,
   };
 }
