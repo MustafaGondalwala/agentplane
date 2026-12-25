@@ -463,7 +463,7 @@ def test_in_review_down_listener_alerts_the_human(tmp_path: Path) -> None:
     _setup_master1(tmp_path)
     clock = Clock()
     _in_review_task(tmp_path, clock)
-    clock.advance(6)
+    clock.advance(11)
     down = _StubListenerHealth({"master-1": {"health": "down", "down_since": START.isoformat()}})
     controller.reconcile(
         tmp_path, clock=clock, listener_health=down,
