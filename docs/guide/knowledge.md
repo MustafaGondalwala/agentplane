@@ -4,8 +4,8 @@ A lesson cites files of the repository. When what it cites changes, the lesson i
 agents no longer get it. Lines that only moved up or down in their file do not set it aside. A lesson that
 cites a whole file is set aside by any change to that file.
 
-The master, the agent named by the `knowledge_agent` setting, or you can confirm one again after checking that it
-is still true:
+Whoever may decide a lesson (see "Who may decide" below) can confirm one again after checking that it is still
+true:
 
 ```sh
 agentplane knowledge needs-review
