@@ -37,16 +37,63 @@ _MAX_PAIR_BODY_BYTES = 4 * 1024
 
 _PAIR_HTML = """<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>AgentPlane Pair</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · agentplane</title>
+<style>
+:root { --bg:#F7F7F8; --surface:#FFFFFF; --hairline:#E7E7EC; --border:#858792; --text:#1A1B1F;
+  --muted:#5F616B; --accent:#4F46E5; --on-accent:#FFFFFF; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0E0F12; --surface:#18191E; --hairline:#2B2D35; --border:#737685; --text:#EDEEF1;
+    --muted:#A3A6B1; --accent:#5B5BD6; }
+}
+body { margin:0; background:var(--bg); color:var(--text);
+  font:14px/22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { background:var(--surface); border-bottom:1px solid var(--hairline); padding:16px 24px;
+  font-weight:700; font-size:16px; }
+main { max-width:640px; margin:48px auto; padding:0 16px; }
+.card { background:var(--surface); border:1px solid var(--hairline); border-radius:12px;
+  padding:20px 24px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
+h1 { margin:0; font-size:20px; line-height:28px; }
+.command { display:flex; gap:12px; align-items:center; justify-content:space-between;
+  margin:16px 0 8px; padding:8px 8px 8px 16px; border:1px solid var(--border);
+  border-radius:8px; background:var(--surface); }
+code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap:anywhere; }
+button { min-height:44px; min-width:72px; border:0; border-radius:8px; background:var(--accent);
+  color:var(--on-accent); font:inherit; font-weight:500; cursor:pointer; }
+.note { color:var(--muted); margin:0; }
+[hidden] { display:none; }
+</style>
+</head>
 <body>
-<div id="status">Pairing…</div>
+<header>agentplane</header>
+<main>
+<div class="card"><h1 id="status" role="status">Signing in…</h1></div>
+<div id="help" hidden>
+  <div class="command"><code id="command">agentplane serve --detach --restart</code>
+    <button type="button" id="copy">Copy</button></div>
+  <p class="note">In a terminal, run agentplane serve --detach --restart, then open the link it
+  prints. A link works once, for 10 minutes.</p>
+</div>
+</main>
 <script>
 (async function () {
   const hash = window.location.hash || "";
   const code = hash.startsWith("#") ? hash.slice(1) : hash;
   history.replaceState(null, "", window.location.pathname + window.location.search);
   const el = document.getElementById("status");
-  if (!code) { el.textContent = "Expired or missing pairing code."; return; }
+  function failed(words) {
+    el.textContent = words;
+    document.getElementById("help").hidden = false;
+  }
+  document.getElementById("copy").addEventListener("click", function () {
+    const button = this;
+    navigator.clipboard.writeText(document.getElementById("command").textContent)
+      .then(function () { button.textContent = "Copied"; });
+  });
+  if (!code) { failed("Expired or missing pairing code. Get a new link in a terminal."); return; }
   const res = await fetch("/v1/auth/pair", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -58,8 +105,7 @@ _PAIR_HTML = """<!doctype html>
     localStorage.setItem("ap_csrf", data.csrf_token || "");
     window.location.replace("/");
   } else {
-    el.textContent = "This link is invalid or has expired. "
-      + "In a terminal, run agentplane serve --detach --restart, then open the link it prints.";
+    failed("This link has expired or was already used. Get a new one in a terminal.");
   }
 })();
 </script>

@@ -3,6 +3,7 @@ import { decideGate, linkPullRequest, loadPulls, loadTask } from "../api/client"
 import type { LoadPhase, PullRequestRecords, TaskDetail } from "../api/types";
 import { useRead } from "../api/useRead";
 import { GateDecision } from "../components/GateDecision";
+import { PageHeader } from "../components/PageHeader";
 import { PrTable } from "../components/PrTable";
 import { ErrorState, LoadingState, StatusPill } from "../components/states";
 import { TaskUsagePanel } from "../components/TaskUsage";
@@ -134,9 +135,19 @@ export function TaskView({
   return (
     <>
       <p>
-        <a href={projectHref(projectId, "tasks")}>Board</a>
+        <a href={projectHref(projectId, "tasks")}>Tasks</a>
       </p>
-      <h1 class="page-title">{projectName} · {task ? task.title : "Task"}</h1>
+      <PageHeader
+        title={task ? task.title : "Task"}
+        sentence={
+          !task
+            ? "This page shows one task."
+            : gate
+              ? "This task waits for your decision."
+              : "Nothing is needed from you on this task now."
+        }
+        {...(task && gate ? { hint: "Read the plan, then decide below it." } : {})}
+      />
       {phase === "loading" && !detail ? <LoadingState label="Loading task…" /> : null}
       {phase === "error" && !detail ? (
         <ErrorState title="Could not load this task." message={error} asOf={asOf} onRetry={onRetry} />

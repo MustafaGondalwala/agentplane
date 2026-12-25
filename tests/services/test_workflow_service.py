@@ -1426,3 +1426,57 @@ def test_a_plan_no_lesson_matches_says_nothing_about_lessons(tmp_path: Path) -> 
     wf.assign_task(tid, "ap-core", assigned_by="human")
     sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
     assert "lessons" not in sent["validation"]
+
+
+@pytest.mark.parametrize(
+    ("role", "refused"), [("coding", True), ("core", True), ("docs", False), ("qa", False)]
+)
+def test_a_plan_of_documents_only_is_refused_for_a_role_that_builds(
+    tmp_path: Path, role: str, refused: bool
+) -> None:
+    _setup(tmp_path)
+    wf = WorkflowEngine(tmp_path)
+    tid = str(wf.create_task("Task", "d", role=role, for_you=FOR_YOU)["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    words = {**_valid_plan_kwargs(), "files_to_touch": ["docs/x.md"]}
+
+    sent = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **words)
+
+    assert (sent["gate"] is None) is refused
+
+
+def test_work_sent_back_needs_a_new_commit_to_be_handed_in_again(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text(".agentplane/\n", encoding="utf-8")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    state = repo / ".agentplane"
+    _setup(state)
+    wf = WorkflowEngine(state)
+    tid = str(wf.create_task("Task", "Desc", for_you=FOR_YOU)["task_id"])
+    wf.assign_task(tid, "ap-core", assigned_by="human", reviewer="master", qa_agent="qa")
+    plan = wf.submit_plan(tid, "ap-core", parts=plain_parts(), **_valid_plan_kwargs())
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved")
+
+    def hand_in() -> dict[str, Any]:
+        return wf.submit_work(
+            tid,
+            "ap-core",
+            summary="done",
+            knowledge=_none_knowledge(),
+            test_summary="pytest: passed",
+            folder=repo,
+        )
+
+    hand_in()
+    wf.submit_review(tid, "master", kind="code_review", verdict="fail", summary="no")
+
+    with pytest.raises(ValueError, match="no new commit"):
+        hand_in()
+    assert wf.get_task(tid)["state"] == "in_progress"
+
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "nothing to change, because")
+
+    assert hand_in()["task"]["state"] == "in_review"
