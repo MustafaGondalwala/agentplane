@@ -24,6 +24,8 @@ The resolver returns a project and a **source**. It tries these in order and sto
 
 If none yields a project, the command **fails with an error** (exit code 66, see `docs/design/cli.md`). It never falls back to another project, and it never guesses from the user's home directory.
 
+*(Amended 2026-12-26: a project found by walking up is refused, with exit code 66 and nothing written, when `agentplane init` set up its board and the user config in use does not list it. A temporary `HOME` moves the user config but not the walk-up, so a trial run inside a repository reached the real board. A board that `init` never set up, and a project named with `--project` or `AGENT_PLANE_DIR`, resolve as before.)*
+
 ### 3. Mismatch is refused
 
 If two sources resolve to different projects (for example `--project A` while `AGENT_PLANE_DIR` points at project B), the command **fails with exit code 65** and names both. It does not pick one.

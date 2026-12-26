@@ -1,0 +1,2 @@
+kind: fixed
+A trial run can no longer change a board in use by accident. A command that finds a board only through the current folder now stops and writes nothing when `agentplane init` set that board up and your user config does not list it, for example under a temporary `HOME` or after you moved the repository. Commands that only read stop too. If the board is yours, run `agentplane init` in its repository to list it again.
