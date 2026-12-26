@@ -31,6 +31,10 @@ def _ok(**changes: object) -> Facts:
         tasks_done=True,
         merge_check="true",
         lock_held=False,
+        open_pull_count=1,
+        already_merged=False,
+        master_own_work=False,
+        work_size="small",
     )
     return replace(base, **changes)  # type: ignore[arg-type]
 
@@ -76,11 +80,11 @@ def test_a_task_that_is_not_done_is_refused() -> None:
 
 
 def test_a_draft_is_refused() -> None:
-    assert "Pull request #1 is still a draft." in refusals(_ok(pull_state="draft"))
+    assert "pull request #1 is still a draft." in refusals(_ok(pull_state="draft"))
 
 
 def test_a_pull_request_that_does_not_target_main_is_refused() -> None:
-    assert "Pull request #1 does not target main." in refusals(_ok(targets_main=False))
+    assert "pull request #1 does not target main." in refusals(_ok(targets_main=False))
 
 
 def test_a_moved_head_is_refused_and_the_task_stays_done() -> None:
@@ -99,17 +103,17 @@ def test_a_missing_approved_commit_says_to_approve_gate_2_again() -> None:
 
 
 def test_a_missing_ready_mark_or_test_pass_is_refused() -> None:
-    assert "Pull request #1 is not marked ready." in refusals(_ok(pull_state="closed"))
-    assert "Pull request #1 has no test pass on the approved head." in refusals(
+    assert "pull request #1 is not marked ready." in refusals(_ok(pull_state="closed"))
+    assert "pull request #1 has no test pass on the approved head." in refusals(
         _ok(qa_verdict="FAIL")
     )
-    assert "Pull request #1 has no stored test pass." in refusals(_ok(qa_by=None))
+    assert "pull request #1 has no stored test pass." in refusals(_ok(qa_by=None))
 
 
 def test_ci_must_be_green_unless_ci_is_switched_off() -> None:
-    assert "Pull request #1 does not have green CI." in refusals(_ok(ci_status="pending"))
+    assert "pull request #1 does not have green CI." in refusals(_ok(ci_status="pending"))
     assert refusals(_ok(ci_required=False, ci_status="pending")) == []
-    assert "Pull request #1 has failing CI." in refusals(_ok(ci_required=False, ci_status="fail"))
+    assert "pull request #1 has failing CI." in refusals(_ok(ci_required=False, ci_status="fail"))
 
 
 def test_an_empty_merge_check_names_the_setting() -> None:
@@ -118,3 +122,30 @@ def test_an_empty_merge_check_names_the_setting() -> None:
 
 def test_a_held_lock_is_refused() -> None:
     assert "Another merge is running in this project." in refusals(_ok(lock_held=True))
+
+
+def test_the_master_may_not_merge_big_or_own_work() -> None:
+    found = refusals(_ok(work_size="big", work_size_reason="Big: 9 files"))
+    assert any("Big:" in line for line in found)
+    assert any("own work" in line for line in refusals(_ok(master_own_work=True)))
+    human = _ok(
+        caller="human",
+        caller_is_human=True,
+        caller_is_master=False,
+        permission="off",
+        work_size="big",
+        master_own_work=True,
+    )
+    assert refusals(human) == []
+    recorded = refusals(_ok(already_merged=True, work_size="big", master_own_work=True))
+    assert recorded == ["This pull request is merged already."]
+
+
+def test_two_open_pull_requests_are_named() -> None:
+    found = refusals(_ok(open_pull_count=2, pull_number=None, pull_state=None))
+    assert any("2 open pull requests" in line for line in found)
+
+
+def test_an_unknown_target_names_the_next_step() -> None:
+    found = refusals(_ok(targets_main=None))
+    assert any("could not be read" in line and "run this command again" in line for line in found)

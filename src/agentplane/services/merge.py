@@ -24,6 +24,7 @@ from typing import Any, Final
 from agentplane.domain.merge import Facts, refusals
 from agentplane.domain.pulls import ci_is_required
 from agentplane.domain.talk import HUMAN
+from agentplane.services import work_size as sizes
 from agentplane.services.pulls import PullService
 from agentplane.services.roles import is_moderator
 from agentplane.services.talk import Talk
@@ -61,21 +62,31 @@ class MergeService:
         """Merge the approved head, or raise every refusal in one error."""
         root = self._root(folder)
         facts = self._facts(task_id, actor, root, human_at_terminal=human_at_terminal)
-        facts = self._known_approval(root, facts)
+        facts = self._with_size(task_id, self._known_approval(root, facts))
+        landed = self._landed(task_id, actor, root, facts)
+        if landed is not None:
+            return landed
         found = refusals(facts)
         if found:
             self._maybe_order(task_id, actor, facts, found)
             raise ValueError(" ".join(found))
         with self._lock():
-            facts = self._facts(
-                task_id, actor, root, human_at_terminal=human_at_terminal, lock_held=False
-            )
-            facts = self._known_approval(root, facts)
-            found = refusals(facts)
-            if found:
-                self._maybe_order(task_id, actor, facts, found)
-                raise ValueError(" ".join(found))
-            return self._run(task_id, actor, root, facts)
+            previous = _catch_stop_signals()
+            try:
+                facts = self._facts(
+                    task_id, actor, root, human_at_terminal=human_at_terminal, lock_held=False
+                )
+                facts = self._with_size(task_id, self._known_approval(root, facts))
+                landed = self._landed(task_id, actor, root, facts)
+                if landed is not None:
+                    return landed
+                found = refusals(facts)
+                if found:
+                    self._maybe_order(task_id, actor, facts, found)
+                    raise ValueError(" ".join(found))
+                return self._run(task_id, actor, root, facts)
+            finally:
+                _restore_signals(previous)
 
     def _root(self, folder: Path | None) -> Path:
         start = (folder or self.state_dir.parent).resolve()
@@ -92,9 +103,45 @@ class MergeService:
             _git(root, "fetch", "-q", "origin")
         except ValueError:
             return facts
-        if _head_in_main(root, facts.pull_head):
+        if _already_in_main(root, facts.pull_head, facts.pull_number):
             return replace(facts, approved_head=facts.pull_head)
         return facts
+
+    def _with_size(self, task_id: str, facts: Facts) -> Facts:
+        if not facts.caller_is_master or not facts.approved_head or facts.work_size is not None:
+            return facts
+        measured = sizes.of_commit(self.state_dir, task_id, facts.approved_head)
+        if measured is None:
+            return facts
+        return replace(
+            facts,
+            work_size=str(measured.get("size") or "") or None,
+            work_size_reason=str(measured.get("reason") or "") or None,
+        )
+
+    def _landed(self, task_id: str, actor: str, root: Path, facts: Facts) -> str | None:
+        caller = [
+            line
+            for line in refusals(replace(facts, already_merged=True, has_pull=True))
+            if line != "This pull request is merged already."
+        ]
+        if facts.already_merged:
+            if caller:
+                raise ValueError(" ".join(caller))
+            return "merged already"
+        head = facts.approved_head or facts.pull_head
+        if not head or not facts.has_git or not facts.pull_number:
+            return None
+        try:
+            _git(root, "fetch", "-q", "origin")
+        except ValueError:
+            return None
+        if not _already_in_main(root, head, facts.pull_number):
+            return None
+        if caller:
+            raise ValueError(" ".join(caller))
+        PullService(self.state_dir).mark_merged(task_id, int(facts.pull_number), by=actor)
+        return "merged"
 
     def _facts(
         self,
@@ -114,7 +161,13 @@ class MergeService:
                 row for row in pulls_repo.list_for_task(conn, task_id) if row["state"] != "closed"
             ]
             open_pulls = [row for row in pulls if row["state"] != "merged"]
-            record = open_pulls[0] if len(open_pulls) == 1 else None
+            merged_pulls = [row for row in pulls if row["state"] == "merged"]
+            already_merged = not open_pulls and bool(merged_pulls)
+            record = (
+                open_pulls[0]
+                if len(open_pulls) == 1
+                else (merged_pulls[0] if already_merged and len(merged_pulls) == 1 else None)
+            )
             agent = agents_repo.get_agent(conn, actor)
             permission = settings.get_setting(conn, "master.permission")
             merge_check = settings.get_setting(conn, "merge.check")
@@ -123,23 +176,33 @@ class MergeService:
             tasks_done = all(item.get("state") == "done" for item in named) if named else None
             number = int(record["number"]) if record else None
             approved = _approved_head(conn, task_id, number)
+            plans = tasks_repo.plans_for_task(conn, task_id)
+            authors = [str(plan.get("author") or "") for plan in plans]
+            own_work = actor in (str(task.get("assignee") or ""), *authors)
         caller_is_human = actor == HUMAN and human_at_terminal
         caller_is_master = bool(agent and agent["tier"] == "master") or (
             actor != HUMAN and is_moderator_safe(self.state_dir, actor)
         )
         remote_head = None
         targets_main = None
-        if has_git and record is not None:
+        if has_git and record is not None and not already_merged:
             remote_head = _remote_head(root, int(record["number"]))
             targets_main = _targets_main(root, int(record["number"]))
         held = lock_held if lock_held is not None else _lock_held(self.state_dir)
+        size = None
+        size_reason = None
+        if caller_is_master and approved:
+            measured = sizes.of_commit(self.state_dir, task_id, approved)
+            if measured is not None:
+                size = str(measured.get("size") or "") or None
+                size_reason = str(measured.get("reason") or "") or None
         return Facts(
             caller=actor or None,
             caller_is_human=caller_is_human,
             caller_is_master=caller_is_master if actor else None,
             permission=permission,
             has_git=has_git,
-            has_pull=bool(open_pulls),
+            has_pull=bool(open_pulls) or already_merged,
             pull_number=int(record["number"]) if record else None,
             pull_state=str(record["state"]) if record else None,
             pull_head=str(record["head_sha"] or "") or None if record else None,
@@ -156,12 +219,20 @@ class MergeService:
             tasks_done=tasks_done,
             merge_check=merge_check,
             lock_held=held,
+            open_pull_count=len(open_pulls),
+            already_merged=already_merged,
+            master_own_work=own_work if caller_is_master else False,
+            work_size=size if caller_is_master else "small",
+            work_size_reason=size_reason,
         )
 
     def _run(self, task_id: str, actor: str, root: Path, facts: Facts) -> str:
         head = str(facts.approved_head)
         number = int(facts.pull_number or 0)
         _git(root, "fetch", "-q", "origin")
+        if _already_in_main(root, head, number):
+            PullService(self.state_dir).mark_merged(task_id, number, by=actor)
+            return "merged"
         remote_head = _remote_head(root, number)
         if remote_head is None:
             raise ValueError(f"The remote head of pull request #{number} could not be read.")
@@ -205,7 +276,9 @@ class MergeService:
             pushed = _push_main(trial, merge_commit)
             if pushed != "ok":
                 _git(root, "fetch", "-q", "origin")
-                if not _commit_in_main(root, merge_commit):
+                if not _commit_in_main(root, merge_commit) and not _already_in_main(
+                    root, head, number
+                ):
                     if pushed == "refused":
                         raise ValueError(
                             f"main refused the push. Merge pull request {number} on the host at "
@@ -214,10 +287,13 @@ class MergeService:
                     raise ValueError(
                         "The push to main did not finish, and the merge commit is not in main."
                     )
+        except BaseException:
+            _stop_active_check()
+            raise
         finally:
             shutil.rmtree(trial, ignore_errors=True)
         _git(root, "fetch", "-q", "origin")
-        if not _head_in_main(root, head):
+        if not _already_in_main(root, head, number):
             raise ValueError("The approved head is not in main after the merge.")
         PullService(self.state_dir).mark_merged(task_id, number, by=actor)
         return "merged"
@@ -233,7 +309,7 @@ class MergeService:
         worker = str(task.get("assignee") or "")
         if not worker or worker == actor:
             return
-        text = f"{body} The task stays done."
+        text = body if "The task stays done." in body else f"{body} The task stays done."
         with read_connection(self.state_dir) as conn:
             for thread in talk_repo.list_threads(
                 conn, agent_id=worker, status="open", kind="order", limit=200
@@ -414,7 +490,8 @@ def _trial_merge(trial: Path, head: str) -> str:
                 "commit.gpgsign=false",
                 "merge",
                 "--no-ff",
-                "--no-edit",
+                "-m",
+                "Merge the approved pull request into main",
                 head,
             ],
             check=False,
@@ -435,8 +512,15 @@ def _trial_merge(trial: Path, head: str) -> str:
     return "failed"
 
 
+_ACTIVE_CHECK: subprocess.Popen[bytes] | None = None
+
+
 def _run_check(trial: Path, command: str) -> None:
-    args = shlex.split(command)
+    global _ACTIVE_CHECK
+    try:
+        args = shlex.split(command)
+    except ValueError as exc:
+        raise ValueError(f"The merge check command could not be read: {exc}.") from exc
     if not args:
         raise ValueError("Set merge.check before merging: the setting is empty.")
     try:
@@ -445,23 +529,58 @@ def _run_check(trial: Path, command: str) -> None:
             cwd=trial,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
             start_new_session=True,
         )
     except FileNotFoundError as exc:
         raise ValueError(f"The merge check could not start: {exc}") from exc
+    except PermissionError as exc:
+        raise ValueError("The merge check could not start: permission denied.") from exc
+    except OSError as exc:
+        raise ValueError(f"The merge check could not start: {exc}") from exc
+    _ACTIVE_CHECK = proc
     try:
-        stdout, stderr = proc.communicate(timeout=CHECK_TIMEOUT_S)
+        stdout_b, stderr_b = proc.communicate(timeout=CHECK_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
         _stop_group(proc)
         raise ValueError("The check ran past the time limit.") from exc
+    except BaseException:
+        _stop_group(proc)
+        raise
+    finally:
+        _ACTIVE_CHECK = None
+    stdout = (stdout_b or b"").decode("utf-8", "replace")
+    stderr = (stderr_b or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
         why = _short_output(stdout, stderr)
         extra = f" {why}" if why else ""
         raise ValueError(f"The combined check on main plus the change failed.{extra}")
 
 
-def _stop_group(proc: subprocess.Popen[str]) -> None:
+def _stop_active_check() -> None:
+    proc = _ACTIVE_CHECK
+    if proc is not None and proc.poll() is None:
+        _stop_group(proc)
+
+
+def _catch_stop_signals() -> dict[int, Any]:
+    previous: dict[int, Any] = {}
+
+    def stop(signum: int, _frame: Any) -> None:
+        _stop_active_check()
+        raise KeyboardInterrupt
+
+    for signum in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
+        previous[signum] = signal.getsignal(signum)
+        signal.signal(signum, stop)
+    return previous
+
+
+def _restore_signals(previous: dict[int, Any]) -> None:
+    for signum, handler in previous.items():
+        signal.signal(signum, handler)
+
+
+def _stop_group(proc: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
@@ -499,6 +618,32 @@ def _push_main(trial: Path, merge_commit: str) -> str:
 
 def _head_in_main(root: Path, head: str) -> bool:
     return _commit_in_main(root, head)
+
+
+def _already_in_main(root: Path, head: str, number: int | None) -> bool:
+    if _head_in_main(root, head):
+        return True
+    if number is not None and _host_merged(root, number, head):
+        return True
+    return _trial_changes_nothing(root, head)
+
+
+def _host_merged(root: Path, number: int, head: str) -> bool:
+    state = _gh_field(root, number, "state")
+    if state != "MERGED":
+        return False
+    remote = _gh_field(root, number, "headRefOid")
+    return remote is None or remote == head
+
+
+def _trial_changes_nothing(root: Path, head: str) -> bool:
+    try:
+        written = _git(root, "merge-tree", "--write-tree", "origin/main", head)
+        main_tree = _git(root, "rev-parse", "origin/main^{tree}")
+    except ValueError:
+        return False
+    tree = written.splitlines()[0] if written else ""
+    return bool(tree) and tree == main_tree
 
 
 def _commit_in_main(root: Path, commit: str) -> bool:

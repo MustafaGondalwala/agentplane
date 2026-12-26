@@ -187,7 +187,7 @@ the master may approve small work. The master then runs
 check below passes. It never rejects. When the permission is approve and merge, the master then runs
 `agentplane --as <master> task merge --id <task>`. Gate 2 stores the approved pull request head.
 That command merges only the commit approved at Gate 2,
-after a trial merge with main and `merge.check`. An older approval with no stored head is refused: merge the pull request on the host, then run this command again so it is recorded. Without git or a pull request, or when the permission is
+after a trial merge with main and `merge.check`. An older approval with no stored head is refused: merge the pull request on the host, then run this command again so it is recorded. The master may not merge big work or its own work. Without git or a pull request, or when the permission is
 not approve and merge, the merge stays with you. Otherwise the command names each failed check, the gate
 stays yours, and Home shows the first reason.
 

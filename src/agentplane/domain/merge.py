@@ -35,6 +35,11 @@ class Facts:
     tasks_done: bool | None = None
     merge_check: str | None = None
     lock_held: bool | None = None
+    open_pull_count: int | None = None
+    already_merged: bool | None = None
+    master_own_work: bool | None = None
+    work_size: str | None = None
+    work_size_reason: str | None = None
 
 
 def refusals(facts: Facts) -> list[str]:
@@ -42,6 +47,8 @@ def refusals(facts: Facts) -> list[str]:
     found: list[str] = []
     found.extend(_caller(facts))
     found.extend(_place(facts))
+    if facts.already_merged:
+        return found
     found.extend(_pull(facts))
     found.extend(_ready(facts))
     if facts.merge_check is None:
@@ -68,6 +75,20 @@ def _caller(facts: Facts) -> list[str]:
             found.append("The master permission could not be read.")
         elif facts.permission != "approve_and_merge":
             found.append("The master may not merge: the permission is not approve and merge.")
+        if not facts.already_merged:
+            if facts.master_own_work:
+                found.append(
+                    "The master may not merge its own work: the merge stays with the human."
+                )
+            if facts.work_size is None:
+                found.append(
+                    "The size of the work could not be measured: the merge stays with the human."
+                )
+            elif facts.work_size != "small":
+                found.append(
+                    facts.work_size_reason
+                    or "The master may not merge big work: the merge stays with the human."
+                )
     return found
 
 
@@ -79,6 +100,13 @@ def _place(facts: Facts) -> list[str]:
         found.append("This project has no git: the merge stays with the human.")
     if facts.has_pull is None:
         found.append("The pull request records could not be read.")
+    elif facts.already_merged:
+        found.append("This pull request is merged already.")
+    elif facts.open_pull_count is not None and facts.open_pull_count > 1:
+        found.append(
+            f"This task has {facts.open_pull_count} open pull requests: "
+            "merge stays with the human until only one is open."
+        )
     elif not facts.has_pull:
         found.append("This task has no pull request: the merge stays with the human.")
     if facts.tasks_done is None:
@@ -92,7 +120,9 @@ def _pull(facts: Facts) -> list[str]:
     if facts.has_pull is False:
         return []
     found: list[str] = []
-    name = f"Pull request #{facts.pull_number}" if facts.pull_number else "The pull request"
+    name = f"pull request #{facts.pull_number}" if facts.pull_number else "the pull request"
+    if facts.already_merged or (facts.open_pull_count or 0) > 1:
+        return []
     if facts.pull_state is None:
         found.append(f"{name} has no stored state.")
     elif facts.pull_state == "draft":
@@ -100,7 +130,11 @@ def _pull(facts: Facts) -> list[str]:
     elif facts.pull_state != "ready":
         found.append(f"{name} is not marked ready.")
     if facts.targets_main is None:
-        found.append(f"Whether {name} targets main could not be read.")
+        found.append(
+            f"Whether {name} targets main could not be read. "
+            "Merge it on the host if it targets main, then run this command again "
+            "so it is recorded."
+        )
     elif not facts.targets_main:
         found.append(f"{name} does not target main.")
     if not facts.pull_head:
@@ -127,7 +161,9 @@ def _ready(facts: Facts) -> list[str]:
     if facts.has_pull is False:
         return []
     found: list[str] = []
-    name = f"Pull request #{facts.pull_number}" if facts.pull_number else "The pull request"
+    if facts.already_merged or (facts.open_pull_count or 0) > 1:
+        return []
+    name = f"pull request #{facts.pull_number}" if facts.pull_number else "the pull request"
     head = facts.approved_head or facts.pull_head
     if facts.qa_verdict is None or facts.qa_head_sha is None or facts.qa_by is None:
         found.append(f"{name} has no stored test pass.")
