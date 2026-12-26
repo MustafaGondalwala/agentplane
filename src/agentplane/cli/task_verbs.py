@@ -204,7 +204,11 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp = add(sub, "master-approve", help="Master: approve a small plan or result, if allowed")
     sp.add_argument("--id", required=True)
 
-    sp = add(sub, "merge", help="Merge the approved pull request, or print every refusal")
+    sp = add(
+        sub,
+        "merge",
+        help="Merge the approved pull request, check main, or print every refusal",
+    )
     sp.add_argument("--id", required=True)
 
     sp = add(sub, "reassign", help="Master or human: change the assignee, reviewer or tester")
