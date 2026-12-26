@@ -116,19 +116,27 @@ def _place(facts: Facts) -> list[str]:
     return found
 
 
+def _pull_name(facts: Facts, *, start: bool) -> str:
+    if not facts.pull_number:
+        return "The pull request" if start else "the pull request"
+    label = f"pull request #{facts.pull_number}"
+    return f"Pull request #{facts.pull_number}" if start else label
+
+
 def _pull(facts: Facts) -> list[str]:
     if facts.has_pull is False:
         return []
     found: list[str] = []
-    name = f"pull request #{facts.pull_number}" if facts.pull_number else "the pull request"
+    name = _pull_name(facts, start=False)
+    start = _pull_name(facts, start=True)
     if facts.already_merged or (facts.open_pull_count or 0) > 1:
         return []
     if facts.pull_state is None:
-        found.append(f"{name} has no stored state.")
+        found.append(f"{start} has no stored state.")
     elif facts.pull_state == "draft":
-        found.append(f"{name} is still a draft.")
+        found.append(f"{start} is still a draft.")
     elif facts.pull_state != "ready":
-        found.append(f"{name} is not marked ready.")
+        found.append(f"{start} is not marked ready.")
     if facts.targets_main is None:
         found.append(
             f"Whether {name} targets main could not be read. "
@@ -136,9 +144,9 @@ def _pull(facts: Facts) -> list[str]:
             "so it is recorded."
         )
     elif not facts.targets_main:
-        found.append(f"{name} does not target main.")
+        found.append(f"{start} does not target main.")
     if not facts.pull_head:
-        found.append(f"{name} has no head commit recorded.")
+        found.append(f"{start} has no head commit recorded.")
     if not facts.approved_head:
         found.append(
             "The commit approved at Gate 2 could not be read. "
@@ -163,19 +171,19 @@ def _ready(facts: Facts) -> list[str]:
     found: list[str] = []
     if facts.already_merged or (facts.open_pull_count or 0) > 1:
         return []
-    name = f"pull request #{facts.pull_number}" if facts.pull_number else "the pull request"
+    start = _pull_name(facts, start=True)
     head = facts.approved_head or facts.pull_head
     if facts.qa_verdict is None or facts.qa_head_sha is None or facts.qa_by is None:
-        found.append(f"{name} has no stored test pass.")
+        found.append(f"{start} has no stored test pass.")
     elif facts.qa_verdict != "PASS" or (head and facts.qa_head_sha != head) or not facts.qa_by:
-        found.append(f"{name} has no test pass on the approved head.")
+        found.append(f"{start} has no test pass on the approved head.")
     if facts.ci_required is None:
         found.append("Whether CI is required could not be read.")
     elif facts.ci_required:
         if facts.ci_status is None:
-            found.append(f"{name} has no stored CI result.")
+            found.append(f"{start} has no stored CI result.")
         elif facts.ci_status != "pass":
-            found.append(f"{name} does not have green CI.")
+            found.append(f"{start} does not have green CI.")
     elif facts.ci_status == "fail":
-        found.append(f"{name} has failing CI.")
+        found.append(f"{start} has failing CI.")
     return found

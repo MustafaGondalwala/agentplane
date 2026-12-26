@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -511,6 +513,91 @@ def test_an_old_gate_2_without_a_stored_head_is_refused(project: Project) -> Non
         workflow_repo.set_gate_payload(conn, str(gate["gate_id"]), "{}")
     with pytest.raises(ValueError, match="Merge this pull request on the host"):
         project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def _install_host_gh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    base: str | None,
+    state: str = "MERGED",
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    base_line = ""
+    if base is not None:
+        base_line = (
+            '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then\n'
+            f"    echo {base}\n"
+            "    exit 0\n"
+            "  fi\n"
+        )
+    gh.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        f'  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo {state}; exit 0; fi\n'
+        f"{base_line}"
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        "    git ls-remote origin refs/heads/feat | awk '{print $1}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def test_a_host_merge_into_another_branch_is_not_recorded(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    _install_host_gh(tmp_path, monkeypatch, base="develop")
+    with pytest.raises(ValueError, match="does not target main"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_an_unreadable_host_base_is_not_recorded_from_the_host_state(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    _install_host_gh(tmp_path, monkeypatch, base=None)
+    with pytest.raises(ValueError, match="targets main"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_merge_from_another_thread_does_not_need_the_main_thread(project: Project) -> None:
+    task_id, _head = project.finish()
+    result: list[object] = []
+
+    def run() -> None:
+        result.append(project.merge.merge(task_id, "boss", folder=project.root))
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join()
+    assert result == ["merged"]
+    assert project.pull(task_id)["state"] == "merged"
+
+
+def test_a_missing_stop_handler_is_restored_safely(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    saved = {
+        signum: signal.getsignal(signum)
+        for signum in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))
+    }
+    monkeypatch.setattr(merge_mod.signal, "getsignal", lambda _signum: None)
+    try:
+        assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    finally:
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
 
 
 def test_a_squash_merge_on_the_host_is_recorded_without_a_second_push(project: Project) -> None:

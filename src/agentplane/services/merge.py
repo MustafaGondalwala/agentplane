@@ -15,6 +15,7 @@ import signal
 import sqlite3
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -564,6 +565,8 @@ def _stop_active_check() -> None:
 
 def _catch_stop_signals() -> dict[int, Any]:
     previous: dict[int, Any] = {}
+    if threading.current_thread() is not threading.main_thread():
+        return previous
 
     def stop(signum: int, _frame: Any) -> None:
         _stop_active_check()
@@ -577,7 +580,7 @@ def _catch_stop_signals() -> dict[int, Any]:
 
 def _restore_signals(previous: dict[int, Any]) -> None:
     for signum, handler in previous.items():
-        signal.signal(signum, handler)
+        signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
 
 def _stop_group(proc: subprocess.Popen[bytes]) -> None:
@@ -631,6 +634,8 @@ def _already_in_main(root: Path, head: str, number: int | None) -> bool:
 def _host_merged(root: Path, number: int, head: str) -> bool:
     state = _gh_field(root, number, "state")
     if state != "MERGED":
+        return False
+    if _gh_field(root, number, "baseRefName") != _MAIN:
         return False
     remote = _gh_field(root, number, "headRefOid")
     return remote is None or remote == head

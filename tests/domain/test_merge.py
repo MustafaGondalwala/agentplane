@@ -80,11 +80,14 @@ def test_a_task_that_is_not_done_is_refused() -> None:
 
 
 def test_a_draft_is_refused() -> None:
-    assert "pull request #1 is still a draft." in refusals(_ok(pull_state="draft"))
+    assert "Pull request #1 is still a draft." in refusals(_ok(pull_state="draft"))
+    assert "Whether pull request #1 targets main could not be read." in " ".join(
+        refusals(_ok(targets_main=None))
+    )
 
 
 def test_a_pull_request_that_does_not_target_main_is_refused() -> None:
-    assert "pull request #1 does not target main." in refusals(_ok(targets_main=False))
+    assert "Pull request #1 does not target main." in refusals(_ok(targets_main=False))
 
 
 def test_a_moved_head_is_refused_and_the_task_stays_done() -> None:
@@ -103,17 +106,17 @@ def test_a_missing_approved_commit_says_to_approve_gate_2_again() -> None:
 
 
 def test_a_missing_ready_mark_or_test_pass_is_refused() -> None:
-    assert "pull request #1 is not marked ready." in refusals(_ok(pull_state="closed"))
-    assert "pull request #1 has no test pass on the approved head." in refusals(
+    assert "Pull request #1 is not marked ready." in refusals(_ok(pull_state="closed"))
+    assert "Pull request #1 has no test pass on the approved head." in refusals(
         _ok(qa_verdict="FAIL")
     )
-    assert "pull request #1 has no stored test pass." in refusals(_ok(qa_by=None))
+    assert "Pull request #1 has no stored test pass." in refusals(_ok(qa_by=None))
 
 
 def test_ci_must_be_green_unless_ci_is_switched_off() -> None:
-    assert "pull request #1 does not have green CI." in refusals(_ok(ci_status="pending"))
+    assert "Pull request #1 does not have green CI." in refusals(_ok(ci_status="pending"))
     assert refusals(_ok(ci_required=False, ci_status="pending")) == []
-    assert "pull request #1 has failing CI." in refusals(_ok(ci_required=False, ci_status="fail"))
+    assert "Pull request #1 has failing CI." in refusals(_ok(ci_required=False, ci_status="fail"))
 
 
 def test_an_empty_merge_check_names_the_setting() -> None:
