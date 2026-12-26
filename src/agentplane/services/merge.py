@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -58,8 +59,9 @@ class MergeService:
         human_at_terminal: bool = False,
     ) -> str:
         """Merge the approved head, or raise every refusal in one error."""
-        root = (folder or self.state_dir.parent).resolve()
+        root = self._root(folder)
         facts = self._facts(task_id, actor, root, human_at_terminal=human_at_terminal)
+        facts = self._known_approval(root, facts)
         found = refusals(facts)
         if found:
             self._maybe_order(task_id, actor, facts, found)
@@ -68,11 +70,31 @@ class MergeService:
             facts = self._facts(
                 task_id, actor, root, human_at_terminal=human_at_terminal, lock_held=False
             )
+            facts = self._known_approval(root, facts)
             found = refusals(facts)
             if found:
                 self._maybe_order(task_id, actor, facts, found)
                 raise ValueError(" ".join(found))
             return self._run(task_id, actor, root, facts)
+
+    def _root(self, folder: Path | None) -> Path:
+        start = (folder or self.state_dir.parent).resolve()
+        for candidate in (start, *start.parents):
+            git_dir = candidate / ".git"
+            if git_dir.exists():
+                return candidate
+        return start
+
+    def _known_approval(self, root: Path, facts: Facts) -> Facts:
+        if facts.approved_head or not facts.pull_head or not facts.has_git:
+            return facts
+        try:
+            _git(root, "fetch", "-q", "origin")
+        except ValueError:
+            return facts
+        if _head_in_main(root, facts.pull_head):
+            return replace(facts, approved_head=facts.pull_head)
+        return facts
 
     def _facts(
         self,
@@ -214,7 +236,7 @@ class MergeService:
         text = f"{body} The task stays done."
         with read_connection(self.state_dir) as conn:
             for thread in talk_repo.list_threads(
-                conn, agent_id=worker, status=None, kind="order", limit=200
+                conn, agent_id=worker, status="open", kind="order", limit=200
             ):
                 if thread.get("ref_id") == task_id and body in str(thread.get("subject") or ""):
                     return

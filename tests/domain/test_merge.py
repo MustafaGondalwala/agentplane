@@ -95,7 +95,7 @@ def test_a_head_that_is_not_the_approved_commit_is_refused() -> None:
 
 def test_a_missing_approved_commit_says_to_approve_gate_2_again() -> None:
     found = refusals(_ok(approved_head=None))
-    assert any("Approve Gate 2 again" in line for line in found)
+    assert any("Merge this pull request on the host" in line for line in found)
 
 
 def test_a_missing_ready_mark_or_test_pass_is_refused() -> None:

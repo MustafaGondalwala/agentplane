@@ -481,6 +481,27 @@ def test_gate_2_without_record_stores_the_linked_head(project: Project) -> None:
     assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
 
 
+def test_merge_from_a_subfolder_uses_the_project_root(project: Project) -> None:
+    task_id, _head = project.finish()
+    assert project.merge.merge(task_id, "boss", folder=project.root / "src") == "merged"
+
+
+def test_an_old_approval_can_be_recorded_after_a_host_merge(project: Project) -> None:
+    from agentplane.storage.repositories import workflow as workflow_repo
+
+    task_id, head = project.finish()
+    gate = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"][-1]
+    with write_connection(project.state) as conn:
+        workflow_repo.set_gate_payload(conn, str(gate["gate_id"]), "{}")
+    with pytest.raises(ValueError, match="Merge this pull request on the host"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "merge", "-q", "--no-ff", "--no-edit", head)
+    _git(project.root, "push", "-q", "origin", "main")
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    assert project.pull(task_id)["state"] == "merged"
+
+
 def test_an_old_gate_2_without_a_stored_head_is_refused(project: Project) -> None:
     from agentplane.storage.repositories import workflow as workflow_repo
 
@@ -488,5 +509,5 @@ def test_an_old_gate_2_without_a_stored_head_is_refused(project: Project) -> Non
     gate = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"][-1]
     with write_connection(project.state) as conn:
         workflow_repo.set_gate_payload(conn, str(gate["gate_id"]), "{}")
-    with pytest.raises(ValueError, match="Approve Gate 2 again"):
+    with pytest.raises(ValueError, match="Merge this pull request on the host"):
         project.merge.merge(task_id, "boss", folder=project.root)

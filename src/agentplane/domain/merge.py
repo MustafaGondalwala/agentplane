@@ -108,7 +108,8 @@ def _pull(facts: Facts) -> list[str]:
     if not facts.approved_head:
         found.append(
             "The commit approved at Gate 2 could not be read. "
-            "Approve Gate 2 again so the approved commit is stored."
+            "Merge this pull request on the host, then run this command again "
+            "so it is recorded."
         )
     elif facts.pull_head and facts.pull_head != facts.approved_head:
         found.append(

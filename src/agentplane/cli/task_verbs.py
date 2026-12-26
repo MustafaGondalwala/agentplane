@@ -307,7 +307,7 @@ def run(
         return MergeService(wf.state_dir).merge(
             args.id,
             actor,
-            folder=folder,
+            folder=wf.state_dir.parent,
             human_at_terminal=actor == HUMAN,
         )
     if verb == "pr-verdict":
