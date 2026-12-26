@@ -103,7 +103,7 @@ def _health_project(rec: ProjectRecord) -> dict[str, Any]:
         row["db_exists"] = database_file(rec.state_dir).is_file()
     except FileNotFoundError:
         return row
-    except PermissionError:
+    except OSError:
         row["unreadable"] = True
     return row
 

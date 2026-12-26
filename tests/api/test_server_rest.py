@@ -814,6 +814,19 @@ def test_health_names_an_unreadable_project(tmp_path: Path) -> None:
         assert by_id["alpha"]["db_exists"] is True
         os.chmod(beta_state, saved_mode)
 
+        shutil.rmtree(beta_state)
+        beta_state.write_text("not a folder", encoding="utf-8")
+        st_file, _, file_body = _request(srv.port, "GET", "/v1/health", headers=headers)
+        assert st_file == 200
+        file_by_id = {row["id"]: row for row in file_body["projects"]}
+        assert file_by_id["beta"]["unreadable"] is True
+        assert file_by_id["alpha"]["unreadable"] is False
+        assert file_by_id["alpha"]["db_exists"] is True
+        beta_state.unlink()
+        beta_state.mkdir()
+        with write_connection(beta_state) as conn:
+            settings_repo.set_setting(conn, "project_name", "beta", now=START.isoformat())
+
         (beta_state / "plane.db").write_text("not a database", encoding="utf-8")
         st_bad, _, bad = _request(srv.port, "GET", "/v1/health", headers=headers)
         assert st_bad == 200
