@@ -660,6 +660,75 @@ def test_upgrade_refuses_unknown_project_and_missing_database(
     assert by_path["result"]["schema_version"] == LATEST_VERSION
 
 
+def test_write_commands_refuse_unknown_project_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "config.toml"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    for argv in (
+        [
+            "--config",
+            str(cfg),
+            "agent",
+            "register",
+            "--id",
+            "x",
+            "--role",
+            "coding",
+            "--project",
+            "nosuch",
+        ],
+        ["--config", str(cfg), "bind", "--agent", "x", "--session", "s", "--project", "nosuch"],
+        [
+            "--config",
+            str(cfg),
+            "settings",
+            "set",
+            "notify.desktop",
+            "off",
+            "--project",
+            "nosuch",
+        ],
+    ):
+        rc, err = _run_json(argv, env={}, cwd=empty, capsys=capsys)
+        assert rc != 0
+        assert "unknown project" in err["error"]["message"]
+        assert not (empty / "nosuch").exists()
+
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        rc_init, _init = _run_json(
+            ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
+            env={},
+            cwd=tmp_path,
+            capsys=capsys,
+        )
+    assert rc_init == 0
+    rc_id, by_id = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "agent",
+            "register",
+            "--id",
+            "z",
+            "--role",
+            "coding",
+            "--project",
+            "demo",
+        ],
+        env={},
+        cwd=empty,
+        capsys=capsys,
+    )
+    assert rc_id == 0
+    assert by_id["result"]["agent_id"] == "z"
+
+
 def test_no_fallback_exits_67_when_daemon_is_down(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

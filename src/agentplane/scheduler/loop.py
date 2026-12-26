@@ -12,6 +12,7 @@ from typing import Any
 from agentplane.cli.project import (
     knowledge_store,
     list_projects,
+    unreadable_reason,
 )
 from agentplane.services import controller, finishing, monitor, usage
 from agentplane.services.clock import Clock, utc_now
@@ -51,6 +52,7 @@ class DaemonScheduler:
         self._knowledge = knowledge
         self._newer_logged: set[str] = set()
         self._older_logged: set[str] = set()
+        self._unreadable_logged: set[str] = set()
         self._listeners = listeners
         self._background_jobs = background_jobs
         self._controller_tick = controller_tick
@@ -64,12 +66,23 @@ class DaemonScheduler:
         """Run one deterministic sweep pass across all registered projects."""
         summary: dict[str, Any] = {"projects": {}}
         for rec in list_projects(self._config_path):
-            if (rec.repo_path / ".agentplane").is_symlink():
-                log.warning("skipping project %s: .agentplane is a symlink", rec.id)
+            reason = unreadable_reason(rec.state_dir)
+            if reason:
+                # Skipped until it can be read again; logged once, not on every sweep.
+                if rec.id not in self._unreadable_logged:
+                    self._unreadable_logged.add(rec.id)
+                    log.warning(
+                        "scheduler skips project %s, which cannot be read: %s", rec.id, reason
+                    )
+                summary["projects"][rec.id] = {"skipped": "unreadable"}
                 continue
-            if not database_file(rec.state_dir).exists():
-                continue
+            self._unreadable_logged.discard(rec.id)
             try:
+                if (rec.repo_path / ".agentplane").is_symlink():
+                    log.warning("skipping project %s: .agentplane is a symlink", rec.id)
+                    continue
+                if not database_file(rec.state_dir).exists():
+                    continue
                 if self._index_refresh is not None:
                     self._index_refresh(rec.repo_path)
                 sink = self._knowledge or knowledge_store(
