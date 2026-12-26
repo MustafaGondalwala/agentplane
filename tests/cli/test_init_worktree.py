@@ -151,3 +151,36 @@ def test_init_given_a_work_folder_path_writes_nothing(
     assert rc == 1
     assert f"agentplane init {quoted}" in err
     assert not (tree / ".agentplane").exists()
+
+
+def test_a_new_repository_inside_a_work_folder_still_sets_up(
+    tmp_path: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path / "repo")
+    tree = tmp_path / "tree"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree))
+    nested = _repo(tree / "nested")
+    config = tmp_path / "config.toml"
+    monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+    assert _init(config, nested, nested) == 0
+    assert (nested / ".agentplane" / "plane.db").is_file()
+    assert not (tree / ".agentplane" / "plane.db").exists()
+    assert not (repo / ".agentplane" / "plane.db").exists()
+    assert len(list_projects(config)) == 1
+    assert started == ["daemon"]
+
+
+def test_a_submodule_is_not_treated_as_a_work_folder(
+    tmp_path: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _repo(tmp_path / "parent")
+    child = _repo(tmp_path / "child")
+    _git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(child), "sub")
+    submodule = parent / "sub"
+    config = tmp_path / "config.toml"
+    monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+    assert _init(config, submodule, submodule) == 0
+    assert (submodule / ".agentplane" / "plane.db").is_file()
+    assert not (parent / ".agentplane" / "plane.db").exists()
+    assert len(list_projects(config)) == 1
+    assert started == ["daemon"]

@@ -562,9 +562,8 @@ def linked_work_main(folder: Path) -> Path | None:
     """Return the main checkout when ``folder`` is a linked worktree or inside one."""
     cur = folder.expanduser().resolve()
     for parent in (cur, *cur.parents):
-        main = _main_checkout(parent)
-        if main is not None:
-            return main
+        if (parent / ".git").exists():
+            return _main_checkout(parent)
     return None
 
 
