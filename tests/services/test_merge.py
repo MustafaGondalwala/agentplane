@@ -963,8 +963,9 @@ def test_a_worker_cannot_reopen_finished_work_by_running_merge(project: Project)
     project.publish(moved)
     _git(project.root, "checkout", "-q", "main")
     project.pulls.link(task_id, 1, by="worker", head_sha=moved)
-    with pytest.raises(ValueError, match="may not merge"):
+    with pytest.raises(ValueError, match="may not merge") as refused:
         project.merge.merge(task_id, "worker", folder=project.root)
+    assert "goes back to its worker" not in str(refused.value)
     assert project.task(task_id)["state"] == "done"
     assert not _ordered(project, task_id, "worker")
     assert head != moved

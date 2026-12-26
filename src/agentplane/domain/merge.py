@@ -155,16 +155,21 @@ def _pull(facts: Facts) -> list[str]:
         )
     elif facts.pull_head and facts.pull_head != facts.approved_head:
         found.append(
-            f"The head of {name} is not the commit approved at Gate 2. "
-            "The task goes back to its worker. The worker must fix it."
+            f"The head of {name} is not the commit approved at Gate 2. {_goes_back(facts)}"
         )
     if facts.remote_head is None:
         found.append(f"The remote head of {name} could not be read.")
     elif facts.approved_head and facts.remote_head != facts.approved_head:
-        found.append(
-            f"The head of {name} moved. The task goes back to its worker. The worker must fix it."
-        )
+        found.append(f"The head of {name} moved. {_goes_back(facts)}")
     return found
+
+
+def _goes_back(facts: Facts) -> str:
+    if facts.caller_is_human or (
+        facts.caller_is_master and facts.permission == "approve_and_merge"
+    ):
+        return "The task goes back to its worker. The worker must fix it."
+    return "The merge stays with the human."
 
 
 def _ready(facts: Facts) -> list[str]:

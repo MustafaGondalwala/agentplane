@@ -1259,16 +1259,21 @@ class WorkflowEngine:
             )
             self._recompute_goal_in_tx(conn, task["goal_id"], HUMAN, now=now)
             what = "Plan" if state == "planning" else "Result"
+            summary = f"{what} of {task_id} sent back: {note or 'no note'}"
+            event_payload = {"gate_id": gate_id, "gate_type": gate["gate_type"], "note": note}
+            if revert_note:
+                summary = f"{summary}. {revert_note}"
+                event_payload["revert_note"] = revert_note
             bus.publish(
                 conn,
                 channel="gate",
                 from_agent=HUMAN,
                 to_agent=task["assignee"] or master_address(conn),
                 kind="gate.changes_requested",
-                summary=f"{what} of {task_id} sent back: {note or 'no note'}",
+                summary=summary,
                 now=now,
                 task_id=task_id,
-                payload={"gate_id": gate_id, "gate_type": gate["gate_type"], "note": note},
+                payload=event_payload,
             )
             tickets.follow_task(conn, task_id, now=now)
             return {"gate": repo.get_gate(conn, gate_id), "task": repo.get_task(conn, task_id)}

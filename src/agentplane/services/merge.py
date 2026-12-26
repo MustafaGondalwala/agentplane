@@ -841,18 +841,18 @@ def _pull_landed_or_unknown(root: Path, row: dict[str, Any]) -> str:
         return "merged"
     head = str(row.get("head_sha") or "")
     number = int(row["number"]) if row.get("number") is not None else None
+    if number is not None:
+        host = _host_merge_answer(root, number)
+        if host == "merged":
+            return "merged"
+        if host == "open":
+            return "open"
     if head and _head_in_main(root, head):
         return "merged"
-    if number is not None:
-        host = _host_merge_answer(root, number, head)
-        if host != "open":
-            return host
-    if head and _trial_changes_nothing(root, head):
-        return "merged"
-    return "open"
+    return "unknown" if number is not None else "open"
 
 
-def _host_merge_answer(root: Path, number: int, head: str) -> str:
+def _host_merge_answer(root: Path, number: int) -> str:
     state = _gh_field(root, number, "state")
     if state is None:
         return "unknown"
@@ -863,9 +863,6 @@ def _host_merge_answer(root: Path, number: int, head: str) -> str:
         return "unknown"
     if base != _MAIN:
         return "open"
-    remote = _gh_field(root, number, "headRefOid")
-    if remote is not None and remote != head:
-        return "open"
     return "merged"
 
 
@@ -874,6 +871,12 @@ def _head_in_main(root: Path, head: str) -> bool:
 
 
 def _already_in_main(root: Path, head: str, number: int | None) -> bool:
+    if number is not None:
+        host = _host_merge_answer(root, number)
+        if host == "merged":
+            return True
+        if host == "open":
+            return _head_in_main(root, head)
     if _head_in_main(root, head):
         return True
     if number is not None and _host_merged(root, number, head):
@@ -882,13 +885,8 @@ def _already_in_main(root: Path, head: str, number: int | None) -> bool:
 
 
 def _host_merged(root: Path, number: int, head: str) -> bool:
-    state = _gh_field(root, number, "state")
-    if state != "MERGED":
-        return False
-    if _gh_field(root, number, "baseRefName") != _MAIN:
-        return False
-    remote = _gh_field(root, number, "headRefOid")
-    return remote is None or remote == head
+    del head
+    return _host_merge_answer(root, number) == "merged"
 
 
 def _trial_changes_nothing(root: Path, head: str) -> bool:

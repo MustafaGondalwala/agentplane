@@ -170,13 +170,20 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
     payload = gate["payload"] or {}
     head = payload.get("head_sha")
     root = state_dir.absolute().parent
-    merger = MergeService(state_dir)
-    status = merger.merge_status(str(gate["task_id"]), folder=root)
-    if status == "unknown" and not (bool(head) and is_on_main(root, str(head))):
-        raise ValueError("Could not tell whether this work is in main.")
-    merged = status == "merged" or (bool(head) and is_on_main(root, str(head)))
+    merged = False
     revert = None
     revert_note = None
+    if gate["gate_type"] != "plan_approval":
+        merger = MergeService(state_dir)
+        status = merger.merge_status(str(gate["task_id"]), folder=root)
+        merged = status == "merged" or (
+            status == "unknown" and bool(head) and is_on_main(root, str(head))
+        )
+        if status == "unknown" and not merged:
+            revert_note = (
+                "Main could not be checked: the remote or GitHub could not be read. "
+                "If this work was merged, revert it by hand."
+            )
     if merged:
         if payload.get("sent_back"):
             raise ValueError("only a master approval that still stands can be sent back")

@@ -115,6 +115,19 @@ describe("Master did", () => {
     expect(view.textContent).toContain("No revert pull request was opened.");
 
     document.body.innerHTML = "";
+    const unchecked = vi.fn(async () => ({
+      revert_note:
+        "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    }));
+    const uncheckedView = mount(
+      <MasterDid projects={model().projects!} onDone={() => {}} send={unchecked} />,
+    );
+    await sendBack(uncheckedView, "undo");
+    expect(uncheckedView.textContent).toContain(
+      "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    );
+
+    document.body.innerHTML = "";
     const opened = vi.fn(async () => ({ revert: { url: "https://example.test/pull/2" } }));
     const linked = mount(
       <MasterDid projects={model({ what: "merge" }).projects!} onDone={() => {}} send={opened} />,
