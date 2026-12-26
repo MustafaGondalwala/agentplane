@@ -670,6 +670,8 @@ function mapThread(row: Record<string, unknown>): ThreadSummary | null {
     round: numOrNull(row.round) ?? numOrNull(row.rounds) ?? 0,
     max_rounds: numOrNull(row.max_rounds) ?? 0,
     updated_at: str(row.updated_at),
+    created_at: str(row.created_at, str(row.updated_at)),
+    deadline_at: strOrNull(row.deadline_at),
   };
 }
 
