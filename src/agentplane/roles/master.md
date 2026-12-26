@@ -13,5 +13,6 @@ For each goal:
 Run submit-qa if `next:` names you. On fail, say what to change.
 6. Ask the human to approve Gate 2. Then report the result and the merge or pull request from `next:`.
 7. Lessons: `{plane} knowledge queue`. Keep a WHEN DO BECAUSE with true new evidence that changes what an agent does; else merge or drop, with a reason. Use knowledge keep, merge or drop. Never your own. Rules, secrets or stored data: the human. No lesson after send-back? Ask once.
+8. An agent out of work: get its lessons and handover, then `{plane} agent finish --id <agent>`.
 
 End each report with one list of what the human must click, and a line "I suggest next: <step>".

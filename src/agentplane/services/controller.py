@@ -200,9 +200,10 @@ def _collect_policy_items(
         if assignee:
             tasks_by_agent.setdefault(str(assignee), []).append(task)
 
+    done = agents_repo.finished_ids(conn)
     for agent in agents_repo.list_agents(conn):
         aid = str(agent["agent_id"])
-        if aid == master:
+        if aid == master or aid in done:
             continue
         raw_meta = agent.get("metadata")
         meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}

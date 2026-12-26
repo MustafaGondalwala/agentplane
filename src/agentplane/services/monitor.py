@@ -38,6 +38,7 @@ from agentplane.services.roles import is_moderator, master_address
 from agentplane.services.roster import old_agents
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import monitor as repo
 from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import settings as settings_repo
@@ -45,6 +46,7 @@ from agentplane.storage.repositories.workflow import tasks_for_agent_sync
 
 __all__ = [
     "activity_dir",
+    "current_status",
     "deaf_agents",
     "format_status",
     "inbox_items",
@@ -316,6 +318,24 @@ def _status(
         listening_now=health.get("health") == "up",
         active_age_min=min(event_age, seen_age),
         ended=ended,
+    )
+
+
+def current_status(
+    conn: sqlite3.Connection,
+    agent: Mapping[str, Any],
+    *,
+    listener_health: ListenerHealth,
+    now: datetime,
+) -> str:
+    """The one status of one registered agent."""
+    agent_id = str(agent["agent_id"])
+    return _status(
+        repo.get_presence(conn, agent_id),
+        listener_health.state(agent_id),
+        agent.get("last_seen"),
+        stale_m=_setting_minutes(conn, "stuck_stale_minutes"),
+        now=now,
     )
 
 
@@ -793,6 +813,7 @@ def status(
                 c["tokens_1h"] += int(r["tokens_out"])
         alerts = repo.open_alerts(conn)
         old = old_agents(conn, now=now, listener_health=l_health)
+        done = agents_repo.finished_ids(conn)
         out: list[dict[str, Any]] = []
         for aid in sorted(set(presence) | set(agents)):
             p = presence.get(aid) or {}
@@ -832,6 +853,7 @@ def status(
                     "last_mcp_at": p.get("last_mcp_at"),
                     "listener": listener,
                     "hidden": aid in old,
+                    "finished": aid in done,
                     "inbox": len(inbox),
                     **counts.get(aid, {}),
                     "alerts": [x["rule"] for x in alerts if x["agent_id"] == aid],
@@ -843,7 +865,7 @@ def status(
 def format_status(st: Mapping[str, Any], *, show_all: bool = False) -> str:
     """Render a compact status summary table for CLI and logs; old agents on request."""
     lines = [f"[ACTIVITY · {len(st['agents'])} agents · {len(st['alerts'])} open alert(s)]"]
-    shown = [a for a in st["agents"] if show_all or not a.get("hidden")]
+    shown = [a for a in st["agents"] if show_all or not (a.get("hidden") or a.get("finished"))]
     for a in shown:
         tool = f" tool={a['last_tool']}" if a.get("last_tool") and a["state"] == "in_tool" else ""
         heavy = " [heavy]" if a.get("heavy_job") else ""
@@ -856,8 +878,9 @@ def format_status(st: Mapping[str, Any], *, show_all: bool = False) -> str:
         )
     hidden = len(st["agents"]) - len(shown)
     if hidden:
+        finished = any(a.get("finished") for a in st["agents"])
         lines.append(
-            f"  {hidden} hidden (not seen for {OLD_AFTER.days} days, no open work): "
-            "agentplane status --all"
+            f"  {hidden} hidden ({'finished, or ' if finished else ''}"
+            f"not seen for {OLD_AFTER.days} days, no open work): agentplane status --all"
         )
     return "\n".join(lines)
