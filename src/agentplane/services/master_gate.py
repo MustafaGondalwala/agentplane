@@ -7,6 +7,7 @@ permission switched off or a head moved in between still stops the decision.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -27,6 +28,8 @@ from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as repo
 
 __all__ = ["MASTER_DID_DAYS", "approve", "master_did", "refusals_for", "send_back"]
+
+log = logging.getLogger(__name__)
 
 MASTER_DID_DAYS = 7
 
@@ -194,13 +197,14 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
                 str(gate["task_id"]), "human", folder=state_dir.absolute().parent
             )
         except ValueError as exc:
+            log.warning("revert pull request for %s could not be opened: %s", gate["task_id"], exc)
             if "could not be found with certainty" in str(exc):
                 revert_note = "No revert pull request was opened."
             else:
-                revert_note = (
-                    "Main could not be checked: the remote or GitHub could not be read. "
-                    "If this work was merged, revert it by hand."
-                )
+                raise ValueError(
+                    "This work is in main, but the revert pull request could not be opened: "
+                    f"{exc}. Nothing was recorded; fix that and press Send back again."
+                ) from exc
     result = service.send_back(gate_id, note=note, merged=merged, revert_note=revert_note)
     if revert is not None:
         result["revert"] = revert

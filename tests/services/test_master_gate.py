@@ -285,7 +285,7 @@ def test_a_sent_back_result_is_work_again_unless_merged(
     assert result["can_send_back"] is False
 
 
-def test_a_failed_revert_still_records_the_send_back(
+def test_a_failed_revert_records_nothing(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task_id = project.plan(["src/app/a.py"])
@@ -302,10 +302,10 @@ def test_a_failed_revert_still_records_the_send_back(
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-    sent = master_gate.send_back(project.wf, gate_id, "late")
-    assert "Main could not be checked" in sent["revert_note"]
+    with pytest.raises(ValueError, match="Nothing was recorded"):
+        master_gate.send_back(project.wf, gate_id, "late")
     gate = project.gates(task_id)[-1]
-    assert (gate["payload"] or {}).get("sent_back")
+    assert not (gate["payload"] or {}).get("sent_back")
     assert project.task(task_id)["state"] == "done"
 
 
@@ -407,7 +407,7 @@ def test_a_merge_the_human_ran_is_not_listed_under_master_did(
     assert [item["what"] for item in did if item["what"] == "merge"] == []
 
 
-def test_a_failed_revert_records_the_send_back_and_cannot_be_pressed_again(
+def test_a_failed_revert_can_be_tried_again(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task_id = project.plan(["src/app/a.py"])
@@ -424,12 +424,21 @@ def test_a_failed_revert_records_the_send_back_and_cannot_be_pressed_again(
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-    sent = master_gate.send_back(project.wf, gate_id, "late")
-    assert "Main could not be checked" in sent["revert_note"]
-    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
-    with pytest.raises(ValueError, match="only a master approval"):
-        master_gate.send_back(project.wf, gate_id, "again")
-    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    with pytest.raises(ValueError, match="Nothing was recorded"):
+        master_gate.send_back(project.wf, gate_id, "late")
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    again = master_gate.send_back(project.wf, gate_id, "again")
+    assert again["revert"]["url"] == "https://example.test/pull/2"
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("revert_note")
 
 
 def test_send_back_when_the_human_merged_by_hand(
@@ -763,14 +772,17 @@ def test_send_back_follows_approved_commit_or_host_merge(
         landed = _git(other, "rev-parse", "HEAD")
         _git(other, "push", "-q", "origin", "main")
     _install_state_gh(tmp_path, monkeypatch, state=host, merge_commit=landed)
-    sent = master_gate.send_back(project.wf, gate_id, "undo")
     merged = approved_on_main or host == "MERGED"
-    if merged and host is not None:
+    if merged and host is None:
+        with pytest.raises(ValueError, match="Nothing was recorded"):
+            master_gate.send_back(project.wf, gate_id, "undo")
+        assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+        assert project.task(task_id)["state"] == "done"
+        return
+    sent = master_gate.send_back(project.wf, gate_id, "undo")
+    if merged:
         assert sent["revert"]["url"] == "https://example.test/pull/2"
         assert project.task(task_id)["state"] == "done"
-    elif merged:
-        assert sent["revert_note"]
-        assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
     elif host is None:
         assert "Main could not be checked" in sent["revert_note"]
         assert project.task(task_id)["state"] == "in_progress"
@@ -831,13 +843,9 @@ def test_send_back_after_a_recorded_merge_when_the_remote_is_unreachable(
     finals = [gate for gate in project.gates(task_id) if gate["gate_type"] == "final_go_ahead"]
     gate_id = finals[-1]["gate_id"]
     _git(project.root, "remote", "set-url", "origin", str(project.root / "missing.git"))
-    sent = master_gate.send_back(project.wf, gate_id, "undo")
-    assert "Main could not be checked" in sent["revert_note"]
-    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
-    assert (project.gates(task_id)[-1]["payload"] or {}).get("revert_note")
-    with read_connection(project.state) as conn:
-        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
-    assert any("Main could not be checked" in str(item.get("revert_note") or "") for item in did)
+    with pytest.raises(ValueError, match="Nothing was recorded"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
     assert head
 
 
@@ -993,6 +1001,95 @@ def test_send_back_records_when_no_revert_commit_is_sure(project: Project) -> No
     assert sent_events
     assert "No revert pull request was opened." in sent_events[-1]["summary"]
     assert sent_events[-1]["payload"]["revert_note"] == "No revert pull request was opened."
+
+
+def _merged_ready(project: Project) -> tuple[str, str, str]:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    return task_id, head, gate_id
+
+
+def test_send_back_names_a_revert_conflict(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head, gate_id = _merged_ready(project)
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "reset", "-q", "--hard", "origin/main")
+    project.write("src/app/a.py", "one\nlater\n")
+    project.commit("later edit")
+    _git(project.root, "push", "-q", "origin", "main")
+    _install_state_gh(tmp_path, monkeypatch, state="MERGED")
+    with pytest.raises(ValueError, match="Nothing was recorded"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    merge = next(item for item in did if item["what"] == "merge")
+    assert merge["can_send_back"] is True
+
+
+def test_send_back_names_a_failed_gh_create_and_the_revert_branch(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head, gate_id = _merged_ready(project)
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        "  echo create failed >&2; exit 1\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo MERGED; exit 0; fi\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        "    git ls-remote origin refs/pull/1/head | awk '{print $1}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(ValueError, match="Nothing was recorded") as refused:
+        master_gate.send_back(project.wf, gate_id, "undo")
+    assert "create failed" in str(refused.value)
+    assert f"Pushed branch: revert-{task_id}-1" in str(refused.value)
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo MERGED; exit 0; fi\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    again = master_gate.send_back(project.wf, gate_id, "again")
+    assert again["revert"]["url"] == "https://example.test/pull/2"
+
+
+def test_send_back_names_a_missing_git_user_name(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head, gate_id = _merged_ready(project)
+    _install_state_gh(tmp_path, monkeypatch, state="MERGED")
+    _git(project.root, "config", "user.name", "")
+    with pytest.raises(ValueError, match="git user name"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
 
 
 def test_a_gate_the_human_decided_cannot_be_sent_back(project: Project) -> None:

@@ -520,7 +520,10 @@ class MergeService:
             if remote_branch:
                 push = ["push", "-q", "--force-with-lease", "-u", "origin", branch]
             _git(work, *push)
-            url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
+            try:
+                url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
+            except ValueError as exc:
+                raise ValueError(f"{exc} Pushed branch: {branch}") from exc
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return {"branch": branch, "url": url, "number": number, "by": actor, "commit": target}

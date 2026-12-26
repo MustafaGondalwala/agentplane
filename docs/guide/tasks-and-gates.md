@@ -217,7 +217,7 @@ not here, a remote that does not answer or does not publish `refs/pull/<n>/head`
 the master. The permission protects against mistakes, not against an agent that sets out to get around it.
 
 **Send back.** Home lists what the master approved and merged in the last 7 days. Send back returns a plan to planning
-or a result to its worker. On merged work, Send back opens a revert pull request for you to approve. Main is not rewritten. If the merge commit cannot be found with certainty, the send back is recorded and Home says that no revert pull request was opened. If main cannot be checked, or the revert pull request cannot be opened, the send back is recorded and Home says so, so you can revert by hand if the work was merged. That note stays on Home after a reload.
+or a result to its worker. On merged work, Send back opens a revert pull request for you to approve. Main is not rewritten. If the merge commit cannot be found with certainty, the send back is recorded and Home says that no revert pull request was opened. If main cannot be checked, the send back is recorded and Home says so, so you can revert by hand if the work was merged. If the work is in main but the revert pull request cannot be opened, nothing is recorded and Send back can be pressed again. That note stays on Home after a reload.
 
 A moved head or a trial-merge conflict puts the done task back with its worker. The work is tested again. If the content changed, Gate 2 opens again and shows only the difference from the last approved commit. After a merge, `merge.check` runs on main. If it fails, a worker is ordered to open a revert pull request, you are told in one sentence, and the master's permission switches off.
 
