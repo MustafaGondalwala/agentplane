@@ -1,11 +1,11 @@
-import { loadHome, loadThreads } from "../api/client";
-import type { LoadPhase, ThreadSummary } from "../api/types";
+import { loadController, loadHome, loadThreads } from "../api/client";
+import type { ControllerRow, LoadPhase, ThreadSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { waitingItems } from "../components/HomeRows";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { formatTime, projectHref } from "../format";
-import { messagesSentence, splitMessages, statusWord, whoActs } from "../model/messages";
+import { joinThreads, messagesSentence, splitMessages, statusWord, whoActs } from "../model/messages";
 import { useProject } from "../project-context";
 import "../styles/messages.css";
 
@@ -39,6 +39,7 @@ export function MessagesView({
   decisions,
   error,
   onRetry,
+  agents,
 }: {
   projectId: string;
   phase: LoadPhase;
@@ -46,6 +47,7 @@ export function MessagesView({
   decisions: number | null;
   error: string | null;
   onRetry: () => void;
+  agents?: readonly ControllerRow[];
 }) {
   const sections = splitMessages(threads ?? []);
   const sentence =
@@ -83,7 +85,7 @@ export function MessagesView({
                 <strong>Not answered since {formatTime(thread.deadline_at)}</strong>
               </p>
               <p>
-                {thread.from_agent} wrote to {thread.to_agent}: {thread.subject}. {whoActs(thread)}
+                {thread.from_agent} wrote to {thread.to_agent}: {thread.subject}. {whoActs(thread, agents)}
               </p>
             </div>
           ))}
@@ -105,8 +107,16 @@ export function MessagesView({
 
 export function MessagesPage() {
   const { id } = useProject();
-  const read = useRead(`messages:${id}`, () => loadThreads(id, "all"));
+  const read = useRead(`messages:${id}`, async () => {
+    const [newest, open, escalated] = await Promise.all([
+      loadThreads(id, "all"),
+      loadThreads(id, "open"),
+      loadThreads(id, "escalated"),
+    ]);
+    return joinThreads(newest, open, escalated);
+  });
   const home = useRead(`messages-home:${id}`, () => loadHome());
+  const agents = useRead(`messages-agents:${id}`, () => loadController(id));
   const scoped = home.data
     ? {
         ...home.data,
@@ -124,6 +134,7 @@ export function MessagesPage() {
       decisions={decisions}
       error={read.error}
       onRetry={read.retry}
+      {...(agents.data ? { agents: agents.data.rows } : {})}
     />
   );
 }

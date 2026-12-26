@@ -1,9 +1,10 @@
 import { render } from "preact";
 import { act } from "preact/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
-import { normalizeThreadDetail, normalizeThreads } from "../api/normalize";
-import { messagesSentence, splitMessages } from "../model/messages";
-import { MessagesView } from "./MessagesPage";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizeController, normalizeThreadDetail, normalizeThreads } from "../api/normalize";
+import { isLate, messagesSentence, splitMessages, statusWord, whoActs } from "../model/messages";
+import { ProjectProvider } from "../project-context";
+import { MessagesPage, MessagesView } from "./MessagesPage";
 import { ThreadView } from "./ThreadPage";
 
 const NOW = Date.now();
@@ -72,6 +73,7 @@ function one(extra: Record<string, unknown>): HTMLElement {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 describe("Messages", () => {
@@ -108,6 +110,92 @@ describe("Messages", () => {
     expect(list({ threads: [] }).textContent).toContain("No agent has sent a message");
     document.body.innerHTML = "";
     expect(list({ phase: "error", threads: null, error: "down" }).textContent).toContain("Could not load the messages.");
+  });
+
+  it("does not call a working agent with an ETA still ahead late", () => {
+    const working = normalizeThreads({
+      threads: [
+        thread("busy", {
+          status: "open",
+          deadline_at: ago(5),
+          eta_at: new Date(NOW + 10 * 60_000).toISOString(),
+          eta_late: false,
+        }),
+      ],
+    })[0]!;
+    expect(isLate(working, NOW)).toBe(false);
+    expect(splitMessages([working], NOW).late).toEqual([]);
+  });
+
+  it("does not say Working on an open message nobody has answered", () => {
+    const open = normalizeThreads({ threads: [thread("quiet", { status: "open" })] })[0]!;
+    expect(statusWord(open).word).toBe("Waiting");
+  });
+
+  it("tells the human what they can do on their own late question", () => {
+    const asked = normalizeThreads({
+      threads: [thread("mine-late", { from_agent: "human", to_agent: "dev", status: "open", deadline_at: ago(5) })],
+    })[0]!;
+    expect(isLate(asked, NOW)).toBe(true);
+    expect(whoActs(asked)).toContain("You asked this");
+    expect(whoActs(asked)).not.toContain("human follows it up; you need do nothing");
+  });
+
+  it("names the master of today when the asker is gone", () => {
+    const late = normalizeThreads({
+      threads: [thread("old-master", { from_agent: "master-2", to_agent: "dev-9", status: "open", deadline_at: ago(5) })],
+    })[0]!;
+    const agents = normalizeController({
+      controller: {
+        agents: [
+          { agent_id: "master-2", tier: "master", agent_status: "gone" },
+          { agent_id: "master-1", tier: "master", agent_status: "waiting" },
+          { agent_id: "dev-9", tier: "worker", agent_status: "working" },
+        ],
+      },
+    }).rows;
+    expect(whoActs(late, agents)).toContain("master-1 follows it up");
+    expect(whoActs(late, agents)).not.toContain("master-2 follows it up");
+  });
+
+  it("still shows a question to the human that is missing from the newest 200", async () => {
+    const recent = thread("recent", { status: "answered" });
+    const old = thread("old-ask", {
+      to_agent: "human",
+      status: "open",
+      created_at: ago(3 * 24 * 60),
+      subject: "Need your answer",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        const url = String(path);
+        const body = url.includes("status=open")
+          ? { threads: [old] }
+          : url.includes("status=escalated")
+            ? { threads: [] }
+            : url.includes("/threads")
+              ? { threads: [recent] }
+              : url.includes("/controller")
+                ? { controller: { agents: [] } }
+                : url.includes("/v1/projects")
+                  ? { projects: [] }
+                  : {};
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    const container = document.body.appendChild(document.createElement("div"));
+    await act(async () => {
+      render(
+        <ProjectProvider id="core" name="Core">
+          <MessagesPage />
+        </ProjectProvider>,
+        container,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Need your answer"));
+    expect(container.textContent).toContain("1 message waits for you.");
   });
 });
 

@@ -1,4 +1,4 @@
-import type { ThreadSummary } from "../api/types";
+import type { ControllerRow, ThreadSummary } from "../api/types";
 
 export interface MessageSections {
   forYou: ThreadSummary[];
@@ -15,14 +15,57 @@ export function waitsForYou(thread: ThreadSummary): boolean {
   return thread.status === "escalated" || (thread.to_agent === "human" && thread.status === "open");
 }
 
+function stillWorking(thread: ThreadSummary, now: number): boolean {
+  if (!thread.eta_at || thread.eta_late) return false;
+  const eta = Date.parse(thread.eta_at);
+  return !Number.isNaN(eta) && eta >= now;
+}
+
 export function isLate(thread: ThreadSummary, now = Date.now()): boolean {
   const deadline = Date.parse(thread.deadline_at ?? "");
-  return WAITING.has(thread.status) && !waitsForYou(thread) && deadline < now;
+  return WAITING.has(thread.status) && !waitsForYou(thread) && !stillWorking(thread, now) && deadline < now;
+}
+
+function agentOf(agents: readonly ControllerRow[] | undefined, id: string): ControllerRow | undefined {
+  return agents?.find((row) => row.agent_id === id);
+}
+
+function isGone(agents: readonly ControllerRow[] | undefined, id: string): boolean {
+  if (!agents) return false;
+  const row = agentOf(agents, id);
+  return !row || row.hidden === true || row.agent_status === "gone";
+}
+
+function masterToday(agents: readonly ControllerRow[] | undefined): string | null {
+  const master = agents?.find(
+    (row) => row.tier === "master" && row.hidden !== true && row.agent_status !== "gone",
+  );
+  return master?.agent_id ?? null;
 }
 
 /** Who must act on a late message, in one sentence. */
-export function whoActs(thread: ThreadSummary): string {
-  return `${thread.to_agent} has not answered. ${thread.from_agent} follows it up; you need do nothing.`;
+export function whoActs(thread: ThreadSummary, agents?: readonly ControllerRow[]): string {
+  const unanswered = `${thread.to_agent} has not answered.`;
+  if (thread.from_agent === "human") {
+    return `${unanswered} You asked this. Open the message, or ask the master to follow it up.`;
+  }
+  if (isGone(agents, thread.from_agent)) {
+    const master = masterToday(agents);
+    if (master) return `${unanswered} ${master} follows it up; you need do nothing.`;
+    return `${unanswered} Nobody follows it up.`;
+  }
+  return `${unanswered} ${thread.from_agent} follows it up; you need do nothing.`;
+}
+
+/** Keep the newest list, and add any open or escalated message it left out. */
+export function joinThreads(...lists: readonly ThreadSummary[][]): ThreadSummary[] {
+  const byId = new Map<string, ThreadSummary>();
+  for (const list of lists) {
+    for (const thread of list) {
+      if (!byId.has(thread.thread_id)) byId.set(thread.thread_id, thread);
+    }
+  }
+  return [...byId.values()];
 }
 
 function sameDay(value: string | undefined, now: number): boolean {
@@ -54,5 +97,6 @@ export function statusWord(thread: ThreadSummary): { tone: "info" | "warn" | "ne
   if (thread.status === "answered") return { tone: "neutral", word: "Answered" };
   if (thread.status === "closed") return { tone: "neutral", word: "Closed" };
   if (thread.status === "escalated") return { tone: "warn", word: "Not answered" };
-  return { tone: "info", word: "Working" };
+  if (thread.eta_at) return { tone: "info", word: "Working" };
+  return { tone: "info", word: "Waiting" };
 }
