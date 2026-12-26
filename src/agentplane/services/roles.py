@@ -17,11 +17,17 @@ from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from agentplane.domain import protected
-from agentplane.domain.agents import PLANE_TIERS, validate_agent_id
+from agentplane.domain.agents import FINISHED, PLANE_TIERS, finished_record, validate_agent_id
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import parse_iso, utc_now
-from agentplane.storage.repositories.agents import get_agent, list_agents, set_tier, upsert_agent
+from agentplane.storage.repositories.agents import (
+    clear_finished,
+    get_agent,
+    list_agents,
+    set_tier,
+    upsert_agent,
+)
 from agentplane.storage.repositories.events import latest_seq, poll_events, set_cursor
 from agentplane.storage.repositories.monitor import all_presence
 from agentplane.storage.repositories.settings import get_setting, set_setting
@@ -60,6 +66,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     MASTER_PERMISSION,
     MASTER_LESSONS,
     "notify.desktop",
+    "merge.check",
 )
 
 
@@ -99,7 +106,7 @@ def registered_master(
         beat = presence.get(agent_id, {})
         event = parse_iso(beat.get("last_event_at"))
         ended = beat.get("state") == "offline" and event and (seen is None or event >= seen)
-        if row["status"] in ("offline", "quarantined") or ended:
+        if row["status"] in ("offline", "quarantined", FINISHED) or ended:
             continue
         activity = max((t for t in (seen, event) if t), default=None)
         if activity is None:
@@ -110,7 +117,29 @@ def registered_master(
     if any(agent_id == created_by for _, agent_id in live):
         return created_by
     best = live or present
-    return max(best, key=lambda item: item[0])[1] if best else str(masters[0]["agent_id"])
+    if best:
+        return max(best, key=lambda item: item[0])[1]
+    unfinished = [row for row in masters if row["status"] != FINISHED]
+    return str((unfinished or masters)[0]["agent_id"])
+
+
+def welcome_back(conn: sqlite3.Connection, agent_id: str, *, now: str) -> None:
+    """A finished agent that shows up again is back, with the same rights; say so."""
+    if clear_finished(conn, agent_id):
+        _publish_return(conn, agent_id, now)
+
+
+def _publish_return(conn: sqlite3.Connection, agent_id: str, now: str) -> None:
+    bus.publish(
+        conn,
+        channel="system",
+        from_agent=agent_id,
+        to_agent=master_address(conn),
+        kind="agent.returned",
+        summary=f"{agent_id} is back",
+        payload={"agent_id": agent_id},
+        now=now,
+    )
 
 
 def qa_agent(conn: sqlite3.Connection) -> str | None:
@@ -237,6 +266,8 @@ def register_agent(
     )
     if existing is None:
         set_cursor(conn, agent_id, _first_cursor(conn, agent_id), now=now)
+    elif finished_record(existing):
+        _publish_return(conn, agent_id, now)
     if changes_master and human_via is not None:
         _publish_tier(conn, agent_id, old, new, human_via, now)
     return row

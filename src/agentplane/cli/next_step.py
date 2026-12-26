@@ -544,6 +544,11 @@ def _task_lines(conn: sqlite3.Connection, task_id: str, me: str) -> list[Line]:
         ]
     if state == "done":
         note = _merge_note(conn, task_id)
+        if settings_repo.get_setting(conn, "master.permission") == "approve_and_merge" and (
+            "merges nothing" in note or "merge pull request" in note
+        ):
+            command = _cmd(master, f"task merge --id {task_id}")
+            return [(master, f"{task_id} is done. Merge it: {command}")]
         return [(master, f"{task_id} is done. Tell the human what changed. {note}")]
     if state == "blocked":
         return [

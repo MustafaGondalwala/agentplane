@@ -26,7 +26,8 @@ A second tab in the same browser can act too.
 
 The menu has five pages: Home, Tasks (with the tab Problems), Agents, Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
 own address, `/p/<project>`, opens Home with only that project's rows. The tab title and the Home menu
-item show how many things wait for you, the same number Home shows. On macOS the user's own daemon can
+item show how many things wait for you, the same number Home shows. When a chat is gone and leaves
+unfinished work that nobody can save, Home says whose work it is, how much, and what you do next. On macOS the user's own daemon can
 show a notification for a new approval or question; turn that off with
 `agentplane settings set notify.desktop off`.
 
@@ -34,7 +35,7 @@ show a notification for a new approval or question; turn that off with
 |---|---|
 | Gate centre (not in the menu, `/p/<project>/gates`) | What is ready for you and what waits for someone else. Gate 1 is decided on the task page, under its plan. Gate 2 lists what blocks it, such as a missing QA pass on a linked pull request |
 | Tasks | Board by whose turn (Not started, Your turn, Agents working, Done in the last 14 days, On hold), or a List with filters. Every open task is shown. If old finished tasks are left out, the page says: Old finished tasks are left out. Open tasks are all here. Started work turns amber after 3 days and red after 7 |
-| Messages | Threads; ask and close as the human, and reply on threads you are part of |
+| Messages | Read only: the master orders of today, a warning when a message is not answered, and talk between agents folded. You answer only a message that waits for you. A question where the agent got stuck always shows under Waiting for you. On your own expired question you can Close it or Ask again. Your own threads stay on the page even when many other messages are newer. `/talk` still opens it |
 | Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
 | Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
 | Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |

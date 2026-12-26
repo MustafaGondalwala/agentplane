@@ -6,6 +6,8 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
+from agentplane.storage.repositories.agents import finished_ids
+
 __all__ = [
     "active_agents",
     "agents_with_open_work",
@@ -146,11 +148,11 @@ def hourly_since(conn: sqlite3.Connection, since_hour: str) -> list[dict[str, An
 
 
 def finished_agent_ids(conn: sqlite3.Connection) -> set[str]:
-    """Return agent ids that are quarantined or offline."""
+    """Return agent ids that are quarantined, offline, or finished with nothing waiting."""
     rows = conn.execute(
         "SELECT agent_id FROM agents WHERE status IN ('quarantined', 'offline')"
     ).fetchall()
-    return {str(r["agent_id"]) for r in rows}
+    return {str(r["agent_id"]) for r in rows} | finished_ids(conn)
 
 
 def agents_with_open_work(conn: sqlite3.Connection) -> set[str]:
@@ -165,12 +167,13 @@ def agents_with_open_work(conn: sqlite3.Connection) -> set[str]:
 
 
 def active_agents(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-    """Return non-human agents that are not stale, quarantined, or offline."""
+    """Return non-human agents that are not stale, quarantined, offline, or finished."""
     rows = conn.execute(
         "SELECT agent_id, status, last_seen, tier FROM agents "
         "WHERE status NOT IN ('stale', 'quarantined', 'offline') AND tier != 'human'"
     ).fetchall()
-    return {str(r["agent_id"]): dict(r) for r in rows}
+    done = finished_ids(conn)
+    return {str(r["agent_id"]): dict(r) for r in rows if str(r["agent_id"]) not in done}
 
 
 def all_agents(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:

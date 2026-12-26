@@ -1,0 +1,61 @@
+/* The Messages page. Token names are those of the design system; the frame defines their values. */
+.messages-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card, none);
+  margin-top: var(--sp-16);
+  padding: var(--sp-16) var(--sp-24);
+}
+
+.messages-card h2,
+.messages-card summary {
+  font-size: var(--t-lg, 1.25rem);
+  font-weight: 600;
+  margin: 0;
+}
+
+.messages-caption {
+  color: var(--text-muted);
+  margin: var(--sp-4) 0 0;
+}
+
+.messages-list {
+  list-style: none;
+  margin: var(--sp-12) 0 0;
+  padding: 0;
+}
+
+.messages-list li {
+  align-items: center;
+  border-top: 1px solid var(--hairline, var(--border));
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-12);
+  min-height: var(--row-min, 60px);
+}
+
+.messages-list a {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.messages-meta {
+  color: var(--text-muted);
+  flex: 1 1 12rem;
+  font-size: var(--t-xs);
+}
+
+.messages-late {
+  margin-top: var(--sp-16);
+}
+
+.messages-late p {
+  margin: var(--sp-4) 0 0;
+}
+
+.messages-card summary {
+  cursor: pointer;
+  min-height: var(--target-min, 44px);
+}

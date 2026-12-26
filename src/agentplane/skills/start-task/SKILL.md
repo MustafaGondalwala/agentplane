@@ -30,7 +30,7 @@ agentplane --as <your-id> reply --thread <thread> --status working --eta <minute
 agentplane --as <your-id> task show --id <task>
 ```
 
-4. Send your plan. Each step names a file, what to change, how, and the check command. List every file after --files, separated by spaces:
+4. Send your plan. Each step names a file, what to change, how, and the check command. List every file after --files, separated by spaces. For the checks in your test plan, read `agentplane skill show try-it`:
 
 ```sh
 agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --files <file> <file2> --steps-json '["<step>"]' --inputs-json '["<file>"]' --outputs-json '["<file>"]' --test-plan-json '["<check>"]' --risks-json '["<risk, and how to undo it>"]' --parts-json '{"for_you": "<what changes for you>", "notice": "<what you will notice>", "risk_and_undo": "<the risk and how to undo it>", "proof": "<how we prove it>", "not_included": "<what is not included>"}'
