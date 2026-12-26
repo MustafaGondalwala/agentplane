@@ -658,6 +658,11 @@ def resolve_project(
                     _record_from_entry(raw_arg, entry), f"--project {raw_arg}"
                 )
             else:
+                if not Path(raw_arg).expanduser().exists():
+                    raise NotFoundError(
+                        f"unknown project: {raw_arg}",
+                        details={"project_id": raw_arg},
+                    )
                 flag_resolved = _resolve_path_candidate(
                     raw_arg, source=f"--project {raw_arg}", config_path=config_path
                 )

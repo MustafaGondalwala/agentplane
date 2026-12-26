@@ -144,3 +144,19 @@ def test_add_project_keeps_ids_and_refuses_to_repoint_one(tmp_path: Path) -> Non
     # A repository that moved away may give its id to the new location.
     first.rmdir()
     assert add_project(second, project_id="app", config_path=cfg).repo_path == second.resolve()
+
+
+def test_resolve_project_refuses_unknown_missing_name(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".agentplane").mkdir(parents=True)
+    add_project(repo, project_id="demo", config_path=cfg)
+
+    with pytest.raises(NotFoundError, match="unknown project"):
+        resolve_project(project_arg="nosuch", env={}, cwd=tmp_path, config_path=cfg)
+    assert not (tmp_path / "nosuch").exists()
+
+    by_id = resolve_project(project_arg="demo", env={}, cwd=tmp_path, config_path=cfg)
+    assert by_id.id == "demo"
+    by_path = resolve_project(project_arg=str(repo), env={}, cwd=tmp_path, config_path=cfg)
+    assert by_path.repo_path == repo.resolve()
