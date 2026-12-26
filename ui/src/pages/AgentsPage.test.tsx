@@ -246,6 +246,53 @@ describe("Agents page", () => {
   });
 });
 
+describe("Agents page, parked tasks", () => {
+  const rows = normalizeController({
+    controller: {
+      agents: [
+        {
+          agent_id: "dev-9",
+          agent_status: "gone",
+          listener: "down",
+          violations: [{ rule: "deaf", text: "dev-9 does not hear its messages" }],
+        },
+        { agent_id: "here", agent_status: "waiting", listener: "up" },
+      ],
+    },
+  });
+  const tasks = [task("dev-9", "blocked"), task("here", "blocked")];
+
+  it("says in one quiet line which task is parked, and does not call its holder stuck", () => {
+    const view = page({ model: rows, tasks });
+
+    expect(view.querySelector(".agents-parked")!.textContent).toBe(
+      "1 task is parked: Work of dev-9, held by dev-9.",
+    );
+    expect(group(view, "No open work")).toBe("dev-9");
+    expect(group(view, "Gone")).toBe("");
+    expect(view.textContent).not.toContain("hold work and cannot be reached");
+    expect(view.textContent).not.toContain("holds work and cannot be reached");
+    expect(view.textContent).not.toContain("does not hear its messages");
+    expect(view.textContent).not.toContain("1 warning");
+    // An agent that can be reached is as before: its blocked task is work it holds.
+    expect(group(view, "Waiting")).toBe("here");
+  });
+
+  it("counts the other work of an agent that also has a parked task", () => {
+    const view = page({ model: rows, tasks: [...tasks, task("dev-9", "in_progress")] });
+
+    expect(group(view, "Gone")).toBe("dev-9");
+    expect(view.textContent).toContain("does not hear its messages");
+    expect(view.querySelector(".agents-parked")!.textContent).toBe(
+      "1 task is parked: Work of dev-9, held by dev-9.",
+    );
+  });
+
+  it("says nothing about parking when nothing is parked", () => {
+    expect(page().querySelector(".agents-parked")).toBeNull();
+  });
+});
+
 describe("Add an agent", () => {
   it("gives one line with the free name, per role", () => {
     for (const [role, name] of [["worker", "worker-3"], ["qa", "tester-2"]] as const) {

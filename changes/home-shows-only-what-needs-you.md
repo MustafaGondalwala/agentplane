@@ -1,0 +1,2 @@
+kind: changed
+Home lists under Waits for you only what you can act on, and counts only that. Stopped chats, blocked tasks, results that are not ready and questions between agents are one closed line, and come back to you while no master can be reached. What the master did is one closed line, and Projects and daemon no longer show on Home. A blocked task of an agent nobody can reach shows on Agents as parked.

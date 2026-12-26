@@ -351,8 +351,10 @@ def test_a_held_gate2_names_who_must_act_and_lists_after_ready_ones(tmp_path: Pa
 
     [listed] = get(f"{project}/gates")["gates"]
     assert listed["blockers"] == ["#20 is a draft", "#20 has pending CI", "#20 has no QA verdict"]
-    [held] = get("/v1/projects")["attention"]
-    assert (held["held"], held["title"]) == (True, "Final approval not ready: Ship it")
+    home = get("/v1/projects")
+    assert home["attention"] == []
+    [held] = home["not_for_you"]
+    assert (held["group"], held["title"]) == ("not_ready", "Result: Ship it")
     [row] = [t for t in get(f"{project}/tasks")["tasks"] if t["task_id"] == task]
     assert row["next_action"] == "Waiting for qa to test pull request #20."
 

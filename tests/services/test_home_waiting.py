@@ -29,6 +29,13 @@ class _Down:
         return {"health": "down", "down_since": _START.isoformat()}
 
 
+class _BossUp(_Down):
+    def state(self, agent_id: str) -> dict[str, object]:
+        if agent_id == "boss":
+            return {"health": "up", "down_since": None}
+        return super().state(agent_id)
+
+
 def _agent(state: Path, agent_id: str, tier: str = "worker") -> None:
     with write_connection(state) as conn:
         agents_repo.upsert_agent(
@@ -86,26 +93,27 @@ def test_expired_questions_stuck_tasks_and_deaf_chats_are_listed(tmp_path: Path)
 
     items = {item["id"]: item for item in _attention(tmp_path, listeners=_Down())}
 
-    assert items[expired]["title"].startswith("Expired ask from worker-1 to worker-2. You: answer")
+    assert items[expired]["title"].startswith(
+        "Expired ask from worker-1 to worker-2, and no master can be reached. You: answer it"
+    )
     assert items[mine]["title"].startswith("Your ask to worker-2 expired. You: extend or close")
     assert items[expired]["link"] == f"/p/demo/talk/{expired}"
     assert items[f"task:demo:{free}"]["title"] == (
-        "Task without an owner: Free. You: give a master its rights first"
+        "Task without an owner: Free. "
+        "No master can be reached. You: start a master to give it to someone"
     )
     blocked = items[f"task:demo:{stuck}"]["title"]
     assert "(the schema is missing)" in blocked
-    assert "A master unblocks it" in blocked
+    assert "You: start a master to unblock it" in blocked
     deaf = items["deaf:demo:worker-1"]["title"]
-    assert "You: tell that chat to run agentplane --as worker-1 listen again" in deaf
+    assert "You: run agentplane --as worker-1 listen in that chat, or start a master" in deaf
 
 
-def test_with_a_master_the_master_assigns(tmp_path: Path) -> None:
+def test_with_a_master_there_a_free_task_does_not_wait_for_you(tmp_path: Path) -> None:
     _agent(tmp_path, "boss", "master")
     WorkflowEngine(tmp_path).create_task("Free", "nobody has it", for_you=FOR_YOU)
 
-    [item] = _attention(tmp_path)
-
-    assert item["title"] == "Task without an owner: Free. A master assigns it"
+    assert _attention(tmp_path, listeners=_BossUp()) == []
 
 
 def test_nothing_waits_on_a_quiet_project(tmp_path: Path) -> None:

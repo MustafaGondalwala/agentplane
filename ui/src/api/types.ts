@@ -10,6 +10,9 @@ export interface ReadMeta {
 export type AttentionKind = "gate" | "alert" | "ticket" | "thread" | "mismatch" | "permission";
 export type Severity = "blocker" | "warn" | "info";
 
+/** Why a row is not yours: what kind of thing somebody else sees to. */
+export type AsideGroup = "stopped_chat" | "blocked_task" | "not_ready" | "agent_question";
+
 export interface AttentionItem {
   id: string;
   project: string;
@@ -29,6 +32,10 @@ export interface AttentionItem {
   size?: "Small" | "Big";
   /** A final approval that cannot be given yet. */
   held?: boolean;
+  /** On a closed row, and on a stopped chat that came back to you. */
+  group?: AsideGroup;
+  /** On a closed row: who sees to it, or why there is nothing to press. */
+  note?: string;
 }
 
 /** Open work that does not wait for the human and has not changed for days. */
@@ -118,6 +125,8 @@ export interface InProgressItem {
 
 export interface HomeModel {
   attention: AttentionItem[] | null;
+  /** Rows that are listed but not counted: nothing there for you to do. */
+  not_for_you?: AttentionItem[];
   in_progress: InProgressItem[];
   stuck?: StuckItem[];
   not_started?: InProgressItem[];

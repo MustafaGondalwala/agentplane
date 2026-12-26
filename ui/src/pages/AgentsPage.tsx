@@ -10,7 +10,15 @@ import { PageHeader } from "../components/PageHeader";
 import { ProtectedFiles } from "../components/ProtectedFiles";
 import { EmptyState, ErrorState, LoadingState, StatusPill } from "../components/states";
 import { ageBetween, formatTime, requestId } from "../format";
-import { agentsSentence, groupAgents, waitsOnlyForYou, type AgentEntry, type AgentGroup } from "../model/agents";
+import {
+  agentsSentence,
+  groupAgents,
+  parkedSentence,
+  shownWarnings,
+  waitsOnlyForYou,
+  type AgentEntry,
+  type AgentGroup,
+} from "../model/agents";
 import { useProject } from "../project-context";
 import "../styles/agents.css";
 
@@ -53,9 +61,7 @@ function AgentRow({
   const id = row.agent_id;
   const status = row.agent_status ?? "unknown";
   const waitsForYou = waitsOnlyForYou(found);
-  const warnings = waitsForYou
-    ? row.violations.filter((item) => item.rule !== "deaf" && item.rule !== "stale")
-    : row.violations;
+  const warnings = shownWarnings(found);
   const nudged = row.nudge?.next_allowed_at != null && Date.parse(row.nudge.next_allowed_at) > Date.now();
   const button = (label: string, action: AgentAction, ask: boolean, disabled = false) => (
     <button type="button" class="btn" disabled={disabled} onClick={() => (ask ? onAsk : onNow)(action, id)}>
@@ -172,13 +178,8 @@ export function AgentsView({
   const groups = groupAgents(rows, taskList, Date.now(), tasksKnown);
   const alerts = groups
     .flatMap((group) => group.agents)
-    .reduce((sum, found) => {
-      if (found.row.hidden) return sum;
-      const warnings = waitsOnlyForYou(found)
-        ? found.row.violations.filter((item) => item.rule !== "deaf" && item.rule !== "stale")
-        : found.row.violations;
-      return sum + warnings.length;
-    }, 0);
+    .reduce((sum, found) => (found.row.hidden ? sum : sum + shownWarnings(found).length), 0);
+  const parked = tasksKnown ? parkedSentence(groups) : "";
   const top = tasksKnown
     ? agentsSentence(groups, alerts)
     : { sentence: "This is who works on this project.", action: "" };
@@ -232,6 +233,7 @@ export function AgentsView({
           <p>Keep one. Tell the other chat to join again with a free name.</p>
         </div>
       ))}
+      {!waiting && parked ? <p class="muted agents-parked">{parked}</p> : null}
       {waiting || !model ? null : groups.map((group) => (
         <Group group={group} key={group.key}>
           <ul class="agents-list">

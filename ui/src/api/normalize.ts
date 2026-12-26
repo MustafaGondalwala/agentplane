@@ -290,6 +290,13 @@ function mapAttention(row: Record<string, unknown>): AttentionItem | null {
     ...(row.from ? { from: str(row.from) } : {}),
     ...(row.size === "Small" || row.size === "Big" ? { size: row.size } : {}),
     ...(row.held === true ? { held: true } : {}),
+    ...(row.group === "stopped_chat" ||
+    row.group === "blocked_task" ||
+    row.group === "not_ready" ||
+    row.group === "agent_question"
+      ? { group: row.group }
+      : {}),
+    ...(row.note ? { note: str(row.note) } : {}),
   };
 }
 
@@ -371,6 +378,9 @@ export function normalizeHome(projectsBody: unknown, healthBody: unknown | null)
     .filter((item): item is InProgressItem => item !== null);
   return {
     attention,
+    not_for_you: asRows(projectsRow.not_for_you)
+      .map(mapAttention)
+      .filter((item): item is AttentionItem => item !== null),
     in_progress: inProgress,
     stuck: asRows(projectsRow.stuck)
       .map(mapStuck)

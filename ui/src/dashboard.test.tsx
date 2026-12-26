@@ -519,44 +519,27 @@ const apiBody = {
 };
 
 describe("Home with the API's overview", () => {
-  it("shows the waiting gate and the task in progress, each with a link", () => {
+  const home = () => {
     const model = normalizeHome(apiBody, null);
-    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+    return mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+  };
+
+  it("shows the waiting gate with its link, and leaves work in progress to the Tasks page", () => {
+    const el = home();
 
     const links = [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(links).toContain("/p/demo/gates");
-    expect(links).toContain("/p/demo/tasks/task_build");
-    expect(el.textContent).toContain("Approved / in work (1)");
-    expect(el.textContent).toContain("Build the thing");
-  });
-
-  it("shows the counts as numbers, not dashes, when the data exists", () => {
-    const model = normalizeHome(apiBody, null);
-    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
-
-    const cell = (label: string) =>
-      el.querySelector(`td[data-label="${label}"]`)?.textContent ?? "";
-    expect(cell("Open tasks")).toBe("2");
-    expect(cell("Gates")).toBe("1");
-    expect(cell("Agents")).toBe("1/2");
-    expect(cell("Listeners")).toBe("1 up / 2");
+    expect(el.textContent).toContain("Waits for you (1)");
+    expect(el.textContent).not.toContain("Build the thing");
+    expect(el.textContent).not.toContain("Approved / in work");
   });
 
   it("uses plain words, not the developer texts the ticket names", () => {
-    const model = normalizeHome(apiBody, null);
-    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
+    const el = home();
 
     expect(el.textContent).not.toContain("No attention list was returned");
     expect(el.textContent).not.toContain("were not included");
-    expect(el.textContent).toContain("Coordination");
-    expect(el.textContent).toContain("Agents working 1");
-  });
-
-  it("says plainly when nothing is in progress", () => {
-    const model = normalizeHome({ ...apiBody, in_progress: [] }, null);
-    const el = mount(<HomeView phase="ready" model={model} error={null} onRetry={() => {}} />);
-
-    expect(el.textContent).toContain("No task is approved or in work.");
+    expect(el.textContent).not.toContain("Coordination");
   });
 });
 

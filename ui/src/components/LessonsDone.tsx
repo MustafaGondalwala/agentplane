@@ -13,7 +13,13 @@ const WORDS: Record<string, string> = {
   "evidence-gone": "its proof is gone",
 };
 
-const DID: Record<string, string> = { keep: "Kept", merge: "Merged", drop: "Dropped", retire: "Retired" };
+const DID: Record<string, string> = {
+  keep: "Kept",
+  merge: "Merged",
+  drop: "Dropped",
+  retire: "Retired",
+  restore: "Restored",
+};
 
 export function ruleWords(rule: string): string {
   return WORDS[rule] ?? rule;
