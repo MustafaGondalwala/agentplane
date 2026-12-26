@@ -65,6 +65,7 @@ export function MasterDid({
               )}{" "}
               · project {item.project} · {item.by} · {formatTime(item.at)}
               {item.sent_back ? " · sent back" : ""}
+              {item.revert_note ? ` · ${item.revert_note}` : ""}
             </span>
             {item.can_send_back ? (
               <button

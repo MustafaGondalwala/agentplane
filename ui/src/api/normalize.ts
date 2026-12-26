@@ -246,6 +246,9 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
         at: str(item.at),
         sent_back: item.sent_back === true,
         can_send_back: item.can_send_back === true,
+        ...(typeof item.revert_note === "string" && item.revert_note
+          ? { revert_note: item.revert_note }
+          : {}),
         ...(typeof item.files === "number" ? { files: item.files } : {}),
         ...(item.reviewed_by ? { reviewed_by: str(item.reviewed_by) } : {}),
         ...(item.tested_by ? { tested_by: str(item.tested_by) } : {}),

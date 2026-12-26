@@ -176,9 +176,7 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
     if gate["gate_type"] != "plan_approval":
         merger = MergeService(state_dir)
         status = merger.merge_status(str(gate["task_id"]), folder=root)
-        merged = status == "merged" or (
-            status == "unknown" and bool(head) and is_on_main(root, str(head))
-        )
+        merged = status == "merged" or (bool(head) and is_on_main(root, str(head)))
         if status == "unknown" and not merged:
             revert_note = (
                 "Main could not be checked: the remote or GitHub could not be read. "
@@ -196,9 +194,13 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
                 str(gate["task_id"]), "human", folder=state_dir.absolute().parent
             )
         except ValueError as exc:
-            if "could not be found with certainty" not in str(exc):
-                raise
-            revert_note = "No revert pull request was opened."
+            if "could not be found with certainty" in str(exc):
+                revert_note = "No revert pull request was opened."
+            else:
+                revert_note = (
+                    "Main could not be checked: the remote or GitHub could not be read. "
+                    "If this work was merged, revert it by hand."
+                )
     result = service.send_back(gate_id, note=note, merged=merged, revert_note=revert_note)
     if revert is not None:
         result["revert"] = revert
@@ -234,6 +236,11 @@ def master_did(
                         and not pulls
                         and task.get("state") != "cancelled"
                         and (gate["gate_type"] == "final_go_ahead" or task.get("state") != "done"),
+                        **(
+                            {"revert_note": str(payload["revert_note"])}
+                            if payload.get("revert_note")
+                            else {}
+                        ),
                     }
                 )
             merged = payload.get("merged") if isinstance(payload.get("merged"), dict) else None
@@ -263,6 +270,11 @@ def master_did(
                         "can_send_back": not payload.get("sent_back")
                         and not payload.get("revert_ordered")
                         and task.get("state") != "cancelled",
+                        **(
+                            {"revert_note": str(payload["revert_note"])}
+                            if payload.get("revert_note")
+                            else {}
+                        ),
                     }
                 )
     return sorted(found, key=lambda item: str(item["at"]), reverse=True)

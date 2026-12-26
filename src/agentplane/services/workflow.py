@@ -1207,9 +1207,10 @@ class WorkflowEngine:
             if already_merged:
                 if gate["gate_type"] != "final_go_ahead":
                     raise ValueError("this work is already merged: it needs a revert pull request")
-                repo.set_gate_payload(
-                    conn, gate_id, _dumps({**payload, "sent_back": {"at": now, "note": note}})
-                )
+                recorded = {**payload, "sent_back": {"at": now, "note": note}}
+                if revert_note:
+                    recorded["revert_note"] = revert_note
+                repo.set_gate_payload(conn, gate_id, _dumps(recorded))
                 summary = f"Merged work of {task_id} sent back: {note or 'no note'}"
                 event_payload: dict[str, Any] = {
                     "gate_id": gate_id,
@@ -1254,9 +1255,10 @@ class WorkflowEngine:
             else:
                 state = "in_progress"
             repo.set_task_state(conn, task_id, state, now=now)
-            repo.set_gate_payload(
-                conn, gate_id, _dumps({**payload, "sent_back": {"at": now, "note": note}})
-            )
+            recorded = {**payload, "sent_back": {"at": now, "note": note}}
+            if revert_note:
+                recorded["revert_note"] = revert_note
+            repo.set_gate_payload(conn, gate_id, _dumps(recorded))
             self._recompute_goal_in_tx(conn, task["goal_id"], HUMAN, now=now)
             what = "Plan" if state == "planning" else "Result"
             summary = f"{what} of {task_id} sent back: {note or 'no note'}"

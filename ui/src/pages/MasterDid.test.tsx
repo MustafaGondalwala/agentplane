@@ -152,4 +152,24 @@ describe("Master did", () => {
     expect(done.textContent).toContain("sent back");
     expect(button(done, "Send back")).toBeUndefined();
   });
+
+  it("keeps the could-not-check note after the list is loaded again", () => {
+    const view = mount(
+      <MasterDid
+        projects={
+          model({
+            sent_back: true,
+            can_send_back: false,
+            revert_note:
+              "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+          }).projects!
+        }
+        onDone={() => {}}
+      />,
+    );
+    expect(view.textContent).toContain(
+      "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    );
+    expect(button(view, "Send back")).toBeUndefined();
+  });
 });

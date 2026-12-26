@@ -420,9 +420,15 @@ class MergeService:
                 for row in pulls_repo.list_for_task(conn, task_id)
                 if row["state"] not in ("closed",)
             ]
+            approved = {
+                int(row["number"]): _approved_head(conn, task_id, int(row["number"])) or ""
+                for row in linked
+                if row.get("number") is not None
+            }
         unknown = False
         for row in linked:
-            landed = _pull_landed_or_unknown(root, row)
+            number = int(row["number"]) if row.get("number") is not None else None
+            landed = _pull_landed_or_unknown(root, row, approved.get(number or 0, ""))
             if landed == "merged":
                 return "merged"
             if landed == "unknown":
@@ -441,12 +447,26 @@ class MergeService:
                 for row in pulls_repo.list_for_task(conn, task_id)
                 if row["state"] not in ("closed",)
             ]
+            approved = {
+                int(row["number"]): _approved_head(conn, task_id, int(row["number"])) or ""
+                for row in linked
+                if row.get("number") is not None
+            }
         _git(root, "fetch", "-q", "origin")
-        pulls = [row for row in linked if _pull_landed(root, row)]
+        pulls = [
+            row
+            for row in linked
+            if _pull_landed(
+                root,
+                row,
+                approved.get(int(row["number"]), "") if row.get("number") is not None else "",
+            )
+        ]
         if not pulls:
             raise ValueError("This task has no merged pull request to revert.")
         number = int(pulls[0]["number"])
-        head = str(pulls[0]["head_sha"] or "")
+        approved_head = approved.get(number, "")
+        head = approved_head or str(pulls[0]["head_sha"] or "")
         title = str(task.get("title") or task_id)
         recorded = _recorded_merge_commit(self.state_dir, task_id)
         target = _commit_to_revert(root, head, number, recorded=recorded)
@@ -832,24 +852,25 @@ def _caller_may_merge(facts: Facts) -> bool:
     return bool(facts.caller_is_master) and facts.permission == "approve_and_merge"
 
 
-def _pull_landed(root: Path, row: dict[str, Any]) -> bool:
-    return _pull_landed_or_unknown(root, row) == "merged"
+def _pull_landed(root: Path, row: dict[str, Any], approved: str = "") -> bool:
+    return _pull_landed_or_unknown(root, row, approved) == "merged"
 
 
-def _pull_landed_or_unknown(root: Path, row: dict[str, Any]) -> str:
+def _pull_landed_or_unknown(root: Path, row: dict[str, Any], approved: str = "") -> str:
     if row["state"] == "merged":
         return "merged"
     head = str(row.get("head_sha") or "")
     number = int(row["number"]) if row.get("number") is not None else None
+    if number is not None and _host_merge_answer(root, number) == "merged":
+        return "merged"
+    if (approved and _head_in_main(root, approved)) or (head and _head_in_main(root, head)):
+        return "merged"
     if number is not None:
         host = _host_merge_answer(root, number)
-        if host == "merged":
-            return "merged"
         if host == "open":
             return "open"
-    if head and _head_in_main(root, head):
-        return "merged"
-    return "unknown" if number is not None else "open"
+        return "unknown"
+    return "open"
 
 
 def _host_merge_answer(root: Path, number: int) -> str:
@@ -871,22 +892,17 @@ def _head_in_main(root: Path, head: str) -> bool:
 
 
 def _already_in_main(root: Path, head: str, number: int | None) -> bool:
-    if number is not None:
-        host = _host_merge_answer(root, number)
-        if host == "merged":
-            return True
-        if host == "open":
-            return _head_in_main(root, head)
-    if _head_in_main(root, head):
+    if head and _head_in_main(root, head):
         return True
-    if number is not None and _host_merged(root, number, head):
-        return True
+    if number is None:
+        return False
+    host = _host_merge_answer(root, number)
+    if host == "merged":
+        remote = _remote_head(root, number)
+        return remote is None or remote == head
+    if host == "open":
+        return False
     return _trial_changes_nothing(root, head)
-
-
-def _host_merged(root: Path, number: int, head: str) -> bool:
-    del head
-    return _host_merge_answer(root, number) == "merged"
 
 
 def _trial_changes_nothing(root: Path, head: str) -> bool:

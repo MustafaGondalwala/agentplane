@@ -955,6 +955,29 @@ def test_a_failed_check_on_main_orders_a_revert_and_switches_the_permission_off(
     assert merge["can_send_back"] is False
 
 
+def test_merge_refuses_when_the_host_squash_merged_a_moved_head(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, head = project.finish()
+    _git(project.root, "checkout", "-q", "feat")
+    project.write("src/app/a.py", "one\ntwo\nthree\n")
+    moved = project.commit("moved")
+    project.publish(moved)
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{moved}:feat")
+    _git(other, "merge", "-q", "--squash", "feat")
+    _git(other, "-c", "user.name=t", "-c", "user.email=t@t.local", "commit", "-q", "-m", "squash")
+    _git(other, "push", "-q", "origin", "main")
+    _install_host_gh(tmp_path, monkeypatch, base="main")
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.task(task_id)["state"] == "in_progress"
+    assert project.pull(task_id)["state"] != "merged"
+    assert head != moved
+
+
 def test_a_worker_cannot_reopen_finished_work_by_running_merge(project: Project) -> None:
     task_id, head = project.finish()
     _git(project.root, "checkout", "-q", "feat")

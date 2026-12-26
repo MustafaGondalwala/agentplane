@@ -77,6 +77,7 @@ export interface MasterDidItem {
   at: string;
   sent_back: boolean;
   can_send_back: boolean;
+  revert_note?: string;
   files?: number;
   reviewed_by?: string;
   tested_by?: string;
