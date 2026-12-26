@@ -10,7 +10,8 @@ import { HomePage } from "./pages/HomePage";
 import { LessonsPage } from "./pages/LessonsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { TaskPage } from "./pages/TaskPage";
-import { TalkPage, ThreadPage } from "./pages/TalkPage";
+import { MessagesPage } from "./pages/MessagesPage";
+import { ThreadPage } from "./pages/ThreadPage";
 import { TasksPage } from "./pages/TasksPage";
 import { TicketPage } from "./pages/TicketsPage";
 import { ProjectProvider } from "./project-context";
@@ -18,6 +19,7 @@ import { ProjectProvider } from "./project-context";
 export const PAGE_TITLES: Record<string, string> = {
   gates: "Gate centre",
   tasks: "Tasks",
+  messages: "Messages",
   talk: "Messages",
   tickets: "Problems",
   knowledge: "Lessons",
@@ -26,7 +28,12 @@ export const PAGE_TITLES: Record<string, string> = {
 };
 
 // Health, Listeners and Join are one page now; their addresses still open it.
-const MERGED: Record<string, string> = { health: "agents", listeners: "agents", join: "agents" };
+const MERGED: Record<string, string> = {
+  health: "agents",
+  listeners: "agents",
+  join: "agents",
+  talk: "messages",
+};
 
 function NotFound() {
   return (
@@ -47,8 +54,8 @@ function ProjectSection({ section, detail }: { section: string; detail: string }
   if (section === "gates") return <GatesPage />;
   if (section === "tasks" && detail) return <TaskPage taskId={detail} />;
   if (section === "tasks") return <TasksPage />;
-  if (section === "talk" && detail) return <ThreadPage threadId={detail} />;
-  if (section === "talk") return <TalkPage />;
+  if (section === "messages" && detail) return <ThreadPage threadId={detail} />;
+  if (section === "messages") return <MessagesPage />;
   if (section === "tickets" && detail) return <TicketPage ticketId={detail} />;
   if (section === "tickets") return <TasksPage tab="problems" />;
   if (section === "knowledge") return <LessonsPage />;
