@@ -60,6 +60,7 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     MASTER_PERMISSION,
     MASTER_LESSONS,
     "notify.desktop",
+    "merge.check",
 )
 
 

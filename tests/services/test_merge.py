@@ -1,0 +1,348 @@
+"""Merge run against a scratch repository and a bare remote, never this project."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services import merge as merge_mod
+from agentplane.services.merge import MergeService
+from agentplane.services.pulls import PullService
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import pulls as pulls_repo
+from agentplane.storage.repositories import workflow as repo
+from tests.plan_parts import plain_parts, plain_risks
+from tests.task_text import FOR_YOU
+
+NOW = "2026-12-06T10:00:00+00:00"
+
+
+def _git(root: Path, *args: str) -> str:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t.local", "-c", "commit.gpgsign=false"]
+    command = ["git", "-C", str(root), *identity, *args]
+    done = subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
+    return done.stdout.strip()
+
+
+class Project:
+    """A scratch repository with origin, one finished task and a passing check."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = base
+        self.remote = base / "origin.git"
+        self.root = base / "work"
+        self.state = self.root / ".agentplane"
+        _git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        _git(base, "clone", "-q", str(self.remote), str(self.root))
+        _git(self.root, "checkout", "-q", "-b", "main")
+        self.write("src/app/a.py", "one\n")
+        self.write(".gitignore", ".agentplane/\n")
+        self.commit("start")
+        _git(self.root, "push", "-q", "-u", "origin", "main")
+        self.state.mkdir()
+        with write_connection(self.state) as conn:
+            for name, tier in (("boss", "master"), ("worker", "worker"), ("critic", "worker")):
+                self._agent(conn, name, tier)
+            self._agent(conn, "tester", "worker")
+            settings.set_setting(conn, "master.permission", "approve_and_merge", now=NOW)
+            settings.set_setting(conn, "merge.check", "true", now=NOW)
+        self.wf = WorkflowEngine(self.state)
+        self.pulls = PullService(self.state)
+        self.merge = MergeService(self.state)
+
+    @staticmethod
+    def _agent(conn: Any, name: str, tier: str) -> None:
+        agents.upsert_agent(
+            conn,
+            agent_id=name,
+            role="coding",
+            tier=tier,
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=NOW,
+        )
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", message)
+        return _git(self.root, "rev-parse", "HEAD")
+
+    def publish(self, head: str) -> None:
+        _git(self.root, "push", "-q", "-f", "origin", f"{head}:refs/pull/1/head")
+        _git(self.root, "push", "-q", "-f", "origin", f"{head}:refs/heads/feat")
+
+    def finish(self, *, state: str = "ready") -> tuple[str, str]:
+        task = self.wf.create_task("Change a", "d", for_you=FOR_YOU, created_by="boss")
+        task_id = str(task["task_id"])
+        self.wf.assign_task(
+            task_id, "worker", reviewer="critic", qa_agent="tester", assigned_by="boss"
+        )
+        planned = self.wf.submit_plan(
+            task_id,
+            "worker",
+            summary="change the one file",
+            steps=["change it"],
+            inputs=["src/app/a.py"],
+            outputs=["src/app/a.py"],
+            test_plan=["the tests pass"],
+            files_to_touch=["src/app/a.py"],
+            risks=plain_risks(),
+            parts=plain_parts(),
+        )
+        assert planned["gate"] is not None, planned["validation"]
+        gate1 = planned["gate"]["gate_id"]
+        self.wf.decide_gate(gate1, decision="approved", decided_by="human")
+        _git(self.root, "checkout", "-q", "-b", "feat")
+        self.write("src/app/a.py", "one\ntwo\n")
+        head = self.commit("change")
+        self.publish(head)
+        self.wf.submit_work(
+            task_id,
+            "worker",
+            summary="done",
+            changed_files=["src/app/a.py"],
+            test_summary="pytest: 1 passed",
+            knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+        )
+        self.pulls.link(task_id, 1, by="worker", title="Change a", head_sha=head, state=state)
+        for who, kind in (("critic", "code_review"), ("tester", "qa_test")):
+            self.wf.submit_review(
+                task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=head
+            )
+        self.pulls.link(task_id, 1, by="tester", ci="pass")
+        self.pulls.verdict(task_id, 1, verdict="PASS", head_sha=head, by="tester")
+        pending = [g for g in self.gates(task_id) if g["status"] == "pending"]
+        self.wf.decide_gate(
+            pending[-1]["gate_id"],
+            decision="approved",
+            decided_by="human",
+            expected_head_sha=head,
+            record={"head_sha": head},
+        )
+        _git(self.root, "checkout", "-q", "main")
+        return task_id, head
+
+    def gates(self, task_id: str) -> list[dict[str, Any]]:
+        with read_connection(self.state) as conn:
+            return repo.gates_for_task(conn, task_id)
+
+    def task(self, task_id: str) -> dict[str, Any]:
+        with read_connection(self.state) as conn:
+            found = repo.get_task(conn, task_id)
+        assert found is not None
+        return found
+
+    def pull(self, task_id: str) -> dict[str, Any]:
+        with read_connection(self.state) as conn:
+            row = pulls_repo.get_pull(conn, task_id, 1)
+        assert row is not None
+        return row
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return Project(tmp_path)
+
+
+def test_all_checks_pass_and_the_scratch_repository_merges(project: Project) -> None:
+    task_id, head = project.finish()
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    assert project.pull(task_id)["state"] == "merged"
+    _git(project.root, "fetch", "-q", "origin")
+    assert _git(project.root, "merge-base", "--is-ancestor", head, "origin/main") == ""
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_a_moved_head_is_refused_and_the_task_stays_done(project: Project) -> None:
+    task_id, _head = project.finish()
+    project.write("src/app/a.py", "one\ntwo\nthree\n")
+    moved = project.commit("moved")
+    project.publish(moved)
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.task(task_id)["state"] == "done"
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_a_draft_is_refused(project: Project) -> None:
+    task_id, head = project.finish()
+    project.pulls.link(task_id, 1, by="worker", head_sha=head, state="draft")
+    with pytest.raises(ValueError, match="draft"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_a_trial_merge_conflict_is_refused_and_the_task_stays_done(project: Project) -> None:
+    task_id, _head = project.finish()
+    project.write("src/app/a.py", "conflict\n")
+    project.commit("main moved first")
+    _git(project.root, "push", "-q", "origin", "main")
+    with pytest.raises(ValueError, match="conflicted"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_a_failing_combined_check_is_refused(project: Project) -> None:
+    task_id, _head = project.finish()
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "merge.check", "false", now=NOW)
+    with pytest.raises(ValueError, match="combined check"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_a_named_task_that_is_not_done_is_refused(project: Project) -> None:
+    task_id, head = project.finish()
+    other = project.wf.create_task("Other", "d", for_you=FOR_YOU, created_by="boss")
+    other_id = str(other["task_id"])
+    project.pulls.link(other_id, 1, by="worker", title="Change a", head_sha=head, state="ready")
+    with pytest.raises(ValueError, match="not done"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_a_second_merge_is_refused_while_the_lock_is_held(project: Project) -> None:
+    task_id, _head = project.finish()
+    holder = subprocess.Popen(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import fcntl,sys,time; p=sys.argv[1]; f=open(p,'a+'); "
+            "fcntl.flock(f.fileno(), fcntl.LOCK_EX); time.sleep(30)",
+            str(project.state / "merge.lock"),
+        ]
+    )
+    try:
+        for _ in range(50):
+            if (project.state / "merge.lock").exists():
+                try:
+                    project.merge.merge(task_id, "boss", folder=project.root)
+                except ValueError as err:
+                    if "Another merge" in str(err):
+                        break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("the held lock was not refused")
+        holder.kill()
+        holder.wait(timeout=5)
+        assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+
+
+def test_no_git_or_no_pull_request_leaves_the_merge_with_the_human(
+    project: Project, tmp_path: Path
+) -> None:
+    task_id, _head = project.finish()
+    empty = tmp_path / "noglit"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="no git"):
+        project.merge.merge(task_id, "boss", folder=empty)
+    bare = project.wf.create_task("No pull", "d", for_you=FOR_YOU, created_by="boss")
+    with pytest.raises(ValueError, match="no pull request"):
+        project.merge.merge(str(bare["task_id"]), "boss", folder=project.root)
+
+
+def test_permission_and_caller_refusals(project: Project) -> None:
+    task_id, _head = project.finish()
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "master.permission", "approve", now=NOW)
+    with pytest.raises(ValueError, match="approve and merge"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    with pytest.raises(ValueError, match="only the human or the master"):
+        project.merge.merge(task_id, "worker", folder=project.root)
+
+
+def test_main_moved_during_the_check_is_refused(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+
+    def move_main(trial: Path, command: str) -> None:
+        other = project.base / "other"
+        _git(project.base, "clone", "-q", str(project.remote), str(other))
+        (other / "extra.txt").write_text("x\n", encoding="utf-8")
+        _git(other, "add", "-A")
+        _git(other, "commit", "-q", "-m", "main moved")
+        _git(other, "push", "-q", "origin", "main")
+
+    monkeypatch.setattr(merge_mod, "_run_check", move_main)
+    with pytest.raises(ValueError, match="Main moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_a_protected_main_names_the_host_merge(project: Project) -> None:
+    task_id, head = project.finish()
+    hook = project.remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    with pytest.raises(ValueError, match="main refused the push") as refused:
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert str(refused.value).endswith("then run this command again.")
+    assert head in str(refused.value)
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_an_agent_cannot_set_merge_check(project: Project) -> None:
+    from agentplane.services.roles import change_setting
+
+    with (
+        write_connection(project.state) as conn,
+        pytest.raises(PermissionError, match=r"merge\.check"),
+    ):
+        change_setting(conn, "merge.check", "true", human_via=None, now=NOW)
+
+
+def test_merge_check_runs_with_no_shell(project: Project, tmp_path: Path) -> None:
+    task_id, _head = project.finish()
+    marker = tmp_path / "pwned"
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "merge.check", f"true; touch {marker}", now=NOW)
+    with pytest.raises(ValueError, match=r"could not start|combined check"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert not marker.exists()
+
+
+def test_the_check_stops_at_the_time_limit(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    monkeypatch.setattr(merge_mod, "CHECK_TIMEOUT_S", 1)
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "merge.check", "sleep 5", now=NOW)
+    with pytest.raises(ValueError, match="time limit"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_a_pull_request_that_does_not_target_main_is_refused(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text("#!/bin/sh\necho develop\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(ValueError, match="does not target main"):
+        project.merge.merge(task_id, "boss", folder=project.root)

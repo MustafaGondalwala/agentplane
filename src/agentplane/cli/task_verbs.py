@@ -12,10 +12,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from agentplane.cli.verbs import AddParser, json_list, json_object
+from agentplane.cli.verbs import AddParser, json_list, json_object, require_human_terminal
 from agentplane.domain.pulls import CI_STATUSES, PR_STATES, QA_VERDICTS, resolve_head_sha
+from agentplane.domain.talk import HUMAN
 from agentplane.domain.workflow import REVIEW_VERDICTS
 from agentplane.services import master_gate
+from agentplane.services.merge import MergeService
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 
@@ -202,6 +204,9 @@ def add_parsers(add: AddParser, sub: Any) -> None:
     sp = add(sub, "master-approve", help="Master: approve a small plan or result, if allowed")
     sp.add_argument("--id", required=True)
 
+    sp = add(sub, "merge", help="Merge the approved pull request, or print every refusal")
+    sp.add_argument("--id", required=True)
+
     sp = add(sub, "reassign", help="Master or human: change the assignee, reviewer or tester")
     sp.add_argument("--id", required=True)
     sp.add_argument("--assignee", default=None)
@@ -297,6 +302,14 @@ def run(
         )
     if verb == "master-approve":
         return master_gate.approve(wf, args.id, actor)
+    if verb == "merge":
+        require_human_terminal(actor)
+        return MergeService(wf.state_dir).merge(
+            args.id,
+            actor,
+            folder=folder,
+            human_at_terminal=actor == HUMAN,
+        )
     if verb == "pr-verdict":
         if args.verdict == "PASS":
             _require_github_head([args.number], args.head, cwd=folder)
