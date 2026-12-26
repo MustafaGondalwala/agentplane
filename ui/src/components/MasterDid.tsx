@@ -35,7 +35,7 @@ export function MasterDid({
 
   return (
     <section aria-labelledby="master-did-heading">
-      <h2 id="master-did-heading">Master did ({items.length})</h2>
+      <h2 id="master-did-heading">Approvals ({items.length})</h2>
       <ul class="master-did">
         {items.map((item) => (
           <li key={item.gate_id}>

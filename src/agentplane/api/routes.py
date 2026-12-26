@@ -211,6 +211,7 @@ class ApiRouter:
                         "projects": projects,
                         "project": None,
                         "attention": overview["attention"],
+                        "not_for_you": overview["not_for_you"],
                         "in_progress": overview["in_progress"],
                         "stuck": overview["stuck"],
                         "not_started": overview["not_started"],

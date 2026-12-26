@@ -69,16 +69,18 @@ Each model lists fields, the refresh events, and paging. "Refresh" means the UI 
 
 **`HomeAttention`** (ranked across projects)
 - `items[]`: `{id, project, kind (gate | alert | ticket | thread | mismatch | permission), severity (blocker | warn | info), title, since, link}`
-- Home also lists: an expired (escalated) question (`thread`; the human answers it), a blocked task and a task without an owner (`alert`), and an agent the `deaf` rule names (`alert`). Each title says who must do what.
+- `items[]` holds only rows where the human acts. A master can be reached when an agent of tier `master` is working or waiting; while none can, the rows a master would see to are here and say what the human can do: a blocked task, a task without an owner, an expired question between agents (`thread`) and an agent the `deaf` rule names (`alert`, with `group` `stopped_chat`). An expired question the human asked, or was asked, is always here.
+- `not_for_you[]`: rows that are listed and not counted, each with `group` and `note`: `stopped_chat`, `blocked_task` and `agent_question` while a master can be reached, and `not_ready`, a result that cannot be approved yet (with `from`), always. A blocked task already under `stuck[]` is not repeated here.
+- A stopped chat's `since` is the later of the end of its listener and its last command.
 - `deaf` rule: something for that agent alone waiting for `stuck_deaf_minutes`, its listener ended and its last command or hook event both older than that and than 10 minutes. An agent whose hooks say it is busy or running a tool is not deaf until it counts as stale. An agent counts as listening for 10 minutes after its listener ends.
 - A `permission` item also has `agent_id`: an agent that registered with role `master` and has tier `worker`. Home offers an Allow button that posts `{tier: "master"}` to `POST /v1/projects/{project}/agents/{agent}/actions/grant`, which takes the human only.
 - Refresh: `gate.*`, `alert.*`, `ticket.*`, `thread.escalated`, `listener.*`.
 
 **`ProjectList`**
 - `projects[]`: `{id, name, repo_label, open_tasks, pending_gates, agents_active, agents_total, listeners_up, listeners_total, last_activity_at}`; a project with no database has nulls; a project whose database cannot be read has readable false and nulls, and Home says it could not be read.
-- Served by `GET /v1/projects`, which also returns `attention[]` (the waiting gates, as `HomeAttention` items), `in_progress[]` (`{id, project, title, link}` for each task in progress, linking to its task page), `coordination` and `as_of`.
+- Served by `GET /v1/projects`, which also returns `attention[]` and `not_for_you[]` (as `HomeAttention` items), `in_progress[]` (`{id, project, title, link}` for each task in progress, linking to its task page), `coordination` and `as_of`.
 - A gate item in `attention[]` also carries `task_title`, `what` (`plan` or `result`), `from` (who the task is with) and `size` (`Small`, `Big`, or null without a plan).
-- `stuck[]` (`{id, project, title, why, since, link}`): open tasks that do not wait for the human and have not changed for 3 days, oldest first. `not_started[]` (`{id, project, title, link}`): new tasks with no owner. Each project says `has_master`, and `indexed` (whether it has a search index); Home names the projects with none in one sentence.
+- `stuck[]` (`{id, project, title, why, since, link}`): open tasks that do not wait for the human and have not changed for 3 days, oldest first. `not_started[]` (`{id, project, title, link}`): new tasks with no owner. While no master can be reached, blocked tasks leave `stuck[]` and `not_started[]` is empty: those rows are in `attention[]`. Each project says `has_master`, and `indexed` (whether it has a search index).
 - Refresh: any event in that project (coalesced per project).
 
 **`CoordinationSummary`**: `agents_active, tickets_open, threads_open` across projects.

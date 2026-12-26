@@ -77,7 +77,8 @@ describe("Master did", () => {
     const view = mount(<HomeView phase="ready" model={model()} error={null} onRetry={() => {}} />);
 
     expect(view.textContent).toContain("yours because: Big: 9 files.");
-    expect(view.textContent).toContain("Master did (1)");
+    expect(view.textContent).toContain("Master did: 1 thing in the last 7 days");
+    expect(view.textContent).toContain("Approvals (1)");
   });
 
   it("sends an approval back with a note", async () => {
