@@ -41,12 +41,17 @@ __all__ = [
     "nudge_agent",
     "quarantine_agent",
     "reconcile",
+    "record_shared_name",
     "release_agent",
     "status",
 ]
 
 _NUDGE_MINUTES = 10
 _CONTROLLER = "controller"
+# Two chats found on one name, one setting per pair.
+_SHARED = "agents.shared_name."
+# The time the Agents page shows; ``session_binding.recent_name_clash`` reads it.
+_NAME_CLASH = "agents.name_clash."
 
 
 def _master(conn: sqlite3.Connection, now: datetime, created_by: str | None = None) -> str:
@@ -662,6 +667,35 @@ def _alert_human(
     )
 
 
+def record_shared_name(
+    conn: sqlite3.Connection, agent_id: str, chats: Sequence[str], *, now: str
+) -> None:
+    """Keep that two chats use ``agent_id``. The next sweep tells the human, once per pair."""
+    key = f"{_SHARED}{agent_id}/{'/'.join(sorted(chats))}"
+    settings_repo.set_setting(conn, key, now, now=now)
+    settings_repo.set_setting(conn, _NAME_CLASH + agent_id, now, now=now)
+
+
+def _alert_shared_names(conn: sqlite3.Connection, *, now: str) -> None:
+    """Tell the human of each pair of chats found on one name, and never again."""
+    for key in settings_repo.all_settings(conn):
+        if not key.startswith(_SHARED) or repo.get_nudge(conn, key) is not None:
+            continue
+        agent_id = key.removeprefix(_SHARED).split("/", 1)[0]
+        note = "close one of them, or have it join with another name"
+        repo.record_nudge(conn, nudge_key=key, item_id=key, target_agent=HUMAN, now_iso=now)
+        bus.publish(
+            conn,
+            channel="alert",
+            from_agent=_CONTROLLER,
+            to_agent=HUMAN,
+            kind="alert.raised",
+            summary=f"two chats use the name {agent_id}, only the last to join is woken: {note}",
+            now=now,
+            payload={"agent_id": agent_id, "note": note},
+        )
+
+
 def reconcile(
     state_dir: Path | str,
     *,
@@ -697,6 +731,8 @@ def reconcile(
             if apply
             else []
         )
+        if apply:
+            _alert_shared_names(conn, now=now_iso)
     return {"items": items, "dispatched": dispatched, "generated_at": now_iso}
 
 

@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 from agentplane.domain.agents import finished_record
 from agentplane.services import bus, talk, tickets
 from agentplane.services.clock import Clock, iso, parse_iso, utc_now
+from agentplane.services.controller import record_shared_name
 from agentplane.services.roles import is_moderator, welcome_back
 from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
@@ -403,8 +404,9 @@ def hook_wait(
     """Wait as a Claude Code hook and return the notice that should wake the chat.
 
     ``payload`` is what the app gives the hook. An empty string is every other ending: the
-    chat is no agent's, a newer wait or a listener took the pidfile, the chat is gone, the
-    board cannot be read, or ``timeout_s`` passed. Without ``timeout_s`` it has no limit.
+    chat is no agent's, another chat joined the name after it, its own ``listen`` runs, a
+    newer wait or a listener took the pidfile, the chat is gone, the board cannot be read,
+    or ``timeout_s`` passed. Without ``timeout_s`` it has no limit.
     """
     chat = str(payload.get("session_id") or "").strip()
     # Cursor reads the same hook file and would hold its turn open.
@@ -413,9 +415,16 @@ def hook_wait(
     try:
         with read_connection(state_dir) as conn:
             agent_id = sessions_repo.resolve_session(conn, chat)
+            owner = _owning_chat(conn, agent_id) if agent_id else ""
         if not agent_id:
             return ""
+        clk = clock or utc_now
+        if owner != chat:
+            _give_way(state_dir, agent_id, chat, owner, clk)
+            return ""
         pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
+        if _listens_itself(pidfile, chat):
+            return ""
         pidfile.parent.mkdir(parents=True, exist_ok=True)
         my_pid = os.getpid()
         pidfile.write_text(f"{my_pid}\n{chat}\nhook\n", encoding="utf-8")
@@ -429,7 +438,7 @@ def hook_wait(
                 timeout_s=timeout_s,
                 poll_s=poll_s,
                 settle_s=settle_s,
-                clk=clock or utc_now,
+                clk=clk,
             )
         finally:
             _stamp_exit(pidfile, my_pid)
@@ -459,13 +468,20 @@ def _wait_as_hook(
     told = Told(0, {}) if event == "SessionStart" else read_told(state_dir, agent_id, chat)
     seen_seq = told.seq
     due: float | None = None
-    while _holds(pidfile, my_pid) and all(_pid_alive(pid) for pid in starters):
+    while all(_pid_alive(pid) for pid in starters):
         if not database_file(state_dir).exists():
             break
         with read_connection(state_dir) as conn:
             if finished_record(agents_repo.get_agent(conn, agent_id) or {}):
                 break
+            owner = _owning_chat(conn, agent_id)
             found = wake_set(conn, agent_id, now=iso(clk()), seen_seq=seen_seq)
+        # Asked first: the new owner's wait may have taken the pidfile already.
+        if owner != chat:
+            _give_way(state_dir, agent_id, chat, owner, clk)
+            break
+        if not _holds(pidfile, my_pid):
+            break
         owed = {f"{item['kind']}:{item['id']}:{item['action']}": item for item in found.inbox}
         # A closed item is forgotten, so that it is named again if it comes back.
         kept = {key: count for key, count in told.items.items() if key in owed}
@@ -490,6 +506,31 @@ def _wait_as_hook(
             break
         time.sleep(poll_s)
     return ""
+
+
+def _owning_chat(conn: sqlite3.Connection, agent_id: str) -> str:
+    """The chat bound to the name last: the only one that may wait for it."""
+    rows = sessions_repo.sessions_for_agent(conn, agent_id)
+    return str(max(rows, key=lambda row: str(row["bound_at"]))["session_id"]) if rows else ""
+
+
+def _give_way(state_dir: Path, agent_id: str, chat: str, owner: str, clk: Clock) -> None:
+    """Record that ``chat`` may not wait, because ``owner`` joined the name after it."""
+    with write_connection(state_dir) as conn:
+        # A chat that has since taken another name is no second chat on this one.
+        if owner and sessions_repo.resolve_session(conn, chat) == agent_id:
+            record_shared_name(conn, agent_id, (chat, owner), now=iso(clk()))
+
+
+def _listens_itself(pidfile: Path, chat: str) -> bool:
+    """Whether ``chat``'s own ``listen`` is alive. It stays in charge."""
+    try:
+        lines = pidfile.read_text(encoding="utf-8").splitlines()
+        pid = int(lines[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    # A hook wait's pidfile has a third line, so it never matches.
+    return lines[1:] == [chat] and _pid_alive(pid)
 
 
 def _holds(pidfile: Path, pid: int) -> bool:
