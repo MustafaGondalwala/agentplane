@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -517,3 +518,27 @@ def test_link_pr_judges_only_the_newest_run_of_each_check(
     capsys.readouterr()
 
     assert PullService(repo / ".agentplane").records(task)["prs"][0]["ci"]["status"] == expected
+
+
+@pytest.mark.parametrize(
+    ("origin", "page"),
+    [
+        (None, None),
+        ("git@github.com:acme/app.git", "https://github.com/acme/app/pull/7"),
+        ("/srv/git/app.git", None),
+    ],
+)
+def test_a_record_carries_the_page_of_its_pull_request_on_github(
+    tmp_path: Path, origin: str | None, page: str | None
+) -> None:
+    _, repo, task, _ = _task_at_gate2(tmp_path)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    if origin:
+        add = ["git", "-C", str(repo), "remote", "add", "origin", origin]
+        subprocess.run(add, check=True)  # noqa: S603
+    service = PullService(repo / ".agentplane", clock=lambda: START)
+
+    record = service.link(task, 7, by="worker", head_sha=HEAD)["prs"][0]
+
+    assert record.get("url") == page
+    assert ("url" in record) is (page is not None)

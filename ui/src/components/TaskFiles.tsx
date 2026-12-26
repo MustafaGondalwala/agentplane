@@ -7,6 +7,24 @@ import "../styles/files.css";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const TYPES = ".md,.txt,.png,.jpg,.pdf,.csv,.json";
+/** A plan, review or test record that agentplane wrote itself; its name holds an internal code. */
+const RECORD = /^(?:plan_v(\d+)|(code_review|qa_test)_rev_\w+)\.md$/;
+
+/** The files people attached, and the records with a plain name each, oldest first. */
+function sorted(files: TaskFile[]): { attached: TaskFile[]; records: Array<{ file: TaskFile; label: string }> } {
+  const count = { code_review: 0, qa_test: 0 };
+  const records = files
+    .filter((file) => RECORD.test(file.name))
+    .sort((a, b) => (a.modified ?? "").localeCompare(b.modified ?? ""))
+    .map((file) => {
+      const [, plan, kind] = RECORD.exec(file.name) ?? [];
+      if (plan) return { file, label: `Plan ${plan}` };
+      const of = kind === "qa_test" ? "qa_test" : "code_review";
+      count[of] += 1;
+      return { file, label: `${of === "qa_test" ? "Test" : "Review"} ${count[of]}` };
+    });
+  return { attached: files.filter((file) => !RECORD.test(file.name)), records };
+}
 
 export function sizeLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -43,13 +61,22 @@ export function Preview({ file }: { file: TaskFilePreview }) {
   return <p class="muted">No preview for this type.</p>;
 }
 
-function FileRow({ file, read }: { file: TaskFile; read: (name: string) => Promise<TaskFilePreview> }) {
+function FileRow({
+  file,
+  label,
+  read,
+}: {
+  file: TaskFile;
+  /** A plain name shown instead of the file name. */
+  label?: string;
+  read: (name: string) => Promise<TaskFilePreview>;
+}) {
   const [shown, setShown] = useState<TaskFilePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   return (
     <li class="task-file">
       <div class="cluster">
-        <span class="mono">{file.name}</span>
+        {label ? <span>{label}</span> : <span class="mono">{file.name}</span>}
         <span class="muted">
           {sizeLabel(file.size)}
           {file.modified ? ` · ${formatTime(file.modified)}` : ""}
@@ -98,10 +125,11 @@ export function TaskFilesView({
       },
     );
   };
+  const { attached, records } = sorted(data.files);
   return (
     <section class="card task-files" aria-labelledby="files-heading">
       <h2 id="files-heading">Files and research</h2>
-      {data.files.length === 0 && data.links.length === 0 ? <p>Nothing attached yet.</p> : null}
+      {attached.length === 0 && data.links.length === 0 ? <p>Nothing attached yet.</p> : null}
       <ul>
         {data.links.map((link) => (
           <li key={`${link.url}-${link.at}`} class="task-file">
@@ -113,10 +141,20 @@ export function TaskFilesView({
             </span>
           </li>
         ))}
-        {data.files.map((file) => (
+        {attached.map((file) => (
           <FileRow key={file.name} file={file} read={read} />
         ))}
       </ul>
+      {records.length > 0 ? (
+        <details class="task-records">
+          <summary>Plans, reviews and tests the agents wrote ({records.length})</summary>
+          <ul>
+            {records.map(({ file, label }) => (
+              <FileRow key={file.name} file={file} label={label} read={read} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
       <details>
         <summary>Add a file or a link</summary>
         <p class="muted">Up to 5 MB: md, txt, png, jpg, pdf, csv or json. Pictures are not scanned for secrets.</p>
