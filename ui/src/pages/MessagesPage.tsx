@@ -85,7 +85,8 @@ export function MessagesView({
                 <strong>Not answered since {formatTime(thread.deadline_at)}</strong>
               </p>
               <p>
-                {thread.from_agent} wrote to {thread.to_agent}: {thread.subject}. {whoActs(thread, agents)}
+                {thread.from_agent} wrote to {thread.to_agent}:{" "}
+                <a href={projectHref(projectId, "messages", thread.thread_id)}>{thread.subject}</a>. {whoActs(thread, agents)}
               </p>
             </div>
           ))}
@@ -125,7 +126,8 @@ export function MessagesPage() {
         not_started: (home.data.not_started ?? []).filter((item) => item.project === id),
       }
     : null;
-  const decisions = scoped ? waitingItems(scoped).length : null;
+  const counted = new Set(splitMessages(read.data ?? []).forYou.map((thread) => thread.thread_id));
+  const decisions = scoped ? waitingItems(scoped).filter((item) => !counted.has(item.id)).length : null;
   return (
     <MessagesView
       projectId={id}

@@ -96,6 +96,8 @@ describe("Messages", () => {
     expect(view.textContent).toContain("Earlier days");
     expect(view.textContent).toContain("Not answered since");
     expect(view.textContent).toContain("dev follows it up");
+    expect(view.querySelector(".messages-late a")?.getAttribute("href")).toBe("/p/core/messages/late");
+    expect(view.querySelector(".messages-late a")?.textContent).toBe("About late");
     expect(messagesSentence(0, null)).toBe("No message needs you.");
   });
 
@@ -196,6 +198,51 @@ describe("Messages", () => {
     });
     await vi.waitFor(() => expect(container.textContent).toContain("Need your answer"));
     expect(container.textContent).toContain("1 message waits for you.");
+  });
+
+  it("links the subject in every late warning to its message", () => {
+    const view = list();
+    const links = [...view.querySelectorAll(".messages-late a")];
+    expect(links).toHaveLength(1);
+    expect(links[0]?.getAttribute("href")).toBe("/p/core/messages/late");
+    expect(links[0]?.textContent).toBe("About late");
+  });
+
+  it("does not count a waiting message again as a Home decision", async () => {
+    const mine = thread("mine", { to_agent: "human", status: "open", subject: "Need your answer" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        const url = String(path);
+        const body = url.includes("/threads")
+          ? { threads: [mine] }
+          : url.includes("/controller")
+            ? { controller: { agents: [] } }
+            : url.includes("/v1/projects")
+              ? {
+                  projects: [{ id: "core", name: "Core" }],
+                  attention: [
+                    { id: "mine", project: "core", kind: "thread", severity: "warn", title: "Need your answer", since: "", link: "" },
+                    { id: "gate_1", project: "core", kind: "gate", severity: "warn", title: "Plan", since: "", link: "" },
+                  ],
+                }
+              : {};
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    const container = document.body.appendChild(document.createElement("div"));
+    await act(async () => {
+      render(
+        <ProjectProvider id="core" name="Core">
+          <MessagesPage />
+        </ProjectProvider>,
+        container,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("1 message waits for you."));
+    expect(container.textContent).toContain("1 decision waits for you on Home.");
+    expect(container.textContent).not.toContain("2 decisions wait for you on Home.");
   });
 });
 
