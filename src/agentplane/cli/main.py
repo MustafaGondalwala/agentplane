@@ -53,7 +53,7 @@ from agentplane.cli.autostart import (
 )
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
-from agentplane.cli.listen import DEFAULT_TIMEOUT_S, FileListenerHealth, run_listener
+from agentplane.cli.listen import DEFAULT_TIMEOUT_S, FileListenerHealth, hook_wait, run_listener
 from agentplane.cli.project import (
     STATE_IGNORES,
     ResolvedProject,
@@ -617,6 +617,19 @@ def _mark_as_required(parser: argparse.ArgumentParser, *names: str) -> None:
                 _show_as_required(child)
 
 
+class _TypedTimeout(argparse.Action):
+    """Keep that a time limit was typed: the hook wait has none unless one was."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        namespace.timeout = namespace.typed_timeout = values
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``agentplane`` argument parser."""
     shared = _global_parent()
@@ -940,8 +953,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT_S,
-        help="Seconds to wait (default 7200, two hours)",
+        action=_TypedTimeout,
+        help="Seconds to wait (default 7200, two hours; a hook wait has no limit unless given)",
     )
+    sp_listen.add_argument(
+        "--hook",
+        choices=["claude"],
+        help="Wait as this app's hook for the chat named on stdin: exit 2 with a notice, "
+        "otherwise exit 0 and print nothing",
+    )
+    sp_listen.set_defaults(typed_timeout=None)
 
     sp_status = add(sub, "status", help="Show agent declared status and observed activity")
     sp_status.add_argument("--all", action="store_true", help="Also list old, hidden agents")
@@ -2734,6 +2755,24 @@ def _run_self_test(clock: Clock) -> dict[str, Any]:
     return {"ok": closed.get("status") == "closed", "thread_id": thread["thread_id"]}
 
 
+def _hook_wait(args: argparse.Namespace, env: Mapping[str, str], cwd: Path, clock: Clock) -> int:
+    """``listen --hook``: exit 2 with a notice on stderr, otherwise exit 0 and print nothing."""
+    try:
+        payload = json.loads(sys.stdin.read())
+        resolved = resolve_project(
+            project_arg=args.project, env=env, cwd=cwd, config_path=args.config
+        )
+        notice = hook_wait(resolved.state_dir, payload, timeout_s=args.typed_timeout, clock=clock)
+    except Exception:
+        # Only a notice may wake the chat, so no failure is reported.
+        log.debug("hook wait ended", exc_info=True)
+        return 0
+    if not notice:
+        return 0
+    sys.stderr.write(notice + "\n")
+    return 2
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -2753,6 +2792,8 @@ def main(
         return 0 if code == 0 else 64
 
     _apply_global_defaults(args)
+    if args.cmd == "listen" and args.hook:
+        return _hook_wait(args, environ, work_dir, clk)
     as_json = bool(args.as_json)
     resolved: ResolvedProject | None = None
     if args.cmd == "mcp-headers":

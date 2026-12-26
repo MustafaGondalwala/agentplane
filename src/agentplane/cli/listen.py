@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -22,6 +23,7 @@ from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
+from agentplane.storage.repositories import sessions as sessions_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
 __all__ = [
@@ -29,6 +31,7 @@ __all__ = [
     "FileListenerHealth",
     "Told",
     "WakeSet",
+    "hook_wait",
     "listener_pid_path",
     "read_told",
     "run_listener",
@@ -45,6 +48,9 @@ _ADOPTERS = frozenset({"launchd", "systemd", "init"})
 _ORPHAN_GRACE_S = 5.0
 # The inbox actions an agent still owes, so they end a wait.
 _OWED_ACTIONS = ("reply", "moderate", "fix", "decide", "verify")
+# The hook wait: messages that arrive this close together make one notice.
+_SETTLE_S = 2.0
+_NAMED = 3
 
 
 def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
@@ -383,3 +389,124 @@ def _wait_for_wake(
         if time.monotonic() >= deadline:
             return 2, f"[LISTEN agent={agent_id}] timeout after {int(timeout_s)}s"
         time.sleep(min(poll_s, max(0.01, deadline - time.monotonic())))
+
+
+def hook_wait(
+    state_dir: Path,
+    payload: Mapping[str, Any],
+    *,
+    timeout_s: float | None = None,
+    poll_s: float = 1.0,
+    settle_s: float = _SETTLE_S,
+    clock: Clock | None = None,
+) -> str:
+    """Wait as a Claude Code hook and return the notice that should wake the chat.
+
+    ``payload`` is what the app gives the hook. An empty string is every other ending: the
+    chat is no agent's, a newer wait or a listener took the pidfile, the chat is gone, the
+    board cannot be read, or ``timeout_s`` passed. Without ``timeout_s`` it has no limit.
+    """
+    chat = str(payload.get("session_id") or "").strip()
+    # Cursor reads the same hook file and would hold its turn open.
+    if "cursor_version" in payload or not chat or not database_file(state_dir).exists():
+        return ""
+    try:
+        with read_connection(state_dir) as conn:
+            agent_id = sessions_repo.resolve_session(conn, chat)
+        if not agent_id:
+            return ""
+        pidfile = require_inside(state_dir, listener_pid_path(state_dir, agent_id))
+        pidfile.parent.mkdir(parents=True, exist_ok=True)
+        my_pid = os.getpid()
+        pidfile.write_text(f"{my_pid}\n{chat}\nhook\n", encoding="utf-8")
+        try:
+            return _wait_as_hook(
+                state_dir,
+                agent_id,
+                chat,
+                str(payload.get("hook_event_name") or ""),
+                pidfile,
+                timeout_s=timeout_s,
+                poll_s=poll_s,
+                settle_s=settle_s,
+                clk=clock or utc_now,
+            )
+        finally:
+            _stamp_exit(pidfile, my_pid)
+    except (NewerDatabaseError, OlderDatabaseError, sqlite3.Error, OSError) as exc:
+        log.debug("hook wait of chat %s ended: %s", chat, exc)
+        return ""
+
+
+def _wait_as_hook(
+    state_dir: Path,
+    agent_id: str,
+    chat: str,
+    event: str,
+    pidfile: Path,
+    *,
+    timeout_s: float | None,
+    poll_s: float,
+    settle_s: float,
+    clk: Clock,
+) -> str:
+    my_pid = os.getpid()
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    starters, adopted = _starters()
+    if adopted:
+        return ""
+    # A chat that starts or is reopened hears everything unread again.
+    told = Told(0, {}) if event == "SessionStart" else read_told(state_dir, agent_id, chat)
+    seen_seq = told.seq
+    due: float | None = None
+    while _holds(pidfile, my_pid) and all(_pid_alive(pid) for pid in starters):
+        if not database_file(state_dir).exists():
+            break
+        with read_connection(state_dir) as conn:
+            if finished_record(agents_repo.get_agent(conn, agent_id) or {}):
+                break
+            found = wake_set(conn, agent_id, now=iso(clk()), seen_seq=seen_seq)
+        owed = {f"{item['kind']}:{item['id']}:{item['action']}": item for item in found.inbox}
+        # A closed item is forgotten, so that it is named again if it comes back.
+        kept = {key: count for key, count in told.items.items() if key in owed}
+        if kept != told.items:
+            told = Told(told.seq, kept)
+            write_told(state_dir, agent_id, chat, told)
+        fresh = [key for key in owed if key not in told.items]
+        # One reminder for what is still open when a turn has ended, then quiet.
+        again = [key for key in owed if event == "Stop" and told.items.get(key) == 1]
+        if not (found.events or fresh or again):
+            seen_seq, due = found.seen_seq, None
+        elif due is None:
+            due = time.monotonic() + settle_s
+        elif time.monotonic() >= due:
+            named = [*fresh, *again]
+            counts = {key: told.items.get(key, 0) + (key in named) for key in owed}
+            highest = max([told.seq, *(int(ev["seq"]) for ev in found.events)])
+            # Saved first: a notice that cannot be recorded would wake the chat for ever.
+            write_told(state_dir, agent_id, chat, Told(highest, counts))
+            return _hook_notice(agent_id, found.events, [owed[key] for key in named])
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        time.sleep(poll_s)
+    return ""
+
+
+def _holds(pidfile: Path, pid: int) -> bool:
+    """Whether the pidfile still names ``pid``: a newer wait or a listener writes its own."""
+    try:
+        return int(pidfile.read_text(encoding="utf-8").split()[0]) == pid
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def _hook_notice(agent_id: str, events: list[dict[str, Any]], owed: list[dict[str, Any]]) -> str:
+    """The note that wakes a chat: kinds and senders only, never what was written."""
+    parts = []
+    if events:
+        named = "; ".join(f"{ev['kind']} from {ev['from_agent']}" for ev in events[:_NAMED])
+        parts.append(f"{len(events)} new ({named})")
+    if owed:
+        named = "; ".join(f"{item['kind']} {item['action']}" for item in owed[:_NAMED])
+        parts.append(f"{len(owed)} to do ({named})")
+    return f"agentplane: {', '.join(parts)}. Run: agentplane --as {agent_id} sync --advance"
