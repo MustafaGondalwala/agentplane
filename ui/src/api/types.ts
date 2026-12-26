@@ -66,17 +66,27 @@ export interface ProjectSummary {
   master_did?: MasterDidItem[];
 }
 
-/** One approval the master gave in the last week. */
+/** One approval or merge the master gave in the last week. */
 export interface MasterDidItem {
   gate_id: string;
   task_id: string;
   project: string;
   title: string;
-  what: "plan" | "result";
+  what: "plan" | "result" | "merge";
   by: string;
   at: string;
   sent_back: boolean;
   can_send_back: boolean;
+  revert_note?: string;
+  files?: number;
+  reviewed_by?: string;
+  tested_by?: string;
+}
+
+/** What Send back returns after it takes a master approval back. */
+export interface SendBackResult {
+  revert?: { url?: string };
+  revert_note?: string;
 }
 
 export interface CoordinationSummary {
