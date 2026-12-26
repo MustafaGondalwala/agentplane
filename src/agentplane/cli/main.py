@@ -70,6 +70,7 @@ from agentplane.cli.project import (
     linked_work_main,
     list_projects,
     load_user_config,
+    may_be_folder,
     modules_toml_text,
     preview_project_id,
     read_bearer_token,
@@ -77,6 +78,7 @@ from agentplane.cli.project import (
     remove_project,
     resolve_project,
     set_daemon_autostart,
+    unreadable_reason,
 )
 from agentplane.cli.serve import (
     _new_link_hint,
@@ -1422,7 +1424,11 @@ def _run_command(
 
     if cmd == "project":
         if args.proj_cmd == "list":
-            return 0, [r.to_summary() for r in list_projects(cfg)], None
+            listed = [
+                {**r.to_summary(), "readable": not unreadable_reason(r.state_dir)}
+                for r in list_projects(cfg)
+            ]
+            return 0, listed, None
         if args.proj_cmd == "add":
             rec = add_project(
                 args.path, project_id=args.project_id, name=args.name, config_path=cfg
@@ -2090,22 +2096,49 @@ def _command_in_groups(groups: list[Any], command: str) -> bool:
 
 
 def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
-    """Check daemon, port, token, client files, hooks, autostart, listeners, and schema."""
+    """Check daemon, port, token, client files, hooks, autostart, listeners, and schema.
+
+    When this project's board cannot be read, the checks that open its files are left out.
+    """
+    opens = not unreadable_reason(resolved.state_dir)
     checks = [
         _doctor_daemon(config_path),
         _doctor_port(config_path),
         _doctor_token(config_path),
-        _doctor_client(resolved, config_path),
-        _doctor_hooks(resolved, config_path),
-        _doctor_autostart(config_path),
-        _doctor_dashboard(config_path),
-        _doctor_listeners(resolved),
-        _doctor_schema(resolved, config_path),
-        _doctor_roles(resolved),
     ]
+    if opens:
+        checks += [_doctor_client(resolved, config_path), _doctor_hooks(resolved, config_path)]
+    checks += [_doctor_autostart(config_path), _doctor_dashboard(config_path)]
+    if opens:
+        checks += [
+            _doctor_listeners(resolved),
+            _doctor_schema(resolved, config_path),
+            _doctor_roles(resolved),
+        ]
+    checks.append(_doctor_projects(resolved, config_path))
     failed = [item for item in checks if not item["ok"]]
     message = "\n".join(str(item["detail"]) for item in failed)
     return {"ok": not failed, "message": message, "checks": checks}
+
+
+def _doctor_projects(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    """Name each registered project, and this one, whose board cannot be read."""
+    boards = {p.state_dir: (p.id, p.repo_path) for p in list_projects(config_path)}
+    boards.setdefault(resolved.state_dir, (resolved.id, resolved.repo_path))
+    blocked = [
+        f"{pid} ({repo}): {reason}"
+        for state_dir, (pid, repo) in boards.items()
+        if (reason := unreadable_reason(state_dir))
+    ]
+    if not blocked:
+        return _check("projects", True, "every registered project can be read", None)
+    return _check(
+        "projects",
+        False,
+        f"cannot read project {'; '.join(blocked)}. "
+        "next: a person makes that folder readable, then runs agentplane doctor",
+        None,
+    )
 
 
 def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
@@ -2782,7 +2815,7 @@ def _uninstall_autostart(resolved: ResolvedProject, config_path: Path | None) ->
         others = sorted(
             project.id
             for project in list_projects(config_path)
-            if project.state_dir != resolved.state_dir and project.repo_path.is_dir()
+            if project.state_dir != resolved.state_dir and may_be_folder(project.repo_path)
         )
         if others:
             return _kept_autostart(

@@ -41,6 +41,7 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | Dashboard answers `not found` at `/` | The install has no built dashboard. [Reinstall](install.md) with `--reinstall` |
 | `Invalid or expired link` or `Expired or missing pairing code` | The link was used or is older than 10 minutes, or it has no code. [Get a new one](dashboard.md#pair-a-browser) |
 | `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
+| `cannot read project <id>`, or `readable: false` in `agentplane project list` | agentplane may not open that project folder, or a folder link in it loops. The other projects keep working. Give your user access or fix the link, then run `agentplane doctor`. If you no longer use the project, run `agentplane project remove <id>` |
 
 ## The daemon is down
 

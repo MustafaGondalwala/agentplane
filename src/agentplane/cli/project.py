@@ -59,6 +59,7 @@ __all__ = [
     "linked_work_main",
     "list_projects",
     "load_user_config",
+    "may_be_folder",
     "modules_toml_text",
     "preview_project_id",
     "read_bearer_token",
@@ -66,6 +67,7 @@ __all__ = [
     "remove_project",
     "resolve_project",
     "set_daemon_autostart",
+    "unreadable_reason",
 ]
 
 DEFAULT_PORT = 8766
@@ -334,17 +336,60 @@ def refuse_symlinked_state_dir(path: Path) -> None:
     as a link, which would send database writes and ``uninstall --purge`` elsewhere.
     """
     for candidate in (path, path / ".agentplane"):
-        if candidate.name == ".agentplane" and candidate.is_symlink():
+        if candidate.name != ".agentplane":
+            continue
+        linked = False
+        # An entry that may not be looked at cannot be read or written through either, and
+        # Python 3.14 answers False for it by itself.
+        with suppress(OSError):
+            linked = candidate.is_symlink()
+        if linked:
             raise ForbiddenError(
                 f"{candidate} is a symlink; .agentplane must be a real directory",
                 details={"path": str(candidate)},
             )
 
 
+def _followed(path: Path | str) -> Path:
+    """``path`` absolute with links followed; only made absolute when a link loops."""
+    given = Path(path).expanduser()
+    try:
+        return given.resolve()
+    except (OSError, RuntimeError):  # Python 3.12 and older raise on a looping link
+        return given.absolute()
+
+
+def unreadable_reason(state_dir: Path) -> str:
+    """Why this process cannot read the board in ``state_dir``.
+
+    Empty when it can, or when there is no board yet.
+    """
+    database = database_file(state_dir)
+    try:
+        next(state_dir.iterdir(), None)
+        database.stat()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        return exc.strerror or type(exc).__name__
+    return "" if os.access(database, os.R_OK) else "Permission denied"
+
+
+def may_be_folder(path: Path) -> bool:
+    """True when ``path`` is a folder, or may be one this process is not allowed to see."""
+    try:
+        return stat.S_ISDIR(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
 def _record_from_entry(pid: str, entry: Mapping[str, Any]) -> ProjectRecord:
-    repo = Path(str(entry["repo_path"])).expanduser().resolve()
-    state_dir = Path(str(entry.get("state_dir") or (repo / ".agentplane"))).expanduser().resolve()
-    db_path = Path(str(entry.get("db_path") or (state_dir / "plane.db"))).expanduser().resolve()
+    """The record for one registry entry. It never fails on the state of its folder."""
+    repo = _followed(str(entry["repo_path"]))
+    state_dir = _followed(str(entry.get("state_dir") or (repo / ".agentplane")))
+    db_path = _followed(str(entry.get("db_path") or (state_dir / "plane.db")))
     return ProjectRecord(
         id=pid,
         name=str(entry.get("name") or pid),
@@ -410,6 +455,19 @@ class ProjectIdInUseError(ValueError):
     """The requested project id belongs to another repository."""
 
 
+def _refuse_unviewable(state_dir: Path) -> None:
+    """Raise ``PermissionError`` for a folder this user may not even look into.
+
+    Such a folder is not registered: nothing in it could be read or written.
+    """
+    try:
+        state_dir.lstat()
+    except PermissionError:
+        raise
+    except OSError:
+        return  # not there yet, or a looping link: registered as before
+
+
 def preview_project_id(
     repo_path: Path, project_id: str | None = None, config_path: Path | None = None
 ) -> str:
@@ -418,6 +476,7 @@ def preview_project_id(
     Writes nothing, so ``init`` can show its changes before it is allowed to make them.
     """
     repo = repo_path.resolve()
+    _refuse_unviewable(repo / ".agentplane")
     projects = dict(load_user_config(config_path).get("projects") or {})
     return _choose_id(repo, repo / ".agentplane", projects, project_id)
 
@@ -430,7 +489,7 @@ def _choose_id(
         other = projects.get(pid)
         if isinstance(other, Mapping):
             holder = _record_from_entry(pid, other)
-            if holder.state_dir != state_dir and holder.repo_path.is_dir():
+            if holder.state_dir != state_dir and may_be_folder(holder.repo_path):
                 raise ProjectIdInUseError(
                     f"project id {pid!r} belongs to {holder.repo_path}; pass another --id "
                     f"or run: agentplane project remove {pid}"
@@ -463,6 +522,7 @@ def add_project(
         repo = repo.parent
     else:
         state_dir = repo / ".agentplane"
+    _refuse_unviewable(state_dir)
     with _user_config_lock(config_path):
         doc = load_user_config(config_path)
         projects = dict(doc.get("projects") or {})
