@@ -146,9 +146,12 @@ def test_ctrl_c_at_an_init_question_stops_with_a_short_message(
     for cmd in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", "-C", str(repo), *cmd], check=True)  # noqa: S603, S607
     (repo / ".claude").mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
 
     rc = main(
-        ["--config", str(tmp_path / "config.toml"), "init", str(repo), "--id", "demo"],
+        ["init", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         clock=lambda: START,
@@ -164,6 +167,47 @@ def test_ctrl_c_at_an_init_question_stops_with_a_short_message(
     assert [name for name in (".mcp.json",) if (repo / name).exists()] == written
     assert (repo / ".agentplane").exists() == (asked == "Install a login item")
     assert installed == []
+
+
+def test_a_trial_config_offers_no_login_item(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return "y"
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", answer)
+    installed: list[bool] = []
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart", lambda **_kwargs: installed.append(True)
+    )
+    repo = tmp_path / "demo"
+    (repo / "src" / "demo").mkdir(parents=True)
+    (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (repo / "src" / "demo" / "__init__.py").write_text("", encoding="utf-8")
+    for cmd in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(repo), *cmd], check=True)  # noqa: S603, S607
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    scratch = tmp_path / "scratch.toml"
+
+    rc = main(
+        ["--config", str(scratch), "init", str(repo), "--id", "demo", "--yes"],
+        env={},
+        cwd=tmp_path,
+        clock=lambda: START,
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert not any(prompt.startswith("Install a login item") for prompt in prompts)
+    assert installed == []
+    assert "init --autostart" in captured.err
 
 
 def test_ctrl_c_outside_init_is_not_swallowed(

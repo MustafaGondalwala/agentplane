@@ -1098,6 +1098,15 @@ def _needs_owner(conn: sqlite3.Connection, row: dict[str, Any], agent_id: str, n
     return due is not None and current is not None and due <= current
 
 
+def _check_stamp(conn: sqlite3.Connection, item: dict[str, Any]) -> str:
+    """The updated time of a verify or decide item, or empty when the row is gone."""
+    if item.get("kind") == "concern":
+        row = repo.get_concern(conn, str(item["id"]))
+    else:
+        row = repo.get_ticket(conn, str(item["id"]))
+    return str((row or {}).get("updated_at") or "")
+
+
 def wake_items(conn: sqlite3.Connection, agent_id: str, now: str) -> list[dict[str, Any]]:
     """``inbox_items`` that should end a ``listen``: owned fixes, QA verify/decide."""
     quiet = {
@@ -1105,12 +1114,40 @@ def wake_items(conn: sqlite3.Connection, agent_id: str, now: str) -> list[dict[s
         for row in repo.inbox_tickets(conn, agent_id)
         if not _needs_owner(conn, row, agent_id, now)
     }
-    return [
-        item
+    shown = repo_agents.shown_marks(conn, agent_id)
+    woken: list[dict[str, Any]] = []
+    for item in inbox_items(conn, agent_id):
+        action = item["action"]
+        if action not in ("fix", "verify", "decide"):
+            continue
+        if action == "fix" and item["id"] in quiet:
+            continue
+        if action in ("verify", "decide") and shown.get(str(item["id"])) == _check_stamp(
+            conn, item
+        ):
+            continue
+        woken.append(item)
+    return woken
+
+
+def record_shown(conn: sqlite3.Connection, agent_id: str, items: Sequence[dict[str, Any]]) -> None:
+    """Remember verify and decide items listen named. Drop a mark when its item is gone."""
+    live = {
+        str(item["id"]): _check_stamp(conn, item)
         for item in inbox_items(conn, agent_id)
-        if item["action"] in ("fix", "verify", "decide")
-        and (item["action"] != "fix" or item["id"] not in quiet)
-    ]
+        if item["action"] in ("verify", "decide")
+    }
+    marks = {
+        item_id: stamp
+        for item_id, stamp in repo_agents.shown_marks(conn, agent_id).items()
+        if item_id in live
+    }
+    for item in items:
+        if item.get("action") in ("verify", "decide"):
+            item_id = str(item["id"])
+            if item_id in live:
+                marks[item_id] = live[item_id]
+    repo_agents.set_shown_marks(conn, agent_id, marks)
 
 
 def inbox_items(conn: sqlite3.Connection, agent_id: str) -> list[dict[str, Any]]:

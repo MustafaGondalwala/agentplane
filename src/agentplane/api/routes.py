@@ -382,6 +382,18 @@ class ApiRouter:
         if (
             len(tail) == 4
             and tail[0] == "agents"
+            and tail[2:] == ["actions", "sync"]
+            and method == "POST"
+        ):
+            advance = body.get("advance", False)
+            if not isinstance(advance, bool):
+                raise InvalidTransitionError("advance must be true or false")
+            _require_agent(sdir, tail[1])
+            return wf_svc.sync_agent(tail[1], advance_cursor=advance)
+
+        if (
+            len(tail) == 4
+            and tail[0] == "agents"
             and tail[2:] == ["actions", "grant"]
             and method == "POST"
         ):
@@ -1129,17 +1141,27 @@ def _handle_files(
     raise NotFoundError(f"unknown files route: {method} /{'/'.join(tail)}")
 
 
+def _require_agent(state_dir: Path, agent_id: str) -> None:
+    """Refuse an id that no agent of the project holds."""
+    if database_file(state_dir).exists():
+        with read_connection(state_dir) as conn:
+            if agents_repo.get_agent(conn, agent_id) is not None:
+                return
+    raise KeyError(f"unknown agent: {agent_id}")
+
+
 def _callers(tail: list[str], body: Mapping[str, Any]) -> set[str]:
     """The agent ids by which a request says who is calling.
 
     ``agent_id``, the path and the query usually name the target of a call, not its
-    caller, so only a heartbeat, which an agent sends about itself, counts the path.
+    caller, so only a heartbeat or a sync, which an agent sends about itself, counts
+    the path.
     """
     keys = [
         key for key in _CALLER_KEYS if key != "reviewer" or tail[-2:] not in _REVIEWER_IS_NOT_CALLER
     ]
     named = [body.get(key) for key in keys]
-    if tail[:1] == ["agents"] and tail[2:] == ["actions", "heartbeat"]:
+    if tail[:1] == ["agents"] and tail[2:] in (["actions", "heartbeat"], ["actions", "sync"]):
         named.append(tail[1])
     return {str(value).strip() for value in named if str(value or "").strip()}
 

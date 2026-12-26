@@ -228,6 +228,7 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     agents_hidden: numOrNull(row.agents_hidden) ?? 0,
     last_activity_at: strOrNull(row.last_activity_at),
     readable: row.readable !== false,
+    unreadable_step: str(row.unreadable_step),
     master_permission:
       row.master_permission === "off" ||
       row.master_permission === "approve" ||
@@ -1061,7 +1062,10 @@ function mapPull(row: Record<string, unknown>): PullRequestRecord | null {
   const ci = isRecord(row.ci) ? row.ci : {};
   const qa = isRecord(row.qa) ? row.qa : null;
   const verdict = qa ? oneOf<QaVerdict>(qa.verdict, ["PASS", "FAIL", "none"], "none") : null;
+  const url = str(row.url);
   return {
+    // Only an address of GitHub becomes a link.
+    ...(url.startsWith("https://github.com/") ? { url } : {}),
     number,
     title: str(row.title, `PR #${number}`),
     state: prState(row.state),

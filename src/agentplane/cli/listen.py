@@ -304,6 +304,12 @@ def _wait_for_wake(
                     lines.append(
                         f"  - #{ev['seq']} {ev['kind']} from {ev['from_agent']}: {ev['summary']}"
                     )
+                for item in inbox:
+                    lines.append(
+                        f"  - {item['id']} {item['kind']} {item['action']}: {item['summary']}"
+                    )
+                with write_connection(state_dir) as conn:
+                    tickets.record_shown(conn, agent_id, inbox)
                 return 0, "\n".join(lines)
 
         if orphan_at is not None and time.monotonic() >= orphan_at:

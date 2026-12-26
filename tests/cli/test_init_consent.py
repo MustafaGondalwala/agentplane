@@ -175,8 +175,32 @@ def test_init_autostart_passes_replace_only_for_explicit_flag(
     monkeypatch.setattr("agentplane.cli.main._at_terminal", lambda: True)
     monkeypatch.setattr("agentplane.cli.main._answer", lambda _prompt: answer_text)
 
-    config = tmp_path / "c.toml"
-    outcome = _init_autostart(config_path=config, yes=yes, force=force, skip=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    from agentplane.cli.project import default_config_path
+
+    outcome = _init_autostart(config_path=default_config_path(), yes=yes, force=force, skip=False)
 
     assert outcome["ok"] is True
     assert seen == [expected_replace]
+
+
+def test_a_trial_config_offers_no_login_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.cli.main import _init_autostart
+
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart",
+        lambda **_kwargs: seen.append(True) or {"ok": True, "skipped": False},
+    )
+    monkeypatch.setattr("agentplane.cli.main._at_terminal", lambda: True)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    scratch = tmp_path / "scratch.toml"
+    outcome = _init_autostart(config_path=scratch, yes=True, force=False, skip=False)
+    assert outcome["skipped"] is True
+    assert seen == []
+    assert "init --autostart" in str(outcome.get("next") or outcome.get("detail") or "")
