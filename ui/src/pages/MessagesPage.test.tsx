@@ -107,11 +107,16 @@ describe("Messages", () => {
   });
 
   it("says so while loading, when empty and when it cannot load", () => {
-    expect(list({ phase: "loading", threads: null }).textContent).toContain("Loading messages…");
+    const loading = list({ phase: "loading", threads: null });
+    expect(loading.textContent).toContain("Loading messages…");
+    expect(loading.textContent).not.toContain("No message needs you");
     document.body.innerHTML = "";
     expect(list({ threads: [] }).textContent).toContain("No agent has sent a message");
     document.body.innerHTML = "";
-    expect(list({ phase: "error", threads: null, error: "down" }).textContent).toContain("Could not load the messages.");
+    const failed = list({ phase: "error", threads: null, error: "down" });
+    expect(failed.textContent).toContain("Could not load the messages.");
+    expect(failed.textContent).toContain("The messages could not be loaded.");
+    expect(failed.textContent).not.toContain("No message needs you");
   });
 
   it("does not call a working agent with an ETA still ahead late", () => {
@@ -244,6 +249,16 @@ describe("Messages", () => {
     expect(container.textContent).toContain("1 decision waits for you on Home.");
     expect(container.textContent).not.toContain("2 decisions wait for you on Home.");
   });
+
+  it("folds late warnings past three into one count", () => {
+    const late = normalizeThreads({
+      threads: [1, 2, 3, 4].map((n) => thread(`late-${n}`, { status: "open", deadline_at: ago(5) })),
+    });
+    const view = list({ threads: late, decisions: null });
+    expect(view.textContent).toContain("4 messages are not answered");
+    expect(view.querySelectorAll(".messages-late")).toHaveLength(5);
+    expect(view.querySelector("details.messages-card summary")?.textContent).toContain("The late messages (4)");
+  });
 });
 
 describe("One message", () => {
@@ -257,6 +272,7 @@ describe("One message", () => {
     const view = one({ status: "open" });
     expect(view.querySelectorAll("button, textarea")).toHaveLength(0);
     expect(view.textContent).toContain("Read only");
+    expect(view.textContent?.split("Read only: this message does not wait for you.").length).toBe(2);
   });
 
   it("does not offer a reply on your own expired question", () => {

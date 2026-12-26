@@ -155,9 +155,7 @@ export function ThreadView({
             </form>
           ) : yours ? (
             <p>Your question expired without an answer. You can follow it up in the chat.</p>
-          ) : (
-            <p class="muted">Read only: this message does not wait for you.</p>
-          )}
+          ) : null}
         </div>
       ) : null}
     </>

@@ -31,6 +31,75 @@ function Rows({ projectId, threads }: { projectId: string; threads: ThreadSummar
   );
 }
 
+function LateBanner({
+  projectId,
+  thread,
+  agents,
+}: {
+  projectId: string;
+  thread: ThreadSummary;
+  agents?: readonly ControllerRow[];
+}) {
+  return (
+    <div class="banner banner--warn messages-late">
+      <p>
+        <strong>Not answered since {formatTime(thread.deadline_at)}</strong>
+      </p>
+      <p>
+        {thread.from_agent} wrote to {thread.to_agent}:{" "}
+        <a href={projectHref(projectId, "messages", thread.thread_id)}>{thread.subject}</a>.{" "}
+        {agents ? whoActs(thread, agents) : whoActs(thread)}
+      </p>
+    </div>
+  );
+}
+
+function LateWarnings({
+  projectId,
+  threads,
+  agents,
+}: {
+  projectId: string;
+  threads: ThreadSummary[];
+  agents?: readonly ControllerRow[];
+}) {
+  if (threads.length === 0) return null;
+  if (threads.length <= 3) {
+    return (
+      <>
+        {threads.map((thread) => (
+          <LateBanner
+            key={thread.thread_id}
+            projectId={projectId}
+            thread={thread}
+            {...(agents ? { agents } : {})}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      <div class="banner banner--warn messages-late">
+        <p>
+          <strong>{threads.length} messages are not answered</strong>
+        </p>
+      </div>
+      <details class="messages-card">
+        <summary>The late messages ({threads.length})</summary>
+        {threads.map((thread) => (
+          <LateBanner
+            key={thread.thread_id}
+            projectId={projectId}
+            thread={thread}
+            {...(agents ? { agents } : {})}
+          />
+        ))}
+      </details>
+    </>
+  );
+}
+
 /** Read only: nothing here sends or closes a message. */
 export function MessagesView({
   projectId,
@@ -50,8 +119,11 @@ export function MessagesView({
   agents?: readonly ControllerRow[];
 }) {
   const sections = splitMessages(threads ?? []);
-  const sentence =
-    threads && threads.length > 0
+  const sentence = !threads
+    ? phase === "error"
+      ? "The messages could not be loaded."
+      : "Loading messages…"
+    : threads.length > 0
       ? messagesSentence(sections.forYou.length, decisions)
       : messagesSentence(0, decisions);
   const open = [
@@ -79,17 +151,7 @@ export function MessagesView({
                 <Rows projectId={projectId} threads={section.rows} />
               </section>
             ))}
-          {sections.late.map((thread) => (
-            <div class="banner banner--warn messages-late" key={thread.thread_id}>
-              <p>
-                <strong>Not answered since {formatTime(thread.deadline_at)}</strong>
-              </p>
-              <p>
-                {thread.from_agent} wrote to {thread.to_agent}:{" "}
-                <a href={projectHref(projectId, "messages", thread.thread_id)}>{thread.subject}</a>. {whoActs(thread, agents)}
-              </p>
-            </div>
-          ))}
+          <LateWarnings projectId={projectId} threads={sections.late} {...(agents ? { agents } : {})} />
           {folded
             .filter((section) => section.rows.length > 0)
             .map((section) => (
