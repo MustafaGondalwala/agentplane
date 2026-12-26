@@ -15,6 +15,7 @@ from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents
 from agentplane.storage.repositories.settings import set_setting
 
 _SPAN = re.compile(r"`(agentplane [^`]+)`")
@@ -183,6 +184,27 @@ def test_every_command_in_both_playbooks_runs_as_printed(
         for command in (c for c in [*worker, *master] if start in c):
             plane.run(command)
             ran.append(command)
+
+    # A worker with nothing left: a master gave it work, long since over.
+    with write_connection(plane.repo / ".agentplane") as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="worker-2",
+            role="coding",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now="2026-01-01T00:00:00+00:00",
+        )
+    over = plane.result(f"agentplane --as {_M} ask --to worker-2 --order --question Look")
+    plane.run(f"agentplane --as {_M} thread close --id {over['thread_id']}")
+    finish = next(c for c in master if " agent finish " in c)
+    plane.run(finish.replace("<agent>", "worker-2"))
+    ran.append(finish)
 
     # The message commands are covered by test_join_commands.
     messages = (" listen", " sync", " reply", " ask", " thread")

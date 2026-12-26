@@ -77,7 +77,7 @@ _DISPLAY: tuple[str, ...] = (
     "active",
 )
 _TRIMMABLE: dict[str, str] = {"rules": "lines", "module": "lines"}
-_INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined"})
+_INACTIVE: frozenset[str] = frozenset({"offline", "stale", "quarantined", "finished"})
 _SELECTORS: tuple[str, ...] = ("module", "role", "task")
 _DEFAULT_BUDGET = 4000
 # Up to this many matching entries keep their summary in a pack.

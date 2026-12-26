@@ -11,10 +11,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.agents import finished_record
 from agentplane.services import bus, talk, tickets
-from agentplane.services.clock import Clock, iso, utc_now
-from agentplane.services.roles import is_moderator
-from agentplane.storage.db import database_file, read_connection
+from agentplane.services.clock import Clock, iso, parse_iso, utc_now
+from agentplane.services.roles import is_moderator, welcome_back
+from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.migrations import NewerDatabaseError, OlderDatabaseError
 from agentplane.storage.repo_paths import require_inside
 from agentplane.storage.repositories import agents as agents_repo
@@ -125,6 +126,7 @@ def run_listener(
     pidfile.parent.mkdir(parents=True, exist_ok=True)
     my_pid = os.getpid()
     pidfile.write_text(f"{my_pid}\n{session_id}\n", encoding="utf-8")
+    _come_back(state_dir, agent_id, clock or utc_now)
 
     try:
         return _wait_for_wake(
@@ -207,6 +209,26 @@ def _is_assigned_task_block(
     return bool(assignee and (assignee == agent_id or assignee in aliases))
 
 
+def _come_back(state_dir: Path, agent_id: str, clk: Clock) -> None:
+    """A new listen brings a finished agent back before it waits."""
+    if not database_file(state_dir).exists():
+        return
+    try:
+        with read_connection(state_dir) as conn:
+            agent = agents_repo.get_agent(conn, agent_id)
+        if agent and finished_record(agent):
+            with write_connection(state_dir) as conn:
+                welcome_back(conn, agent_id, now=iso(clk()))
+    except (NewerDatabaseError, OlderDatabaseError) as exc:
+        log.debug("%s not brought back, the wait reports the database: %s", agent_id, exc)
+
+
+def _finished_since(conn: Any, agent_id: str, since: datetime) -> bool:
+    record = finished_record(agents_repo.get_agent(conn, agent_id) or {})
+    at = parse_iso(str(record.get("at") or "")) if record else None
+    return at is not None and at >= since
+
+
 def _wait_for_wake(
     state_dir: Path,
     agent_id: str,
@@ -217,6 +239,7 @@ def _wait_for_wake(
     session_id: str = "",
 ) -> tuple[int, str]:
     my_pid = os.getpid()
+    began = clk()
     deadline = time.monotonic() + max(0.05, float(timeout_s))
     local_seen_seq = 0
     starters, adopted = _starters()
@@ -249,6 +272,11 @@ def _wait_for_wake(
         if database_file(state_dir).exists():
             try:
                 with read_connection(state_dir) as conn:
+                    if _finished_since(conn, agent_id, began):
+                        return 3, (
+                            f"[LISTEN agent={agent_id}] you are finished: stop here and "
+                            "start no listener"
+                        )
                     aliases = agents_repo.addresses(conn, agent_id)[1:]
                     now = iso(clk())
                     wake_events, local_seen_seq = _poll_wake_events(
