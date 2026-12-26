@@ -1,4 +1,4 @@
-"""The six team skills: files, headings, length, and every command they teach."""
+"""The seven team skills: files, headings, length, and every command they teach."""
 
 from __future__ import annotations
 
@@ -138,3 +138,17 @@ def test_test_and_submit_labels_the_empty_form_and_refuses_it_unchanged() -> Non
     assert "submit-work does not check them." in text
     raw = '{"candidates": [], "none_reason": "<reason>", "used": []}'
     assert validate_report(json.loads(raw)).errors != ()
+
+
+def test_the_steps_that_start_and_hand_in_work_point_to_try_it() -> None:
+    for name in ("start-task", "test-and-submit"):
+        assert "`agentplane skill show try-it`" in skill_text(name), name
+
+
+def test_try_it_is_advice_and_keeps_trials_outside_the_repository() -> None:
+    text = skill_text("try-it")
+
+    assert "nothing is refused because of it" in text
+    assert "1 to 5 checks" in text
+    assert "fails without your change" in text
+    assert "outside the repository" in text
