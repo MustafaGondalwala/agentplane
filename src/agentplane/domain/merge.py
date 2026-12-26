@@ -156,12 +156,14 @@ def _pull(facts: Facts) -> list[str]:
     elif facts.pull_head and facts.pull_head != facts.approved_head:
         found.append(
             f"The head of {name} is not the commit approved at Gate 2. "
-            "The task stays done. The worker must fix it."
+            "The task goes back to its worker. The worker must fix it."
         )
     if facts.remote_head is None:
         found.append(f"The remote head of {name} could not be read.")
     elif facts.approved_head and facts.remote_head != facts.approved_head:
-        found.append(f"The head of {name} moved. The task stays done. The worker must fix it.")
+        found.append(
+            f"The head of {name} moved. The task goes back to its worker. The worker must fix it."
+        )
     return found
 
 

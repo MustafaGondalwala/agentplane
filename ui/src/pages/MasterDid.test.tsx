@@ -91,6 +91,21 @@ describe("Master did", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it("lists a merge with the reviewer and the tester", () => {
+    const home = model({
+      what: "merge",
+      files: 2,
+      reviewed_by: "critic-1",
+      tested_by: "tester-1",
+    });
+    const view = mount(<MasterDid projects={home.projects!} onDone={() => {}} />);
+
+    expect(view.textContent).toContain(
+      "Merged: Fix the count (2 files). Reviewed by critic-1, tested by tester-1.",
+    );
+    expect(button(view, "Send back")).toBeDefined();
+  });
+
   it("says why it could not be sent back, and offers nothing once sent back", async () => {
     const send = async () => {
       throw new Error("this work is already merged");

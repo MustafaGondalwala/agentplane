@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -216,7 +217,9 @@ def test_send_back_returns_a_plan_and_then_a_result(project: Project) -> None:
         master_gate.send_back(project.wf, plan_gate, "again")
 
 
-def test_a_sent_back_result_is_work_again_unless_merged(project: Project) -> None:
+def test_a_sent_back_result_is_work_again_unless_merged(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     task_id = project.plan(["src/app/a.py"])
     master_gate.approve(project.wf, task_id, "boss")
     head = project.hand_in(task_id)
@@ -228,9 +231,31 @@ def test_a_sent_back_result_is_work_again_unless_merged(project: Project) -> Non
 
     _git(project.root, "push", "-q", "origin", f"{head}:main")
     _git(project.root, "fetch", "-q")
-    with pytest.raises(ValueError, match="already merged"):
-        master_gate.send_back(project.wf, gate_id, "late")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "late")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
     assert project.task(task_id)["state"] == "done"
+    _git(project.root, "fetch", "-q", "origin")
+    assert _git(project.root, "rev-parse", "origin/main") == head
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    merge = next(item for item in did if item["what"] == "merge")
+    assert merge["reviewed_by"] == "critic"
+    assert merge["tested_by"] == "tester"
+    assert merge["can_send_back"] is False
 
 
 def test_a_result_not_yet_merged_can_be_sent_back(project: Project) -> None:

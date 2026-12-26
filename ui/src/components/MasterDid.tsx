@@ -38,11 +38,22 @@ export function MasterDid({
       <h2 id="master-did-heading">Master did ({items.length})</h2>
       <ul class="master-did">
         {items.map((item) => (
-          <li key={item.gate_id}>
+          <li key={`${item.gate_id}-${item.what}`}>
             <span>
-              Approved the {item.what}:{" "}
-              <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a> · project {item.project} ·{" "}
-              {item.by} · {formatTime(item.at)}
+              {item.what === "merge" ? (
+                <>
+                  Merged: <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a>
+                  {item.files ? ` (${item.files} ${item.files === 1 ? "file" : "files"})` : ""}.
+                  {item.reviewed_by ? ` Reviewed by ${item.reviewed_by}` : ""}
+                  {item.tested_by ? `, tested by ${item.tested_by}` : ""}.
+                </>
+              ) : (
+                <>
+                  Approved the {item.what}:{" "}
+                  <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a>
+                </>
+              )}{" "}
+              · project {item.project} · {item.by} · {formatTime(item.at)}
               {item.sent_back ? " · sent back" : ""}
             </span>
             {item.can_send_back ? (
@@ -67,7 +78,9 @@ export function MasterDid({
           description={
             asked.what === "plan"
               ? `${asked.title} goes back to planning. Say why.`
-              : `${asked.title} goes back to its worker. Say why.`
+              : asked.what === "merge"
+                ? `A revert pull request will open for ${asked.title}. Main is not rewritten. Say why.`
+                : `${asked.title} goes back to its worker. Say why.`
           }
           confirmLabel="Send back"
           tone="danger"

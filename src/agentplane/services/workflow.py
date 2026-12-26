@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import sqlite3
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from datetime import timedelta
@@ -1195,8 +1196,30 @@ class WorkflowEngine:
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
             pulls = pulls_repo.list_for_task(conn, task_id)
-            if merged or any(p["state"] == "merged" for p in pulls):
-                raise ValueError("this work is already merged: it needs a revert pull request")
+            already_merged = merged or any(p["state"] == "merged" for p in pulls)
+            if already_merged:
+                if gate["gate_type"] != "final_go_ahead":
+                    raise ValueError("this work is already merged: it needs a revert pull request")
+                repo.set_gate_payload(
+                    conn, gate_id, _dumps({**payload, "sent_back": {"at": now, "note": note}})
+                )
+                bus.publish(
+                    conn,
+                    channel="gate",
+                    from_agent=HUMAN,
+                    to_agent=task["assignee"] or master_address(conn),
+                    kind="gate.changes_requested",
+                    summary=f"Merged work of {task_id} sent back: {note or 'no note'}",
+                    now=now,
+                    task_id=task_id,
+                    payload={"gate_id": gate_id, "gate_type": gate["gate_type"], "note": note},
+                )
+                tickets.follow_task(conn, task_id, now=now)
+                return {
+                    "gate": repo.get_gate(conn, gate_id),
+                    "task": repo.get_task(conn, task_id),
+                    "merged": True,
+                }
             if task["state"] == "cancelled":
                 raise ValueError("the task is cancelled")
             if gate["gate_type"] == "plan_approval":
@@ -1233,6 +1256,40 @@ class WorkflowEngine:
             )
             tickets.follow_task(conn, task_id, now=now)
             return {"gate": repo.get_gate(conn, gate_id), "task": repo.get_task(conn, task_id)}
+
+    def reopen_after_merge(
+        self, task_id: str, *, actor: str, reason: str, approved_head: str
+    ) -> None:
+        """Put a done task back to work after a moved head or a trial-merge conflict."""
+        now = self._now()
+        with write_connection(self.state_dir) as conn:
+            task = repo.get_task(conn, task_id)
+            if task is None:
+                raise KeyError(f"unknown task: {task_id}")
+            if task["state"] != "done":
+                return
+            repo.set_task_state(conn, task_id, "in_progress", now=now)
+            for gate in repo.gates_for_task(conn, task_id):
+                if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
+                    continue
+                payload = dict(gate["payload"] or {})
+                payload["reopened"] = {
+                    "at": now,
+                    "reason": reason,
+                    "head_sha": approved_head or payload.get("head_sha") or "",
+                }
+                repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
+            bus.publish(
+                conn,
+                channel="gate",
+                from_agent=actor or HUMAN,
+                to_agent=task["assignee"] or master_address(conn),
+                kind="task.reopened",
+                summary=f"{task_id} goes back to its worker: {reason}",
+                now=now,
+                task_id=task_id,
+                payload={"reason": reason, "head_sha": approved_head},
+            )
 
     def _apply_plan_gate_decision(
         self,
@@ -1710,7 +1767,12 @@ class WorkflowEngine:
                 )
             else:
                 gate_dict, blockers = maybe_open_gate2(
-                    conn, task, requested_by=reviewer, last_review_id=rid, now=now
+                    conn,
+                    task,
+                    requested_by=reviewer,
+                    last_review_id=rid,
+                    now=now,
+                    root=self.state_dir.parent,
                 )
 
             result: dict[str, Any] = {
@@ -2080,6 +2142,7 @@ def maybe_open_gate2(
     requested_by: str,
     last_review_id: str | None,
     now: str,
+    root: Path | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """Open Gate 2 when both reviews passed and no PR blocker remains."""
     task_id = str(task["task_id"])
@@ -2090,27 +2153,54 @@ def maybe_open_gate2(
     blockers = gate2_blockers(pulls_repo.list_for_task(conn, task_id), ci_required=require_ci)
     if blockers:
         return None, blockers
-    if any(
-        g["gate_type"] == "final_go_ahead" and g["status"] == "pending"
-        for g in repo.gates_for_task(conn, task_id)
+    gates = repo.gates_for_task(conn, task_id)
+    if any(g["gate_type"] == "final_go_ahead" and g["status"] == "pending" for g in gates):
+        return None, []
+    previous = _reopened_approval(gates)
+    current_head = _current_pull_head(conn, task_id)
+    old_head = str((previous or {}).get("head_sha") or "")
+    root = root or _repo_root(conn)
+    if (
+        previous
+        and old_head
+        and current_head
+        and root is not None
+        and _same_tree(root, old_head, current_head)
     ):
+        repo.set_task_state_and_lease(
+            conn, task_id, state="done", lease_owner=None, lease_expires_at=None, now=now
+        )
+        bus.publish(
+            conn,
+            channel="gate",
+            from_agent=requested_by,
+            to_agent="all",
+            kind="task.done",
+            summary=f"Gate 2 still stands for {task_id}: the content did not change",
+            now=now,
+            task_id=task_id,
+            payload={"head_sha": current_head, "since_head": old_head},
+        )
         return None, []
     master = master_address(conn)
     repo.set_task_state(conn, task_id, "final_gate", now=now)
     gid = new_id("gate")
+    payload: dict[str, Any] = {
+        "code_review": "pass",
+        "qa_test": "pass",
+        "last_review_id": last_review_id,
+    }
+    if previous and old_head:
+        payload["since_head"] = old_head
+        if root is not None and current_head:
+            payload["difference"] = _diff_files(root, old_head, current_head)
     repo.insert_gate(
         conn,
         gate_id=gid,
         task_id=task_id,
         gate_type="final_go_ahead",
         requested_by=requested_by,
-        payload_json=_dumps(
-            {
-                "code_review": "pass",
-                "qa_test": "pass",
-                "last_review_id": last_review_id,
-            }
-        ),
+        payload_json=_dumps(payload),
         now=now,
     )
     gate_dict = repo.get_gate(conn, gid)
@@ -2126,3 +2216,64 @@ def maybe_open_gate2(
         payload={"gate_id": gid, "gate_type": "final_go_ahead"},
     )
     return gate_dict, []
+
+
+def _repo_root(conn: sqlite3.Connection) -> Path | None:
+    """The project folder that holds this database, when it can be read."""
+    row = conn.execute("PRAGMA database_list").fetchone()
+    path = Path(str(row["file"])) if row and row["file"] else None
+    if path is None or not path.is_file():
+        return None
+    return path.parent.parent
+
+
+def _reopened_approval(gates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The reopen record on the last approved Gate 2, when that approval was sent back to work."""
+    approved = [
+        gate
+        for gate in gates
+        if gate["gate_type"] == "final_go_ahead" and gate["status"] == "approved"
+    ]
+    if not approved:
+        return None
+    reopened = (approved[-1].get("payload") or {}).get("reopened")
+    return reopened if isinstance(reopened, dict) else None
+
+
+def _current_pull_head(conn: sqlite3.Connection, task_id: str) -> str:
+    heads = [
+        str(pull.get("head_sha") or "")
+        for pull in pulls_repo.list_for_task(conn, task_id)
+        if pull["state"] != "closed" and pull.get("head_sha")
+    ]
+    return heads[0] if len(heads) == 1 else ""
+
+
+def _same_tree(root: Path, old: str, new: str) -> bool:
+    try:
+        return _git_out(root, "rev-parse", f"{old}^{{tree}}") == _git_out(
+            root, "rev-parse", f"{new}^{{tree}}"
+        )
+    except ValueError:
+        return False
+
+
+def _diff_files(root: Path, old: str, new: str) -> list[str]:
+    try:
+        text = _git_out(root, "diff", "--name-only", old, new)
+    except ValueError:
+        return []
+    return [line for line in text.splitlines() if line]
+
+
+def _git_out(root: Path, *args: str) -> str:
+    proc = subprocess.run(  # noqa: S603
+        ["git", "-C", str(root), "-c", "core.fsmonitor=false", *args],  # noqa: S607
+        check=False,
+        capture_output=True,
+        timeout=120,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise ValueError((proc.stderr or proc.stdout).strip() or "git failed")
+    return (proc.stdout or "").strip()

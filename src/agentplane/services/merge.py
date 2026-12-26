@@ -7,6 +7,7 @@ merged only after the approved head is in origin's main.
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import os
 import shlex
@@ -25,11 +26,14 @@ from typing import Any, Final
 from agentplane.domain.merge import Facts, refusals
 from agentplane.domain.pulls import ci_is_required
 from agentplane.domain.talk import HUMAN
+from agentplane.services import bus
 from agentplane.services import work_size as sizes
+from agentplane.services.clock import iso, utc_now
 from agentplane.services.pulls import PullService
-from agentplane.services.roles import is_moderator
+from agentplane.services.roles import is_moderator, switch_permission_off
 from agentplane.services.talk import Talk
-from agentplane.storage.db import read_connection
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings
@@ -70,6 +74,7 @@ class MergeService:
         found = refusals(facts)
         if found:
             self._maybe_order(task_id, actor, facts, found)
+            self._maybe_reopen(task_id, actor, facts, found)
             raise ValueError(" ".join(found))
         with self._lock():
             previous = _catch_stop_signals()
@@ -84,6 +89,7 @@ class MergeService:
                 found = refusals(facts)
                 if found:
                     self._maybe_order(task_id, actor, facts, found)
+                    self._maybe_reopen(task_id, actor, facts, found)
                     raise ValueError(" ".join(found))
                 return self._run(task_id, actor, root, facts)
             finally:
@@ -142,6 +148,8 @@ class MergeService:
         if caller:
             raise ValueError(" ".join(caller))
         PullService(self.state_dir).mark_merged(task_id, int(facts.pull_number), by=actor)
+        self._record_merge(task_id, actor)
+        self._check_main(task_id, actor, root, facts)
         return "merged"
 
     def _facts(
@@ -233,15 +241,19 @@ class MergeService:
         _git(root, "fetch", "-q", "origin")
         if _already_in_main(root, head, number):
             PullService(self.state_dir).mark_merged(task_id, number, by=actor)
+            self._record_merge(task_id, actor)
+            self._check_main(task_id, actor, root, facts)
             return "merged"
         remote_head = _remote_head(root, number)
         if remote_head is None:
             raise ValueError(f"The remote head of pull request #{number} could not be read.")
         if remote_head != head:
-            self._order_fix(task_id, actor, f"The head of pull request #{number} moved. Fix it.")
+            reason = f"The head of pull request #{number} moved. Fix it."
+            self._reopen(task_id, actor, head, reason)
+            self._order_fix(task_id, actor, reason)
             raise ValueError(
-                f"The head of pull request #{number} moved. The task stays done. "
-                "The worker must fix it."
+                f"The head of pull request #{number} moved. "
+                "The task goes back to its worker. The worker must fix it."
             )
         tested_main = _git(root, "rev-parse", "origin/main")
         trial = Path(tempfile.mkdtemp(prefix="agentplane-merge-"))
@@ -253,14 +265,12 @@ class MergeService:
             _git(trial, "checkout", "-q", "--detach", tested_main)
             trial_result = _trial_merge(trial, head)
             if trial_result == "conflict":
-                self._order_fix(
-                    task_id,
-                    actor,
-                    f"The trial merge of pull request #{number} conflicted. Fix it.",
-                )
+                reason = f"The trial merge of pull request #{number} conflicted. Fix it."
+                self._reopen(task_id, actor, head, reason)
+                self._order_fix(task_id, actor, reason)
                 raise ValueError(
                     f"The trial merge of pull request #{number} conflicted. "
-                    "The task stays done. The worker must fix it."
+                    "The task goes back to its worker. The worker must fix it."
                 )
             if trial_result != "ok":
                 raise ValueError(
@@ -297,6 +307,8 @@ class MergeService:
         if not _already_in_main(root, head, number):
             raise ValueError("The approved head is not in main after the merge.")
         PullService(self.state_dir).mark_merged(task_id, number, by=actor)
+        self._record_merge(task_id, actor)
+        self._check_main(task_id, actor, root, facts)
         return "merged"
 
     def _maybe_order(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
@@ -304,13 +316,143 @@ class MergeService:
         if "moved" in text or "not the commit approved" in text:
             self._order_fix(task_id, actor, text)
 
-    def _order_fix(self, task_id: str, actor: str, body: str) -> None:
+    def _maybe_reopen(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
+        text = " ".join(found)
+        if "moved" in text or "not the commit approved" in text:
+            self._reopen(task_id, actor, str(facts.approved_head or ""), text)
+
+    def _reopen(self, task_id: str, actor: str, approved_head: str, reason: str) -> None:
+        WorkflowEngine(self.state_dir).reopen_after_merge(
+            task_id, actor=actor, reason=reason, approved_head=approved_head
+        )
+
+    def _record_merge(self, task_id: str, actor: str) -> None:
+        now = _now()
+        with write_connection(self.state_dir) as conn:
+            for gate in tasks_repo.gates_for_task(conn, task_id):
+                if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
+                    continue
+                payload = dict(gate["payload"] or {})
+                payload["merged"] = {"at": now, "by": actor}
+                tasks_repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
+
+    def _check_main(self, task_id: str, actor: str, root: Path, facts: Facts) -> None:
+        command = str(facts.merge_check or "")
+        trial = Path(tempfile.mkdtemp(prefix="agentplane-main-"))
+        try:
+            _git(root, "fetch", "-q", "origin")
+            _git(root, "clone", "-q", str(root / ".git"), str(trial))
+            _git(trial, "remote", "set-url", "origin", _origin_url(root))
+            _git(trial, "fetch", "-q", "origin")
+            _git(trial, "checkout", "-q", "--detach", "origin/main")
+            try:
+                _run_check(trial, command, on_main=True)
+            except ValueError as exc:
+                self._on_main_failed(task_id, actor, facts, str(exc))
+                raise ValueError(
+                    "Main failed its check after the merge. A worker will open a revert "
+                    "pull request, and the master's permission is off."
+                ) from exc
+        finally:
+            shutil.rmtree(trial, ignore_errors=True)
+
+    def _on_main_failed(self, task_id: str, actor: str, facts: Facts, detail: str) -> None:
+        number = int(facts.pull_number or 0)
+        sentence = (
+            "Main failed its check after the merge. A worker will open a revert "
+            "pull request, and the master's permission is off."
+        )
+        self._order_fix(
+            task_id,
+            actor,
+            f"Open a revert pull request for pull request #{number}. Do not rewrite main. {detail}",
+            reopen=False,
+        )
+        self._tell_human(actor, sentence)
+        now = _now()
+        with write_connection(self.state_dir) as conn:
+            switch_permission_off(conn, by=actor or HUMAN, now=now)
+
+    def _tell_human(self, actor: str, sentence: str) -> None:
+        now = _now()
+        with write_connection(self.state_dir) as conn:
+            bus.publish(
+                conn,
+                channel="alert",
+                from_agent=actor or HUMAN,
+                to_agent=HUMAN,
+                kind="merge.main_failed",
+                summary=sentence,
+                now=now,
+            )
+
+    def open_revert(
+        self, task_id: str, actor: str, *, folder: Path | None = None
+    ) -> dict[str, Any]:
+        """Open a revert pull request for merged work. Main is not rewritten."""
+        root = self._root(folder)
+        with read_connection(self.state_dir) as conn:
+            task = tasks_repo.get_task(conn, task_id) or {}
+            pulls = [
+                row for row in pulls_repo.list_for_task(conn, task_id) if row["state"] == "merged"
+            ]
+        if not pulls:
+            raise ValueError("This task has no merged pull request to revert.")
+        number = int(pulls[0]["number"])
+        head = str(pulls[0]["head_sha"] or "")
+        title = str(task.get("title") or task_id)
+        _git(root, "fetch", "-q", "origin")
+        branch = f"revert-{task_id}-{number}"
+        work = Path(tempfile.mkdtemp(prefix="agentplane-revert-"))
+        try:
+            _git(root, "clone", "-q", str(root / ".git"), str(work))
+            _git(work, "remote", "set-url", "origin", _origin_url(root))
+            _git(work, "fetch", "-q", "origin")
+            _git(work, "checkout", "-q", "-B", branch, "origin/main")
+            parents = _git(work, "rev-list", "--parents", "-n", "1", "HEAD").split()
+            revert = ["revert", "--no-edit", "--no-commit"]
+            if len(parents) == 3:
+                revert.extend(["-m", "1", "HEAD"])
+            elif head:
+                revert.append(head)
+            else:
+                revert.append("HEAD")
+            _git(
+                work,
+                "-c",
+                "user.name=merge",
+                "-c",
+                "user.email=merge@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                *revert,
+            )
+            _git(
+                work,
+                "-c",
+                "user.name=merge",
+                "-c",
+                "user.email=merge@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                f"Revert {title}",
+            )
+            _git(work, "push", "-q", "-u", "origin", branch)
+            url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return {"branch": branch, "url": url, "number": number, "by": actor}
+
+    def _order_fix(self, task_id: str, actor: str, body: str, *, reopen: bool = True) -> None:
         with read_connection(self.state_dir) as conn:
             task = tasks_repo.get_task(conn, task_id) or {}
         worker = str(task.get("assignee") or "")
         if not worker or worker == actor:
             return
-        text = body if "The task stays done." in body else f"{body} The task stays done."
+        extra = " The task goes back to its worker." if reopen else ""
+        text = body if extra.strip() in body or not extra else f"{body}{extra}"
         with read_connection(self.state_dir) as conn:
             for thread in talk_repo.list_threads(
                 conn, agent_id=worker, status="open", kind="order", limit=200
@@ -516,7 +658,7 @@ def _trial_merge(trial: Path, head: str) -> str:
 _ACTIVE_CHECK: subprocess.Popen[bytes] | None = None
 
 
-def _run_check(trial: Path, command: str) -> None:
+def _run_check(trial: Path, command: str, *, on_main: bool = False) -> None:
     global _ACTIVE_CHECK
     try:
         args = shlex.split(command)
@@ -554,7 +696,12 @@ def _run_check(trial: Path, command: str) -> None:
     if proc.returncode != 0:
         why = _short_output(stdout, stderr)
         extra = f" {why}" if why else ""
-        raise ValueError(f"The combined check on main plus the change failed.{extra}")
+        where = (
+            "The check on main failed."
+            if on_main
+            else "The combined check on main plus the change failed."
+        )
+        raise ValueError(f"{where}{extra}")
 
 
 def _stop_active_check() -> None:
@@ -649,6 +796,47 @@ def _trial_changes_nothing(root: Path, head: str) -> bool:
         return False
     tree = written.splitlines()[0] if written else ""
     return bool(tree) and tree == main_tree
+
+
+def _now() -> str:
+    return iso(utc_now())
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _gh_create(root: Path, branch: str, title: str, body: str) -> str:
+    gh = shutil.which("gh")
+    if not gh:
+        raise ValueError("The revert pull request could not be opened: gh is not installed.")
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                gh,
+                "pr",
+                "create",
+                "--base",
+                _MAIN,
+                "--head",
+                branch,
+                "--title",
+                title,
+                "--body",
+                body,
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("The revert pull request could not be opened: gh timed out.") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise ValueError(f"The revert pull request could not be opened. {detail}".strip())
+    return (proc.stdout or "").strip()
 
 
 def _commit_in_main(root: Path, commit: str) -> bool:

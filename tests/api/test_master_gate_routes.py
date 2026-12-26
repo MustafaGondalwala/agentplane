@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
-from tests.services.test_master_gate import NOW, Project
+from tests.services.test_master_gate import NOW, Project, _git
 
 from agentplane.api.errors import ForbiddenError
 from agentplane.api.routes import ApiRouter
@@ -58,6 +59,38 @@ def test_home_names_the_reason_and_lists_what_the_master_did(
     found = next(p for p in home["projects"] if p["id"] == "demo")
     assert [(item["task_id"], item["what"]) for item in found["master_did"]] == [(small, "plan")]
     assert big != small
+
+
+def test_send_back_on_merged_work_opens_a_revert(
+    demo: tuple[Project, ApiRouter], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, router = demo
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    path = f"/v1/projects/demo/gates/{gate_id}/actions/send-back"
+    done = router.handle("POST", path, body={"note": "undo"}, auth="session")
+    assert done.status == 200
+    assert done.body["revert"]["url"] == "https://example.test/pull/2"
+    assert project.task(task_id)["state"] == "done"
 
 
 def test_home_says_nothing_about_the_master_with_the_permission_off(
