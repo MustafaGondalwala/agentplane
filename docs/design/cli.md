@@ -115,6 +115,8 @@ Subcommand names for `task` follow F26's rename; the mapping is in the storage s
 | 2 | Timeout with no wake (`--timeout`, default 7200 s), or a process above the listener is gone |
 | 3 | Superseded: a newer listener for the same agent took over; or the agent was finished while it listened. Start no other |
 
+A verify or decide item wakes `listen` once. The wake names each inbox item. The same item does not wake the next `listen` until that ticket or concern changes. `sync` still lists those items each time. Shown marks live on the agent, so a restarted chat does not see the same item again.
+
 Restarting the listener after every wake is part of the chat's loop (K4, F16). A listener that is down is visible to the monitor as `offline` (ADR-0004).
 
 At start the listener notes every process above it, up to but not including pid 1, and exits 2 when one of
