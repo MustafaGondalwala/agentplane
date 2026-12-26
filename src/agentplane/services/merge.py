@@ -7,6 +7,7 @@ merged only after the approved head is in origin's main.
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import os
 import shlex
@@ -25,11 +26,14 @@ from typing import Any, Final
 from agentplane.domain.merge import Facts, refusals
 from agentplane.domain.pulls import ci_is_required
 from agentplane.domain.talk import HUMAN
+from agentplane.services import bus
 from agentplane.services import work_size as sizes
+from agentplane.services.clock import iso, utc_now
 from agentplane.services.pulls import PullService
-from agentplane.services.roles import is_moderator
+from agentplane.services.roles import is_moderator, switch_permission_off
 from agentplane.services.talk import Talk
-from agentplane.storage.db import read_connection
+from agentplane.services.workflow import WorkflowEngine
+from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings
@@ -69,7 +73,7 @@ class MergeService:
             return landed
         found = refusals(facts)
         if found:
-            self._maybe_order(task_id, actor, facts, found)
+            self._after_refusal(task_id, actor, facts, found)
             raise ValueError(" ".join(found))
         with self._lock():
             previous = _catch_stop_signals()
@@ -83,7 +87,7 @@ class MergeService:
                     return landed
                 found = refusals(facts)
                 if found:
-                    self._maybe_order(task_id, actor, facts, found)
+                    self._after_refusal(task_id, actor, facts, found)
                     raise ValueError(" ".join(found))
                 return self._run(task_id, actor, root, facts)
             finally:
@@ -142,6 +146,8 @@ class MergeService:
         if caller:
             raise ValueError(" ".join(caller))
         PullService(self.state_dir).mark_merged(task_id, int(facts.pull_number), by=actor)
+        self._record_merge(task_id, actor, root, facts)
+        self._check_main(task_id, actor, root, facts)
         return "merged"
 
     def _facts(
@@ -233,15 +239,19 @@ class MergeService:
         _git(root, "fetch", "-q", "origin")
         if _already_in_main(root, head, number):
             PullService(self.state_dir).mark_merged(task_id, number, by=actor)
+            self._record_merge(task_id, actor, root, facts)
+            self._check_main(task_id, actor, root, facts)
             return "merged"
         remote_head = _remote_head(root, number)
         if remote_head is None:
             raise ValueError(f"The remote head of pull request #{number} could not be read.")
         if remote_head != head:
-            self._order_fix(task_id, actor, f"The head of pull request #{number} moved. Fix it.")
+            reason = f"The head of pull request #{number} moved. Fix it."
+            self._reopen(task_id, actor, head, reason)
+            self._order_fix(task_id, actor, reason)
             raise ValueError(
-                f"The head of pull request #{number} moved. The task stays done. "
-                "The worker must fix it."
+                f"The head of pull request #{number} moved. "
+                "The task goes back to its worker. The worker must fix it."
             )
         tested_main = _git(root, "rev-parse", "origin/main")
         trial = Path(tempfile.mkdtemp(prefix="agentplane-merge-"))
@@ -253,14 +263,12 @@ class MergeService:
             _git(trial, "checkout", "-q", "--detach", tested_main)
             trial_result = _trial_merge(trial, head)
             if trial_result == "conflict":
-                self._order_fix(
-                    task_id,
-                    actor,
-                    f"The trial merge of pull request #{number} conflicted. Fix it.",
-                )
+                reason = f"The trial merge of pull request #{number} conflicted. Fix it."
+                self._reopen(task_id, actor, head, reason)
+                self._order_fix(task_id, actor, reason)
                 raise ValueError(
                     f"The trial merge of pull request #{number} conflicted. "
-                    "The task stays done. The worker must fix it."
+                    "The task goes back to its worker. The worker must fix it."
                 )
             if trial_result != "ok":
                 raise ValueError(
@@ -297,20 +305,237 @@ class MergeService:
         if not _already_in_main(root, head, number):
             raise ValueError("The approved head is not in main after the merge.")
         PullService(self.state_dir).mark_merged(task_id, number, by=actor)
+        self._record_merge(task_id, actor, root, facts, commit=merge_commit)
+        self._check_main(task_id, actor, root, facts)
         return "merged"
+
+    def _after_refusal(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
+        if not _caller_may_merge(facts):
+            return
+        self._maybe_order(task_id, actor, facts, found)
+        self._maybe_reopen(task_id, actor, facts, found)
 
     def _maybe_order(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
         text = " ".join(found)
         if "moved" in text or "not the commit approved" in text:
             self._order_fix(task_id, actor, text)
 
-    def _order_fix(self, task_id: str, actor: str, body: str) -> None:
+    def _maybe_reopen(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
+        text = " ".join(found)
+        if "moved" in text or "not the commit approved" in text:
+            self._reopen(task_id, actor, str(facts.approved_head or ""), text)
+
+    def _reopen(self, task_id: str, actor: str, approved_head: str, reason: str) -> None:
+        WorkflowEngine(self.state_dir).reopen_after_merge(
+            task_id, actor=actor, reason=reason, approved_head=approved_head
+        )
+
+    def _record_merge(
+        self,
+        task_id: str,
+        actor: str,
+        root: Path,
+        facts: Facts,
+        *,
+        commit: str | None = None,
+    ) -> None:
+        now = _now()
+        head = str(facts.approved_head or facts.pull_head or "")
+        number = int(facts.pull_number or 0)
+        commit = commit or _commit_to_revert(root, head, number, recorded=None)
+        with write_connection(self.state_dir) as conn:
+            for gate in tasks_repo.gates_for_task(conn, task_id):
+                if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
+                    continue
+                payload = dict(gate["payload"] or {})
+                payload["merged"] = {"at": now, "by": actor, "commit": commit or "", "head": head}
+                tasks_repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
+
+    def _check_main(self, task_id: str, actor: str, root: Path, facts: Facts) -> None:
+        command = str(facts.merge_check or "")
+        trial = Path(tempfile.mkdtemp(prefix="agentplane-main-"))
+        try:
+            _git(root, "fetch", "-q", "origin")
+            _git(root, "clone", "-q", str(root / ".git"), str(trial))
+            _git(trial, "remote", "set-url", "origin", _origin_url(root))
+            _git(trial, "fetch", "-q", "origin")
+            _git(trial, "checkout", "-q", "--detach", "origin/main")
+            try:
+                _run_check(trial, command, on_main=True)
+            except ValueError as exc:
+                self._on_main_failed(task_id, actor, facts, str(exc))
+                raise ValueError(
+                    "Main failed its check after the merge. A worker will open a revert "
+                    "pull request, and the master's permission is off."
+                ) from exc
+        finally:
+            shutil.rmtree(trial, ignore_errors=True)
+
+    def _on_main_failed(self, task_id: str, actor: str, facts: Facts, detail: str) -> None:
+        number = int(facts.pull_number or 0)
+        sentence = (
+            "Main failed its check after the merge. A worker will open a revert "
+            "pull request, and the master's permission is off."
+        )
+        self._order_fix(
+            task_id,
+            actor,
+            f"Open a revert pull request for pull request #{number}. Do not rewrite main. {detail}",
+            reopen=False,
+        )
+        self._tell_human(actor, sentence)
+        now = _now()
+        with write_connection(self.state_dir) as conn:
+            switch_permission_off(conn, by=actor or HUMAN, now=now)
+            for gate in tasks_repo.gates_for_task(conn, task_id):
+                if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
+                    continue
+                payload = dict(gate["payload"] or {})
+                payload["revert_ordered"] = True
+                tasks_repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
+
+    def _tell_human(self, actor: str, sentence: str) -> None:
+        now = _now()
+        with write_connection(self.state_dir) as conn:
+            bus.publish(
+                conn,
+                channel="alert",
+                from_agent=actor or HUMAN,
+                to_agent=HUMAN,
+                kind="merge.main_failed",
+                summary=sentence,
+                now=now,
+            )
+
+    def merge_status(self, task_id: str, *, folder: Path | None = None) -> str:
+        """``merged``, ``open``, or ``unknown`` after a fetch and a host check."""
+        root = self._root(folder)
+        try:
+            _git(root, "fetch", "-q", "origin")
+        except ValueError:
+            return "unknown"
+        with read_connection(self.state_dir) as conn:
+            linked = [
+                row
+                for row in pulls_repo.list_for_task(conn, task_id)
+                if row["state"] not in ("closed",)
+            ]
+            approved = {
+                int(row["number"]): _approved_head(conn, task_id, int(row["number"])) or ""
+                for row in linked
+                if row.get("number") is not None
+            }
+        unknown = False
+        for row in linked:
+            number = int(row["number"]) if row.get("number") is not None else None
+            landed = _pull_landed_or_unknown(root, row, approved.get(number or 0, ""))
+            if landed == "merged":
+                return "merged"
+            if landed == "unknown":
+                unknown = True
+        return "unknown" if unknown else "open"
+
+    def open_revert(
+        self, task_id: str, actor: str, *, folder: Path | None = None
+    ) -> dict[str, Any]:
+        """Open a revert pull request for merged work. Main is not rewritten."""
+        root = self._root(folder)
+        with read_connection(self.state_dir) as conn:
+            task = tasks_repo.get_task(conn, task_id) or {}
+            linked = [
+                row
+                for row in pulls_repo.list_for_task(conn, task_id)
+                if row["state"] not in ("closed",)
+            ]
+            approved = {
+                int(row["number"]): _approved_head(conn, task_id, int(row["number"])) or ""
+                for row in linked
+                if row.get("number") is not None
+            }
+        _git(root, "fetch", "-q", "origin")
+        pulls = [
+            row
+            for row in linked
+            if _pull_landed(
+                root,
+                row,
+                approved.get(int(row["number"]), "") if row.get("number") is not None else "",
+            )
+        ]
+        if not pulls:
+            raise ValueError("This task has no merged pull request to revert.")
+        number = int(pulls[0]["number"])
+        approved_head = approved.get(number, "")
+        head = approved_head or str(pulls[0]["head_sha"] or "")
+        title = str(task.get("title") or task_id)
+        recorded = _recorded_merge_commit(self.state_dir, task_id)
+        target = _commit_to_revert(root, head, number, recorded=recorded)
+        if not target:
+            raise ValueError(
+                "The merge commit of this task could not be found with certainty. "
+                "Nothing was reverted."
+            )
+        name, email = _repo_identity(root)
+        branch = f"revert-{task_id}-{number}"
+        work = Path(tempfile.mkdtemp(prefix="agentplane-revert-"))
+        try:
+            _git(root, "clone", "-q", str(root / ".git"), str(work))
+            _git(work, "remote", "set-url", "origin", _origin_url(root))
+            _git(work, "fetch", "-q", "origin")
+            remote_branch = _git(work, "ls-remote", "--heads", "origin", branch, allow=(1,))
+            if remote_branch:
+                opened = _try_gh_create(
+                    work, branch, f"Revert {title}", f"Revert pull request #{number}."
+                )
+                if opened:
+                    return {
+                        "branch": branch,
+                        "url": opened,
+                        "number": number,
+                        "by": actor,
+                        "commit": target,
+                    }
+            _git(work, "checkout", "-q", "-B", branch, "origin/main")
+            targets = _revert_targets(work, target, head, number)
+            if not targets:
+                raise ValueError(
+                    "The merge commit of this task could not be found with certainty. "
+                    "Nothing was reverted."
+                )
+            for commit in targets:
+                _revert_commit(work, commit, name, email)
+            _git(
+                work,
+                "-c",
+                f"user.name={name}",
+                "-c",
+                f"user.email={email}",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                f"Revert {title}",
+            )
+            push = ["push", "-q", "-u", "origin", branch]
+            if remote_branch:
+                push = ["push", "-q", "--force-with-lease", "-u", "origin", branch]
+            _git(work, *push)
+            try:
+                url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
+            except ValueError as exc:
+                raise ValueError(f"{exc} Pushed branch: {branch}") from exc
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return {"branch": branch, "url": url, "number": number, "by": actor, "commit": target}
+
+    def _order_fix(self, task_id: str, actor: str, body: str, *, reopen: bool = True) -> None:
         with read_connection(self.state_dir) as conn:
             task = tasks_repo.get_task(conn, task_id) or {}
         worker = str(task.get("assignee") or "")
         if not worker or worker == actor:
             return
-        text = body if "The task stays done." in body else f"{body} The task stays done."
+        extra = " The task goes back to its worker." if reopen else ""
+        text = body if extra.strip() in body or not extra else f"{body}{extra}"
         with read_connection(self.state_dir) as conn:
             for thread in talk_repo.list_threads(
                 conn, agent_id=worker, status="open", kind="order", limit=200
@@ -516,7 +741,7 @@ def _trial_merge(trial: Path, head: str) -> str:
 _ACTIVE_CHECK: subprocess.Popen[bytes] | None = None
 
 
-def _run_check(trial: Path, command: str) -> None:
+def _run_check(trial: Path, command: str, *, on_main: bool = False) -> None:
     global _ACTIVE_CHECK
     try:
         args = shlex.split(command)
@@ -554,7 +779,12 @@ def _run_check(trial: Path, command: str) -> None:
     if proc.returncode != 0:
         why = _short_output(stdout, stderr)
         extra = f" {why}" if why else ""
-        raise ValueError(f"The combined check on main plus the change failed.{extra}")
+        where = (
+            "The check on main failed."
+            if on_main
+            else "The combined check on main plus the change failed."
+        )
+        raise ValueError(f"{where}{extra}")
 
 
 def _stop_active_check() -> None:
@@ -619,26 +849,63 @@ def _push_main(trial: Path, merge_commit: str) -> str:
     return "ok" if proc.returncode == 0 else "refused"
 
 
+def _caller_may_merge(facts: Facts) -> bool:
+    if facts.caller_is_human:
+        return True
+    return bool(facts.caller_is_master) and facts.permission == "approve_and_merge"
+
+
+def _pull_landed(root: Path, row: dict[str, Any], approved: str = "") -> bool:
+    return _pull_landed_or_unknown(root, row, approved) == "merged"
+
+
+def _pull_landed_or_unknown(root: Path, row: dict[str, Any], approved: str = "") -> str:
+    if row["state"] == "merged":
+        return "merged"
+    head = str(row.get("head_sha") or "")
+    number = int(row["number"]) if row.get("number") is not None else None
+    if number is not None and _host_merge_answer(root, number) == "merged":
+        return "merged"
+    if (approved and _head_in_main(root, approved)) or (head and _head_in_main(root, head)):
+        return "merged"
+    if number is not None:
+        host = _host_merge_answer(root, number)
+        if host == "open":
+            return "open"
+        return "unknown"
+    return "open"
+
+
+def _host_merge_answer(root: Path, number: int) -> str:
+    state = _gh_field(root, number, "state")
+    if state is None:
+        return "unknown"
+    if state != "MERGED":
+        return "open"
+    base = _gh_field(root, number, "baseRefName")
+    if base is None:
+        return "unknown"
+    if base != _MAIN:
+        return "open"
+    return "merged"
+
+
 def _head_in_main(root: Path, head: str) -> bool:
     return _commit_in_main(root, head)
 
 
 def _already_in_main(root: Path, head: str, number: int | None) -> bool:
-    if _head_in_main(root, head):
+    if head and _head_in_main(root, head):
         return True
-    if number is not None and _host_merged(root, number, head):
-        return True
+    if number is None:
+        return False
+    host = _host_merge_answer(root, number)
+    if host == "merged":
+        remote = _remote_head(root, number)
+        return remote is None or remote == head
+    if host == "open":
+        return False
     return _trial_changes_nothing(root, head)
-
-
-def _host_merged(root: Path, number: int, head: str) -> bool:
-    state = _gh_field(root, number, "state")
-    if state != "MERGED":
-        return False
-    if _gh_field(root, number, "baseRefName") != _MAIN:
-        return False
-    remote = _gh_field(root, number, "headRefOid")
-    return remote is None or remote == head
 
 
 def _trial_changes_nothing(root: Path, head: str) -> bool:
@@ -649,6 +916,314 @@ def _trial_changes_nothing(root: Path, head: str) -> bool:
         return False
     tree = written.splitlines()[0] if written else ""
     return bool(tree) and tree == main_tree
+
+
+def _now() -> str:
+    return iso(utc_now())
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _recorded_merge_commit(state_dir: Path, task_id: str) -> str | None:
+    with read_connection(state_dir) as conn:
+        for gate in tasks_repo.gates_for_task(conn, task_id):
+            payload = gate.get("payload") or {}
+            merged = payload.get("merged")
+            if isinstance(merged, dict) and merged.get("commit"):
+                return str(merged["commit"])
+    return None
+
+
+def _commit_to_revert(root: Path, head: str, number: int, *, recorded: str | None) -> str | None:
+    """The commit on main that brought this task in, or None when that is not sure."""
+    try:
+        _git(root, "fetch", "-q", "origin")
+    except ValueError:
+        return None
+    if recorded and _commit_in_main(root, recorded):
+        return recorded
+    found: list[str] = []
+    if head:
+        log = _git(root, "log", "origin/main", "--merges", "--format=%H %P", allow=(1,))
+        for line in log.splitlines():
+            parts = line.split()
+            if head in parts[2:]:
+                found.append(parts[0])
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            return None
+    host = _gh_merge_commit(root, number) if number else None
+    if host and _commit_in_main(root, host):
+        return host
+    squash = _squash_commit(root, head) if head else None
+    if squash:
+        return squash
+    if head and _commit_in_main(root, head):
+        return head
+    return None
+
+
+def _gh_merge_commit(root: Path, number: int) -> str | None:
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                gh,
+                "pr",
+                "view",
+                str(number),
+                "--json",
+                "mergeCommit",
+                "--jq",
+                ".mergeCommit.oid",
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    value = (proc.stdout or "").strip()
+    if proc.returncode == 0 and value and value != "null":
+        return value
+    return None
+
+
+def _repo_identity(root: Path) -> tuple[str, str]:
+    name = _git(root, "config", "--get", "user.name", allow=(1,))
+    email = _git(root, "config", "--get", "user.email", allow=(1,))
+    if not name or not email:
+        raise ValueError("The revert commit needs the repository git user name and email.")
+    return name, email
+
+
+def _squash_commit(root: Path, head: str) -> str | None:
+    """The unique first-parent commit on main whose tree is main-before plus ``head``."""
+    try:
+        lines = _git(root, "log", "origin/main", "--first-parent", "--format=%H %T %P").splitlines()
+    except ValueError:
+        return None
+    found: list[str] = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        commit, tree, parent = parts[0], parts[1], parts[2]
+        merged_tree = _merge_tree(root, parent, head)
+        if merged_tree and merged_tree == tree:
+            found.append(commit)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _revert_targets(work: Path, target: str, head: str, number: int) -> list[str]:
+    """The commits to revert, newest first. A merge commit is one target."""
+    parents = _git(work, "rev-list", "--parents", "-n", "1", target).split()
+    if len(parents) == 3:
+        return [target]
+    listed = _gh_pr_commits(work, number) if number else []
+    on_main = [commit for commit in listed if _commit_in_main(work, commit)]
+    if listed and len(on_main) == len(listed):
+        return list(reversed(on_main)) if len(on_main) > 1 else [target]
+    if listed and not on_main:
+        replayed = _replayed_commits(work, target, listed)
+        if replayed:
+            return replayed
+        if _is_squash_of(work, target, listed):
+            return [target]
+        return []
+    if listed:
+        return []
+    return [target]
+
+
+def _replayed_commits(work: Path, tip: str, listed: list[str]) -> list[str]:
+    """The rebase of ``listed`` ending at ``tip``, newest first, or empty when unsure."""
+    found: list[str] = []
+    current = tip
+    for original in reversed(listed):
+        if not current or not _commit_in_main(work, current):
+            return []
+        parents = _git(work, "rev-list", "--parents", "-n", "1", current).split()
+        if len(parents) != 2:
+            return []
+        if _patch_id(work, current) != _patch_id(work, original):
+            return []
+        found.append(current)
+        current = parents[1]
+    return found
+
+
+def _is_squash_of(work: Path, target: str, listed: list[str]) -> bool:
+    """True when ``target`` is one commit with the combined patch of ``listed``."""
+    if len(listed) < 2:
+        return False
+    parents = _git(work, "rev-list", "--parents", "-n", "1", listed[0], allow=(1,)).split()
+    if len(parents) != 2:
+        return False
+    combined = _patch_id_of_diff(work, parents[1], listed[-1])
+    return bool(combined) and combined == _patch_id(work, target)
+
+
+def _patch_id(root: Path, commit: str) -> str:
+    try:
+        shown = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "show", "--pretty=format:", commit],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if shown.returncode != 0:
+        return ""
+    return _patch_id_text(root, shown.stdout or "")
+
+
+def _patch_id_of_diff(root: Path, left: str, right: str) -> str:
+    try:
+        diff = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "diff", left, right],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if diff.returncode != 0:
+        return ""
+    return _patch_id_text(root, diff.stdout or "")
+
+
+def _patch_id_text(root: Path, diff: str) -> str:
+    if not diff.strip():
+        return ""
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "patch-id", "--stable"],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+            input=diff,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    parts = (proc.stdout or "").split()
+    return parts[0] if parts else ""
+
+
+def _gh_pr_commits(root: Path, number: int) -> list[str]:
+    gh = shutil.which("gh")
+    if not gh:
+        return []
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [gh, "pr", "view", str(number), "--json", "commits", "--jq", ".commits[].oid"],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+
+
+def _revert_commit(work: Path, target: str, name: str, email: str) -> None:
+    parents = _git(work, "rev-list", "--parents", "-n", "1", target).split()
+    args = ["revert", "--no-edit", "--no-commit"]
+    if len(parents) == 3:
+        args.extend(["-m", "1", target])
+    else:
+        args.append(target)
+    _git(
+        work,
+        "-c",
+        f"user.name={name}",
+        "-c",
+        f"user.email={email}",
+        "-c",
+        "commit.gpgsign=false",
+        *args,
+    )
+
+
+def _merge_tree(root: Path, left: str, right: str) -> str:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "merge-tree", "--write-tree", left, right],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    lines = (proc.stdout or "").splitlines()
+    return lines[0] if lines else ""
+
+
+def _try_gh_create(root: Path, branch: str, title: str, body: str) -> str | None:
+    try:
+        return _gh_create(root, branch, title, body)
+    except ValueError:
+        return None
+
+
+def _gh_create(root: Path, branch: str, title: str, body: str) -> str:
+    gh = shutil.which("gh")
+    if not gh:
+        raise ValueError("The revert pull request could not be opened: gh is not installed.")
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                gh,
+                "pr",
+                "create",
+                "--draft",
+                "--base",
+                _MAIN,
+                "--head",
+                branch,
+                "--title",
+                title,
+                "--body",
+                body,
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("The revert pull request could not be opened: gh timed out.") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise ValueError(f"The revert pull request could not be opened. {detail}".strip())
+    return (proc.stdout or "").strip()
 
 
 def _commit_in_main(root: Path, commit: str) -> bool:

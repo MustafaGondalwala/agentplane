@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { sendBackApproval } from "../api/client";
-import type { MasterDidItem, ProjectSummary } from "../api/types";
+import type { MasterDidItem, ProjectSummary, SendBackResult } from "../api/types";
 import { formatTime, projectHref } from "../format";
 import "../styles/master-did.css";
 import { Dialog } from "./Dialog";
@@ -13,10 +13,12 @@ export function MasterDid({
 }: {
   projects: ProjectSummary[];
   onDone: () => void;
-  send?: (projectId: string, gateId: string, note: string) => Promise<void>;
+  send?: (projectId: string, gateId: string, note: string) => Promise<SendBackResult | void>;
 }) {
   const [asked, setAsked] = useState<MasterDidItem | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [revertUrl, setRevertUrl] = useState<string | null>(null);
   const items = projects
     .flatMap((project) => project.master_did ?? [])
     .sort((a, b) => b.at.localeCompare(a.at));
@@ -25,8 +27,10 @@ export function MasterDid({
   async function sendBack(item: MasterDidItem, note: string) {
     setFailed(null);
     try {
-      await send(item.project, item.gate_id, note);
+      const answer = await send(item.project, item.gate_id, note);
       setAsked(null);
+      setNotice(answer?.revert_note ?? null);
+      setRevertUrl(answer?.revert?.url ?? null);
       onDone();
     } catch (err) {
       setFailed(err instanceof Error ? err.message : "Could not send it back.");
@@ -36,14 +40,32 @@ export function MasterDid({
   return (
     <section aria-labelledby="master-did-heading">
       <h2 id="master-did-heading">Master did ({items.length})</h2>
+      {notice ? <p role="status">{notice}</p> : null}
+      {revertUrl ? (
+        <p role="status">
+          <a href={revertUrl}>Revert pull request</a>
+        </p>
+      ) : null}
       <ul class="master-did">
         {items.map((item) => (
-          <li key={item.gate_id}>
+          <li key={`${item.gate_id}-${item.what}`}>
             <span>
-              Approved the {item.what}:{" "}
-              <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a> · project {item.project} ·{" "}
-              {item.by} · {formatTime(item.at)}
+              {item.what === "merge" ? (
+                <>
+                  Merged: <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a>
+                  {item.files ? ` (${item.files} ${item.files === 1 ? "file" : "files"})` : ""}.
+                  {item.reviewed_by ? ` Reviewed by ${item.reviewed_by}` : ""}
+                  {item.tested_by ? `, tested by ${item.tested_by}` : ""}.
+                </>
+              ) : (
+                <>
+                  Approved the {item.what}:{" "}
+                  <a href={projectHref(item.project, "tasks", item.task_id)}>{item.title}</a>
+                </>
+              )}{" "}
+              · project {item.project} · {item.by} · {formatTime(item.at)}
               {item.sent_back ? " · sent back" : ""}
+              {item.revert_note ? ` · ${item.revert_note}` : ""}
             </span>
             {item.can_send_back ? (
               <button
@@ -67,7 +89,9 @@ export function MasterDid({
           description={
             asked.what === "plan"
               ? `${asked.title} goes back to planning. Say why.`
-              : `${asked.title} goes back to its worker. Say why.`
+              : asked.what === "merge"
+                ? `A revert pull request will open for ${asked.title}. Main is not rewritten. Say why.`
+                : `${asked.title} goes back to its worker. Say why.`
           }
           confirmLabel="Send back"
           tone="danger"

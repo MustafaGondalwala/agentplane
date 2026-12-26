@@ -39,6 +39,7 @@ show a notification for a new approval or question; turn that off with
 | Problems | Tickets, open first, then On hold and Closed; concerns folded below. `/p/<project>/tickets` opens it |
 | Agents | Agents grouped as working, waiting, not reachable or gone, with nudge, alert, escalate, quarantine, release and remove; a warning when two chats use one name; one line to add an agent; token use; and the protected files. The old addresses `/health`, `/listeners` and `/join` open this page |
 | Lessons | What waits for you, what the master did this week with Undo, and the kept lessons. The master's lesson work is off until you switch it on |
+| Home, Master did | Approvals and merges of the last 7 days. A merge names the reviewer and the tester. Send back on a merge opens a revert pull request, or says that none was opened, or that main could not be checked. If the work is in main but the revert cannot be opened, nothing is recorded and Send back can be pressed again |
 
 A task page starts with the three sentences for you and whose turn it is. Below them: what a changed plan adds and removes (files approved before stay allowed), what was delivered with who reviewed and tested it, the decision with the work size, the pull request (no link form once the task is done or cancelled), the plan in five parts with the text for the agent folded, lessons shown with the plan, earlier plans, earlier owners' work and the decisions.
 

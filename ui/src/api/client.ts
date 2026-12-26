@@ -40,6 +40,7 @@ import type {
   GateItem,
   HomeModel,
   MasterPermissionLevel,
+  SendBackResult,
   KnowledgeModel,
   LessonsModel,
   ProjectHealthModel,
@@ -551,12 +552,22 @@ export async function loadJoin(projectId: string, role: string): Promise<JoinVie
 }
 
 /** Take back an approval the master gave. The daemon accepts this from the human only. */
-export async function sendBackApproval(projectId: string, gateId: string, note: string): Promise<void> {
-  await requestJson(projectPath(projectId, "gates", gateId, "actions", "send-back"), {
+export async function sendBackApproval(
+  projectId: string,
+  gateId: string,
+  note: string,
+): Promise<SendBackResult> {
+  const body = await requestJson(projectPath(projectId, "gates", gateId, "actions", "send-back"), {
     method: "POST",
     projectId,
     body: withRequest({ note }),
   });
+  const record = isRecord(body) ? body : {};
+  const revert = isRecord(record.revert) ? record.revert : null;
+  return {
+    ...(typeof record.revert_note === "string" ? { revert_note: record.revert_note } : {}),
+    ...(revert && typeof revert.url === "string" ? { revert: { url: revert.url } } : {}),
+  };
 }
 
 export async function loadLessons(projectId: string): Promise<LessonsModel> {

@@ -91,6 +91,52 @@ describe("Master did", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it("lists a merge with the reviewer and the tester", () => {
+    const home = model({
+      what: "merge",
+      files: 2,
+      reviewed_by: "critic-1",
+      tested_by: "tester-1",
+    });
+    const view = mount(<MasterDid projects={home.projects!} onDone={() => {}} />);
+
+    expect(view.textContent).toContain(
+      "Merged: Fix the count (2 files). Reviewed by critic-1, tested by tester-1.",
+    );
+    expect(button(view, "Send back")).toBeDefined();
+  });
+
+  it("shows that no revert opened, and the revert link when one did", async () => {
+    const none = vi.fn(async () => ({ revert_note: "No revert pull request was opened." }));
+    const view = mount(
+      <MasterDid projects={model({ what: "merge" }).projects!} onDone={() => {}} send={none} />,
+    );
+    await sendBack(view, "undo");
+    expect(view.textContent).toContain("No revert pull request was opened.");
+
+    document.body.innerHTML = "";
+    const unchecked = vi.fn(async () => ({
+      revert_note:
+        "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    }));
+    const uncheckedView = mount(
+      <MasterDid projects={model().projects!} onDone={() => {}} send={unchecked} />,
+    );
+    await sendBack(uncheckedView, "undo");
+    expect(uncheckedView.textContent).toContain(
+      "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    );
+
+    document.body.innerHTML = "";
+    const opened = vi.fn(async () => ({ revert: { url: "https://example.test/pull/2" } }));
+    const linked = mount(
+      <MasterDid projects={model({ what: "merge" }).projects!} onDone={() => {}} send={opened} />,
+    );
+    await sendBack(linked, "undo");
+    const link = linked.querySelector("a[href='https://example.test/pull/2']");
+    expect(link?.textContent).toBe("Revert pull request");
+  });
+
   it("says why it could not be sent back, and offers nothing once sent back", async () => {
     const send = async () => {
       throw new Error("this work is already merged");
@@ -105,5 +151,25 @@ describe("Master did", () => {
     );
     expect(done.textContent).toContain("sent back");
     expect(button(done, "Send back")).toBeUndefined();
+  });
+
+  it("keeps the could-not-check note after the list is loaded again", () => {
+    const view = mount(
+      <MasterDid
+        projects={
+          model({
+            sent_back: true,
+            can_send_back: false,
+            revert_note:
+              "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+          }).projects!
+        }
+        onDone={() => {}}
+      />,
+    );
+    expect(view.textContent).toContain(
+      "Main could not be checked: the remote or GitHub could not be read. If this work was merged, revert it by hand.",
+    );
+    expect(button(view, "Send back")).toBeUndefined();
   });
 });

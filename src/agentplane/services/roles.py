@@ -45,6 +45,7 @@ __all__ = [
     "qa_agent",
     "register_agent",
     "registered_master",
+    "switch_permission_off",
 ]
 
 HumanVia = Literal["dashboard", "terminal"]
@@ -153,6 +154,24 @@ def is_moderator(conn: sqlite3.Connection, actor: str) -> bool:
         return True
     agent = get_agent(conn, actor)
     return bool(agent and agent["tier"] == "master")
+
+
+def switch_permission_off(conn: sqlite3.Connection, *, by: str, now: str) -> None:
+    """Turn the master permission off after a failed check on main. The human turns it on again."""
+    old = get_setting(conn, MASTER_PERMISSION)
+    if old == "off":
+        return
+    set_setting(conn, MASTER_PERMISSION, "off", now=now)
+    bus.publish(
+        conn,
+        channel="system",
+        from_agent=by or HUMAN,
+        to_agent="all",
+        kind="role.setting_changed",
+        summary=f"{MASTER_PERMISSION} changed from {old!r} to 'off' (failed check on main)",
+        payload={"key": MASTER_PERMISSION, "old": old, "new": "off", "via": "merge"},
+        now=now,
+    )
 
 
 def change_setting(
