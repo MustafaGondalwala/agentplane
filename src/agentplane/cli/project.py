@@ -11,6 +11,8 @@ import hashlib
 import os
 import re
 import secrets
+import shlex
+import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -18,7 +20,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,9 @@ from agentplane.api.errors import (
 )
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
+from agentplane.storage.db import database_file, read_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
+from agentplane.storage.repositories import settings as settings_repo
 
 __all__ = [
     "DEFAULT_PORT",
@@ -571,6 +575,54 @@ def _walk_up_for_agentplane(cwd: Path, config_path: Path | None) -> Path | None:
     return None
 
 
+def _is_listed(state_dir: Path, projects: Mapping[str, Any]) -> bool:
+    """True when a registry entry names ``state_dir``: the same folder, however it is spelled."""
+    for pid, entry in projects.items():
+        if isinstance(entry, Mapping):
+            with suppress(OSError):  # an entry whose folder is gone
+                if _record_from_entry(pid, entry).state_dir.samefile(state_dir):
+                    return True
+    return False
+
+
+def _set_up_by_init(state_dir: Path) -> bool:
+    """True when ``init`` set up the board here. A board that cannot be read counts as one.
+
+    Only ``init`` records ``project_name``. This reads the board and writes nothing.
+    """
+    if not database_file(state_dir).is_file():
+        return False
+    try:
+        with read_connection(state_dir, allow_older=True) as conn:
+            return settings_repo.get_setting(conn, "project_name") != ""
+    except sqlite3.OperationalError as exc:
+        return "no such table" not in str(exc)  # an empty file is not a board yet
+    except (sqlite3.Error, OSError, RuntimeError):  # broken, blocked or newer
+        return True
+
+
+def _refuse_unlisted_board(state_dir: Path, config_path: Path | None) -> None:
+    """Stop a command that reached a board in use only through the current folder.
+
+    A temporary HOME moves the user config, not the walk-up, so without this a trial run
+    inside a repository works on the real board. The ``next:`` step is for the trial alone:
+    a chat does what that line says, and ``init`` would add the board to its config.
+    """
+    projects = load_user_config(config_path).get("projects") or {}
+    if _is_listed(state_dir, projects) or not _set_up_by_init(state_dir):
+        return
+    repo = state_dir.parent
+    config = config_path or default_config_path()
+    owner = f"agentplane init {shlex.quote(str(repo))}"
+    step = f"work in a folder outside {repo}"
+    raise ProjectRequiredError(
+        f"not run, nothing written: {config} does not list the board in {repo}, so this may be "
+        f"a trial reaching a board in use. For the person who owns this board, not for an "
+        f"agent: {owner} lists it again. next: {step}",
+        details={"repo_path": str(repo), "config": str(config), "next": step},
+    )
+
+
 def resolve_project(
     *,
     project_arg: str | None = None,
@@ -581,7 +633,8 @@ def resolve_project(
     """Resolve the target project per ADR-0003: flag -> AGENT_PLANE_DIR -> cwd walk-up.
 
     Refuses mismatches between explicit flag and ``AGENT_PLANE_DIR`` (exit 65 / HTTP 409).
-    Raises ``ProjectRequiredError`` (exit 66 / HTTP 400) when no project can be resolved.
+    Raises ``ProjectRequiredError`` (exit 66 / HTTP 400) when no project can be resolved,
+    or when the walk-up reaches a board in use that the user config does not list.
     """
     environ = env if env is not None else os.environ
     flag_resolved: ResolvedProject | None = None
@@ -625,9 +678,11 @@ def resolve_project(
 
     walked = _walk_up_for_agentplane(cwd or Path.cwd(), config_path)
     if walked is not None:
-        return _resolve_path_candidate(
+        resolved = _resolve_path_candidate(
             walked, source=f"cwd {walked.parent}", config_path=config_path
         )
+        _refuse_unlisted_board(resolved.state_dir, config_path)
+        return resolved
 
     raise ProjectRequiredError(
         "no project resolved: pass --project <path-or-id>, set AGENT_PLANE_DIR, "
