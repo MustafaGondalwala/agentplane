@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from agentplane.domain.agents import finished_record
-from agentplane.services import bus, talk, tickets
+from agentplane.services import bus, delivery, talk, tickets
 from agentplane.services.clock import Clock, iso, parse_iso, utc_now
 from agentplane.services.controller import record_shared_name
 from agentplane.services.roles import is_moderator, welcome_back
@@ -415,7 +415,7 @@ def hook_wait(
     try:
         with read_connection(state_dir) as conn:
             agent_id = sessions_repo.resolve_session(conn, chat)
-            owner = _owning_chat(conn, agent_id) if agent_id else ""
+            owner = delivery.owning_chat(conn, agent_id) if agent_id else ""
         if not agent_id:
             return ""
         clk = clock or utc_now
@@ -468,14 +468,20 @@ def _wait_as_hook(
     told = Told(0, {}) if event == "SessionStart" else read_told(state_dir, agent_id, chat)
     seen_seq = told.seq
     due: float | None = None
+    # The mark of what was named, as this wait found it.
+    began_at: int | None = None
+    # The latest event about each open item, read again only when the board has moved.
+    about: dict[str, int] = {}
+    about_at: tuple[int, int] | None = None
     while all(_pid_alive(pid) for pid in starters):
         if not database_file(state_dir).exists():
             break
         with read_connection(state_dir) as conn:
             if finished_record(agents_repo.get_agent(conn, agent_id) or {}):
                 break
-            owner = _owning_chat(conn, agent_id)
+            owner = delivery.owning_chat(conn, agent_id)
             found = wake_set(conn, agent_id, now=iso(clk()), seen_seq=seen_seq)
+            mark = delivery.named_up_to(conn, agent_id)
         # Asked first: the new owner's wait may have taken the pidfile already.
         if owner != chat:
             _give_way(state_dir, agent_id, chat, owner, clk)
@@ -488,30 +494,60 @@ def _wait_as_hook(
         if kept != told.items:
             told = Told(told.seq, kept)
             write_told(state_dir, agent_id, chat, told)
-        fresh = [key for key in owed if key not in told.items]
+        if began_at is None:
+            began_at = mark
+        # Left out: what the note after a tool call has named. A reopened chat hears
+        # again what was named before it.
+        after = began_at if event == "SessionStart" else 0
+        new = [ev for ev in found.events if not delivery.was_named(ev, after=after, upto=mark)]
+        counts = dict(told.items)
+        fresh = [key for key in owed if key not in counts]
+        if fresh:
+            if about_at != (mark, found.seen_seq):
+                with read_connection(state_dir) as conn:
+                    about = delivery.latest_about(conn, agent_id, told.seq)
+                about_at = (mark, found.seen_seq)
+            for key in list(fresh):
+                at = about.get(str(owed[key]["id"]), 0)
+                if began_at < at <= mark:
+                    # Named inside a turn that is still going: nothing to add yet.
+                    fresh.remove(key)
+                elif 0 < at <= began_at and event != "SessionStart":
+                    fresh.remove(key)
+                    counts[key] = 1
         # One reminder for what is still open when a turn has ended, then quiet.
-        again = [key for key in owed if event == "Stop" and told.items.get(key) == 1]
-        if not (found.events or fresh or again):
+        again = [key for key in owed if event == "Stop" and counts.get(key) == 1]
+        if not (new or fresh or again):
             seen_seq, due = found.seen_seq, None
         elif due is None:
             due = time.monotonic() + settle_s
         elif time.monotonic() >= due:
             named = [*fresh, *again]
-            counts = {key: told.items.get(key, 0) + (key in named) for key in owed}
-            highest = max([told.seq, *(int(ev["seq"]) for ev in found.events)])
+            counts = {
+                key: counts.get(key, 0) + (key in named)
+                for key in owed
+                if key in counts or key in named
+            }
+            highest = max([told.seq, *(int(ev["seq"]) for ev in new)])
             # Saved first: a notice that cannot be recorded would wake the chat for ever.
             write_told(state_dir, agent_id, chat, Told(highest, counts))
-            return _hook_notice(agent_id, found.events, [owed[key] for key in named])
+            if new:
+                _share_mark(state_dir, agent_id, highest, clk)
+            return _hook_notice(agent_id, new, [owed[key] for key in named])
         if deadline is not None and time.monotonic() >= deadline:
             break
         time.sleep(poll_s)
     return ""
 
 
-def _owning_chat(conn: sqlite3.Connection, agent_id: str) -> str:
-    """The chat bound to the name last: the only one that may wait for it."""
-    rows = sessions_repo.sessions_for_agent(conn, agent_id)
-    return str(max(rows, key=lambda row: str(row["bound_at"]))["session_id"]) if rows else ""
+def _share_mark(state_dir: Path, agent_id: str, seq: int, clk: Clock) -> None:
+    """Tell the note after a tool call what the wait named."""
+    try:
+        with write_connection(state_dir) as conn:
+            delivery.mark_named(conn, agent_id, seq, now=iso(clk()))
+    except sqlite3.Error as exc:
+        # The notice is still sent: the worst is that the one after a tool call repeats it.
+        log.debug("could not mark what %s was told: %s", agent_id, exc)
 
 
 def _give_way(state_dir: Path, agent_id: str, chat: str, owner: str, clk: Clock) -> None:
