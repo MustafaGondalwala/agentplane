@@ -15,6 +15,7 @@ from typing import Any
 
 from agentplane.domain import master_gate, work_size
 from agentplane.domain.pulls import ci_is_required
+from agentplane.domain.talk import HUMAN
 from agentplane.services import work_size as sizes
 from agentplane.services.merge import MergeService
 from agentplane.services.scope import is_on_main, remote_pull_head
@@ -166,14 +167,23 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
         gate = repo.get_gate(conn, gate_id)
     if gate is None:
         raise KeyError(f"unknown gate: {gate_id}")
-    head = (gate["payload"] or {}).get("head_sha")
-    merged = bool(head) and is_on_main(state_dir.absolute().parent, str(head))
-    result = service.send_back(gate_id, note=note, merged=merged)
-    if result.get("merged"):
-        task_id = str((result.get("task") or {}).get("task_id") or gate["task_id"])
-        result["revert"] = MergeService(state_dir).open_revert(
-            task_id, "human", folder=state_dir.absolute().parent
+    payload = gate["payload"] or {}
+    head = payload.get("head_sha")
+    with read_connection(state_dir) as conn:
+        pulls = pulls_repo.list_for_task(conn, str(gate["task_id"]))
+    merged = any(row["state"] == "merged" for row in pulls) or (
+        bool(head) and is_on_main(state_dir.absolute().parent, str(head))
+    )
+    revert = None
+    if merged:
+        if payload.get("sent_back"):
+            raise ValueError("only a master approval that still stands can be sent back")
+        revert = MergeService(state_dir).open_revert(
+            str(gate["task_id"]), "human", folder=state_dir.absolute().parent
         )
+    result = service.send_back(gate_id, note=note, merged=merged)
+    if revert is not None:
+        result["revert"] = revert
     return result
 
 
@@ -201,15 +211,18 @@ def master_did(
                         "at": gate.get("decided_at"),
                         "sent_back": bool(payload.get("sent_back")),
                         "can_send_back": not payload.get("sent_back")
+                        and not pulls
                         and task.get("state") != "cancelled"
                         and (gate["gate_type"] == "final_go_ahead" or task.get("state") != "done"),
                     }
                 )
             merged = payload.get("merged") if isinstance(payload.get("merged"), dict) else None
+            merger = str((merged or {}).get("by") or "")
+            master_merge = bool(merged) and merger not in ("", HUMAN)
             if (
                 gate["gate_type"] == "final_go_ahead"
                 and pulls
-                and (merged or payload.get("by_master"))
+                and (master_merge or (payload.get("by_master") and not merged))
             ):
                 at = str((merged or {}).get("at") or decided)
                 if at < since:

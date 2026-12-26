@@ -1189,14 +1189,14 @@ class WorkflowEngine:
             if gate is None:
                 raise KeyError(f"unknown gate: {gate_id}")
             payload = dict(gate["payload"] or {})
-            if not payload.get("by_master") or payload.get("sent_back"):
-                raise ValueError("only a master approval that still stands can be sent back")
             task_id = str(gate["task_id"])
             task = repo.get_task(conn, task_id)
             if task is None:
                 raise KeyError(f"unknown task: {task_id}")
             pulls = pulls_repo.list_for_task(conn, task_id)
             already_merged = merged or any(p["state"] == "merged" for p in pulls)
+            if payload.get("sent_back") or (not already_merged and not payload.get("by_master")):
+                raise ValueError("only a master approval that still stands can be sent back")
             if already_merged:
                 if gate["gate_type"] != "final_go_ahead":
                     raise ValueError("this work is already merged: it needs a revert pull request")
@@ -2219,6 +2219,7 @@ def maybe_open_gate2(
         repo.set_task_state_and_lease(
             conn, task_id, state="done", lease_owner=None, lease_expires_at=None, now=now
         )
+        _keep_approval_head(conn, gates, current_head)
         bus.publish(
             conn,
             channel="gate",
@@ -2274,6 +2275,26 @@ def _repo_root(conn: sqlite3.Connection) -> Path | None:
     if path is None or not path.is_file():
         return None
     return path.parent.parent
+
+
+def _keep_approval_head(
+    conn: sqlite3.Connection, gates: list[dict[str, Any]], current_head: str
+) -> None:
+    """Point the standing Gate 2 approval at the new head when the content did not change."""
+    approved = [
+        gate
+        for gate in gates
+        if gate["gate_type"] == "final_go_ahead" and gate["status"] == "approved"
+    ]
+    if not approved:
+        return
+    gate = approved[-1]
+    payload = dict(gate.get("payload") or {})
+    payload["head_sha"] = current_head
+    heads = payload.get("heads")
+    if isinstance(heads, dict) and heads:
+        payload["heads"] = {str(key): current_head for key in heads}
+    repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
 
 
 def _reopened_approval(gates: list[dict[str, Any]]) -> dict[str, Any] | None:

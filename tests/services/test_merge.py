@@ -46,6 +46,8 @@ class Project:
         _git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
         _git(base, "clone", "-q", str(self.remote), str(self.root))
         _git(self.root, "checkout", "-q", "-b", "main")
+        _git(self.root, "config", "user.name", "t")
+        _git(self.root, "config", "user.email", "t@t.local")
         self.write("src/app/a.py", "one\n")
         self.write(".gitignore", ".agentplane/\n")
         self.commit("start")
@@ -165,6 +167,7 @@ def install_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     gh.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
         "  echo https://example.test/pull/2; exit 0\n"
         "fi\n"
         'for a in "$@"; do\n'
@@ -945,3 +948,144 @@ def test_a_failed_check_on_main_orders_a_revert_and_switches_the_permission_off(
     with read_connection(project.state) as conn:
         assert settings.get_setting(conn, "master.permission") == "off"
     assert _ordered(project, task_id, "worker")
+
+
+def test_revert_after_a_later_merge_undoes_only_this_task(project: Project) -> None:
+    task_id, _head = project.finish()
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "reset", "-q", "--hard", "origin/main")
+    _git(project.root, "checkout", "-q", "-b", "other")
+    project.write("src/app/other.py", "another task\n")
+    project.commit("another task")
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "merge", "-q", "--no-ff", "-m", "Merge pull request #2", "other")
+    _git(project.root, "push", "-q", "origin", "main")
+    out = project.merge.open_revert(task_id, "human", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    changed = _git(project.root, "diff", "--name-status", "origin/main", f"origin/{out['branch']}")
+    assert "src/app/a.py" in changed
+    assert "src/app/other.py" not in changed
+    _git(project.root, "checkout", "-q", "-B", "check-revert", f"origin/{out['branch']}")
+    assert (project.root / "src/app/other.py").read_text(encoding="utf-8") == "another task\n"
+    assert (project.root / "src/app/a.py").read_text(encoding="utf-8") == "one\n"
+
+
+def test_same_content_new_commit_updates_the_approved_head(project: Project) -> None:
+    task_id, head = project.finish()
+    _git(project.root, "checkout", "-q", "feat")
+    _git(project.root, "commit", "-q", "--allow-empty", "-m", "empty")
+    new = _git(project.root, "rev-parse", "HEAD")
+    project.publish(new)
+    _git(project.root, "checkout", "-q", "main")
+    project.pulls.link(task_id, 1, by="worker", head_sha=new)
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.task(task_id)["state"] == "in_progress"
+    _git(project.root, "checkout", "-q", "feat")
+    project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done",
+        changed_files=["src/app/a.py"],
+        test_summary="pytest: 1 passed",
+        knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+    )
+    _git(project.root, "checkout", "-q", "main")
+    for who, kind in (("critic", "code_review"), ("tester", "qa_test")):
+        project.wf.submit_review(
+            task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=new
+        )
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+    project.pulls.verdict(task_id, 1, verdict="PASS", head_sha=new, by="tester")
+    assert project.task(task_id)["state"] == "done"
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    assert new != head
+
+
+def test_revert_after_a_later_plain_commit_undoes_only_this_task(project: Project) -> None:
+    task_id, _head = project.finish()
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "reset", "-q", "--hard", "origin/main")
+    project.write("src/app/other.py", "someone else's later work\n")
+    project.commit("later work by someone else")
+    _git(project.root, "push", "-q", "origin", "main")
+    out = project.merge.open_revert(task_id, "human", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    changed = _git(project.root, "diff", "--name-status", "origin/main", f"origin/{out['branch']}")
+    assert "src/app/a.py" in changed
+    assert "src/app/other.py" not in changed
+    author = _git(project.root, "log", "-1", "--format=%an %ae", f"origin/{out['branch']}")
+    assert author == "t t@t.local"
+
+
+def test_revert_of_a_two_commit_pull_request_undoes_both_commits(project: Project) -> None:
+    task_id, head = project.finish()
+    _git(project.root, "checkout", "-q", "feat")
+    project.write("src/app/a.py", "one\ntwo\nthree\n")
+    second = project.commit("second")
+    project.publish(second)
+    _git(project.root, "checkout", "-q", "main")
+    project.pulls.link(task_id, 1, by="worker", head_sha=second)
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    _git(project.root, "checkout", "-q", "feat")
+    project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done",
+        changed_files=["src/app/a.py"],
+        test_summary="pytest: 1 passed",
+        knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+    )
+    _git(project.root, "checkout", "-q", "main")
+    for who, kind in (("critic", "code_review"), ("tester", "qa_test")):
+        project.wf.submit_review(
+            task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=second
+        )
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+    project.pulls.verdict(task_id, 1, verdict="PASS", head_sha=second, by="tester")
+    pending = [gate for gate in project.gates(task_id) if gate["status"] == "pending"]
+    project.wf.decide_gate(
+        pending[-1]["gate_id"],
+        decision="approved",
+        decided_by="human",
+        expected_head_sha=second,
+    )
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "reset", "-q", "--hard", "origin/main")
+    project.write("src/app/other.py", "later\n")
+    project.commit("later")
+    _git(project.root, "push", "-q", "origin", "main")
+    out = project.merge.open_revert(task_id, "human", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "-B", "check-revert", f"origin/{out['branch']}")
+    assert (project.root / "src/app/a.py").read_text(encoding="utf-8") == "one\n"
+    assert (project.root / "src/app/other.py").read_text(encoding="utf-8") == "later\n"
+    assert second != head
+
+
+def test_revert_after_a_squash_merge_undoes_the_squash_commit(project: Project) -> None:
+    task_id, head = project.finish()
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "merge", "-q", "--squash", head)
+    squash = project.commit("squash merge")
+    _git(project.root, "push", "-q", "origin", "main")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    out = project.merge.open_revert(task_id, "human", folder=project.root)
+    assert out["commit"] == squash
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "-B", "check-revert", f"origin/{out['branch']}")
+    assert (project.root / "src/app/a.py").read_text(encoding="utf-8") == "one\n"
+
+
+def test_revert_refuses_when_the_merge_commit_is_not_sure(project: Project) -> None:
+    task_id, _head = project.finish()
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    with pytest.raises(ValueError, match="could not be found with certainty"):
+        project.merge.open_revert(task_id, "human", folder=project.root)

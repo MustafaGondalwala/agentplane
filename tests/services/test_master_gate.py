@@ -38,6 +38,8 @@ class Project:
         _git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
         _git(base, "clone", "-q", str(self.remote), str(self.root))
         _git(self.root, "checkout", "-q", "-b", "main")
+        _git(self.root, "config", "user.name", "t")
+        _git(self.root, "config", "user.email", "t@t.local")
         self.write("src/app/a.py", "one\n")
         self.write(".gitignore", ".agentplane/\n")
         self.commit("start")
@@ -232,12 +234,17 @@ def test_a_sent_back_result_is_work_again_unless_merged(
     _git(project.root, "push", "-q", "origin", f"{head}:main")
     _git(project.root, "fetch", "-q")
     project.pulls.mark_merged(task_id, 1, by="boss")
+    with read_connection(project.state) as conn:
+        listed = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    assert next(item for item in listed if item["what"] == "result")["can_send_back"] is False
+    assert next(item for item in listed if item["what"] == "merge")["can_send_back"] is True
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
         "  echo https://example.test/pull/2; exit 0\n"
         "fi\n"
         "exit 1\n",
@@ -253,9 +260,35 @@ def test_a_sent_back_result_is_work_again_unless_merged(
     with read_connection(project.state) as conn:
         did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
     merge = next(item for item in did if item["what"] == "merge")
+    result = next(item for item in did if item["what"] == "result")
     assert merge["reviewed_by"] == "critic"
     assert merge["tested_by"] == "tester"
     assert merge["can_send_back"] is False
+    assert result["can_send_back"] is False
+
+
+def test_a_failed_revert_leaves_the_approval_standing(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(ValueError, match="could not be opened"):
+        master_gate.send_back(project.wf, gate_id, "late")
+    gate = project.gates(task_id)[-1]
+    assert not (gate["payload"] or {}).get("sent_back")
+    assert project.task(task_id)["state"] == "done"
 
 
 def test_a_result_not_yet_merged_can_be_sent_back(project: Project) -> None:
@@ -267,6 +300,126 @@ def test_a_result_not_yet_merged_can_be_sent_back(project: Project) -> None:
     master_gate.send_back(project.wf, project.gates(task_id)[-1]["gate_id"], "check again")
 
     assert project.task(task_id)["state"] == "in_progress"
+
+
+def test_a_human_approval_the_master_merged_can_be_sent_back(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.services.merge import MergeService
+
+    task_id = project.plan(["src/app/a.py"])
+    project.wf.decide_gate(project.gates(task_id)[0]["gate_id"], decision="approved")
+    head = project.hand_in(task_id)
+    project.pulls.verdict(task_id, 1, verdict="PASS", head_sha=head, by="tester")
+    pending = [gate for gate in project.gates(task_id) if gate["status"] == "pending"]
+    project.wf.decide_gate(
+        pending[-1]["gate_id"], decision="approved", decided_by="human", expected_head_sha=head
+    )
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "master.permission", "approve_and_merge", now=NOW)
+        settings.set_setting(conn, "merge.check", "true", now=NOW)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        "    git ls-remote origin refs/pull/1/head | awk '{print $1}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    assert MergeService(project.state).merge(task_id, "boss", folder=project.root) == "merged"
+    finals = [gate for gate in project.gates(task_id) if gate["gate_type"] == "final_go_ahead"]
+    gate_id = finals[-1]["gate_id"]
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    merge = next(item for item in did if item["what"] == "merge")
+    assert merge["can_send_back"] is True
+    sent = master_gate.send_back(project.wf, gate_id, "undo")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+
+
+def test_a_merge_the_human_ran_is_not_listed_under_master_did(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentplane.services.merge import MergeService
+
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "merge.check", "true", now=NOW)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        "    git ls-remote origin refs/pull/1/head | awk '{print $1}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    assert (
+        MergeService(project.state).merge(
+            task_id, "human", folder=project.root, human_at_terminal=True
+        )
+        == "merged"
+    )
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    assert [item["what"] for item in did if item["what"] == "merge"] == []
+
+
+def test_a_failed_revert_can_be_tried_again(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(ValueError, match="could not be opened"):
+        master_gate.send_back(project.wf, gate_id, "late")
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    sent = master_gate.send_back(project.wf, gate_id, "late")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
 
 
 def test_a_gate_the_human_decided_cannot_be_sent_back(project: Project) -> None:

@@ -79,6 +79,7 @@ def test_send_back_on_merged_work_opens_a_revert(
     gh.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
         "  echo https://example.test/pull/2; exit 0\n"
         "fi\n"
         "exit 1\n",

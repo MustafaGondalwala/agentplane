@@ -148,7 +148,7 @@ class MergeService:
         if caller:
             raise ValueError(" ".join(caller))
         PullService(self.state_dir).mark_merged(task_id, int(facts.pull_number), by=actor)
-        self._record_merge(task_id, actor)
+        self._record_merge(task_id, actor, root, facts)
         self._check_main(task_id, actor, root, facts)
         return "merged"
 
@@ -241,7 +241,7 @@ class MergeService:
         _git(root, "fetch", "-q", "origin")
         if _already_in_main(root, head, number):
             PullService(self.state_dir).mark_merged(task_id, number, by=actor)
-            self._record_merge(task_id, actor)
+            self._record_merge(task_id, actor, root, facts)
             self._check_main(task_id, actor, root, facts)
             return "merged"
         remote_head = _remote_head(root, number)
@@ -307,7 +307,7 @@ class MergeService:
         if not _already_in_main(root, head, number):
             raise ValueError("The approved head is not in main after the merge.")
         PullService(self.state_dir).mark_merged(task_id, number, by=actor)
-        self._record_merge(task_id, actor)
+        self._record_merge(task_id, actor, root, facts, commit=merge_commit)
         self._check_main(task_id, actor, root, facts)
         return "merged"
 
@@ -326,14 +326,25 @@ class MergeService:
             task_id, actor=actor, reason=reason, approved_head=approved_head
         )
 
-    def _record_merge(self, task_id: str, actor: str) -> None:
+    def _record_merge(
+        self,
+        task_id: str,
+        actor: str,
+        root: Path,
+        facts: Facts,
+        *,
+        commit: str | None = None,
+    ) -> None:
         now = _now()
+        head = str(facts.approved_head or facts.pull_head or "")
+        number = int(facts.pull_number or 0)
+        commit = commit or _commit_to_revert(root, head, number, recorded=None)
         with write_connection(self.state_dir) as conn:
             for gate in tasks_repo.gates_for_task(conn, task_id):
                 if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
                     continue
                 payload = dict(gate["payload"] or {})
-                payload["merged"] = {"at": now, "by": actor}
+                payload["merged"] = {"at": now, "by": actor, "commit": commit or "", "head": head}
                 tasks_repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
 
     def _check_main(self, task_id: str, actor: str, root: Path, facts: Facts) -> None:
@@ -401,49 +412,63 @@ class MergeService:
         number = int(pulls[0]["number"])
         head = str(pulls[0]["head_sha"] or "")
         title = str(task.get("title") or task_id)
+        recorded = _recorded_merge_commit(self.state_dir, task_id)
         _git(root, "fetch", "-q", "origin")
+        target = _commit_to_revert(root, head, number, recorded=recorded)
+        if not target:
+            raise ValueError(
+                "The merge commit of this task could not be found with certainty. "
+                "Nothing was reverted."
+            )
+        name, email = _repo_identity(root)
         branch = f"revert-{task_id}-{number}"
         work = Path(tempfile.mkdtemp(prefix="agentplane-revert-"))
         try:
             _git(root, "clone", "-q", str(root / ".git"), str(work))
             _git(work, "remote", "set-url", "origin", _origin_url(root))
             _git(work, "fetch", "-q", "origin")
+            remote_branch = _git(work, "ls-remote", "--heads", "origin", branch, allow=(1,))
+            if remote_branch:
+                opened = _try_gh_create(
+                    work, branch, f"Revert {title}", f"Revert pull request #{number}."
+                )
+                if opened:
+                    return {
+                        "branch": branch,
+                        "url": opened,
+                        "number": number,
+                        "by": actor,
+                        "commit": target,
+                    }
             _git(work, "checkout", "-q", "-B", branch, "origin/main")
-            parents = _git(work, "rev-list", "--parents", "-n", "1", "HEAD").split()
-            revert = ["revert", "--no-edit", "--no-commit"]
-            if len(parents) == 3:
-                revert.extend(["-m", "1", "HEAD"])
-            elif head:
-                revert.append(head)
-            else:
-                revert.append("HEAD")
+            targets = _revert_targets(work, target, head, number)
+            if not targets:
+                raise ValueError(
+                    "The merge commit of this task could not be found with certainty. "
+                    "Nothing was reverted."
+                )
+            for commit in targets:
+                _revert_commit(work, commit, name, email)
             _git(
                 work,
                 "-c",
-                "user.name=merge",
+                f"user.name={name}",
                 "-c",
-                "user.email=merge@localhost",
-                "-c",
-                "commit.gpgsign=false",
-                *revert,
-            )
-            _git(
-                work,
-                "-c",
-                "user.name=merge",
-                "-c",
-                "user.email=merge@localhost",
+                f"user.email={email}",
                 "-c",
                 "commit.gpgsign=false",
                 "commit",
                 "-m",
                 f"Revert {title}",
             )
-            _git(work, "push", "-q", "-u", "origin", branch)
+            push = ["push", "-q", "-u", "origin", branch]
+            if remote_branch:
+                push = ["push", "-q", "--force-with-lease", "-u", "origin", branch]
+            _git(work, *push)
             url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        return {"branch": branch, "url": url, "number": number, "by": actor}
+        return {"branch": branch, "url": url, "number": number, "by": actor, "commit": target}
 
     def _order_fix(self, task_id: str, actor: str, body: str, *, reopen: bool = True) -> None:
         with read_connection(self.state_dir) as conn:
@@ -806,6 +831,180 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _recorded_merge_commit(state_dir: Path, task_id: str) -> str | None:
+    with read_connection(state_dir) as conn:
+        for gate in tasks_repo.gates_for_task(conn, task_id):
+            payload = gate.get("payload") or {}
+            merged = payload.get("merged")
+            if isinstance(merged, dict) and merged.get("commit"):
+                return str(merged["commit"])
+    return None
+
+
+def _commit_to_revert(root: Path, head: str, number: int, *, recorded: str | None) -> str | None:
+    """The commit on main that brought this task in, or None when that is not sure."""
+    try:
+        _git(root, "fetch", "-q", "origin")
+    except ValueError:
+        return None
+    if recorded and _commit_in_main(root, recorded):
+        return recorded
+    found: list[str] = []
+    if head:
+        log = _git(root, "log", "origin/main", "--merges", "--format=%H %P", allow=(1,))
+        for line in log.splitlines():
+            parts = line.split()
+            if head in parts[1:]:
+                found.append(parts[0])
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            return None
+    host = _gh_merge_commit(root, number) if number else None
+    if host and _commit_in_main(root, host):
+        return host
+    squash = _squash_commit(root, head) if head else None
+    if squash:
+        return squash
+    if head and _commit_in_main(root, head):
+        return head
+    return None
+
+
+def _gh_merge_commit(root: Path, number: int) -> str | None:
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                gh,
+                "pr",
+                "view",
+                str(number),
+                "--json",
+                "mergeCommit",
+                "--jq",
+                ".mergeCommit.oid",
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    value = (proc.stdout or "").strip()
+    if proc.returncode == 0 and value and value != "null":
+        return value
+    return None
+
+
+def _repo_identity(root: Path) -> tuple[str, str]:
+    name = _git(root, "config", "--get", "user.name", allow=(1,))
+    email = _git(root, "config", "--get", "user.email", allow=(1,))
+    if not name or not email:
+        raise ValueError("The revert commit needs the repository git user name and email.")
+    return name, email
+
+
+def _squash_commit(root: Path, head: str) -> str | None:
+    """The unique first-parent commit on main whose tree is main-before plus ``head``."""
+    try:
+        lines = _git(root, "log", "origin/main", "--first-parent", "--format=%H %T %P").splitlines()
+    except ValueError:
+        return None
+    found: list[str] = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        commit, tree, parent = parts[0], parts[1], parts[2]
+        merged_tree = _merge_tree(root, parent, head)
+        if merged_tree and merged_tree == tree:
+            found.append(commit)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _revert_targets(work: Path, target: str, head: str, number: int) -> list[str]:
+    """The commits to revert, newest first. A merge commit is one target."""
+    parents = _git(work, "rev-list", "--parents", "-n", "1", target).split()
+    if len(parents) == 3:
+        return [target]
+    listed = _gh_pr_commits(work, number) if number else []
+    on_main = [commit for commit in listed if _commit_in_main(work, commit)]
+    if len(on_main) > 1:
+        return list(reversed(on_main))
+    return [target]
+
+
+def _gh_pr_commits(root: Path, number: int) -> list[str]:
+    gh = shutil.which("gh")
+    if not gh:
+        return []
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [gh, "pr", "view", str(number), "--json", "commits", "--jq", ".commits[].oid"],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            cwd=root,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+
+
+def _revert_commit(work: Path, target: str, name: str, email: str) -> None:
+    parents = _git(work, "rev-list", "--parents", "-n", "1", target).split()
+    args = ["revert", "--no-edit", "--no-commit"]
+    if len(parents) == 3:
+        args.extend(["-m", "1", target])
+    else:
+        args.append(target)
+    _git(
+        work,
+        "-c",
+        f"user.name={name}",
+        "-c",
+        f"user.email={email}",
+        "-c",
+        "commit.gpgsign=false",
+        *args,
+    )
+
+
+def _merge_tree(root: Path, left: str, right: str) -> str:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "merge-tree", "--write-tree", left, right],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    lines = (proc.stdout or "").splitlines()
+    return lines[0] if lines else ""
+
+
+def _try_gh_create(root: Path, branch: str, title: str, body: str) -> str | None:
+    try:
+        return _gh_create(root, branch, title, body)
+    except ValueError:
+        return None
+
+
 def _gh_create(root: Path, branch: str, title: str, body: str) -> str:
     gh = shutil.which("gh")
     if not gh:
@@ -816,6 +1015,7 @@ def _gh_create(root: Path, branch: str, title: str, body: str) -> str:
                 gh,
                 "pr",
                 "create",
+                "--draft",
                 "--base",
                 _MAIN,
                 "--head",
