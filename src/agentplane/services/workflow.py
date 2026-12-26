@@ -1614,12 +1614,14 @@ class WorkflowEngine:
                     for pr in headed_prs:
                         matched = resolve_head_sha(head_sha, str(pr["head_sha"]))
                         if matched is None:
-                            raise ValueError(
-                                f"QA verdict is for head {head_sha.strip()!r} but PR "
-                                f"#{pr['number']} is linked at {pr['head_sha']!r}; re-test the "
-                                "current head or link it first"
-                            )
+                            continue
                         matched_prs.append((int(pr["number"]), matched))
+                    if not matched_prs:
+                        heads = ", ".join(f"#{pr['number']}@{pr['head_sha']}" for pr in headed_prs)
+                        raise ValueError(
+                            f"QA verdict is for head {head_sha.strip()!r} but no linked PR "
+                            f"matches ({heads}); re-test the current head or link it first"
+                        )
                     if len({m for _, m in matched_prs}) > 1:
                         heads = ", ".join(f"#{pr['number']}@{pr['head_sha']}" for pr in headed_prs)
                         raise ValueError(

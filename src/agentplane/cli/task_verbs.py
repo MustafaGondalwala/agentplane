@@ -361,7 +361,12 @@ def run(
         )
     if verb == "submit-qa" and args.verdict == "pass" and args.head:
         linked = pulls.records(args.id)["prs"]
-        numbers = [pr["number"] for pr in linked if pr["state"] != "closed"]
+        numbers = [
+            pr["number"]
+            for pr in linked
+            if pr["state"] != "closed"
+            and resolve_head_sha(args.head, str(pr.get("head_sha") or "")) is not None
+        ]
         _require_github_head(numbers, args.head, cwd=folder)
     return wf.submit_review(
         args.id,
