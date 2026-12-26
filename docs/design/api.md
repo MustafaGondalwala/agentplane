@@ -11,7 +11,7 @@ Every resource lives under a project: `/v1/projects/{project}/…`. The project 
 | Resource | Path | Notes |
 |---|---|---|
 | Projects | `/v1/projects` | Registry: list, register (`project.registered`), show `GET /v1/projects` also carries the Home lists (`attention`, `in_progress`, `stuck`, `not_started`); see docs/ux/data-contract.md §3.1. |
-| Health | `/v1/health` | Daemon version, uptime, database status per project |
+| Health | `/v1/health` | Daemon version, uptime, database status per project. A project whose state folder cannot be read is named unreadable; the other projects still report |
 | Agents | `/v1/projects/{p}/agents` | Registry, declared status, observed activity (ADR-0004). Re-registering without `tier` keeps it. Giving or removing tier `master` needs a browser session: `POST …/agents/{agent}/actions/grant` with `{"tier": …}` (ADR-0008). Every row carries `hidden`: not seen for 7 days, no open work and no listener up. A master or the human removes such agents with `POST …/agents/{agent}/actions/remove` or `POST …/agents/actions/remove-old`, body `{actor?}`; the answer is `removal`. Only a browser session removes a master or a quarantined agent. Tasks, threads and events are kept. An agent that only speaks HTTP reads what is new for it with `POST …/agents/{agent}/actions/sync`, body `{advance?}`: the fields of `sync --json` without its `next` hints. Nothing is marked read unless `advance` is `true` |
 | Threads (asks) | `/v1/projects/{p}/threads` | Ask, reply, close, extend; `/threads/{id}/replies` |
 | Tickets | `/v1/projects/{p}/tickets` | QA-gated states; every ticket has `module` and `short_id` `T-<n>` |

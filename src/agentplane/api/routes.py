@@ -28,6 +28,7 @@ from agentplane.api.plan_body import plan_arguments
 from agentplane.cli.join import join_payload
 from agentplane.cli.project import (
     ProjectIdInUseError,
+    ProjectRecord,
     ResolvedProject,
     add_project,
     get_project,
@@ -87,6 +88,24 @@ class RouteResponse:
     status: int
     body: dict[str, Any]
     headers: dict[str, str] | None = None
+
+
+def _health_project(rec: ProjectRecord) -> dict[str, Any]:
+    """One health row. An unreadable state folder is named and does not fail the answer."""
+    row: dict[str, Any] = {
+        "id": rec.id,
+        "name": rec.name,
+        "db_exists": False,
+        "unreadable": False,
+    }
+    try:
+        next(rec.state_dir.iterdir(), None)
+        row["db_exists"] = database_file(rec.state_dir).is_file()
+    except FileNotFoundError:
+        return row
+    except OSError:
+        row["unreadable"] = True
+    return row
 
 
 def _translate_service_error(exc: Exception) -> ApiError:
@@ -246,15 +265,7 @@ class ApiRouter:
 
     def _health(self) -> RouteResponse:
         uptime_s = max(0.0, (self._clock() - self._started_at).total_seconds())
-        projects = []
-        for rec in list_projects(self._config_path):
-            projects.append(
-                {
-                    "id": rec.id,
-                    "name": rec.name,
-                    "db_exists": database_file(rec.state_dir).exists(),
-                }
-            )
+        projects = [_health_project(rec) for rec in list_projects(self._config_path)]
         return RouteResponse(
             200,
             {
