@@ -1,0 +1,122 @@
+"""Home says when unfinished work could be lost and nobody can save it."""
+
+from __future__ import annotations
+
+import shutil
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentplane.services import git_coordination
+from agentplane.services.home import home_overview
+from tests.services.test_git_coordination import _NOW, _clock, _Health, _left_work
+from tests.services.test_handover import Project
+
+_GIT_WORDS = ("branch", "commit", "push", "git", "worktree", ".py", "/")
+
+
+def _home(
+    project: Project,
+    *,
+    up: set[str] | None = None,
+    moment: datetime = _NOW,
+) -> dict[str, Any]:
+    return home_overview(
+        [("demo", "Demo", project.state)],
+        listener_health_for=lambda _state: _Health(up),
+        background_jobs=None,
+        clock=_clock(moment),
+    )
+
+
+def _risks(home: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in home["attention"] if str(item["id"]).startswith("risk:")]
+
+
+def test_owner_gone_with_a_master_there_gives_nothing(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+    assert _risks(_home(project, up={"master"})) == []
+
+
+def test_owner_gone_and_no_master_gives_one_sentence(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+    items = _risks(_home(project))
+    assert len(items) == 1
+    title = str(items[0]["title"])
+    assert title.startswith("dev left ")
+    assert "You: save that work, or name who should" in title
+    lowered = title.lower()
+    assert not any(word in lowered for word in _GIT_WORDS)
+
+
+def test_owner_active_gives_nothing(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+    assert _risks(_home(project, up={"dev"})) == []
+
+
+def test_saved_since_gives_nothing(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    assert _risks(_home(project))
+    (work / "left.txt").unlink()
+    later = _NOW + timedelta(minutes=10)
+    assert _risks(_home(project, moment=later)) == []
+
+
+def test_unreadable_folder_is_said_as_unknown(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    git_dir = work / ".git"
+    if git_dir.is_dir():
+        shutil.rmtree(git_dir)
+    elif git_dir.exists():
+        git_dir.unlink()
+    git_dir.write_text("gitdir: /nowhere\n", encoding="utf-8")
+    later = _NOW + timedelta(minutes=10)
+    items = _risks(_home(project, moment=later))
+    assert len(items) == 1
+    assert "could not be checked" in str(items[0]["title"])
+
+
+def test_no_git_and_no_remote_give_no_error_and_no_nagging(tmp_path: Path) -> None:
+    (tmp_path / "plain").mkdir()
+    plain = Project(tmp_path / "plain", git=False)
+    home = home_overview(
+        [("plain", "Plain", plain.state)],
+        listener_health_for=lambda _state: _Health(),
+        background_jobs=None,
+        clock=_clock(),
+    )
+    assert home["projects"][0]["readable"] is True
+    assert _risks(home) == []
+
+    (tmp_path / "local").mkdir()
+    local = Project(tmp_path / "local")
+    work = local.worktree("dev", "feat/dev")
+    (work / "left.txt").write_text("keep\n", encoding="utf-8")
+    git_coordination.look(
+        local.state, "dev", moment="at hand-in", task_id=local.task(), clock=_clock()
+    )
+    items = _risks(_home(local))
+    assert len(items) == 1
+    assert "commit" not in str(items[0]["title"]).lower()
+
+
+def test_home_does_not_fail_when_a_reading_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+
+    def boom(*_args: object, **_kwargs: object) -> list[dict[str, Any]]:
+        raise OSError("disk failed")
+
+    monkeypatch.setattr(git_coordination, "unsaved", boom)
+    home = _home(project)
+    assert home["projects"][0]["readable"] is True
+    assert _risks(home) == []

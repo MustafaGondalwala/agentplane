@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +18,44 @@ from agentplane.cli.main import main
 from agentplane.cli.project import add_project
 from agentplane.services import git_coordination, scope
 from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import sessions
 from tests.services.test_handover import Project, _git
+from tests.task_text import FOR_YOU
+
+_NOW = datetime(2026, 1, 3, 12, 0, tzinfo=UTC)
+
+
+class _Health:
+    def __init__(self, up: set[str] | None = None) -> None:
+        self.up = up or set()
+
+    def state(self, agent_id: str) -> dict[str, object]:
+        return {"health": "up" if agent_id in self.up else "down", "down_since": None}
+
+
+def _clock(moment: datetime = _NOW) -> Any:
+    return lambda: moment
+
+
+def _unsaved(
+    project: Project,
+    *,
+    up: set[str] | None = None,
+    moment: datetime = _NOW,
+) -> list[dict[str, Any]]:
+    return git_coordination.unsaved(
+        project.state, listener_health=_Health(up), clock=_clock(moment)
+    )
+
+
+def _left_work(project: Project, agent: str = "dev") -> Path:
+    work = project.worktree(agent, f"feat/{agent}")
+    (work / "left.txt").write_text("keep\n", encoding="utf-8")
+    git_coordination.look(
+        project.state, agent, moment="at hand-in", task_id=project.task(), clock=_clock()
+    )
+    return work
 
 
 def _told(project: Project) -> list[dict[str, Any]]:
@@ -218,3 +256,114 @@ def test_a_chat_that_ends_looks_at_its_own_folder_only(
     out = capsys.readouterr().out
     assert '(dev) on "feat/x"' in out and '(no agent) on "main"' in out
     assert "new: 1" in out and "read at " in out
+
+
+def test_unsaved_only_when_owner_gone_and_no_master_reachable(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+
+    found = _unsaved(project)
+    assert [row["agent_id"] for row in found] == ["dev"]
+    assert found[0]["new_count"] == 1 and found[0]["unknown"] is None
+
+    assert _unsaved(project, up={"master"}) == []
+    assert _unsaved(project, up={"dev"}) == []
+
+
+def test_saved_work_drops_after_the_ten_minute_reread(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    assert _unsaved(project)
+
+    (work / "left.txt").unlink()
+    assert _unsaved(project)
+    later = _NOW + timedelta(minutes=10)
+    assert _unsaved(project, moment=later) == []
+
+
+def test_a_missing_folder_drops_at_once(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    assert _unsaved(project)
+    shutil.rmtree(work)
+    assert _unsaved(project) == []
+
+
+def test_unreadable_folder_is_unknown_never_safe(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    git_dir = work / ".git"
+    if git_dir.is_dir():
+        shutil.rmtree(git_dir)
+    else:
+        git_dir.unlink()
+    git_dir.write_text("gitdir: /nowhere\n", encoding="utf-8")
+    later = _NOW + timedelta(minutes=10)
+    found = _unsaved(project, moment=later)
+    assert len(found) == 1 and found[0]["unknown"]
+
+
+def test_another_agent_in_the_same_folder_hides_the_risk(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    (project.root / "left.txt").write_text("keep\n", encoding="utf-8")
+    tid = project.task()
+    git_coordination.look(project.state, "dev", moment="at hand-in", task_id=tid, clock=_clock())
+    assert _unsaved(project)
+    assert _unsaved(project, up={"qa"}) == []
+
+
+def test_task_given_to_an_agent_who_is_here_hides_the_risk(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/dev")
+    (work / "left.txt").write_text("keep\n", encoding="utf-8")
+    tid = project.task()
+    git_coordination.look(project.state, "dev", moment="at hand-in", task_id=tid, clock=_clock())
+    assert _unsaved(project)
+    project.wf.reassign_task(tid, "human", assignee="qa", reviewer="master", qa_agent="dev")
+    git_coordination.look(
+        project.state, "dev", moment="at reassignment", task_id=tid, clock=_clock()
+    )
+    assert _unsaved(project, up={"qa"}) == []
+
+
+def test_one_call_reads_at_most_three_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(tmp_path)
+    names = ("dev", "ann", "bob", "cam")
+    with write_connection(project.state) as conn:
+        for name in names[1:]:
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=name,
+                role="coding",
+                tier="worker",
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now="2026-01-01T00:00:00+00:00",
+            )
+    for name in names:
+        work = project.worktree(name, f"feat/{name}")
+        (work / "left.txt").write_text("keep\n", encoding="utf-8")
+        tid = str(project.wf.create_task(name, "work", for_you=FOR_YOU)["task_id"])
+        project.wf.assign_task(tid, name, assigned_by="human")
+        git_coordination.look(project.state, name, moment="at hand-in", task_id=tid, clock=_clock())
+
+    reads: list[Path] = []
+    real = git_coordination.read_folder
+
+    def counted(folder: Path, *, clock: Any = None) -> dict[str, Any] | None:
+        reads.append(folder)
+        return real(folder, clock=clock or _clock())
+
+    monkeypatch.setattr(git_coordination, "read_folder", counted)
+    first = _unsaved(project)
+    assert len(reads) == 3
+    assert len(first) == 3
+    second = _unsaved(project)
+    assert len(reads) == 4
+    assert {row["agent_id"] for row in first + second} == set(names)

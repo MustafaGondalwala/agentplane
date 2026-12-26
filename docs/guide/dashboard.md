@@ -26,7 +26,8 @@ A second tab in the same browser can act too.
 
 The menu has five pages: Home, Tasks (with the tab Problems), Agents, Lessons and Messages. Every page starts with one sentence that says what is happening. A project's
 own address, `/p/<project>`, opens Home with only that project's rows. The tab title and the Home menu
-item show how many things wait for you, the same number Home shows. On macOS the user's own daemon can
+item show how many things wait for you, the same number Home shows. When a chat is gone and leaves
+unfinished work that nobody can save, Home says whose work it is, how much, and what you do next. On macOS the user's own daemon can
 show a notification for a new approval or question; turn that off with
 `agentplane settings set notify.desktop off`.
 
