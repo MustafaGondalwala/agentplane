@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
-from tests.services.test_master_gate import NOW, Project, _git
+from tests.services.test_master_gate import NOW, Project, _git, install_open_gh
 
 from agentplane.api.errors import ForbiddenError, InvalidTransitionError
 from agentplane.api.routes import ApiRouter
@@ -17,7 +17,8 @@ from agentplane.storage.repositories import settings
 
 
 @pytest.fixture
-def demo(tmp_path: Path) -> tuple[Project, ApiRouter]:
+def demo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Project, ApiRouter]:
+    install_open_gh(tmp_path, monkeypatch)
     project = Project(tmp_path)
     config = tmp_path / "config.toml"
     add_project(project.root, project_id="demo", config_path=config)
@@ -74,7 +75,7 @@ def test_send_back_on_merged_work_opens_a_revert(
     _git(project.root, "fetch", "-q")
     project.pulls.mark_merged(task_id, 1, by="boss")
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
@@ -108,7 +109,7 @@ def test_send_back_of_a_plan_on_merged_work_opens_nothing(
     project.pulls.mark_merged(task_id, 1, by="boss")
     marker = tmp_path / "gh-create"
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"

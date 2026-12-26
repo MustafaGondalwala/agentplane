@@ -136,8 +136,26 @@ class Project:
         return found
 
 
+def install_open_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo OPEN; exit 0; fi\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
 @pytest.fixture
-def project(tmp_path: Path) -> Project:
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
+    install_open_gh(tmp_path, monkeypatch)
     return Project(tmp_path)
 
 
@@ -239,7 +257,7 @@ def test_a_sent_back_result_is_work_again_unless_merged(
     assert next(item for item in listed if item["what"] == "result")["can_send_back"] is False
     assert next(item for item in listed if item["what"] == "merge")["can_send_back"] is True
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
@@ -279,7 +297,7 @@ def test_a_failed_revert_leaves_the_approval_standing(
     _git(project.root, "fetch", "-q")
     project.pulls.mark_merged(task_id, 1, by="boss")
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
@@ -319,7 +337,7 @@ def test_a_human_approval_the_master_merged_can_be_sent_back(
         settings.set_setting(conn, "master.permission", "approve_and_merge", now=NOW)
         settings.set_setting(conn, "merge.check", "true", now=NOW)
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
@@ -362,7 +380,7 @@ def test_a_merge_the_human_ran_is_not_listed_under_master_did(
     with write_connection(project.state) as conn:
         settings.set_setting(conn, "merge.check", "true", now=NOW)
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
@@ -401,7 +419,7 @@ def test_a_failed_revert_can_be_tried_again(
     _git(project.root, "fetch", "-q")
     project.pulls.mark_merged(task_id, 1, by="boss")
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     gh.chmod(0o755)
@@ -434,7 +452,7 @@ def test_send_back_when_the_human_merged_by_hand(
     _git(project.root, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "feat")
     _git(project.root, "push", "-q", "origin", "main")
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text(
         "#!/bin/sh\n"
@@ -451,6 +469,198 @@ def test_send_back_when_the_human_merged_by_hand(
     assert sent["revert"]["url"] == "https://example.test/pull/2"
     assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
     assert head
+
+
+def test_send_back_after_a_host_merge_the_board_was_not_told_about(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{head}:feat")
+    _git(other, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "feat")
+    _git(other, "push", "-q", "origin", "main")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "not what I asked for")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert project.task(task_id)["state"] == "done"
+    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+
+
+def test_send_back_after_a_fetched_host_merge_the_board_was_not_told_about(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{head}:feat")
+    _git(other, "merge", "-q", "--ff-only", "feat")
+    _git(other, "push", "-q", "origin", "main")
+    _git(project.root, "fetch", "-q", "origin")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "after fetch")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_send_back_after_a_host_squash_the_board_was_not_told_about(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{head}:feat")
+    _git(other, "merge", "-q", "--squash", "feat")
+    _git(other, "-c", "user.name=t", "-c", "user.email=t@t.local", "commit", "-q", "-m", "squash")
+    squash = _git(other, "rev-parse", "HEAD")
+    _git(other, "push", "-q", "origin", "main")
+    _git(project.root, "fetch", "-q", "origin")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo MERGED; exit 0; fi\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        f"    echo {head}; exit 0\n"
+        "  fi\n"
+        '  if [ "$a" = "mergeCommit" ] || [ "$a" = ".mergeCommit.oid" ]; then\n'
+        f"    echo {squash}; exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "undo")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert project.task(task_id)["state"] == "done"
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "-B", "check-revert", "origin/revert-" + task_id + "-1")
+    assert (project.root / "src/app/a.py").read_text(encoding="utf-8") == "one\n"
+
+
+def test_send_back_after_a_host_rebase_the_board_was_not_told_about(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{head}:feat")
+    _git(other, "cherry-pick", head)
+    landed = _git(other, "rev-parse", "HEAD")
+    _git(other, "push", "-q", "origin", "main")
+    _git(project.root, "fetch", "-q", "origin")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo MERGED; exit 0; fi\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        f"    echo {head}; exit 0\n"
+        "  fi\n"
+        '  if [ "$a" = "mergeCommit" ] || [ "$a" = ".mergeCommit.oid" ]; then\n'
+        f"    echo {landed}; exit 0\n"
+        "  fi\n"
+        '  if [ "$a" = "commits" ] || [ "$a" = ".commits[].oid" ]; then\n'
+        f"    echo {head}; exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "undo")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_send_back_says_when_it_cannot_tell_if_the_work_is_in_main(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    other = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(other))
+    _git(other, "checkout", "-q", "main")
+    _git(other, "fetch", "-q", "origin", f"{head}:feat")
+    _git(other, "merge", "-q", "--squash", "feat")
+    _git(other, "-c", "user.name=t", "-c", "user.email=t@t.local", "commit", "-q", "-m", "squash")
+    _git(other, "push", "-q", "origin", "main")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    with pytest.raises(ValueError, match="Could not tell whether this work is in main"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+    assert project.task(task_id)["state"] == "done"
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
 
 
 def test_send_back_records_when_no_revert_commit_is_sure(project: Project) -> None:

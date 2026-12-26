@@ -73,8 +73,7 @@ class MergeService:
             return landed
         found = refusals(facts)
         if found:
-            self._maybe_order(task_id, actor, facts, found)
-            self._maybe_reopen(task_id, actor, facts, found)
+            self._after_refusal(task_id, actor, facts, found)
             raise ValueError(" ".join(found))
         with self._lock():
             previous = _catch_stop_signals()
@@ -88,8 +87,7 @@ class MergeService:
                     return landed
                 found = refusals(facts)
                 if found:
-                    self._maybe_order(task_id, actor, facts, found)
-                    self._maybe_reopen(task_id, actor, facts, found)
+                    self._after_refusal(task_id, actor, facts, found)
                     raise ValueError(" ".join(found))
                 return self._run(task_id, actor, root, facts)
             finally:
@@ -311,6 +309,12 @@ class MergeService:
         self._check_main(task_id, actor, root, facts)
         return "merged"
 
+    def _after_refusal(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
+        if not _caller_may_merge(facts):
+            return
+        self._maybe_order(task_id, actor, facts, found)
+        self._maybe_reopen(task_id, actor, facts, found)
+
     def _maybe_order(self, task_id: str, actor: str, facts: Facts, found: list[str]) -> None:
         text = " ".join(found)
         if "moved" in text or "not the commit approved" in text:
@@ -383,6 +387,12 @@ class MergeService:
         now = _now()
         with write_connection(self.state_dir) as conn:
             switch_permission_off(conn, by=actor or HUMAN, now=now)
+            for gate in tasks_repo.gates_for_task(conn, task_id):
+                if gate["gate_type"] != "final_go_ahead" or gate["status"] != "approved":
+                    continue
+                payload = dict(gate["payload"] or {})
+                payload["revert_ordered"] = True
+                tasks_repo.set_gate_payload(conn, gate["gate_id"], _dumps(payload))
 
     def _tell_human(self, actor: str, sentence: str) -> None:
         now = _now()
@@ -397,6 +407,28 @@ class MergeService:
                 now=now,
             )
 
+    def merge_status(self, task_id: str, *, folder: Path | None = None) -> str:
+        """``merged``, ``open``, or ``unknown`` after a fetch and a host check."""
+        root = self._root(folder)
+        try:
+            _git(root, "fetch", "-q", "origin")
+        except ValueError:
+            return "unknown"
+        with read_connection(self.state_dir) as conn:
+            linked = [
+                row
+                for row in pulls_repo.list_for_task(conn, task_id)
+                if row["state"] not in ("closed",)
+            ]
+        unknown = False
+        for row in linked:
+            landed = _pull_landed_or_unknown(root, row)
+            if landed == "merged":
+                return "merged"
+            if landed == "unknown":
+                unknown = True
+        return "unknown" if unknown else "open"
+
     def open_revert(
         self, task_id: str, actor: str, *, folder: Path | None = None
     ) -> dict[str, Any]:
@@ -410,12 +442,7 @@ class MergeService:
                 if row["state"] not in ("closed",)
             ]
         _git(root, "fetch", "-q", "origin")
-        pulls = [
-            row
-            for row in linked
-            if row["state"] == "merged"
-            or (row.get("head_sha") and _commit_in_main(root, str(row["head_sha"])))
-        ]
+        pulls = [row for row in linked if _pull_landed(root, row)]
         if not pulls:
             raise ValueError("This task has no merged pull request to revert.")
         number = int(pulls[0]["number"])
@@ -797,6 +824,49 @@ def _push_main(trial: Path, merge_commit: str) -> str:
     except subprocess.TimeoutExpired:
         return "unclear"
     return "ok" if proc.returncode == 0 else "refused"
+
+
+def _caller_may_merge(facts: Facts) -> bool:
+    if facts.caller_is_human:
+        return True
+    return bool(facts.caller_is_master) and facts.permission == "approve_and_merge"
+
+
+def _pull_landed(root: Path, row: dict[str, Any]) -> bool:
+    return _pull_landed_or_unknown(root, row) == "merged"
+
+
+def _pull_landed_or_unknown(root: Path, row: dict[str, Any]) -> str:
+    if row["state"] == "merged":
+        return "merged"
+    head = str(row.get("head_sha") or "")
+    number = int(row["number"]) if row.get("number") is not None else None
+    if head and _head_in_main(root, head):
+        return "merged"
+    if number is not None:
+        host = _host_merge_answer(root, number, head)
+        if host != "open":
+            return host
+    if head and _trial_changes_nothing(root, head):
+        return "merged"
+    return "open"
+
+
+def _host_merge_answer(root: Path, number: int, head: str) -> str:
+    state = _gh_field(root, number, "state")
+    if state is None:
+        return "unknown"
+    if state != "MERGED":
+        return "open"
+    base = _gh_field(root, number, "baseRefName")
+    if base is None:
+        return "unknown"
+    if base != _MAIN:
+        return "open"
+    remote = _gh_field(root, number, "headRefOid")
+    if remote is not None and remote != head:
+        return "open"
+    return "merged"
 
 
 def _head_in_main(root: Path, head: str) -> bool:

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agentplane.services import master_gate
 from agentplane.services import merge as merge_mod
 from agentplane.services.merge import MergeService
 from agentplane.services.pulls import PullService
@@ -948,6 +949,25 @@ def test_a_failed_check_on_main_orders_a_revert_and_switches_the_permission_off(
     with read_connection(project.state) as conn:
         assert settings.get_setting(conn, "master.permission") == "off"
     assert _ordered(project, task_id, "worker")
+    with read_connection(project.state) as conn:
+        did = master_gate.master_did(conn, [project.task(task_id)], now=project.wf._clock())
+    merge = next(item for item in did if item["what"] == "merge")
+    assert merge["can_send_back"] is False
+
+
+def test_a_worker_cannot_reopen_finished_work_by_running_merge(project: Project) -> None:
+    task_id, head = project.finish()
+    _git(project.root, "checkout", "-q", "feat")
+    project.write("src/app/a.py", "one\ntwo\nthree\n")
+    moved = project.commit("moved")
+    project.publish(moved)
+    _git(project.root, "checkout", "-q", "main")
+    project.pulls.link(task_id, 1, by="worker", head_sha=moved)
+    with pytest.raises(ValueError, match="may not merge"):
+        project.merge.merge(task_id, "worker", folder=project.root)
+    assert project.task(task_id)["state"] == "done"
+    assert not _ordered(project, task_id, "worker")
+    assert head != moved
 
 
 def test_revert_after_a_later_merge_undoes_only_this_task(project: Project) -> None:

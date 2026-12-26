@@ -169,16 +169,19 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
         raise KeyError(f"unknown gate: {gate_id}")
     payload = gate["payload"] or {}
     head = payload.get("head_sha")
-    with read_connection(state_dir) as conn:
-        pulls = pulls_repo.list_for_task(conn, str(gate["task_id"]))
-    merged = any(row["state"] == "merged" for row in pulls) or (
-        bool(head) and is_on_main(state_dir.absolute().parent, str(head))
-    )
+    root = state_dir.absolute().parent
+    merger = MergeService(state_dir)
+    status = merger.merge_status(str(gate["task_id"]), folder=root)
+    if status == "unknown" and not (bool(head) and is_on_main(root, str(head))):
+        raise ValueError("Could not tell whether this work is in main.")
+    merged = status == "merged" or (bool(head) and is_on_main(root, str(head)))
     revert = None
     revert_note = None
     if merged:
         if payload.get("sent_back"):
             raise ValueError("only a master approval that still stands can be sent back")
+        if payload.get("revert_ordered"):
+            raise ValueError("A revert pull request is already ordered.")
         if gate["gate_type"] != "final_go_ahead":
             raise ValueError("this work is already merged: it needs a revert pull request")
         try:
@@ -251,6 +254,7 @@ def master_did(
                         "at": at,
                         "sent_back": bool(payload.get("sent_back")),
                         "can_send_back": not payload.get("sent_back")
+                        and not payload.get("revert_ordered")
                         and task.get("state") != "cancelled",
                     }
                 )
