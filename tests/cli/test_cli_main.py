@@ -2063,7 +2063,7 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
 
     # 5) QA's open decide (concern) and verify (fixed ticket) items wake listen
     desk = TicketDesk(sdir, knowledge=ks)
-    desk.raise_concern("core-1", "open concern")
+    concern_id = desk.raise_concern("core-1", "open concern")["concern_id"]
     rc_qa_sync2, _ = _run_json(
         ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
         env={},
@@ -2076,6 +2076,26 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     )
     assert rc_qa_decide == 0
     assert "1 in inbox" in msg_qa_decide
+    assert concern_id in msg_qa_decide
+    rc_qa_sync_quiet, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_quiet == 0
+    rc_qa_quiet, msg_qa_quiet = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_quiet == 2, msg_qa_quiet
+    rc_qa_sync_still, body_qa_sync_still = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_still == 0
+    assert any(item["id"] == concern_id for item in body_qa_sync_still["result"]["inbox"])
 
     tk = desk.report("ap-qa", "bug", "body", severity="major", evidence=["src/x.py"])["ticket_id"]
     desk.triage(tk, "ap-master", root_cause="rc", acceptance="acc")
@@ -2098,7 +2118,18 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
         sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
     )
     assert rc_qa_verify == 0
-    assert "2 in inbox" in msg_qa_verify
+    assert "1 in inbox" in msg_qa_verify
+    assert tk in msg_qa_verify
+    rc_qa_sync_both, body_qa_sync_both = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_both == 0
+    listed = {item["id"] for item in body_qa_sync_both["result"]["inbox"]}
+    assert concern_id in listed
+    assert tk in listed
 
     # 6) plan.validation_failed wakes its planner
     with write_connection(sdir) as conn:
