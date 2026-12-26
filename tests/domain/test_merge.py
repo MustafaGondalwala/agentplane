@@ -90,9 +90,9 @@ def test_a_pull_request_that_does_not_target_main_is_refused() -> None:
     assert "Pull request #1 does not target main." in refusals(_ok(targets_main=False))
 
 
-def test_a_moved_head_is_refused_and_the_task_stays_done() -> None:
+def test_a_moved_head_is_refused_and_the_task_goes_back() -> None:
     found = refusals(_ok(remote_head="b" * 40))
-    assert any("moved" in line and "stays done" in line for line in found)
+    assert any("moved" in line and "goes back to its worker" in line for line in found)
 
 
 def test_a_head_that_is_not_the_approved_commit_is_refused() -> None:

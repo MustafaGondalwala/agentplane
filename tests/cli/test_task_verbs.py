@@ -492,3 +492,105 @@ def test_a_pass_for_a_head_github_no_longer_has_is_refused(
     link(old)
     rc, out = task_verb("qa", "pr-verdict", "--number", "7", "--verdict", "PASS", "--head", old)
     assert rc == 0, out
+
+
+def test_submit_qa_pass_on_one_github_head_when_the_other_differs(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head_a, head_b = "aaaaaaaa" + "0" * 32, "bbbbbbbb" + "0" * 32
+    moved = "cccccccc" + "0" * 32
+    gh = repo.parent / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(
+        "#!/bin/sh\n"
+        "num=\n"
+        "prev=\n"
+        'for arg in "$@"; do\n'
+        '  if [ "$prev" = view ]; then num="$arg"; fi\n'
+        '  prev="$arg"\n'
+        "done\n"
+        f'if [ "$num" = 7 ]; then echo \'{{"headRefOid":"{head_a}"}}\'; exit 0; fi\n'
+        f'if [ "$num" = 8 ]; then echo \'{{"headRefOid":"{head_b}"}}\'; exit 0; fi\n'
+        "exit 1\n"
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+
+    def task_verb(actor: str, verb: str, *argv: str) -> tuple[int, Any]:
+        return _run(repo, capsys, "--as", actor, "task", verb, "--id", tid, *argv)
+
+    for agent in ("rev", "qa"):
+        rc, out = _run(repo, capsys, "agent", "register", "--id", agent, "--role", "coding")
+        assert rc == 0, out
+    with write_connection(repo / ".agentplane") as conn:
+        settings.set_setting(conn, "qa_agent", "qa", now="2026-12-12T00:00:00+00:00")
+    tid, gate = _planned_task(repo, capsys)
+    WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
+    rc, out = task_verb(
+        "dev", "submit-work", "--summary", "done", "--files", "src/a.py", "--tests", "ok",
+        "--knowledge-json", json.dumps({"candidates": [], "none_reason": "nothing new"}),
+    )  # fmt: skip
+    assert rc == 0, out
+    rc, out = task_verb("rev", "submit-review", "--verdict", "pass", "--summary", "ok")
+    assert rc == 0, out
+
+    rc, out = task_verb(
+        "dev", "link-pr", "--number", "7", "--head", head_a, "--state", "ready", "--ci", "pass"
+    )
+    assert rc == 0, out
+    rc, out = task_verb(
+        "dev", "link-pr", "--number", "8", "--head", head_b, "--state", "ready", "--ci", "pass"
+    )
+    assert rc == 0, out
+
+    rc, out = task_verb("qa", "submit-qa", "--verdict", "pass", "--summary", "ok", "--head", head_a)
+    assert rc == 0, out
+
+    gh.write_text(
+        "#!/bin/sh\n"
+        "num=\n"
+        "prev=\n"
+        'for arg in "$@"; do\n'
+        '  if [ "$prev" = view ]; then num="$arg"; fi\n'
+        '  prev="$arg"\n'
+        "done\n"
+        f'if [ "$num" = 7 ]; then echo \'{{"headRefOid":"{moved}"}}\'; exit 0; fi\n'
+        f'if [ "$num" = 8 ]; then echo \'{{"headRefOid":"{head_b}"}}\'; exit 0; fi\n'
+        "exit 1\n"
+    )
+    rc, out = task_verb("qa", "submit-qa", "--verdict", "pass", "--summary", "ok", "--head", head_a)
+    assert rc != 0 and f"at '{moved}' on GitHub" in out["message"], out
+
+
+def test_submit_qa_checks_github_when_the_linked_pr_has_no_recorded_head(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, wrong = "aaaaaaaa" + "0" * 32, "dddddddd" + "0" * 32
+    gh = repo.parent / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"""#!/bin/sh\necho '{{"headRefOid":"{real}"}}'\n""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+
+    def task_verb(actor: str, verb: str, *argv: str) -> tuple[int, Any]:
+        return _run(repo, capsys, "--as", actor, "task", verb, "--id", tid, *argv)
+
+    for agent in ("rev", "qa"):
+        rc, out = _run(repo, capsys, "agent", "register", "--id", agent, "--role", "coding")
+        assert rc == 0, out
+    with write_connection(repo / ".agentplane") as conn:
+        settings.set_setting(conn, "qa_agent", "qa", now="2026-12-12T00:00:00+00:00")
+    tid, gate = _planned_task(repo, capsys)
+    WorkflowEngine(repo / ".agentplane").decide_gate(gate, decision="approved")
+    rc, out = task_verb(
+        "dev", "submit-work", "--summary", "done", "--files", "src/a.py", "--tests", "ok",
+        "--knowledge-json", json.dumps({"candidates": [], "none_reason": "nothing new"}),
+    )  # fmt: skip
+    assert rc == 0, out
+    rc, out = task_verb("rev", "submit-review", "--verdict", "pass", "--summary", "ok")
+    assert rc == 0, out
+    rc, out = task_verb("dev", "link-pr", "--number", "7", "--state", "ready", "--ci", "pass")
+    assert rc == 0, out
+
+    rc, out = task_verb("qa", "submit-qa", "--verdict", "pass", "--summary", "ok", "--head", wrong)
+    assert rc != 0 and f"at '{real}' on GitHub" in out["message"], out
