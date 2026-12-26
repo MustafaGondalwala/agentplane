@@ -11,6 +11,7 @@ import logging
 import os
 import sqlite3
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,10 @@ __all__ = ["finish", "remove_finished", "reopen"]
 _log = logging.getLogger(__name__)
 _GIT_TIMEOUT_S = 30
 _WAITING = ("open", "escalated")
+# What a question that had expired gets when it is passed on: as ``thread extend``.
+_EXTRA_ROUNDS = 20
+_EXTRA_TIME = timedelta(minutes=30)
+_NOT_CHECKED = "no folder of its own found, unsaved files were not checked"
 
 
 def finish(
@@ -60,8 +65,8 @@ def finish(
         _require_master(conn, actor, human_via)
         before = _signs_of_life(conn, agent_id)
         agent = _known(conn, agent_id)
-        folder = _own_folder(conn, repo_root, agent)
-    unsaved = _unsaved(folder, clk)
+        folders = _folders(conn, repo_root, agent)
+    unsaved, checked = _unsaved(folders, clk)
     newest = checkpoints.list_checkpoints(repo_root, agent=agent_id, limit=1)
     now = clk()
     with write_connection(state_dir) as conn:
@@ -96,7 +101,7 @@ def finish(
         )
         if reason:
             raise ValueError(f"cannot finish {agent_id}: {reason}")
-        passed, closed = _move_messages(conn, agent_id, by=by, now=iso(now))
+        passed, closed = _move_messages(conn, agent_id, by=by, now=now)
         record = {"at": iso(now), "by": by, "handover": handover.path if handover else None}
         agents_repo.set_finished(conn, agent_id, record)
         bus.publish(
@@ -116,6 +121,7 @@ def finish(
         "agent_id": agent_id,
         "finished_by": by,
         "handover": record["handover"] or "finished without a handover",
+        "checked": ", ".join(checked) or _NOT_CHECKED,
         "passed_on": passed,
         "closed": closed,
         "undo": f"agentplane {undo}agent reopen --id {agent_id}",
@@ -253,11 +259,13 @@ def _held(conn: sqlite3.Connection, agent_id: str) -> tuple[str, ...]:
 
 
 def _move_messages(
-    conn: sqlite3.Connection, agent_id: str, *, by: str, now: str
+    conn: sqlite3.Connection, agent_id: str, *, by: str, now: datetime
 ) -> tuple[list[str], list[str]]:
     """Pass what was asked of the agent to a master and close what it asked.
 
-    Returns ``(passed, closed)``. What it asked of the human refused the finish before this.
+    A question of the human passes too and stays the human's; only what a master asked is
+    closed. Returns ``(passed, closed)``. What the agent asked of the human refused the
+    finish before this.
     """
     passed: list[str] = []
     closed: list[str] = []
@@ -266,9 +274,11 @@ def _move_messages(
         receiver, state = str(thread["to_agent"]), str(thread["status"])
         asked_of_it = receiver == agent_id and state in _WAITING
         asked_by_it = asker == agent_id and receiver != HUMAN and state != "closed"
-        if asked_of_it and not is_moderator(conn, asker):
+        # ``is_moderator`` is true for the human too, whose question must not be lost.
+        if asked_of_it and (asker == HUMAN or not is_moderator(conn, asker)):
             taker = _taker(conn, agent_id, by)
             talk_repo.set_receiver(conn, thread_id, taker)
+            _give_time(conn, thread, now)
             passed.append(thread_id)
             bus.publish(
                 conn,
@@ -279,11 +289,11 @@ def _move_messages(
                 summary=f"[{thread_id}] passed to you, {agent_id} is finished: "
                 f"{clip(thread['subject'])}",
                 payload={"thread_id": thread_id},
-                now=now,
+                now=iso(now),
             )
         elif asked_of_it or asked_by_it:
             decision = thread["decision"] or f"{agent_id} is finished"
-            talk_repo.close_thread(conn, thread_id, decision=decision, now=now)
+            talk_repo.close_thread(conn, thread_id, decision=decision, now=iso(now))
             closed.append(thread_id)
             other = receiver if asker == agent_id else asker
             if other != by:
@@ -295,9 +305,24 @@ def _move_messages(
                     kind=f"{thread['kind']}.closed",
                     summary=f"[{thread_id}] closed: {agent_id} is finished",
                     payload={"thread_id": thread_id, "decision": decision},
-                    now=now,
+                    now=iso(now),
                 )
     return sorted(passed), sorted(closed)
+
+
+def _give_time(conn: sqlite3.Connection, thread: dict[str, Any], now: datetime) -> None:
+    """Make a passed question that had expired one its new receiver can answer at once."""
+    deadline = parse_iso(thread["deadline_at"])
+    late = deadline is not None and deadline <= now
+    if thread["status"] != "escalated" and not late:
+        return
+    talk_repo.reopen_thread(
+        conn,
+        str(thread["thread_id"]),
+        max_rounds=max(int(thread["max_rounds"]), int(thread["rounds"]) + _EXTRA_ROUNDS),
+        deadline_at=iso(now + _EXTRA_TIME) if late else thread["deadline_at"],
+        now=iso(now),
+    )
 
 
 def _taker(conn: sqlite3.Connection, agent_id: str, by: str) -> str:
@@ -317,6 +342,42 @@ def _taker(conn: sqlite3.Connection, agent_id: str, by: str) -> str:
     return preferred if preferred in masters else masters[0]
 
 
+def _folders(conn: sqlite3.Connection, repo_root: Path, agent: dict[str, Any]) -> list[Path]:
+    """The folders whose unsaved files are this agent's.
+
+    Its own one, and every work tree named ``<id>-...``, unless another registered agent
+    has a longer name that matches the folder.
+    """
+    agent_id = str(agent["agent_id"])
+    longer = [
+        str(row["agent_id"])
+        for row in agents_repo.list_agents(conn)
+        if len(str(row["agent_id"])) > len(agent_id)
+    ]
+    own = _own_folder(conn, repo_root, agent)
+    seen = {repo_root.resolve(), *([own.resolve()] if own else [])}
+    named = sorted(
+        tree
+        for tree in scope.worktrees(repo_root)
+        if tree.name.startswith(f"{agent_id}-")
+        and tree not in seen
+        and not any(tree.name == o or tree.name.startswith(f"{o}-") for o in longer)
+        and not _gone(tree)
+    )
+    return [own, *named] if own else named
+
+
+def _gone(folder: Path) -> bool:
+    """True for a work tree git still lists whose folder was deleted."""
+    try:
+        folder.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _own_folder(conn: sqlite3.Connection, repo_root: Path, agent: dict[str, Any]) -> Path | None:
     """The folder whose unsaved files are this agent's, or None when it has none of its own."""
     agent_id = str(agent["agent_id"])
@@ -333,24 +394,33 @@ def _own_folder(conn: sqlite3.Connection, repo_root: Path, agent: dict[str, Any]
     return path
 
 
-def _unsaved(folder: Path | None, clock: Clock) -> str:
-    """``<folder>: <what>`` when it holds work that may exist nowhere else, else empty."""
-    if folder is None:
-        return ""
-    facts = read_folder(folder, clock=clock)
-    if facts is None:
-        return ""
+def _unsaved(folders: list[Path], clock: Clock) -> tuple[str, list[str]]:
+    """What may exist nowhere else, as ``<folder>: <what>``, and the folders that were read."""
+    found: list[str] = []
+    checked: list[str] = []
+    for folder in folders:
+        facts = read_folder(folder, clock=clock)
+        if facts is None:
+            continue
+        checked.append(str(folder))
+        what = _left_in(folder, facts)
+        if what:
+            found.append(f"{folder}: {what}")
+    return "; ".join(found), checked
+
+
+def _left_in(folder: Path, facts: dict[str, Any]) -> str:
+    """What of ``folder`` may exist nowhere else, else empty."""
     if facts["unknown"]:
-        return f"{folder}: unknown, {facts['unknown']}"
+        return f"unknown, {facts['unknown']}"
     if _skips_a_folder(folder):
-        return f"{folder}: unknown, a folder inside cannot be read"
+        return "unknown, a folder inside cannot be read"
     counts = (
         (len(facts["changed"]), "changed"),
         (len(facts["new"]), "new"),
         (facts["unpushed"] or 0, "commit(s) only on this machine"),
     )
-    found = ", ".join(f"{number} {what}" for number, what in counts if number)
-    return f"{folder}: {found}" if found else ""
+    return ", ".join(f"{number} {what}" for number, what in counts if number)
 
 
 def _skips_a_folder(folder: Path) -> bool:

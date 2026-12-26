@@ -213,7 +213,12 @@ def test_no_git_and_no_remote_do_not_refuse(tmp_path: Path, git: bool) -> None:
         _git(work, "add", "-A")
         _git(work, "commit", "-qm", "kept here")
 
-    assert _finish(project)["agent_id"] == "dev"
+    checked = _finish(project)["checked"]
+
+    if git:
+        assert Path(checked).resolve() == work.resolve()
+    else:
+        assert checked == "no folder of its own found, unsaved files were not checked"
 
 
 def test_open_work_refuses(tmp_path: Path) -> None:
@@ -425,9 +430,9 @@ def test_a_command_during_the_check_refuses(
 ) -> None:
     project = _project(tmp_path)
 
-    def busy_reading(folder: Path | None, clock: object) -> str:
+    def busy_reading(folders: list[Path], clock: object) -> tuple[str, list[str]]:
         record_activity(project.state, "dev")
-        return ""
+        return "", []
 
     monkeypatch.setattr(finishing, "_unsaved", busy_reading)
 
@@ -506,3 +511,84 @@ def test_a_finished_master_is_not_the_one_addressed(tmp_path: Path) -> None:
         agents.set_finished(conn, "master", {"at": _LONG_AGO, "by": "human", "handover": None})
     with read_connection(project.state) as conn:
         assert registered_master(conn) == "boss"
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+@pytest.mark.parametrize("by_human", [False, True])
+def test_a_question_of_the_human_passes_on_and_stays_theirs(
+    tmp_path: Path, blocked: bool, by_human: bool
+) -> None:
+    project = _project(tmp_path)
+    talk = _talk(project)
+    question = str(talk.ask("human", "dev", "which file?")["thread_id"])
+    if blocked:
+        talk.reply(question, "dev", status="blocked", body="I need the name")
+
+    done = _finish(project, actor="human" if by_human else "master", human=by_human)
+
+    assert done["passed_on"] == [question] and done["closed"] == []
+    passed = talk.show(question)
+    assert passed["from_agent"] == "human"
+    assert (passed["to_agent"], passed["status"]) == ("master", "open")
+    talk.reply(question, "master", status="answered", body="a.py")
+    assert talk.show(question)["status"] == "answered"
+
+
+@pytest.mark.parametrize("swept", [False, True])
+def test_an_expired_question_passed_on_is_answered_at_once(tmp_path: Path, swept: bool) -> None:
+    project = _project(tmp_path)
+    talk = _talk(project)
+    question = str(talk.ask("qa", "dev", "which file?")["thread_id"])
+    with write_connection(project.state) as conn:
+        conn.execute(
+            "UPDATE threads SET deadline_at = ? WHERE thread_id = ?", (_LONG_AGO, question)
+        )
+    if swept:
+        assert talk.sweep_overdue() == [question]
+
+    _finish(project)
+
+    assert talk.sweep_overdue() == []
+    talk.reply(question, "master", status="answered", body="a.py")
+    assert talk.show(question)["status"] == "answered"
+
+
+def test_unsaved_work_in_a_work_tree_named_after_it_refuses(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    root.mkdir()
+    project = _project(root)
+    project.worktree("dev", "feat/x")
+    side = project.worktree("dev-fix", "feat/side")
+    (side / "new.txt").write_text("n\n", encoding="utf-8")
+
+    _refused(project, "unsaved work in .*dev-fix: 1 new. It commits and pushes")
+    _refused(project, "unsaved work", actor="human", human=True)
+
+
+def test_a_work_tree_of_an_agent_with_a_longer_name_is_left_to_it(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    root.mkdir()
+    project = _project(root)
+    _agent(project, "dev-2")
+    for name, branch in (("dev-2", "feat/a"), ("dev-2-fix", "feat/b"), ("devops", "feat/c")):
+        work = project.worktree(name, branch)
+        (work / "new.txt").write_text("n\n", encoding="utf-8")
+
+    assert _finish(project)["checked"] == (
+        "no folder of its own found, unsaved files were not checked"
+    )
+
+
+def test_the_answer_names_the_folders_it_read(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    root.mkdir()
+    project = _project(root)
+    own = project.worktree("dev", "feat/x")
+    side = project.worktree("dev-fix", "feat/y")
+    deleted = project.worktree("dev-gone", "feat/z")
+    shutil.rmtree(deleted)
+
+    done = _finish(project)
+
+    read = [Path(folder).resolve() for folder in done["checked"].split(", ")]
+    assert read == [own.resolve(), side.resolve()]
