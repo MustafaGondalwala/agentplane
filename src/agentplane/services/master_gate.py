@@ -175,15 +175,23 @@ def send_back(service: WorkflowEngine, gate_id: str, note: str) -> dict[str, Any
         bool(head) and is_on_main(state_dir.absolute().parent, str(head))
     )
     revert = None
+    revert_note = None
     if merged:
         if payload.get("sent_back"):
             raise ValueError("only a master approval that still stands can be sent back")
-        revert = MergeService(state_dir).open_revert(
-            str(gate["task_id"]), "human", folder=state_dir.absolute().parent
-        )
+        try:
+            revert = MergeService(state_dir).open_revert(
+                str(gate["task_id"]), "human", folder=state_dir.absolute().parent
+            )
+        except ValueError as exc:
+            if "could not be found with certainty" not in str(exc):
+                raise
+            revert_note = "No revert pull request was opened."
     result = service.send_back(gate_id, note=note, merged=merged)
     if revert is not None:
         result["revert"] = revert
+    if revert_note:
+        result["revert_note"] = revert_note
     return result
 
 

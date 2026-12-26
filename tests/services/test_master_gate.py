@@ -422,6 +422,50 @@ def test_a_failed_revert_can_be_tried_again(
     assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
 
 
+def test_send_back_when_the_human_merged_by_hand(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "feat")
+    _git(project.root, "push", "-q", "origin", "main")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    sent = master_gate.send_back(project.wf, gate_id, "not what I asked for")
+    assert sent["revert"]["url"] == "https://example.test/pull/2"
+    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    assert head
+
+
+def test_send_back_records_when_no_revert_commit_is_sure(project: Project) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    project.pulls.mark_merged(task_id, 1, by="human")
+    sent = master_gate.send_back(project.wf, gate_id, "undo")
+    assert sent.get("revert") is None
+    assert sent["revert_note"] == "No revert pull request was opened."
+    assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+
+
 def test_a_gate_the_human_decided_cannot_be_sent_back(project: Project) -> None:
     task_id = project.plan(["src/app/a.py"])
     gate_id = project.gates(task_id)[0]["gate_id"]

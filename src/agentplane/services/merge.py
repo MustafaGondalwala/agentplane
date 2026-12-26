@@ -404,16 +404,24 @@ class MergeService:
         root = self._root(folder)
         with read_connection(self.state_dir) as conn:
             task = tasks_repo.get_task(conn, task_id) or {}
-            pulls = [
-                row for row in pulls_repo.list_for_task(conn, task_id) if row["state"] == "merged"
+            linked = [
+                row
+                for row in pulls_repo.list_for_task(conn, task_id)
+                if row["state"] not in ("closed",)
             ]
+        _git(root, "fetch", "-q", "origin")
+        pulls = [
+            row
+            for row in linked
+            if row["state"] == "merged"
+            or (row.get("head_sha") and _commit_in_main(root, str(row["head_sha"])))
+        ]
         if not pulls:
             raise ValueError("This task has no merged pull request to revert.")
         number = int(pulls[0]["number"])
         head = str(pulls[0]["head_sha"] or "")
         title = str(task.get("title") or task_id)
         recorded = _recorded_merge_commit(self.state_dir, task_id)
-        _git(root, "fetch", "-q", "origin")
         target = _commit_to_revert(root, head, number, recorded=recorded)
         if not target:
             raise ValueError(
@@ -854,7 +862,7 @@ def _commit_to_revert(root: Path, head: str, number: int, *, recorded: str | Non
         log = _git(root, "log", "origin/main", "--merges", "--format=%H %P", allow=(1,))
         for line in log.splitlines():
             parts = line.split()
-            if head in parts[1:]:
+            if head in parts[2:]:
                 found.append(parts[0])
         if len(found) == 1:
             return found[0]
