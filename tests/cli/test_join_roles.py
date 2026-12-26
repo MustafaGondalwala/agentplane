@@ -146,6 +146,7 @@ def test_the_master_may_decide_small_work_only() -> None:
         "Brainstorm it with the human",
         "one recommendation",
         "plan in five parts",
+        "what they get, what they will notice, risk and undo, proof, not included",
         "with its size and wait for their yes",
         "try the change yourself",
         "`agentplane --as alice knowledge queue`",

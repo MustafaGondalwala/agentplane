@@ -430,7 +430,9 @@ def test_a_command_during_the_check_refuses(
 ) -> None:
     project = _project(tmp_path)
 
-    def busy_reading(folders: list[Path], clock: object) -> tuple[str, list[str]]:
+    def busy_reading(
+        folders: list[Path], clock: object, leftovers: object = None
+    ) -> tuple[str, list[str]]:
         record_activity(project.state, "dev")
         return "", []
 
@@ -592,3 +594,40 @@ def test_the_answer_names_the_folders_it_read(tmp_path: Path) -> None:
 
     read = [Path(folder).resolve() for folder in done["checked"].split(", ")]
     assert read == [own.resolve(), side.resolve()]
+
+
+def test_a_passed_question_does_not_keep_the_finished_eta(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    talk = _talk(project)
+    question = str(talk.ask("qa", "dev", "which file?")["thread_id"])
+    talk.reply(question, "dev", status="working", body="looking", eta_minutes=30)
+    with write_connection(project.state) as conn:
+        conn.execute("UPDATE threads SET eta_at = ? WHERE thread_id = ?", (_LONG_AGO, question))
+
+    _finish(project)
+
+    passed = talk.show(question)
+    assert passed["to_agent"] == "master"
+    assert not passed.get("eta_at")
+    assert talk.sweep_overdue() == []
+
+
+def test_a_leftover_folder_of_an_agent_no_longer_registered_is_named(tmp_path: Path) -> None:
+    root = tmp_path / "p"
+    root.mkdir()
+    project = _project(root)
+    _agent(project, "dev-2")
+    talk = _talk(project)
+    talk.ask("master", "dev-2", "look at it", kind="order")
+    side = project.worktree("dev-2", "feat/gone")
+    (side / "new.txt").write_text("n\n", encoding="utf-8")
+    with write_connection(project.state) as conn:
+        agents.delete_agent(conn, "dev-2", now=_LONG_AGO)
+
+    _refused(project, "leftover folder of dev-2, no longer registered; save or remove it")
+    _refused(
+        project,
+        "leftover folder of dev-2, no longer registered; save or remove it",
+        actor="human",
+        human=True,
+    )
