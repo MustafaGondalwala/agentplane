@@ -478,7 +478,7 @@ def _work_at_risk(
             f"risk:{project_id}:{row['agent_id']}",
             "alert",
             _risk_sentence(row),
-            since=str(row.get("read_at") or now),
+            since=str(row.get("reported_at") or row.get("read_at") or now),
             link=f"/p/{project_id}/agents",
         )
         for row in rows

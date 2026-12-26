@@ -15,6 +15,7 @@ from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.services.test_git_coordination import _NOW, _clock, _Health, _left_work
 from tests.services.test_handover import Project
+from tests.task_text import FOR_YOU
 
 _GIT_WORDS = ("branch", "commit", "push", "git", "worktree", ".py", "/")
 
@@ -136,3 +137,33 @@ def test_home_does_not_fail_when_a_reading_fails(
     home = _home(project)
     assert home["projects"][0]["readable"] is True
     assert _risks(home) == []
+
+
+def test_one_folder_without_rights_still_shows_the_other_sentence(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    other = project.worktree("qa", "feat/qa")
+    (other / "left.txt").write_text("keep\n", encoding="utf-8")
+    tid = str(project.wf.create_task("qa work", "Keep qa work", for_you=FOR_YOU)["task_id"])
+    project.wf.assign_task(tid, "qa", assigned_by="human")
+    git_coordination.look(project.state, "qa", moment="at hand-in", task_id=tid, clock=_clock())
+    work.chmod(0)
+    try:
+        items = _risks(_home(project))
+    finally:
+        work.chmod(0o755)
+    titles = [str(item["title"]) for item in items]
+    assert any(title.startswith("qa left ") for title in titles)
+    assert any("dev left work that could not be checked" in title for title in titles)
+
+
+def test_waiting_time_counts_from_when_the_work_was_first_reported(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    _left_work(project)
+    first = _risks(_home(project))
+    assert len(first) == 1
+    since = str(first[0]["since"])
+    later = _NOW + timedelta(minutes=10)
+    again = _risks(_home(project, moment=later))
+    assert len(again) == 1
+    assert str(again[0]["since"]) == since

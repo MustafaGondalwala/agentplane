@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -367,3 +368,99 @@ def test_one_call_reads_at_most_three_folders(
     second = _unsaved(project)
     assert len(reads) == 4
     assert {row["agent_id"] for row in first + second} == set(names)
+
+
+def _agents_with_work(project: Project, count: int) -> None:
+    names = ["dev"] + [f"w{i:03d}" for i in range(count - 1)]
+    with write_connection(project.state) as conn:
+        for name in names[1:]:
+            agents_repo.upsert_agent(
+                conn,
+                agent_id=name,
+                role="coding",
+                tier="worker",
+                parent_agent=None,
+                runtime="cli",
+                session_ref=None,
+                status="idle",
+                owned_paths=[],
+                metadata={},
+                now="2026-01-01T00:00:00+00:00",
+            )
+    for name in names:
+        work = project.worktree(name, f"feat/{name}")
+        (work / "left.txt").write_text("keep\n", encoding="utf-8")
+        tid = str(project.wf.create_task(name, "work", for_you=FOR_YOU)["task_id"])
+        project.wf.assign_task(tid, name, assigned_by="human")
+        git_coordination.look(project.state, name, moment="at hand-in", task_id=tid, clock=_clock())
+
+
+def _git_starts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    starts: list[int] = []
+    real = subprocess.run
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        cmd = args[0] if args else kwargs.get("args")
+        if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "git":
+            starts.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scope.subprocess, "run", counted)
+    return starts
+
+
+def test_git_starts_do_not_grow_with_the_number_of_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "five").mkdir()
+    five = Project(tmp_path / "five")
+    _agents_with_work(five, 5)
+    (tmp_path / "hundred").mkdir()
+    hundred = Project(tmp_path / "hundred")
+    _agents_with_work(hundred, 100)
+    starts = _git_starts(monkeypatch)
+    git_coordination._CACHE.clear()
+    git_coordination._NEXT.clear()
+    _unsaved(five)
+    five_starts = len(starts)
+    starts.clear()
+    git_coordination._CACHE.clear()
+    git_coordination._NEXT.clear()
+    _unsaved(hundred)
+    hundred_starts = len(starts)
+    assert five_starts == hundred_starts
+    assert hundred_starts < 40
+
+
+def test_one_unreadable_folder_does_not_hide_the_others(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    names = ("dev", "ann")
+    with write_connection(project.state) as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="ann",
+            role="coding",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now="2026-01-01T00:00:00+00:00",
+        )
+    works = {}
+    for name in names:
+        work = project.worktree(name, f"feat/{name}")
+        (work / "left.txt").write_text("keep\n", encoding="utf-8")
+        tid = str(project.wf.create_task(name, "work", for_you=FOR_YOU)["task_id"])
+        project.wf.assign_task(tid, name, assigned_by="human")
+        git_coordination.look(project.state, name, moment="at hand-in", task_id=tid, clock=_clock())
+        works[name] = work
+    works["dev"].chmod(0)
+    try:
+        found = {row["agent_id"]: row for row in _unsaved(project)}
+    finally:
+        works["dev"].chmod(0o755)
+    assert "ann" in found and found["ann"]["unknown"] is None
+    assert "dev" in found and found["dev"]["unknown"]

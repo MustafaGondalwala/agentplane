@@ -214,10 +214,16 @@ def _unsaved(
     repo_root = state_dir.absolute().parent
     with read_connection(state_dir) as conn:
         agents = {str(a["agent_id"]): a for a in agents_repo.list_agents(conn)}
-        payloads = {
-            agent_id: events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
-            for agent_id in agents
-        }
+        payloads: dict[str, dict[str, Any] | None] = {}
+        reported: dict[str, str] = {}
+        for agent_id in agents:
+            row = conn.execute(
+                "SELECT ts FROM events WHERE kind = ? AND from_agent = ? ORDER BY seq DESC LIMIT 1",
+                (_KIND, agent_id),
+            ).fetchone()
+            payloads[agent_id] = events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
+            if row:
+                reported[agent_id] = str(row["ts"])
         if not any(payloads.values()):
             return []
         tasks = workflow_repo.list_tasks(
@@ -240,27 +246,31 @@ def _unsaved(
     )
     if masters_here:
         return []
+    # Folder names come from the record and the disk. Git is not started per agent.
     folders = {
-        agent_id: _agent_folder(repo_root, agent_id, agents.get(agent_id)) for agent_id in agents
+        agent_id: _known_folder(repo_root, agent_id, agents.get(agent_id)) for agent_id in agents
     }
-    candidates: list[tuple[str, Path, dict[str, Any]]] = []
+    candidates: list[tuple[str, Path, dict[str, Any], str]] = []
     for agent_id, payload in payloads.items():
         if not payload or status.get(agent_id) != "gone":
             continue
         folder = _payload_folder(payload, folders[agent_id])
-        if _missing(folder):
-            _CACHE.pop((str(state_dir), agent_id), None)
-            continue
-        if _someone_can_save(agent_id, folder, payload, status, folders, owners):
-            continue
-        candidates.append((agent_id, folder, payload))
+        try:
+            if _missing(folder):
+                _CACHE.pop((str(state_dir), agent_id), None)
+                continue
+            if _someone_can_save(agent_id, folder, payload, status, folders, owners):
+                continue
+        except OSError as exc:
+            _log.warning("unsaved work of %s could not be checked: %s", agent_id, exc)
+        candidates.append((agent_id, folder, payload, reported.get(agent_id, now.isoformat())))
     candidates.sort(key=lambda item: item[0])
     return _read_candidates(state_dir, candidates, now=now, clock=clock)
 
 
 def _read_candidates(
     state_dir: Path,
-    candidates: list[tuple[str, Path, dict[str, Any]]],
+    candidates: list[tuple[str, Path, dict[str, Any], str]],
     *,
     now: datetime,
     clock: Clock,
@@ -269,7 +279,7 @@ def _read_candidates(
     held: dict[str, dict[str, Any] | None] = {}
     window = timedelta(minutes=LISTENING_WINDOW_MINUTES)
     key_root = str(state_dir)
-    for agent_id, folder, _payload in candidates:
+    for agent_id, folder, _payload, _reported in candidates:
         cached = _CACHE.get((key_root, agent_id))
         if cached and now - cached[0] < window:
             held[agent_id] = cached[1]
@@ -283,11 +293,11 @@ def _read_candidates(
         chosen = ordered[:_READ_LIMIT]
         _NEXT[key_root] = (start + len(chosen)) % len(fresh)
         for agent_id, folder in chosen:
-            facts = read_folder(folder, clock=clock)
+            facts = _read_one(folder, clock=clock)
             _CACHE[(key_root, agent_id)] = (now, facts)
             held[agent_id] = facts
     found: list[dict[str, Any]] = []
-    for agent_id, _folder, _payload in candidates:
+    for agent_id, _folder, _payload, reported_at in candidates:
         facts = held.get(agent_id)
         if facts is None or not _still_at_risk(facts):
             continue
@@ -299,9 +309,25 @@ def _read_candidates(
                 "unpushed": facts.get("unpushed"),
                 "unknown": facts.get("unknown"),
                 "read_at": str(facts.get("read_at") or now.isoformat()),
+                "reported_at": reported_at,
             }
         )
     return found
+
+
+def _read_one(folder: Path, *, clock: Clock) -> dict[str, Any] | None:
+    """Read one folder. A folder that may not be opened is unknown, never a blank Home."""
+    try:
+        return read_folder(folder, clock=clock)
+    except OSError:
+        return {
+            "folder": str(folder),
+            "changed": [],
+            "new": [],
+            "unpushed": None,
+            "unknown": "this folder could not be read",
+            "read_at": clock().isoformat(),
+        }
 
 
 def _someone_can_save(
@@ -332,8 +358,21 @@ def _someone_can_save(
     return bool(owner) and owner != agent_id and status.get(owner) != "gone"
 
 
-def _agent_folder(repo_root: Path, agent_id: str, agent: dict[str, Any] | None) -> Path:
-    return scope.agent_folder(repo_root, agent_id, agent) or repo_root
+def _known_folder(repo_root: Path, agent_id: str, agent: dict[str, Any] | None) -> Path:
+    """The agent's folder from its record or the usual place, without starting git."""
+    registered = agent["metadata"].get("worktree") if agent else None
+    candidates: list[Path] = []
+    if isinstance(registered, str) and registered.strip():
+        candidates.append(repo_root / registered.strip())
+    if Path(agent_id).name == agent_id:
+        candidates.append(repo_root / ".worktrees" / agent_id)
+    for path in candidates:
+        try:
+            if path.is_dir():
+                return path
+        except OSError:
+            return path
+    return repo_root
 
 
 def _payload_folder(payload: dict[str, Any], fallback: Path) -> Path:
@@ -345,7 +384,7 @@ def _missing(folder: Path) -> bool:
     try:
         return not folder.is_dir()
     except OSError:
-        return True
+        return False
 
 
 def _still_at_risk(facts: dict[str, Any] | None) -> bool:
