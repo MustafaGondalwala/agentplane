@@ -67,3 +67,70 @@
 .task-by {
   font-size: var(--t-sm);
 }
+
+.pr-list,
+.pr-block {
+  display: grid;
+  gap: var(--sp-8);
+}
+
+.pr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-12);
+}
+
+.pr-head h2,
+.pr-list p {
+  margin: 0;
+}
+
+/* The same room inside as the other cards of the page. */
+.pr-list .pr-block {
+  padding: var(--sp-20) var(--sp-24);
+}
+
+.pr-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-left: auto;
+  text-decoration: none;
+}
+
+.pr-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-4) var(--sp-16);
+  margin: var(--sp-8) 0 0;
+}
+
+.pr-facts dt {
+  color: var(--text-muted);
+}
+
+.pr-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 30rem) {
+  .pr-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .pr-facts dd {
+    margin-bottom: var(--sp-8);
+  }
+}
+
+/* A file picker is wider than a phone's card and would stretch the whole card. */
+.task-files {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.task-files input {
+  max-width: 100%;
+}

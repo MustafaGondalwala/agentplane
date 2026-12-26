@@ -546,6 +546,8 @@ export type CiStatus = "pending" | "pass" | "fail";
 export type QaVerdict = "PASS" | "FAIL" | "none";
 
 export interface PullRequestRecord {
+  /** Its page on GitHub; absent when the project's code is not there. */
+  url?: string;
   number: number;
   title: string;
   state: PrState;

@@ -19,8 +19,9 @@ from agentplane.domain.pulls import (
     gate2_blockers,
     is_stale,
     resolve_head_sha,
+    web_address,
 )
-from agentplane.services import bus
+from agentplane.services import bus, scope
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.roles import master_address, qa_agent
 from agentplane.storage.db import read_connection, write_connection
@@ -47,8 +48,9 @@ class PullService:
             rows = pulls_repo.list_for_task(conn, task_id)
             require_ci = ci_is_required(settings_repo.get_setting(conn, "ci.enabled"))
         blockers = gate2_blockers(rows, ci_required=require_ci)
+        remote = scope.origin_address(self.state_dir.absolute().parent) if rows else ""
         return {
-            "prs": [_view(row) for row in rows],
+            "prs": [_view(row, remote) for row in rows],
             "gate2_ready": not blockers,
             "gate2_blockers": blockers,
         }
@@ -261,11 +263,13 @@ def _task(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     return task
 
 
-def _view(row: dict[str, Any]) -> dict[str, Any]:
+def _view(row: dict[str, Any], remote: str) -> dict[str, Any]:
     qa = None
     if row["qa_verdict"]:
         qa = {"verdict": row["qa_verdict"], "head_sha": row["qa_head_sha"], "at": row["qa_at"]}
+    url = web_address(remote, row["number"])
     return {
+        **({"url": url} if url else {}),
         "number": row["number"],
         "title": row["title"],
         "state": row["state"],

@@ -16,7 +16,7 @@ describe("Task files", () => {
 
   it("lists files and web links, and drops a link that is not a web address", () => {
     const data = normalizeTaskFiles({
-      files: [{ name: "plan_v1.md", size: 2048, kind: "text" }],
+      files: [{ name: "notes.md", size: 2048, kind: "text" }],
       links: [
         { url: "https://example.com/d", title: "Design", by: "dev-1" },
         { url: "javascript:alert(1)", title: "Bad", by: "dev-1" },
@@ -26,9 +26,43 @@ describe("Task files", () => {
       <TaskFilesView data={data} read={() => Promise.reject(new Error())} attach={() => Promise.resolve()} />,
     );
 
-    expect(view.textContent).toContain("plan_v1.md2 KB");
+    expect(view.textContent).toContain("notes.md2 KB");
+    expect(view.querySelector(".task-records")).toBeNull();
     expect([...view.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["Design"]);
     expect(view.textContent).toContain("Pictures are not scanned for secrets.");
+  });
+
+  it("folds what the agents wrote under plain names, with no codes", () => {
+    const file = (name: string, hour: number) => ({
+      name,
+      size: 10,
+      kind: "text",
+      modified: `2026-12-20T0${hour}:00:00Z`,
+    });
+    const data = normalizeTaskFiles({
+      files: [
+        file("code_review_rev_bbbb.md", 4),
+        file("code_review_rev_aaaa.md", 2),
+        file("plan_v1.md", 1),
+        file("qa_test_rev_cccc.md", 3),
+      ],
+      links: [],
+    });
+    const view = mount(
+      <TaskFilesView data={data} read={() => Promise.reject(new Error())} attach={() => Promise.resolve()} />,
+    );
+
+    const fold = view.querySelector<HTMLDetailsElement>(".task-records")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.textContent).toBe("Plans, reviews and tests the agents wrote (4)");
+    expect([...fold.querySelectorAll("li .cluster > span:first-child")].map((s) => s.textContent)).toEqual([
+      "Plan 1",
+      "Review 1",
+      "Test 1",
+      "Review 2",
+    ]);
+    expect(view.textContent).not.toContain("rev_");
+    expect(view.textContent).toContain("Nothing attached yet.");
   });
 
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));

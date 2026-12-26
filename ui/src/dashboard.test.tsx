@@ -435,12 +435,20 @@ describe("dashboard pages", () => {
       ],
     };
     const prs = mount(
-      <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} />,
+      <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} onLink={asyncNoop} />,
     );
-    expect(prs.textContent).toContain("stale (PASS, before the last change)");
-    expect(prs.textContent).toContain("draft");
-    expect(prs.textContent).toContain("#23 is a draft");
-    expect(prs.textContent).not.toContain("c02e9f3");
+    expect([...prs.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Pull request #22", "Pull request #23"]);
+    expect([...prs.querySelectorAll(".pill")].map((p) => p.textContent)).toEqual(["Open", "Draft"]);
+    expect(prs.textContent).toContain("Passed, but it changed after that test");
+    expect(prs.textContent).toContain("pull request #23 is still a draft.");
+    // The details are folded, and the version is cut short.
+    expect([...prs.querySelectorAll("details")].some((d) => d.open)).toBe(false);
+    expect(prs.textContent).not.toContain("c02e9f3aaa");
+    // No answer on the review here: the delivered card gives the one answer.
+    expect(prs.textContent).not.toContain("waiting");
+    expect(prs.querySelector("table")).toBeNull();
+    // No address, so no link.
+    expect(prs.querySelector("a")).toBeNull();
   });
 
   it("shows task loading and error states", () => {
@@ -484,7 +492,7 @@ describe("dashboard pages", () => {
     );
     expect(container.textContent).toContain("Could not load this task.");
     // One error for an unknown task: the pull request box shows only for a loaded task.
-    expect(container.textContent).not.toContain("Could not load review records");
+    expect(container.textContent).not.toContain("Could not load the pull request");
     expect(container.querySelector("#pr-heading")).toBeNull();
     expect(container.querySelectorAll("[style]").length).toBe(0);
   });
