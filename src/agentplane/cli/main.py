@@ -54,7 +54,7 @@ from agentplane.cli.autostart import (
 )
 from agentplane.cli.daemon_client import execute_over_http
 from agentplane.cli.join import join_payload
-from agentplane.cli.listen import DEFAULT_TIMEOUT_S, FileListenerHealth, run_listener
+from agentplane.cli.listen import DEFAULT_TIMEOUT_S, FileListenerHealth, hook_wait, run_listener
 from agentplane.cli.project import (
     STATE_IGNORES,
     ResolvedProject,
@@ -70,6 +70,7 @@ from agentplane.cli.project import (
     linked_work_main,
     list_projects,
     load_user_config,
+    may_be_folder,
     modules_toml_text,
     preview_project_id,
     read_bearer_token,
@@ -77,6 +78,7 @@ from agentplane.cli.project import (
     remove_project,
     resolve_project,
     set_daemon_autostart,
+    unreadable_reason,
 )
 from agentplane.cli.serve import (
     _new_link_hint,
@@ -652,6 +654,19 @@ def _mark_as_required(parser: argparse.ArgumentParser, *names: str) -> None:
                 _show_as_required(child)
 
 
+class _TypedTimeout(argparse.Action):
+    """Keep that a time limit was typed: the hook wait has none unless one was."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        namespace.timeout = namespace.typed_timeout = values
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``agentplane`` argument parser."""
     shared = _global_parent()
@@ -975,8 +990,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT_S,
-        help="Seconds to wait (default 7200, two hours)",
+        action=_TypedTimeout,
+        help="Seconds to wait (default 7200, two hours; a hook wait has no limit unless given)",
     )
+    sp_listen.add_argument(
+        "--hook",
+        choices=["claude"],
+        help="Wait as this app's hook for the chat named on stdin: exit 2 with a notice, "
+        "otherwise exit 0 and print nothing",
+    )
+    sp_listen.set_defaults(typed_timeout=None)
 
     sp_status = add(sub, "status", help="Show agent declared status and observed activity")
     sp_status.add_argument("--all", action="store_true", help="Also list old, hidden agents")
@@ -1422,7 +1445,11 @@ def _run_command(
 
     if cmd == "project":
         if args.proj_cmd == "list":
-            return 0, [r.to_summary() for r in list_projects(cfg)], None
+            listed = [
+                {**r.to_summary(), "readable": not unreadable_reason(r.state_dir)}
+                for r in list_projects(cfg)
+            ]
+            return 0, listed, None
         if args.proj_cmd == "add":
             rec = add_project(
                 args.path, project_id=args.project_id, name=args.name, config_path=cfg
@@ -2090,22 +2117,49 @@ def _command_in_groups(groups: list[Any], command: str) -> bool:
 
 
 def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
-    """Check daemon, port, token, client files, hooks, autostart, listeners, and schema."""
+    """Check daemon, port, token, client files, hooks, autostart, listeners, and schema.
+
+    When this project's board cannot be read, the checks that open its files are left out.
+    """
+    opens = not unreadable_reason(resolved.state_dir)
     checks = [
         _doctor_daemon(config_path),
         _doctor_port(config_path),
         _doctor_token(config_path),
-        _doctor_client(resolved, config_path),
-        _doctor_hooks(resolved, config_path),
-        _doctor_autostart(config_path),
-        _doctor_dashboard(config_path),
-        _doctor_listeners(resolved),
-        _doctor_schema(resolved, config_path),
-        _doctor_roles(resolved),
     ]
+    if opens:
+        checks += [_doctor_client(resolved, config_path), _doctor_hooks(resolved, config_path)]
+    checks += [_doctor_autostart(config_path), _doctor_dashboard(config_path)]
+    if opens:
+        checks += [
+            _doctor_listeners(resolved),
+            _doctor_schema(resolved, config_path),
+            _doctor_roles(resolved),
+        ]
+    checks.append(_doctor_projects(resolved, config_path))
     failed = [item for item in checks if not item["ok"]]
     message = "\n".join(str(item["detail"]) for item in failed)
     return {"ok": not failed, "message": message, "checks": checks}
+
+
+def _doctor_projects(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
+    """Name each registered project, and this one, whose board cannot be read."""
+    boards = {p.state_dir: (p.id, p.repo_path) for p in list_projects(config_path)}
+    boards.setdefault(resolved.state_dir, (resolved.id, resolved.repo_path))
+    blocked = [
+        f"{pid} ({repo}): {reason}"
+        for state_dir, (pid, repo) in boards.items()
+        if (reason := unreadable_reason(state_dir))
+    ]
+    if not blocked:
+        return _check("projects", True, "every registered project can be read", None)
+    return _check(
+        "projects",
+        False,
+        f"cannot read project {'; '.join(blocked)}. "
+        "next: a person makes that folder readable, then runs agentplane doctor",
+        None,
+    )
 
 
 def _doctor_daemon(config_path: Path | None) -> dict[str, Any]:
@@ -2782,7 +2836,7 @@ def _uninstall_autostart(resolved: ResolvedProject, config_path: Path | None) ->
         others = sorted(
             project.id
             for project in list_projects(config_path)
-            if project.state_dir != resolved.state_dir and project.repo_path.is_dir()
+            if project.state_dir != resolved.state_dir and may_be_folder(project.repo_path)
         )
         if others:
             return _kept_autostart(
@@ -2829,6 +2883,24 @@ def _run_self_test(clock: Clock) -> dict[str, Any]:
     return {"ok": closed.get("status") == "closed", "thread_id": thread["thread_id"]}
 
 
+def _hook_wait(args: argparse.Namespace, env: Mapping[str, str], cwd: Path, clock: Clock) -> int:
+    """``listen --hook``: exit 2 with a notice on stderr, otherwise exit 0 and print nothing."""
+    try:
+        payload = json.loads(sys.stdin.read())
+        resolved = resolve_project(
+            project_arg=args.project, env=env, cwd=cwd, config_path=args.config
+        )
+        notice = hook_wait(resolved.state_dir, payload, timeout_s=args.typed_timeout, clock=clock)
+    except Exception:
+        # Only a notice may wake the chat, so no failure is reported.
+        log.debug("hook wait ended", exc_info=True)
+        return 0
+    if not notice:
+        return 0
+    sys.stderr.write(notice + "\n")
+    return 2
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -2848,6 +2920,8 @@ def main(
         return 0 if code == 0 else 64
 
     _apply_global_defaults(args)
+    if args.cmd == "listen" and args.hook:
+        return _hook_wait(args, environ, work_dir, clk)
     as_json = bool(args.as_json)
     resolved: ResolvedProject | None = None
     if args.cmd == "mcp-headers":

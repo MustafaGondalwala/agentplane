@@ -36,6 +36,7 @@ from agentplane.cli.project import (
     list_projects,
     modules_toml_text,
     resolve_project,
+    unreadable_reason,
 )
 from agentplane.domain.protected import BUILT_IN_KINDS
 from agentplane.domain.talk import HUMAN
@@ -91,21 +92,14 @@ class RouteResponse:
 
 
 def _health_project(rec: ProjectRecord) -> dict[str, Any]:
-    """One health row. An unreadable state folder is named and does not fail the answer."""
-    row: dict[str, Any] = {
+    """One health row. An unreadable board is named and does not fail the answer."""
+    unreadable = bool(unreadable_reason(rec.state_dir))
+    return {
         "id": rec.id,
         "name": rec.name,
-        "db_exists": False,
-        "unreadable": False,
+        "db_exists": not unreadable and database_file(rec.state_dir).is_file(),
+        "unreadable": unreadable,
     }
-    try:
-        next(rec.state_dir.iterdir(), None)
-        row["db_exists"] = database_file(rec.state_dir).is_file()
-    except FileNotFoundError:
-        return row
-    except OSError:
-        row["unreadable"] = True
-    return row
 
 
 def _translate_service_error(exc: Exception) -> ApiError:

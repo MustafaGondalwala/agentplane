@@ -66,7 +66,8 @@ def finish(
         before = _signs_of_life(conn, agent_id)
         agent = _known(conn, agent_id)
         folders = _folders(conn, repo_root, agent)
-    unsaved, checked = _unsaved(folders, clk)
+        leftovers = _leftover_owners(conn, agent_id, folders)
+    unsaved, checked = _unsaved(folders, clk, leftovers)
     newest = checkpoints.list_checkpoints(repo_root, agent=agent_id, limit=1)
     now = clk()
     with write_connection(state_dir) as conn:
@@ -278,6 +279,7 @@ def _move_messages(
         if asked_of_it and (asker == HUMAN or not is_moderator(conn, asker)):
             taker = _taker(conn, agent_id, by)
             talk_repo.set_receiver(conn, thread_id, taker)
+            talk_repo.clear_eta(conn, thread_id)
             _give_time(conn, thread, now)
             passed.append(thread_id)
             bus.publish(
@@ -367,6 +369,56 @@ def _folders(conn: sqlite3.Connection, repo_root: Path, agent: dict[str, Any]) -
     return [own, *named] if own else named
 
 
+def _leftover_owners(
+    conn: sqlite3.Connection, agent_id: str, folders: list[Path]
+) -> dict[Path, str]:
+    """Folders named after an agent that is no longer registered, mapped to that id."""
+    registered = {str(row["agent_id"]) for row in agents_repo.list_agents(conn)}
+    gone = sorted(
+        (other for other in _seen_ids(conn) if other not in registered and other != agent_id),
+        key=len,
+        reverse=True,
+    )
+    found: dict[Path, str] = {}
+    for folder in folders:
+        owner = next(
+            (
+                other
+                for other in gone
+                if folder.name == other or folder.name.startswith(f"{other}-")
+            ),
+            "",
+        )
+        if owner:
+            found[folder] = owner
+    return found
+
+
+def _seen_ids(conn: sqlite3.Connection) -> set[str]:
+    """Agent ids that history still names, including ones no longer registered."""
+    seen: set[str] = set()
+    seq = 0
+    while True:
+        batch = events_repo.list_after_seq(conn, from_seq=seq, limit=500)
+        if not batch:
+            break
+        for event in batch:
+            seen.add(str(event.get("from_agent") or ""))
+            seen.add(str(event.get("to_agent") or ""))
+            payload = event.get("payload") or {}
+            for item in payload.get("agents") or []:
+                if isinstance(item, dict) and item.get("agent_id"):
+                    seen.add(str(item["agent_id"]))
+        seq = int(batch[-1]["seq"])
+        if len(batch) < 500:
+            break
+    for thread in talk_repo.list_threads(conn, agent_id=None, status=None, kind=None, limit=10_000):
+        seen.add(str(thread["from_agent"]))
+        seen.add(str(thread["to_agent"]))
+    seen.discard("")
+    return seen
+
+
 def _gone(folder: Path) -> bool:
     """True for a work tree git still lists whose folder was deleted."""
     try:
@@ -394,10 +446,13 @@ def _own_folder(conn: sqlite3.Connection, repo_root: Path, agent: dict[str, Any]
     return path
 
 
-def _unsaved(folders: list[Path], clock: Clock) -> tuple[str, list[str]]:
+def _unsaved(
+    folders: list[Path], clock: Clock, leftovers: dict[Path, str] | None = None
+) -> tuple[str, list[str]]:
     """What may exist nowhere else, as ``<folder>: <what>``, and the folders that were read."""
     found: list[str] = []
     checked: list[str] = []
+    leftover = leftovers or {}
     for folder in folders:
         facts = read_folder(folder, clock=clock)
         if facts is None:
@@ -405,7 +460,14 @@ def _unsaved(folders: list[Path], clock: Clock) -> tuple[str, list[str]]:
         checked.append(str(folder))
         what = _left_in(folder, facts)
         if what:
-            found.append(f"{folder}: {what}")
+            owner = leftover.get(folder)
+            if owner:
+                found.append(
+                    f"{folder}: leftover folder of {owner}, no longer registered; "
+                    f"save or remove it ({what})"
+                )
+            else:
+                found.append(f"{folder}: {what}")
     return "; ".join(found), checked
 
 

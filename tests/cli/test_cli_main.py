@@ -660,6 +660,75 @@ def test_upgrade_refuses_unknown_project_and_missing_database(
     assert by_path["result"]["schema_version"] == LATEST_VERSION
 
 
+def test_write_commands_refuse_unknown_project_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "config.toml"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    for argv in (
+        [
+            "--config",
+            str(cfg),
+            "agent",
+            "register",
+            "--id",
+            "x",
+            "--role",
+            "coding",
+            "--project",
+            "nosuch",
+        ],
+        ["--config", str(cfg), "bind", "--agent", "x", "--session", "s", "--project", "nosuch"],
+        [
+            "--config",
+            str(cfg),
+            "settings",
+            "set",
+            "notify.desktop",
+            "off",
+            "--project",
+            "nosuch",
+        ],
+    ):
+        rc, err = _run_json(argv, env={}, cwd=empty, capsys=capsys)
+        assert rc != 0
+        assert "unknown project" in err["error"]["message"]
+        assert not (empty / "nosuch").exists()
+
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        rc_init, _init = _run_json(
+            ["--config", str(cfg), "init", "--yes", "--no-autostart", str(repo), "--id", "demo"],
+            env={},
+            cwd=tmp_path,
+            capsys=capsys,
+        )
+    assert rc_init == 0
+    rc_id, by_id = _run_json(
+        [
+            "--config",
+            str(cfg),
+            "agent",
+            "register",
+            "--id",
+            "z",
+            "--role",
+            "coding",
+            "--project",
+            "demo",
+        ],
+        env={},
+        cwd=empty,
+        capsys=capsys,
+    )
+    assert rc_id == 0
+    assert by_id["result"]["agent_id"] == "z"
+
+
 def test_no_fallback_exits_67_when_daemon_is_down(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1749,14 +1818,33 @@ def test_the_omitted_hint_returns_the_omitted_content(
 
 
 def test_init_keeps_the_token_out_of_every_file_git_would_add(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg = tmp_path / "config.toml"
     repo = tmp_path / "demo"
     (repo / ".claude").mkdir(parents=True)
     git = shutil.which("git")
     assert git is not None
-    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603
+    ignore = tmp_path / "global-ignore"
+    ignore.write_text("/.mcp.json\n", encoding="utf-8")
+    global_cfg = tmp_path / "global-gitconfig"
+    global_cfg.write_text(f"[core]\n\texcludesfile = {ignore}\n", encoding="utf-8")
+    xdg_mac = tmp_path / "xdg-mac"
+    (xdg_mac / "git").mkdir(parents=True)
+    (xdg_mac / "git" / "ignore").write_text("/.mcp.json\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_mac))
+    xdg_clean = tmp_path / "xdg-clean"
+    xdg_clean.mkdir()
+    isolated = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "XDG_CONFIG_HOME": str(xdg_clean),
+    }
+    subprocess.run([git, "init", "-q", str(repo)], check=True, env=isolated)  # noqa: S603
     token = ensure_bearer_token(cfg)
     # What an earlier version wrote.
     legacy = {"type": "http", "url": "http://127.0.0.1:8766/mcp/demo"}
@@ -1781,6 +1869,7 @@ def test_init_keeps_the_token_out_of_every_file_git_would_add(
         check=True,
         capture_output=True,
         text=True,
+        env=isolated,
     ).stdout.splitlines()
     assert ".mcp.json" in listed
     assert [n for n in listed if token in (repo / n).read_text("utf-8", errors="replace")] == []
