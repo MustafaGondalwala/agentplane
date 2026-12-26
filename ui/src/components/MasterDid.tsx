@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { sendBackApproval } from "../api/client";
-import type { MasterDidItem, ProjectSummary } from "../api/types";
+import type { MasterDidItem, ProjectSummary, SendBackResult } from "../api/types";
 import { formatTime, projectHref } from "../format";
 import "../styles/master-did.css";
 import { Dialog } from "./Dialog";
@@ -13,10 +13,12 @@ export function MasterDid({
 }: {
   projects: ProjectSummary[];
   onDone: () => void;
-  send?: (projectId: string, gateId: string, note: string) => Promise<void>;
+  send?: (projectId: string, gateId: string, note: string) => Promise<SendBackResult | void>;
 }) {
   const [asked, setAsked] = useState<MasterDidItem | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [revertUrl, setRevertUrl] = useState<string | null>(null);
   const items = projects
     .flatMap((project) => project.master_did ?? [])
     .sort((a, b) => b.at.localeCompare(a.at));
@@ -25,8 +27,10 @@ export function MasterDid({
   async function sendBack(item: MasterDidItem, note: string) {
     setFailed(null);
     try {
-      await send(item.project, item.gate_id, note);
+      const answer = await send(item.project, item.gate_id, note);
       setAsked(null);
+      setNotice(answer?.revert_note ?? null);
+      setRevertUrl(answer?.revert?.url ?? null);
       onDone();
     } catch (err) {
       setFailed(err instanceof Error ? err.message : "Could not send it back.");
@@ -36,6 +40,12 @@ export function MasterDid({
   return (
     <section aria-labelledby="master-did-heading">
       <h2 id="master-did-heading">Master did ({items.length})</h2>
+      {notice ? <p role="status">{notice}</p> : null}
+      {revertUrl ? (
+        <p role="status">
+          <a href={revertUrl}>Revert pull request</a>
+        </p>
+      ) : null}
       <ul class="master-did">
         {items.map((item) => (
           <li key={`${item.gate_id}-${item.what}`}>

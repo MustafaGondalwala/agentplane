@@ -106,6 +106,24 @@ describe("Master did", () => {
     expect(button(view, "Send back")).toBeDefined();
   });
 
+  it("shows that no revert opened, and the revert link when one did", async () => {
+    const none = vi.fn(async () => ({ revert_note: "No revert pull request was opened." }));
+    const view = mount(
+      <MasterDid projects={model({ what: "merge" }).projects!} onDone={() => {}} send={none} />,
+    );
+    await sendBack(view, "undo");
+    expect(view.textContent).toContain("No revert pull request was opened.");
+
+    document.body.innerHTML = "";
+    const opened = vi.fn(async () => ({ revert: { url: "https://example.test/pull/2" } }));
+    const linked = mount(
+      <MasterDid projects={model({ what: "merge" }).projects!} onDone={() => {}} send={opened} />,
+    );
+    await sendBack(linked, "undo");
+    const link = linked.querySelector("a[href='https://example.test/pull/2']");
+    expect(link?.textContent).toBe("Revert pull request");
+  });
+
   it("says why it could not be sent back, and offers nothing once sent back", async () => {
     const send = async () => {
       throw new Error("this work is already merged");

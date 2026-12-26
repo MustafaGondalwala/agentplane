@@ -13,7 +13,7 @@ from agentplane.services import master_gate
 from agentplane.services.pulls import PullService
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
-from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import agents, events, settings
 from agentplane.storage.repositories import workflow as repo
 from tests.plan_parts import plain_parts, plain_risks
 from tests.task_text import FOR_YOU
@@ -464,6 +464,15 @@ def test_send_back_records_when_no_revert_commit_is_sure(project: Project) -> No
     assert sent.get("revert") is None
     assert sent["revert_note"] == "No revert pull request was opened."
     assert (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    with read_connection(project.state) as conn:
+        sent_events = [
+            row
+            for row in events.list_after_seq(conn, from_seq=0)
+            if row["kind"] == "gate.changes_requested" and row["task_id"] == task_id
+        ]
+    assert sent_events
+    assert "No revert pull request was opened." in sent_events[-1]["summary"]
+    assert sent_events[-1]["payload"]["revert_note"] == "No revert pull request was opened."
 
 
 def test_a_gate_the_human_decided_cannot_be_sent_back(project: Project) -> None:

@@ -944,9 +944,101 @@ def _revert_targets(work: Path, target: str, head: str, number: int) -> list[str
         return [target]
     listed = _gh_pr_commits(work, number) if number else []
     on_main = [commit for commit in listed if _commit_in_main(work, commit)]
-    if len(on_main) > 1:
-        return list(reversed(on_main))
+    if listed and len(on_main) == len(listed):
+        return list(reversed(on_main)) if len(on_main) > 1 else [target]
+    if listed and not on_main:
+        replayed = _replayed_commits(work, target, listed)
+        if replayed:
+            return replayed
+        if _is_squash_of(work, target, listed):
+            return [target]
+        return []
+    if listed:
+        return []
     return [target]
+
+
+def _replayed_commits(work: Path, tip: str, listed: list[str]) -> list[str]:
+    """The rebase of ``listed`` ending at ``tip``, newest first, or empty when unsure."""
+    found: list[str] = []
+    current = tip
+    for original in reversed(listed):
+        if not current or not _commit_in_main(work, current):
+            return []
+        parents = _git(work, "rev-list", "--parents", "-n", "1", current).split()
+        if len(parents) != 2:
+            return []
+        if _patch_id(work, current) != _patch_id(work, original):
+            return []
+        found.append(current)
+        current = parents[1]
+    return found
+
+
+def _is_squash_of(work: Path, target: str, listed: list[str]) -> bool:
+    """True when ``target`` is one commit with the combined patch of ``listed``."""
+    if len(listed) < 2:
+        return False
+    parents = _git(work, "rev-list", "--parents", "-n", "1", listed[0], allow=(1,)).split()
+    if len(parents) != 2:
+        return False
+    combined = _patch_id_of_diff(work, parents[1], listed[-1])
+    return bool(combined) and combined == _patch_id(work, target)
+
+
+def _patch_id(root: Path, commit: str) -> str:
+    try:
+        shown = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "show", "--pretty=format:", commit],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if shown.returncode != 0:
+        return ""
+    return _patch_id_text(root, shown.stdout or "")
+
+
+def _patch_id_of_diff(root: Path, left: str, right: str) -> str:
+    try:
+        diff = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "diff", left, right],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if diff.returncode != 0:
+        return ""
+    return _patch_id_text(root, diff.stdout or "")
+
+
+def _patch_id_text(root: Path, diff: str) -> str:
+    if not diff.strip():
+        return ""
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "patch-id", "--stable"],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+            input=diff,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    parts = (proc.stdout or "").split()
+    return parts[0] if parts else ""
 
 
 def _gh_pr_commits(root: Path, number: int) -> list[str]:

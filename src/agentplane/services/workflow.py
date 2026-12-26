@@ -1181,7 +1181,14 @@ class WorkflowEngine:
                 "task": repo.get_task(conn, task_id),
             }
 
-    def send_back(self, gate_id: str, *, note: str, merged: bool) -> dict[str, Any]:
+    def send_back(
+        self,
+        gate_id: str,
+        *,
+        note: str,
+        merged: bool,
+        revert_note: str | None = None,
+    ) -> dict[str, Any]:
         """Undo a master approval: a plan goes back to planning, a result back to work."""
         now = self._now()
         with write_connection(self.state_dir) as conn:
@@ -1203,16 +1210,25 @@ class WorkflowEngine:
                 repo.set_gate_payload(
                     conn, gate_id, _dumps({**payload, "sent_back": {"at": now, "note": note}})
                 )
+                summary = f"Merged work of {task_id} sent back: {note or 'no note'}"
+                event_payload: dict[str, Any] = {
+                    "gate_id": gate_id,
+                    "gate_type": gate["gate_type"],
+                    "note": note,
+                }
+                if revert_note:
+                    summary = f"{summary}. {revert_note}"
+                    event_payload["revert_note"] = revert_note
                 bus.publish(
                     conn,
                     channel="gate",
                     from_agent=HUMAN,
                     to_agent=task["assignee"] or master_address(conn),
                     kind="gate.changes_requested",
-                    summary=f"Merged work of {task_id} sent back: {note or 'no note'}",
+                    summary=summary,
                     now=now,
                     task_id=task_id,
-                    payload={"gate_id": gate_id, "gate_type": gate["gate_type"], "note": note},
+                    payload=event_payload,
                 )
                 tickets.follow_task(conn, task_id, now=now)
                 return {

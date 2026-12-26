@@ -1070,6 +1070,80 @@ def test_revert_of_a_two_commit_pull_request_undoes_both_commits(project: Projec
     assert second != head
 
 
+def test_revert_after_a_rebase_merge_undoes_every_commit(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, first = project.finish()
+    _git(project.root, "checkout", "-q", "feat")
+    project.write("src/app/a.py", "one\ntwo\nthree\n")
+    second = project.commit("second")
+    project.publish(second)
+    _git(project.root, "checkout", "-q", "main")
+    project.pulls.link(task_id, 1, by="worker", head_sha=second)
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    _git(project.root, "checkout", "-q", "feat")
+    project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done",
+        changed_files=["src/app/a.py"],
+        test_summary="pytest: 1 passed",
+        knowledge={"candidates": [], "none_reason": "Nothing new.", "used": []},
+    )
+    _git(project.root, "checkout", "-q", "main")
+    for who, kind in (("critic", "code_review"), ("tester", "qa_test")):
+        project.wf.submit_review(
+            task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=second
+        )
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+    project.pulls.verdict(task_id, 1, verdict="PASS", head_sha=second, by="tester")
+    pending = [gate for gate in project.gates(task_id) if gate["status"] == "pending"]
+    project.wf.decide_gate(
+        pending[-1]["gate_id"],
+        decision="approved",
+        decided_by="human",
+        expected_head_sha=second,
+    )
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "-B", "main", "origin/main")
+    _git(project.root, "cherry-pick", first)
+    _git(project.root, "cherry-pick", second)
+    landed = _git(project.root, "rev-parse", "HEAD")
+    _git(project.root, "push", "-q", "origin", "main")
+    project.write("src/app/other.py", "later\n")
+    project.commit("later")
+    _git(project.root, "push", "-q", "origin", "main")
+    project.pulls.mark_merged(task_id, 1, by="human")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "$@" | grep -q -- "--draft" || exit 1\n'
+        "  echo https://example.test/pull/2; exit 0\n"
+        "fi\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "mergeCommit" ] || [ "$a" = ".mergeCommit.oid" ]; then\n'
+        f"    echo {landed}; exit 0\n"
+        "  fi\n"
+        '  if [ "$a" = "commits" ] || [ "$a" = ".commits[].oid" ]; then\n'
+        f"    echo {first}; echo {second}; exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+    out = project.merge.open_revert(task_id, "human", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    _git(project.root, "checkout", "-q", "-B", "check-revert", f"origin/{out['branch']}")
+    assert (project.root / "src/app/a.py").read_text(encoding="utf-8") == "one\n"
+    assert (project.root / "src/app/other.py").read_text(encoding="utf-8") == "later\n"
+
+
 def test_revert_after_a_squash_merge_undoes_the_squash_commit(project: Project) -> None:
     task_id, head = project.finish()
     _git(project.root, "checkout", "-q", "main")

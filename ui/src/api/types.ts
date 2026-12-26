@@ -80,6 +80,12 @@ export interface MasterDidItem {
   tested_by?: string;
 }
 
+/** What Send back returns after it takes a master approval back. */
+export interface SendBackResult {
+  revert?: { url?: string };
+  revert_note?: string;
+}
+
 export interface CoordinationSummary {
   agents_active: number | null;
   tickets_open: number | null;
