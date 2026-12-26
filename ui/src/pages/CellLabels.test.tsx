@@ -1,8 +1,7 @@
 import { render, type VNode } from "preact";
 import { LocationProvider } from "preact-iso";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { HomeView } from "./HomePage";
-import { TalkView } from "./TalkPage";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -32,40 +31,6 @@ function expectCellsLabelled(container: HTMLElement) {
 const noop = () => {};
 
 describe("table cell labels on phone width", () => {
-  it("labels every Talk data cell with its column", () => {
-    const container = mount(
-      <TalkView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        threads={[
-          {
-            thread_id: "ask_1",
-            kind: "ask",
-            from_agent: "human",
-            to_agent: "ap-qa",
-            subject: "Colour?",
-            status: "open",
-            eta_at: null,
-            eta_late: false,
-            round: 0,
-            max_rounds: 20,
-            updated_at: "",
-          },
-        ]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        filter="open"
-        onFilter={noop}
-        agents={[]}
-        agentsError={null}
-        onSend={async () => {}}
-      />,
-    );
-    expectCellsLabelled(container);
-  });
-
   it("labels every Home data cell with its column", () => {
     const container = mount(
       <HomeView

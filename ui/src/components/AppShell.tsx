@@ -30,7 +30,7 @@ const NAV: ReadonlyArray<{
   { id: "tasks", label: "Tasks", tabs: [["tasks", "Tasks"], ["tickets", "Problems"]] },
   { id: "agents", label: "Agents", tabs: [["agents", "Agents"]] },
   { id: "lessons", label: "Lessons", tabs: [["knowledge", "Lessons"]] },
-  { id: "messages", label: "Messages", tabs: [["talk", "Messages"]] },
+  { id: "messages", label: "Messages", tabs: [["messages", "Messages"]] },
 ];
 
 export function AppShell({

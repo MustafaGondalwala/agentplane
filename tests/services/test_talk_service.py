@@ -294,3 +294,15 @@ def test_a_working_note_by_the_asker_does_not_wake_a_receiver_who_answered(
     talk.reply(tid, "ap-core", status="answered", body="they said yes")
     with read_connection(tmp_path) as conn:
         assert wake_items(conn, "ap-qa") == inbox_items(conn, "ap-qa")
+
+
+def test_list_sends_last_status_after_working_then_blocked(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    talk = _talk(tmp_path)
+    thread_id = str(talk.ask("human", "ap-qa", "CSV or JSON?")["thread_id"])
+    talk.reply(thread_id, "ap-qa", status="working", body="on it", eta_minutes=10)
+    talk.reply(thread_id, "ap-qa", status="blocked", body="CSV or JSON")
+    row = next(item for item in talk.list() if item["thread_id"] == thread_id)
+    assert row["last_author"] == "ap-qa"
+    assert row["last_status"] == "blocked"
+    assert row["eta_at"]

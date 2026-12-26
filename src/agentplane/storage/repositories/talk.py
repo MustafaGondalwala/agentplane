@@ -25,6 +25,7 @@ __all__ = [
     "insert_thread",
     "last_author",
     "last_message",
+    "last_status",
     "list_threads",
     "messages_after",
     "open_threads",
@@ -162,6 +163,14 @@ def last_author(conn: sqlite3.Connection, thread_id: str) -> str | None:
         (thread_id,),
     ).fetchone()
     return str(row["author"]) if row else None
+
+
+def last_status(conn: sqlite3.Connection, thread_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT status_line FROM thread_messages WHERE thread_id = ? ORDER BY msg_id DESC LIMIT 1",
+        (thread_id,),
+    ).fetchone()
+    return str(row["status_line"]) if row else None
 
 
 def has_message_by(conn: sqlite3.Connection, thread_id: str, author: str) -> bool:
