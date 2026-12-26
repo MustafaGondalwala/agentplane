@@ -142,3 +142,30 @@ def test_documents_are_not_counted_by_lines() -> None:
 def test_one_file_and_one_line_are_singular() -> None:
     assert plan_size(["src/app/m0.py"])["reason"].startswith("Small: 1 file outside")
     assert _size(Change("src/app/m0.py", 1))["reason"].startswith("Small: 1 changed line outside")
+
+
+@pytest.mark.parametrize("path", ["src/app/test_x.py", "src/app/conftest.py"])
+def test_a_planned_folder_does_not_make_a_file_named_like_a_test_a_test(path: str) -> None:
+    planned = ("src/app/m0.py", "src/app/")
+    answer = _size(Change(path, 999), planned=planned)
+    assert answer == {
+        "size": "big",
+        "reason": "Big: 999 changed lines outside tests and docs, over 300.",
+    }
+
+
+def test_files_named_like_tests_in_a_planned_folder_count_as_files() -> None:
+    changes = [Change(f"src/app/test_{n}.py", 1) for n in range(MAX_FILES + 1)]
+    answer = _size(*changes, planned=("src/app/**",))
+    assert answer == {"size": "big", "reason": "Big: 6 files outside tests and docs, over 5."}
+
+
+def test_a_test_the_plan_names_by_its_path_and_one_under_tests_stay_uncounted() -> None:
+    changes = (
+        Change("src/app/m0.py", 1),
+        Change("src/app/test_m0.py", 900),
+        Change("tests/test_a.py", 900),
+        Change("test/test_b.py", 900),
+    )
+    planned = ("src/app/m0.py", "./src/app/test_m0.py")
+    assert _size(*changes, planned=planned)["size"] == "small"

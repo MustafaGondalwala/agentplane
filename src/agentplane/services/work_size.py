@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +14,7 @@ from agentplane.domain import protected, work_size
 from agentplane.domain.modules import ModuleMapError, parse_modules
 from agentplane.services.scope import commit_changes, line_changes
 from agentplane.storage.db import read_connection
+from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings
 from agentplane.storage.repositories import workflow as repo
 
@@ -22,6 +24,9 @@ _LOG = logging.getLogger(__name__)
 
 # States in which the work is not handed in, so a plan approved since may widen it.
 _NOT_HANDED_IN = ("planning", "plan_review", "in_progress", "blocked")
+# States in which a result waits for its decision.
+_RESULT_WAITS = ("in_review", "final_gate")
+_SHA = re.compile(r"[0-9a-fA-F]{7,64}")
 
 
 def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
@@ -71,17 +76,85 @@ def of_plan(
 def of_task(
     state_dir: Path, conn: sqlite3.Connection, task: dict[str, Any]
 ) -> dict[str, str] | None:
-    """What a task's size is now: of the change last handed in, else of the plan.
+    """What a task's size is now, and the size of a plan that waits beside an approved one."""
+    answer = _of_work(state_dir, conn, task)
+    plans = task["plans"]
+    waiting = [p for p in plans if p["status"] == "pending_approval"][-1:]
+    if answer is None or not waiting or not any(p["status"] == "approved" for p in plans):
+        return answer
+    # Sized as if approved: the sentence added here already says that it waits.
+    alone = of_plan(state_dir, conn, [{**waiting[0], "status": "approved"}])
+    if alone is not None:
+        answer["reason"] += f" The plan waiting for approval is {alone['reason']}"
+    return answer
+
+
+def _of_work(
+    state_dir: Path, conn: sqlite3.Connection, task: dict[str, Any]
+) -> dict[str, str] | None:
+    """Of the tested commit while a result waits, else of the change last handed in,
+    else of the plan.
 
     After a send-back the plan may have grown since, so a big plan outweighs a small change.
     """
-    planned = of_plan(state_dir, conn, task["plans"])
     handed_in = repo.latest_ready_for_review(conn, task["task_id"])
+    if handed_in and task["state"] in _RESULT_WAITS:
+        tested = _of_tested(state_dir, conn, task["task_id"], str(handed_in["ts"]))
+        if tested is not None:
+            return tested
+    planned = of_plan(state_dir, conn, task["plans"])
     measured = json.loads(handed_in["payload_json"]).get("size") if handed_in else None
     if not measured:
         return planned
     grown = planned is not None and planned["size"] == "big" and measured["size"] == "small"
     return planned if grown and task["state"] in _NOT_HANDED_IN else dict(measured)
+
+
+def _tested_heads(conn: sqlite3.Connection, task_id: str, since: str) -> list[str]:
+    """The commits the tester passed since the hand-in at ``since``.
+
+    A verdict given on a pull request is newer than the review record it may replace.
+    """
+    heads = [
+        str(pull["qa_head_sha"])
+        for pull in pulls_repo.list_for_task(conn, task_id)
+        if pull["state"] != "closed"
+        and pull["qa_verdict"] == "PASS"
+        and pull["qa_head_sha"]
+        and str(pull["qa_at"]) >= since
+    ]
+    if heads:
+        return list(dict.fromkeys(heads))
+    last: dict[str, Any] = {}
+    seq = repo.ready_for_review_seq(conn, task_id)
+    for raw in repo.review_payloads_after(conn, task_id, seq):
+        payload = json.loads(raw)
+        if payload.get("kind") == "qa_test":
+            last = payload
+    head = str(last.get("head_sha") or "")
+    return [head] if head and last.get("verdict") == "pass" else []
+
+
+def _of_tested(
+    state_dir: Path, conn: sqlite3.Connection, task_id: str, since: str
+) -> dict[str, str] | None:
+    """The size of what the tester passed; ``None`` when the tester passed no commit.
+
+    Two tested commits may each be small and big together, so the whole is not measured.
+    """
+    heads = _tested_heads(conn, task_id, since)
+    if len(heads) > 1:
+        return work_size.big("Big: more than one commit was tested, so the whole is not measured.")
+    return _of_head(state_dir, task_id, heads[0]) if heads else None
+
+
+def _of_head(state_dir: Path, task_id: str, head: str) -> dict[str, str]:
+    # A tester types the head: a branch name or HEAD would measure whatever it names today.
+    if _SHA.fullmatch(head):
+        answer = of_commit(state_dir, task_id, head)
+        if answer is not None:
+            return answer
+    return work_size.big("Big: the tested commit could not be measured.")
 
 
 def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, str]:

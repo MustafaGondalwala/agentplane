@@ -8,11 +8,12 @@ from typing import Any
 
 import pytest
 
-from agentplane.services import work_size
+from agentplane.services import master_gate, work_size
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import settings
 from tests.plan_parts import plain_parts, plain_risks
+from tests.services.test_master_gate import Project
 from tests.services.test_workflow_service import (
     Clock,
     RecordingKnowledge,
@@ -44,6 +45,16 @@ def project(tmp_path: Path) -> tuple[Path, WorkflowEngine]:
     state.mkdir()
     _setup(state)
     return tmp_path, WorkflowEngine(state, clock=Clock(), knowledge=RecordingKnowledge())
+
+
+def _git_head(project: Project) -> str:
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", str(project.root), "rev-parse", "HEAD"],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
 
 
 def _approved(wf: WorkflowEngine, files: list[str]) -> str:
@@ -236,3 +247,229 @@ def test_a_wider_plan_after_a_send_back_is_not_hidden_by_the_old_small_change(
     wf.decide_gate(gate["gate_id"], decision="approved", decided_by="human")
 
     assert wf.get_task(task_id)["size"]["size"] == "big"
+
+
+def _handed_in(project: Project) -> str:
+    """A small result: handed in and linked as pull request 1, not yet reviewed."""
+    task_id = project.plan(["src/app/a.py"])
+    gate_id = project.gates(task_id)[0]["gate_id"]
+    project.wf.decide_gate(gate_id, decision="approved", decided_by="human")
+    _git(project.root, "switch", "-qc", "feat")
+    head = _commit_lines(project, 1)
+    project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done",
+        changed_files=["src/app/a.py"],
+        test_summary="1 passed",
+        knowledge=_none_knowledge(),
+    )
+    project.pulls.link(task_id, 1, by="worker", head_sha=head, state="ready")
+    return task_id
+
+
+def _commit_lines(project: Project, added: int) -> str:
+    """Commit ``added`` lines on top of the start and push them as the head of the PR."""
+    project.write("src/app/a.py", "one\n" + "x\n" * added)
+    head = project.commit(f"{added} lines")
+    project.publish(head)
+    return head
+
+
+def _pass(project: Project, task_id: str, who: str, kind: str, head: str | None) -> None:
+    project.wf.submit_review(
+        task_id, who, kind=kind, verdict="pass", summary="ran it", head_sha=head
+    )
+
+
+def _shown(project: Project, task_id: str) -> dict[str, str]:
+    return dict(project.wf.get_task(task_id)["size"])
+
+
+@pytest.mark.parametrize(("added", "size"), [(2, "small"), (500, "big")])
+def test_the_result_shows_the_size_of_the_commit_the_tester_passed(
+    tmp_path: Path, added: int, size: str
+) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    later = _commit_lines(project, added)
+    project.pulls.link(task_id, 1, by="worker", head_sha=later)
+    assert "1 changed line " in _shown(project, task_id)["reason"], "nothing is tested yet"
+
+    _pass(project, task_id, "critic", "code_review", later)
+    _pass(project, task_id, "tester", "qa_test", later)
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+
+    shown = _shown(project, task_id)
+    assert shown["size"] == size, shown
+    assert f"{added} changed lines" in shown["reason"]
+
+
+def test_a_later_verdict_on_the_pull_request_moves_the_size(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    _pass(project, task_id, "tester", "qa_test", _git_head(project))
+    later = _commit_lines(project, 500)
+    project.pulls.link(task_id, 1, by="worker", head_sha=later)
+    assert _shown(project, task_id)["size"] == "small", "the new head is not tested"
+
+    project.pulls.verdict(task_id, 1, by="tester", verdict="PASS", head_sha=later)
+
+    assert _shown(project, task_id)["size"] == "big"
+
+
+def test_two_tested_pull_requests_are_not_small(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    first = _git_head(project)
+    second = _commit_lines(project, 2)
+    project.pulls.link(task_id, 2, by="worker", head_sha=second, state="ready")
+
+    project.pulls.verdict(task_id, 1, by="tester", verdict="PASS", head_sha=first)
+    one = _shown(project, task_id)["size"]
+    project.pulls.verdict(task_id, 2, by="tester", verdict="PASS", head_sha=second)
+
+    assert one == "small"
+    assert _shown(project, task_id) == {
+        "size": "big",
+        "reason": "Big: more than one commit was tested, so the whole is not measured.",
+    }
+
+
+def test_after_the_result_is_decided_the_size_of_the_hand_in_is_shown(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    later = _commit_lines(project, 500)
+    project.pulls.link(task_id, 1, by="worker", head_sha=later)
+    _pass(project, task_id, "critic", "code_review", later)
+    _pass(project, task_id, "tester", "qa_test", later)
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+    project.wf.decide_gate(project.gates(task_id)[-1]["gate_id"], decision="approved")
+
+    assert project.task(task_id)["state"] == "done"
+    assert "1 changed line " in _shown(project, task_id)["reason"]
+
+
+def test_a_test_pass_of_an_earlier_hand_in_does_not_set_the_size(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    _pass(project, task_id, "tester", "qa_test", _git_head(project))
+    project.wf.submit_review(task_id, "critic", kind="code_review", verdict="fail", summary="wrong")
+    _commit_lines(project, 500)
+    project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done again",
+        changed_files=["src/app/a.py"],
+        test_summary="1 passed",
+        knowledge=_none_knowledge(),
+    )
+
+    shown = _shown(project, task_id)
+
+    assert shown["size"] == "big", shown
+    assert "500 changed lines" in shown["reason"]
+
+
+def test_a_tested_commit_already_on_main_is_not_small(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    head = _git_head(project)
+    _pass(project, task_id, "tester", "qa_test", head)
+    _git(project.root, "push", "-q", "origin", f"{head}:main")
+    _git(project.root, "fetch", "-q")
+
+    assert _shown(project, task_id) == {
+        "size": "big",
+        "reason": "Big: no changed files were found to measure.",
+    }
+
+
+@pytest.mark.parametrize("head", ["HEAD", "feat", "1234567890abcdef"])
+def test_a_tested_head_that_is_no_known_commit_is_big(
+    project: tuple[Path, WorkflowEngine], head: str
+) -> None:
+    root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "feat")
+    (root / "src" / "a.py").write_text("two\n")
+    _git(root, "commit", "-qam", "change")
+    _git(root, "update-ref", "refs/remotes/origin/main", "main")
+    _hand_in(wf, task_id, ["src/a.py"])
+
+    wf.submit_review(
+        task_id, "ap-qa", kind="qa_test", verdict="pass", summary="ran it", head_sha=head
+    )
+
+    assert wf.get_task(task_id)["size"] == {
+        "size": "big",
+        "reason": "Big: the tested commit could not be measured.",
+    }
+
+
+def test_without_an_origin_a_tested_commit_cannot_be_measured(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "feat")
+    (root / "src" / "a.py").write_text("two\n")
+    _git(root, "commit", "-qam", "change")
+    assert _hand_in(wf, task_id, ["src/a.py"])["size"]["size"] == "small"
+
+    command = ["git", "-C", str(root), "rev-parse", "HEAD"]
+    done = subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
+    head = done.stdout.strip()
+    wf.submit_review(
+        task_id, "ap-qa", kind="qa_test", verdict="pass", summary="ran it", head_sha=head
+    )
+
+    assert wf.get_task(task_id)["size"]["reason"] == (
+        "Big: the tested commit could not be measured."
+    )
+
+
+def test_a_waiting_plan_names_its_own_size_beside_the_approved_one(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    _root, wf = project
+    task_id = _approved(wf, ["src/a.py"])
+    before = wf.get_task(task_id)["size"]
+    wf.submit_plan(
+        task_id,
+        "ap-core",
+        summary="Change the lock file too",
+        steps=["Step 1"],
+        inputs=["src/a.py"],
+        outputs=["src/a.py"],
+        test_plan=["uv run pytest"],
+        files_to_touch=["src/a.py", "uv.lock"],
+        risks=plain_risks(),
+        parts=plain_parts(),
+    )
+
+    shown = wf.get_task(task_id)["size"]
+
+    assert shown["size"] == "small", "the approved work is still small"
+    assert shown["reason"].startswith(before["reason"])
+    assert "The plan waiting for approval is Big: uv.lock is " in shown["reason"]
+
+
+def test_the_master_check_measures_the_head_of_the_pull_request(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _handed_in(project)
+    head = _git_head(project)
+    _pass(project, task_id, "critic", "code_review", head)
+    _pass(project, task_id, "tester", "qa_test", head)
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+    gate = project.gates(task_id)[-1]
+    assert master_gate.refusals_for(project.state, gate, "boss", ask_remote=True) == []
+
+    later = _commit_lines(project, 500)
+    project.pulls.link(task_id, 1, by="tester", head_sha=later, ci="pass")
+    untested = master_gate.refusals_for(project.state, gate, "boss", ask_remote=True)
+    project.pulls.verdict(task_id, 1, by="tester", verdict="PASS", head_sha=later)
+    tested = master_gate.refusals_for(project.state, gate, "boss", ask_remote=True)
+
+    assert any("no test pass on its current head" in line for line in untested), untested
+    assert any("500 changed lines" in line for line in tested), tested

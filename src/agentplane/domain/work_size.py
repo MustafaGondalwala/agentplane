@@ -128,8 +128,9 @@ def change_size(
 ) -> dict[str, str]:
     """The size of the real change, against the files the approved plan named.
 
-    A file is a test only when it is named like one and the approved plan names it, or
-    when it is under a test folder at the top of the repository. A deleted test is big.
+    A file is a test only when it is named like one and the approved plan names that very
+    file, or when it is under a test folder at the top of the repository. A folder in the
+    plan does not make the files under it tests. A deleted test is big.
     """
     if not changes:
         return big("Big: no changed files were found to measure.")
@@ -140,7 +141,7 @@ def change_size(
 
     def is_test(path: str) -> bool:
         top, _, rest = path.partition("/")
-        return (bool(rest) and top in _TEST_ROOTS) or (is_test_path(path) and in_plan(path))
+        return (bool(rest) and top in _TEST_ROOTS) or (is_test_path(path) and path in entries)
 
     mine = [
         c
