@@ -169,3 +169,22 @@ def test_a_test_the_plan_names_by_its_path_and_one_under_tests_stay_uncounted() 
     )
     planned = ("src/app/m0.py", "./src/app/test_m0.py")
     assert _size(*changes, planned=planned)["size"] == "small"
+
+
+def test_a_plan_uses_the_file_limit_it_is_given() -> None:
+    six = [*CODE, "src/app/more.py"]
+    assert plan_size(six, max_files=6)["size"] == "small"
+    seven = plan_size([*six, "src/app/extra.py"], max_files=6)
+    assert seven == {"size": "big", "reason": "Big: 7 files outside tests and docs, over 6."}
+
+
+def test_a_change_uses_the_line_limit_it_is_given() -> None:
+    assert (
+        change_size([Change("src/app/m0.py", 10)], planned=("src/app/m0.py",), max_lines=10)["size"]
+        == "small"
+    )
+    over = change_size([Change("src/app/m0.py", 11)], planned=("src/app/m0.py",), max_lines=10)
+    assert over == {
+        "size": "big",
+        "reason": "Big: 11 changed lines outside tests and docs, over 10.",
+    }

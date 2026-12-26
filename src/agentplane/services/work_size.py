@@ -33,6 +33,21 @@ def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
     return protected.parse_protected_list(settings.get_setting(conn, protected.SETTING))
 
 
+def _whole_limit(raw: str, start: int) -> int:
+    """A stored limit, or ``start`` when it is missing, zero, negative or not a whole number."""
+    try:
+        value = int(raw)
+    except ValueError:
+        return start
+    return value if value > 0 else start
+
+
+def _limits(conn: sqlite3.Connection) -> tuple[int, int]:
+    files = _whole_limit(settings.get_setting(conn, "master.small_max_files"), work_size.MAX_FILES)
+    lines = _whole_limit(settings.get_setting(conn, "master.small_max_lines"), work_size.MAX_LINES)
+    return files, lines
+
+
 def _built_outputs(state_dir: Path) -> tuple[str, ...]:
     """The ``outputs`` of the module map; none when the project has no readable map."""
     try:
@@ -62,11 +77,13 @@ def of_plan(
     files = list(dict.fromkeys(str(f) for p in standing for f in p["files_to_touch"]))
     root = state_dir.absolute().parent
     spelled = (work_size.normal_path(f) for f in files)
+    max_files, _max_lines = _limits(conn)
     answer = work_size.plan_size(
         files,
         extra=_project_list(conn),
         built=_built_outputs(state_dir) if built_outputs else (),
         folders={f for f in spelled if f and (root / f).is_dir()},
+        max_files=max_files,
     )
     if waiting:
         answer["reason"] += " This is the plan waiting for approval."
@@ -170,6 +187,7 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
                 return work_size.big("Big: there is no approved plan to compare with.")
             baseline = repo.first_approval(conn, task_id)[1]
             extra = _project_list(conn)
+            max_files, max_lines = _limits(conn)
         changes = line_changes(folder, baseline)
         if changes is None:
             return unmeasured
@@ -178,6 +196,8 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
             planned=planned,
             extra=extra,
             built=_built_outputs(state_dir),
+            max_files=max_files,
+            max_lines=max_lines,
         )
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         _LOG.warning("could not measure the change of %s: %s", task_id, exc)
@@ -213,13 +233,16 @@ def of_commit(state_dir: Path, task_id: str, head: str) -> dict[str, str] | None
         with read_connection(state_dir) as conn:
             planned = repo.approved_files(conn, task_id)
             extra = _project_list(conn)
+            max_files, max_lines = _limits(conn)
             handed_in = repo.latest_ready_for_review(conn, task_id)
         changes = commit_changes(root, head)
         if changes is None:
             return None
         if not planned:
             return work_size.big("Big: there is no approved plan to compare with.")
-        answer = work_size.change_size(changes, planned=planned, extra=extra)
+        answer = work_size.change_size(
+            changes, planned=planned, extra=extra, max_files=max_files, max_lines=max_lines
+        )
         if handed_in is None:
             return answer
         work = json.loads(handed_in["payload_json"])
@@ -231,7 +254,10 @@ def of_commit(state_dir: Path, task_id: str, head: str) -> dict[str, str] | None
             # A hand-in also measures what is not committed, which no tested commit holds.
             alone = commit_changes(root, commit)
             if not alone or (
-                work_size.change_size(alone, planned=planned, extra=extra)["size"] == "small"
+                work_size.change_size(
+                    alone, planned=planned, extra=extra, max_files=max_files, max_lines=max_lines
+                )["size"]
+                == "small"
             ):
                 return work_size.big("Big: the hand-in measured more than its commit holds.")
         return answer

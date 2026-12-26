@@ -604,3 +604,78 @@ def test_an_unknown_handed_in_commit_cannot_be_compared(
     assert _shown(project, task_id)["reason"] == (
         "Big: the tested version cannot be compared with the work handed in."
     )
+
+
+def _set_limit(root: Path, key: str, value: str) -> None:
+    with write_connection(root / ".agentplane") as conn:
+        settings.set_setting(conn, key, value, now="t")
+
+
+def test_a_plan_within_the_set_file_limit_is_small_and_one_above_is_big(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    _set_limit(root, "master.small_max_files", "6")
+    six = _approved(wf, [f"src/a{n}.py" for n in range(6)])
+    assert wf.get_task(six)["size"]["size"] == "small"
+    seven = _approved(wf, [f"src/b{n}.py" for n in range(7)])
+    shown = wf.get_task(seven)["size"]
+    assert shown == {"size": "big", "reason": "Big: 7 files outside tests and docs, over 6."}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many", "5.5"])
+def test_a_bad_file_limit_keeps_five_files(
+    project: tuple[Path, WorkflowEngine], value: str
+) -> None:
+    root, wf = project
+    _set_limit(root, "master.small_max_files", value)
+    task_id = _approved(wf, [f"src/a{n}.py" for n in range(6)])
+    shown = wf.get_task(task_id)["size"]
+    assert shown == {"size": "big", "reason": "Big: 6 files outside tests and docs, over 5."}
+
+
+def test_a_change_within_the_set_line_limit_is_small_and_one_above_is_big(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    _set_limit(root, "master.small_max_lines", "20")
+    small_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 19)
+    _git(root, "commit", "-qam", "change")
+    assert _hand_in(wf, small_id, ["src/a.py"])["size"]["size"] == "small"
+
+    _git(root, "switch", "-q", "main")
+    big_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "more")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 21)
+    _git(root, "commit", "-qam", "more")
+    shown = _hand_in(wf, big_id, ["src/a.py"])["size"]
+    assert shown == {
+        "size": "big",
+        "reason": "Big: 21 changed lines outside tests and docs, over 20.",
+    }
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "lots"])
+def test_a_bad_line_limit_keeps_three_hundred_lines(
+    project: tuple[Path, WorkflowEngine], value: str
+) -> None:
+    root, wf = project
+    _set_limit(root, "master.small_max_lines", value)
+    task_id = _approved(wf, ["src/a.py"])
+    _git(root, "switch", "-qc", "work")
+    (root / "src" / "a.py").write_text("one\n" + "x\n" * 400)
+    _git(root, "commit", "-qam", "change")
+    shown = _hand_in(wf, task_id, ["src/a.py"])["size"]
+    assert shown["size"] == "big"
+    assert shown["reason"].endswith("over 300.")
+
+
+def test_a_wide_limit_does_not_make_a_protected_file_small(
+    project: tuple[Path, WorkflowEngine],
+) -> None:
+    root, wf = project
+    _set_limit(root, "master.small_max_files", "20")
+    task_id = _approved(wf, ["uv.lock"])
+    assert wf.get_task(task_id)["size"]["size"] == "big"
