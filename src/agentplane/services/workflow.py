@@ -511,7 +511,7 @@ class WorkflowEngine:
         return owned or None
 
     def _artifacts_dir_for(self, task_id: str) -> Path:
-        return self.state_dir / "artifacts" / task_id
+        return _artifacts_dir(self.state_dir, task_id)
 
     # ------------------------------------------------------------------
     # Goals
@@ -1638,7 +1638,14 @@ class WorkflowEngine:
                 raise KeyError(f"unknown task: {task_id}")
             # A tester who finds a fault after the pass sends the result back from Gate 2.
             late_fail = task["state"] == "final_gate" and kind == "qa_test" and verdict != "pass"
-            if task["state"] != "in_review" and not late_fail:
+            # A pull request FAIL sends it back with no note: the tester may still record one.
+            adds_reason = (
+                task["state"] == "in_progress"
+                and kind == "qa_test"
+                and verdict != "pass"
+                and latest_verdicts(conn, task_id).get(kind) not in (None, "pass")
+            )
+            if task["state"] != "in_review" and not (late_fail or adds_reason):
                 raise ValueError(
                     f"cannot submit review in state {task['state']!r}; task must be 'in_review'"
                 )
@@ -1677,21 +1684,6 @@ class WorkflowEngine:
                             "pass the full head SHA"
                         )
 
-            repo.insert_review(
-                conn,
-                review_id=rid,
-                task_id=task_id,
-                reviewer=reviewer,
-                kind=kind,
-                verdict=verdict,
-                summary=summary.strip(),
-                findings_json=_dumps(findings or []),
-                test_results_json=_dumps(test_results or []),
-                now=now,
-            )
-            rev_dict = repo.get_review(conn, rid)
-            if rev_dict is None:
-                raise KeyError(f"unknown review: {rid}")
             if kind == "qa_test":
                 pr_verdict = "PASS" if verdict == "pass" else "FAIL"
                 for pr_num, pr_head in matched_prs:
@@ -1704,68 +1696,24 @@ class WorkflowEngine:
                         by=reviewer,
                         now=now,
                     )
-            art_path = _write_artifact(
-                self.state_dir,
-                self._artifacts_dir_for(task_id),
-                f"{kind}_{rid}.md",
-                render_review_markdown(task, rev_dict),
-            )
-
-            master = master_address(conn)
-            channel = "qa" if kind == "qa_test" else "review"
-            bus.publish(
+            rev_dict, art_path = record_verdict(
                 conn,
-                channel=channel,
-                from_agent=reviewer,
-                to_agent=master,
-                kind="review.recorded",
-                summary=f"{kind} {verdict} on {task_id} by {reviewer}: {summary.strip()}",
+                self.state_dir,
+                task,
+                review_id=rid,
+                reviewer=reviewer,
+                kind=kind,
+                verdict=verdict,
+                summary=summary,
+                findings=findings,
+                test_results=test_results,
+                head_sha=head_sha,
                 now=now,
-                task_id=task_id,
-                # The head is kept so that a pull request linked later can get the verdict.
-                payload={
-                    "review_id": rid,
-                    "kind": kind,
-                    "verdict": verdict,
-                    "reviewer": reviewer,
-                    "head_sha": (head_sha or "").strip(),
-                },
             )
 
             gate_dict: dict[str, Any] | None = None
             blockers: list[str] = []
-            assignee = task["assignee"] or master
-            if late_fail:
-                repo.close_pending_gates(
-                    conn,
-                    task_id,
-                    status="changes_requested",
-                    decided_by=reviewer,
-                    decision_note=f"QA {verdict} by {reviewer}: {summary.strip()}",
-                    decided_at=now,
-                )
-            if verdict != "pass":
-                repo.set_task_state(conn, task_id, "in_progress", now=now)
-                bus.publish(
-                    conn,
-                    channel=channel,
-                    from_agent=reviewer,
-                    to_agent=assignee,
-                    kind="review.failed",
-                    summary=(
-                        f"{kind} {verdict} on {task_id} — returned to in_progress: "
-                        f"{summary.strip()}"
-                    ),
-                    now=now,
-                    task_id=task_id,
-                    payload={
-                        "review_id": rid,
-                        "kind": kind,
-                        "verdict": verdict,
-                        "findings": findings or [],
-                    },
-                )
-            else:
+            if verdict == "pass":
                 gate_dict, blockers = maybe_open_gate2(
                     conn,
                     task,
@@ -2133,6 +2081,107 @@ class WorkflowEngine:
         delta["inbox"] = inbox
         delta["waiting"] = waiting
         return delta
+
+
+def _artifacts_dir(state_dir: Path, task_id: str) -> Path:
+    return state_dir / "artifacts" / task_id
+
+
+def record_verdict(
+    conn: sqlite3.Connection,
+    state_dir: Path,
+    task: Mapping[str, Any],
+    *,
+    review_id: str,
+    reviewer: str,
+    kind: str,
+    verdict: str,
+    summary: str,
+    now: str,
+    findings: list[Any] | None = None,
+    test_results: list[Any] | None = None,
+    head_sha: str | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """File a verdict. A failed one withdraws a waiting Gate 2 and returns the work.
+
+    ``submit-review``, ``submit-qa`` and a FAIL from ``pr-verdict`` all come through
+    here; the caller has checked the task state and who may give the verdict.
+    Returns the review record and its file.
+    """
+    task_id = str(task["task_id"])
+    summary = summary.strip()
+    repo.insert_review(
+        conn,
+        review_id=review_id,
+        task_id=task_id,
+        reviewer=reviewer,
+        kind=kind,
+        verdict=verdict,
+        summary=summary,
+        findings_json=_dumps(findings or []),
+        test_results_json=_dumps(test_results or []),
+        now=now,
+    )
+    record = repo.get_review(conn, review_id)
+    if record is None:
+        raise KeyError(f"unknown review: {review_id}")
+    path = _write_artifact(
+        state_dir,
+        _artifacts_dir(state_dir, task_id),
+        f"{kind}_{review_id}.md",
+        render_review_markdown(task, record),
+    )
+
+    master = master_address(conn)
+    channel = "qa" if kind == "qa_test" else "review"
+    bus.publish(
+        conn,
+        channel=channel,
+        from_agent=reviewer,
+        to_agent=master,
+        kind="review.recorded",
+        summary=f"{kind} {verdict} on {task_id} by {reviewer}: {summary}",
+        now=now,
+        task_id=task_id,
+        # The head is kept so that a pull request linked later can get the verdict.
+        payload={
+            "review_id": review_id,
+            "kind": kind,
+            "verdict": verdict,
+            "reviewer": reviewer,
+            "head_sha": (head_sha or "").strip(),
+        },
+    )
+    if verdict == "pass":
+        return record, path
+
+    if task["state"] == "final_gate":
+        repo.close_pending_gates(
+            conn,
+            task_id,
+            status="changes_requested",
+            decided_by=reviewer,
+            decision_note=f"QA {verdict} by {reviewer}: {summary}",
+            decided_at=now,
+        )
+    repo.set_task_state(conn, task_id, "in_progress", now=now)
+    bus.publish(
+        conn,
+        channel=channel,
+        from_agent=reviewer,
+        to_agent=task["assignee"] or master,
+        kind="review.failed",
+        summary=f"{kind} {verdict} on {task_id} — returned to in_progress: {summary}",
+        now=now,
+        task_id=task_id,
+        payload={
+            "review_id": review_id,
+            "kind": kind,
+            "verdict": verdict,
+            "findings": findings or [],
+        },
+    )
+    return record, path
 
 
 def maybe_open_gate2(

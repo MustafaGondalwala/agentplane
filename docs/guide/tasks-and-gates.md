@@ -172,6 +172,11 @@ A pull request can also be linked after the QA test. A pass recorded with `--hea
 applied to it. If the pass named no commit or another one, `link-pr` says the head has no verdict and tells
 the tester to record one with `task pr-verdict`. Pass `--head` to `submit-qa` even when nothing is linked yet.
 
+A tester who finds a fault while the result waits at Gate 2 sends it back with `task submit-qa --verdict fail`,
+or with `task pr-verdict --verdict FAIL` on the linked head. Either withdraws the waiting approval and returns
+the task to `in_progress`. After `pr-verdict`, `submit-qa --verdict fail` may still follow, to say why. Before
+Gate 2 is waiting, a FAIL on the pull request holds the gate back and does not move the task.
+
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
 ready (not draft) pull request with passing CI and a QA PASS on its current head (pending or unknown CI also
@@ -247,6 +252,9 @@ The daemon sweeps every project every 10 seconds (`agentplane serve --interval`)
 - If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
 
 A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
+
+A ready pull request without a QA PASS on its head brings its worker at most `controller_max_nudges`
+reminders, each wait twice the one before, and one escalation. A new head or verdict starts them again.
 
 The wait for QA starts again when the code review passes. The master is a registered master-tier agent (for example `master-1`), not the `master_address` alias. With
 more than one, it is the master that created the task when that one is live (not offline, stale or
