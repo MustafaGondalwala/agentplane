@@ -30,6 +30,7 @@ SKILL_NAMES: tuple[str, ...] = (
     "ask-master",
     "check-others",
     "raise-ticket",
+    "try-it",
     "test-and-submit",
     "hand-over-knowledge",
 )

@@ -142,3 +142,20 @@ def test_skill_files_are_not_git_ignored() -> None:
     for line in ignored:
         pattern = line.strip()
         assert "SKILL" not in pattern and "skills" not in pattern, pattern
+
+
+def test_skill_show_prints_the_try_it_guide(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["skill", "show", "try-it"], env={}, cwd=tmp_path) == 0
+
+    assert capsys.readouterr().out.startswith("---\nname: try-it\n")
+
+
+def test_the_join_text_of_a_master_with_long_names_still_fits() -> None:
+    longest = "abcdefghijklmnopqrst"
+    prompt = build_join_prompt(project_id=longest, role="master", agent_id=longest)
+
+    assert "- try-it: Use " in prompt
+    assert len(prompt) < 5300
