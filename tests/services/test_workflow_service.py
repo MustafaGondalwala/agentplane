@@ -991,6 +991,71 @@ def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path)
     assert all(pr["qa"] is None for pr in pulls.records(tid)["prs"])
 
 
+def test_submit_qa_accepts_each_of_two_different_heads(tmp_path: Path) -> None:
+    from agentplane.services.pulls import PullService
+
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+    pulls = PullService(sdir, clock=Clock())
+
+    tid = wf.create_task("Two heads QA", "Pass each linked head on its own", for_you=FOR_YOU)[
+        "task_id"
+    ]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
+        author="ap-core",
+        summary="Plan for two different heads",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    head_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    head_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    pulls.link(tid, 90, by="ap-core", head_sha=head_a, state="ready", ci="pass")
+    pulls.link(tid, 91, by="ap-core", head_sha=head_b, state="ready", ci="pass")
+    wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
+
+    with pytest.raises(ValueError, match="requires --head"):
+        wf.submit_review(tid, "human", kind="qa_test", verdict="pass", summary="ok")
+    with pytest.raises(ValueError, match="no linked PR matches"):
+        wf.submit_review(
+            tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha="ccccccc"
+        )
+
+    first = wf.submit_review(
+        tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha=head_a
+    )
+    assert first["gate"] is None
+    assert first["task"]["state"] == "in_review"
+    by_number = {pr["number"]: pr for pr in pulls.records(tid)["prs"]}
+    assert by_number[90]["qa"]["verdict"] == "PASS"
+    assert by_number[90]["qa"]["head_sha"] == head_a
+    assert by_number[91]["qa"] is None
+
+    second = wf.submit_review(
+        tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha=head_b
+    )
+    by_number = {pr["number"]: pr for pr in pulls.records(tid)["prs"]}
+    assert by_number[91]["qa"]["verdict"] == "PASS"
+    assert by_number[91]["qa"]["head_sha"] == head_b
+    assert second["task"]["state"] == "final_gate"
+
+
 def test_cancel_closes_pending_gates_and_refuses_stale_gate_decisions(tmp_path: Path) -> None:
     sdir = tmp_path / ".agentplane"
     _setup(sdir)
