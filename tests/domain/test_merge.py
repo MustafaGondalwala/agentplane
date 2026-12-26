@@ -93,6 +93,11 @@ def test_a_head_that_is_not_the_approved_commit_is_refused() -> None:
     assert any("not the commit approved at Gate 2" in line for line in found)
 
 
+def test_a_missing_approved_commit_says_to_approve_gate_2_again() -> None:
+    found = refusals(_ok(approved_head=None))
+    assert any("Approve Gate 2 again" in line for line in found)
+
+
 def test_a_missing_ready_mark_or_test_pass_is_refused() -> None:
     assert "Pull request #1 is not marked ready." in refusals(_ok(pull_state="closed"))
     assert "Pull request #1 has no test pass on the approved head." in refusals(

@@ -185,8 +185,9 @@ The permission is off in every new project. You switch it on from the dashboard.
 the master may approve small work. The master then runs
 `agentplane --as <master> task master-approve --id <task>` on a waiting gate. It approves only when every
 check below passes. It never rejects. When the permission is approve and merge, the master then runs
-`agentplane --as <master> task merge --id <task>`. That command merges only the commit approved at Gate 2,
-after a trial merge with main and `merge.check`. Without git or a pull request, or when the permission is
+`agentplane --as <master> task merge --id <task>`. Gate 2 stores the approved pull request head.
+That command merges only the commit approved at Gate 2,
+after a trial merge with main and `merge.check`. An older approval with no stored head is refused: approve Gate 2 again. Without git or a pull request, or when the permission is
 not approve and merge, the merge stays with you. Otherwise the command names each failed check, the gate
 stays yours, and Home shows the first reason.
 

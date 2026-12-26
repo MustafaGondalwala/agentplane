@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tests.services.test_merge import NOW, Project
+from tests.services.test_merge import NOW, Project, install_gh
 
 from agentplane.cli import next_step
 from agentplane.cli.main import main
@@ -18,6 +18,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    install_gh(tmp_path, monkeypatch)
     return Project(tmp_path)
 
 

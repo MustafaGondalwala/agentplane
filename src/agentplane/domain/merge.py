@@ -106,7 +106,10 @@ def _pull(facts: Facts) -> list[str]:
     if not facts.pull_head:
         found.append(f"{name} has no head commit recorded.")
     if not facts.approved_head:
-        found.append("The commit approved at Gate 2 could not be read.")
+        found.append(
+            "The commit approved at Gate 2 could not be read. "
+            "Approve Gate 2 again so the approved commit is stored."
+        )
     elif facts.pull_head and facts.pull_head != facts.approved_head:
         found.append(
             f"The head of {name} is not the commit approved at Gate 2. "

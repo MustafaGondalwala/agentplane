@@ -11,6 +11,7 @@ import logging
 import os
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings
+from agentplane.storage.repositories import talk as talk_repo
 from agentplane.storage.repositories import workflow as tasks_repo
 
 __all__ = ["CHECK_TIMEOUT_S", "MergeService"]
@@ -97,7 +99,8 @@ class MergeService:
             ci_required = ci_is_required(settings.get_setting(conn, "ci.enabled"))
             named = _named_tasks(conn, int(record["number"])) if record else [task]
             tasks_done = all(item.get("state") == "done" for item in named) if named else None
-            approved = _approved_head(conn, task_id)
+            number = int(record["number"]) if record else None
+            approved = _approved_head(conn, task_id, number)
         caller_is_human = actor == HUMAN and human_at_terminal
         caller_is_master = bool(agent and agent["tier"] == "master") or (
             actor != HUMAN and is_moderator_safe(self.state_dir, actor)
@@ -105,7 +108,7 @@ class MergeService:
         remote_head = None
         targets_main = None
         if has_git and record is not None:
-            remote_head = _remote_head(root, int(record["number"]), str(record["head_sha"] or ""))
+            remote_head = _remote_head(root, int(record["number"]))
             targets_main = _targets_main(root, int(record["number"]))
         held = lock_held if lock_held is not None else _lock_held(self.state_dir)
         return Facts(
@@ -137,7 +140,9 @@ class MergeService:
         head = str(facts.approved_head)
         number = int(facts.pull_number or 0)
         _git(root, "fetch", "-q", "origin")
-        remote_head = _remote_head(root, number, head)
+        remote_head = _remote_head(root, number)
+        if remote_head is None:
+            raise ValueError(f"The remote head of pull request #{number} could not be read.")
         if remote_head != head:
             self._order_fix(task_id, actor, f"The head of pull request #{number} moved. Fix it.")
             raise ValueError(
@@ -146,13 +151,14 @@ class MergeService:
             )
         tested_main = _git(root, "rev-parse", "origin/main")
         trial = Path(tempfile.mkdtemp(prefix="agentplane-merge-"))
+        merge_commit = ""
         try:
             _git(root, "clone", "-q", str(root / ".git"), str(trial))
             _git(trial, "remote", "set-url", "origin", _origin_url(root))
             _git(trial, "fetch", "-q", "origin")
             _git(trial, "checkout", "-q", "--detach", tested_main)
-            merged = _trial_merge(trial, head)
-            if not merged:
+            trial_result = _trial_merge(trial, head)
+            if trial_result == "conflict":
                 self._order_fix(
                     task_id,
                     actor,
@@ -162,17 +168,30 @@ class MergeService:
                     f"The trial merge of pull request #{number} conflicted. "
                     "The task stays done. The worker must fix it."
                 )
+            if trial_result != "ok":
+                raise ValueError(
+                    f"The trial merge of pull request #{number} failed. Nothing was pushed."
+                )
+            merge_commit = _git(trial, "rev-parse", "HEAD")
             _run_check(trial, str(facts.merge_check or ""))
+            if _git(trial, "rev-parse", "HEAD") != merge_commit:
+                raise ValueError("The check changed the trial merge. Nothing was pushed.")
             _git(root, "fetch", "-q", "origin")
             now_main = _git(root, "rev-parse", "origin/main")
             if now_main != tested_main:
                 raise ValueError("Main moved during the combined check: run again.")
-            pushed = _push_main(trial, tested_main)
-            if not pushed:
-                raise ValueError(
-                    f"main refused the push. Merge pull request {number} on the host at "
-                    f"{head}, then run this command again."
-                )
+            pushed = _push_main(trial, merge_commit)
+            if pushed != "ok":
+                _git(root, "fetch", "-q", "origin")
+                if not _commit_in_main(root, merge_commit):
+                    if pushed == "refused":
+                        raise ValueError(
+                            f"main refused the push. Merge pull request {number} on the host at "
+                            f"{head}, then run this command again."
+                        )
+                    raise ValueError(
+                        "The push to main did not finish, and the merge commit is not in main."
+                    )
         finally:
             shutil.rmtree(trial, ignore_errors=True)
         _git(root, "fetch", "-q", "origin")
@@ -192,11 +211,18 @@ class MergeService:
         worker = str(task.get("assignee") or "")
         if not worker or worker == actor:
             return
+        text = f"{body} The task stays done."
+        with read_connection(self.state_dir) as conn:
+            for thread in talk_repo.list_threads(
+                conn, agent_id=worker, status=None, kind="order", limit=200
+            ):
+                if thread.get("ref_id") == task_id and body in str(thread.get("subject") or ""):
+                    return
         try:
             Talk(self.state_dir, knowledge=_NoKnowledge()).ask(
                 actor if actor else HUMAN,
                 worker,
-                f"{body} The task stays done.",
+                text,
                 kind="order",
                 ref_id=task_id,
             )
@@ -248,7 +274,7 @@ def _named_tasks(conn: sqlite3.Connection, number: int) -> list[dict[str, Any]]:
     return named
 
 
-def _approved_head(conn: sqlite3.Connection, task_id: str) -> str | None:
+def _approved_head(conn: sqlite3.Connection, task_id: str, number: int | None) -> str | None:
     gates = [
         gate
         for gate in tasks_repo.gates_for_task(conn, task_id)
@@ -257,6 +283,12 @@ def _approved_head(conn: sqlite3.Connection, task_id: str) -> str | None:
     if not gates:
         return None
     payload = gates[-1].get("payload") or {}
+    raw_heads = payload.get("heads")
+    heads = raw_heads if isinstance(raw_heads, dict) else {}
+    if number is not None:
+        named = str(heads.get(str(number)) or "").strip()
+        if named:
+            return named
     head = str(payload.get("head_sha") or "").strip()
     return head or None
 
@@ -282,14 +314,17 @@ def _git_env() -> dict[str, str]:
 
 
 def _git(root: Path, *args: str, allow: tuple[int, ...] = ()) -> str:
-    proc = subprocess.run(  # noqa: S603
-        ["git", "-C", str(root), "-c", "core.fsmonitor=false", *args],  # noqa: S607
-        check=False,
-        capture_output=True,
-        timeout=_GIT_TIMEOUT_S,
-        env=_git_env(),
-        text=True,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "-c", "core.fsmonitor=false", *args],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("git timed out.") from exc
     if proc.returncode in allow:
         return ""
     if proc.returncode != 0:
@@ -302,7 +337,7 @@ def _origin_url(root: Path) -> str:
     return _git(root, "remote", "get-url", "origin")
 
 
-def _remote_head(root: Path, number: int, stored: str) -> str | None:
+def _remote_head(root: Path, number: int) -> str | None:
     try:
         _git(root, "fetch", "-q", "origin")
     except ValueError:
@@ -311,61 +346,71 @@ def _remote_head(root: Path, number: int, stored: str) -> str | None:
     words = listed.split()
     if words:
         return words[0]
-    if stored:
-        _git(root, "rev-parse", "--verify", stored, allow=(1, 128))
-        return stored
-    return None
+    return _gh_field(root, number, "headRefOid")
 
 
 def _targets_main(root: Path, number: int) -> bool | None:
+    base = _gh_field(root, number, "baseRefName")
+    if not base:
+        return None
+    return base == _MAIN
+
+
+def _gh_field(root: Path, number: int, field: str) -> str | None:
     gh = shutil.which("gh")
-    if gh:
+    if not gh:
+        return None
+    try:
         proc = subprocess.run(  # noqa: S603
-            [gh, "pr", "view", str(number), "--json", "baseRefName", "--jq", ".baseRefName"],
+            [gh, "pr", "view", str(number), "--json", field, "--jq", f".{field}"],
             check=False,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             cwd=root,
             text=True,
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return proc.stdout.strip() == _MAIN
-    head = _git(root, "symbolic-ref", "refs/remotes/origin/HEAD", allow=(1, 128))
-    if head.endswith("/main"):
-        return True
-    if head:
-        return False
-    main = _git(root, "rev-parse", "--verify", "origin/main", allow=(1, 128))
-    return True if main else None
+    except subprocess.TimeoutExpired:
+        return None
+    value = (proc.stdout or "").strip()
+    if proc.returncode == 0 and value:
+        return value
+    return None
 
 
-def _trial_merge(trial: Path, head: str) -> bool:
-    proc = subprocess.run(  # noqa: S603
-        [  # noqa: S607
-            "git",
-            "-C",
-            str(trial),
-            "-c",
-            "user.name=merge",
-            "-c",
-            "user.email=merge@localhost",
-            "-c",
-            "commit.gpgsign=false",
-            "merge",
-            "--no-ff",
-            "--no-edit",
-            head,
-        ],
-        check=False,
-        capture_output=True,
-        timeout=_GIT_TIMEOUT_S,
-        env=_git_env(),
-        text=True,
-    )
+def _trial_merge(trial: Path, head: str) -> str:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "git",
+                "-C",
+                str(trial),
+                "-c",
+                "user.name=merge",
+                "-c",
+                "user.email=merge@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "merge",
+                "--no-ff",
+                "--no-edit",
+                head,
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        _git(trial, "merge", "--abort", allow=(1, 128))
+        return "failed"
     if proc.returncode == 0:
-        return True
+        return "ok"
+    text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
     _git(trial, "merge", "--abort", allow=(1, 128))
-    return False
+    if "CONFLICT" in text or "Automatic merge failed" in text:
+        return "conflict"
+    return "failed"
 
 
 def _run_check(trial: Path, command: str) -> None:
@@ -373,48 +418,76 @@ def _run_check(trial: Path, command: str) -> None:
     if not args:
         raise ValueError("Set merge.check before merging: the setting is empty.")
     try:
-        proc = subprocess.run(  # noqa: S603
+        proc = subprocess.Popen(  # noqa: S603
             args,
-            check=False,
             cwd=trial,
-            capture_output=True,
-            timeout=CHECK_TIMEOUT_S,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("The check ran past the time limit.") from exc
     except FileNotFoundError as exc:
         raise ValueError(f"The merge check could not start: {exc}") from exc
+    try:
+        stdout, stderr = proc.communicate(timeout=CHECK_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        _stop_group(proc)
+        raise ValueError("The check ran past the time limit.") from exc
     if proc.returncode != 0:
-        raise ValueError("The combined check on main plus the change failed.")
+        why = _short_output(stdout, stderr)
+        extra = f" {why}" if why else ""
+        raise ValueError(f"The combined check on main plus the change failed.{extra}")
 
 
-def _push_main(trial: Path, tested_main: str) -> bool:
-    proc = subprocess.run(  # noqa: S603
-        [  # noqa: S607
-            "git",
-            "-C",
-            str(trial),
-            "push",
-            "origin",
-            f"HEAD:refs/heads/{_MAIN}",
-            f"--force-with-lease=refs/heads/{_MAIN}:{tested_main}",
-        ],
-        check=False,
-        capture_output=True,
-        timeout=_GIT_TIMEOUT_S,
-        env=_git_env(),
-        text=True,
-    )
-    return proc.returncode == 0
+def _stop_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    proc.communicate()
+
+
+def _short_output(stdout: str | None, stderr: str | None) -> str:
+    text = f"{stdout or ''}\n{stderr or ''}"
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " ".join(lines[-5:])[:400]
+
+
+def _push_main(trial: Path, merge_commit: str) -> str:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "git",
+                "-C",
+                str(trial),
+                "push",
+                "origin",
+                f"{merge_commit}:refs/heads/{_MAIN}",
+            ],
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        return "unclear"
+    return "ok" if proc.returncode == 0 else "refused"
 
 
 def _head_in_main(root: Path, head: str) -> bool:
-    proc = subprocess.run(  # noqa: S603
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", head, "origin/main"],  # noqa: S607
-        check=False,
-        capture_output=True,
-        timeout=_GIT_TIMEOUT_S,
-        env=_git_env(),
-    )
+    return _commit_in_main(root, head)
+
+
+def _commit_in_main(root: Path, commit: str) -> bool:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "origin/main"],  # noqa: S607
+            check=False,
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_S,
+            env=_git_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return False
     return proc.returncode == 0

@@ -212,6 +212,36 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _approved_heads(
+    conn: sqlite3.Connection, task_id: str, expected_head_sha: str | None
+) -> dict[str, Any]:
+    """Heads to keep on a Gate 2 approval. Empty when the task has no linked pull request."""
+    heads: dict[str, str] = {}
+    for pull in pulls_repo.list_for_task(conn, task_id):
+        if pull["state"] == "closed":
+            continue
+        head = str(pull.get("head_sha") or "").strip()
+        if head:
+            heads[str(int(pull["number"]))] = head
+    if not heads:
+        return {}
+    wanted = (expected_head_sha or "").strip()
+    if wanted:
+        for number, head in list(heads.items()):
+            matched = resolve_head_sha(wanted, head)
+            if matched:
+                heads[number] = matched
+        if len(heads) == 1:
+            only = next(iter(heads))
+            heads[only] = resolve_head_sha(wanted, heads[only]) or wanted
+    stored: dict[str, Any] = {"heads": heads}
+    if len(heads) == 1:
+        stored["head_sha"] = next(iter(heads.values()))
+    elif wanted:
+        stored["head_sha"] = wanted
+    return stored
+
+
 # The plan and verdict files the plane writes itself; a card counts the others.
 _WRITTEN_HERE = re.compile(r"^(plan_v\d+|(code_review|qa_test)_rev_\w+)\.md$")
 
@@ -1111,6 +1141,8 @@ class WorkflowEngine:
             )
 
             kept = {**(record or {}), **({"baseline": baseline} if baseline is not None else {})}
+            if decision == "approved" and gate_type == "final_go_ahead":
+                kept.update(_approved_heads(conn, task_id, expected_head_sha))
             if kept:
                 repo.set_gate_payload(conn, gate_id, _dumps({**payload, **kept}))
 

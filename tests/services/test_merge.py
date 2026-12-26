@@ -134,7 +134,6 @@ class Project:
             decision="approved",
             decided_by="human",
             expected_head_sha=head,
-            record={"head_sha": head},
         )
         _git(self.root, "checkout", "-q", "main")
         return task_id, head
@@ -156,11 +155,32 @@ class Project:
         return row
 
 
+def install_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "baseRefName" ] || [ "$a" = ".baseRefName" ]; then echo main; exit 0; fi\n'
+        '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
+        "    git ls-remote origin refs/heads/feat | awk '{print $1}'\n"
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    install_gh(tmp_path, monkeypatch)
     return Project(tmp_path)
 
 
@@ -339,10 +359,134 @@ def test_a_pull_request_that_does_not_target_main_is_refused(
 ) -> None:
     task_id, _head = project.finish()
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
     gh.write_text("#!/bin/sh\necho develop\n", encoding="utf-8")
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
     with pytest.raises(ValueError, match="does not target main"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def _write_check(project: Project, body: str) -> None:
+    script = project.base / "check.py"
+    script.write_text(body, encoding="utf-8")
+    with write_connection(project.state) as conn:
+        settings.set_setting(conn, "merge.check", f"{sys.executable} {script}", now=NOW)
+
+
+def test_a_check_that_commits_does_not_put_that_commit_in_main(project: Project) -> None:
+    task_id, _head = project.finish()
+    _write_check(
+        project,
+        "import subprocess\n"
+        "from pathlib import Path\n"
+        "Path('extra.txt').write_text('x')\n"
+        "subprocess.run(['git', 'add', '-A'], check=True)\n"
+        "subprocess.run(\n"
+        "    ['git', '-c', 'user.name=c', '-c', 'user.email=c@c.local',\n"
+        "     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'extra'],\n"
+        "    check=True,\n"
+        ")\n",
+    )
+    with pytest.raises(ValueError, match="changed the trial merge"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    names = _git(project.root, "ls-tree", "-r", "--name-only", "origin/main")
+    assert "extra.txt" not in names
+    assert project.pull(task_id)["state"] == "ready"
+
+
+def test_a_check_that_rewrites_history_cannot_rewrite_main(project: Project) -> None:
+    task_id, _head = project.finish()
+    before = _git(project.root, "rev-parse", "origin/main")
+    _write_check(
+        project,
+        "import subprocess\n"
+        "subprocess.run(['git', 'checkout', '-q', '--orphan', 'rewritten'], check=True)\n"
+        "subprocess.run(\n"
+        "    ['git', '-c', 'user.name=c', '-c', 'user.email=c@c.local',\n"
+        "     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'rewritten'],\n"
+        "    check=True,\n"
+        ")\n",
+    )
+    with pytest.raises(ValueError, match="changed the trial merge"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    _git(project.root, "fetch", "-q", "origin")
+    kept = subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "git",
+            "-C",
+            str(project.root),
+            "merge-base",
+            "--is-ancestor",
+            before,
+            "origin/main",
+        ],
+        check=False,
+    )
+    assert kept.returncode == 0
+
+
+def test_an_unknown_pull_request_target_is_refused(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    monkeypatch.setattr(merge_mod.shutil, "which", lambda _name: None)
+    with pytest.raises(ValueError, match="targets main"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_a_moved_branch_is_refused_when_the_pull_ref_is_missing(project: Project) -> None:
+    task_id, _head = project.finish()
+    _git(project.root, "push", "-q", "origin", ":refs/pull/1/head")
+    _git(project.root, "checkout", "-q", "feat")
+    project.write("src/app/a.py", "moved\n")
+    moved = project.commit("moved")
+    _git(project.root, "push", "-q", "-f", "origin", f"{moved}:refs/heads/feat")
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_the_time_limit_stops_the_check_children(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head = project.finish()
+    mark = project.base / "still-running"
+    child = f"import time, pathlib; time.sleep(4); pathlib.Path({str(mark)!r}).write_text('x')"
+    _write_check(
+        project,
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}], check=False)\n",
+    )
+    monkeypatch.setattr(merge_mod, "CHECK_TIMEOUT_S", 1)
+    with pytest.raises(ValueError, match="time limit"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+    time.sleep(5)
+    assert not mark.exists()
+
+
+def test_a_failed_check_names_the_reason(project: Project) -> None:
+    task_id, _head = project.finish()
+    _write_check(project, "print('3 tests failed: cart total')\nraise SystemExit(1)\n")
+    with pytest.raises(ValueError, match="cart total"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+
+def test_gate_2_without_record_stores_the_linked_head(project: Project) -> None:
+    task_id, head = project.finish()
+    gate = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"][-1]
+    assert gate["payload"]["head_sha"] == head
+    assert gate["payload"]["heads"]["1"] == head
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+
+
+def test_an_old_gate_2_without_a_stored_head_is_refused(project: Project) -> None:
+    from agentplane.storage.repositories import workflow as workflow_repo
+
+    task_id, _head = project.finish()
+    gate = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"][-1]
+    with write_connection(project.state) as conn:
+        workflow_repo.set_gate_payload(conn, str(gate["gate_id"]), "{}")
+    with pytest.raises(ValueError, match="Approve Gate 2 again"):
         project.merge.merge(task_id, "boss", folder=project.root)
