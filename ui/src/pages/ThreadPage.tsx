@@ -15,7 +15,7 @@ const ANSWERS: ReplyStatus[] = ["answered", "done", "declined"];
 function withLastAuthor(detail: ThreadDetail): ThreadSummary {
   const last = detail.messages.at(-1);
   if (!last) return detail.thread;
-  return { ...detail.thread, last_author: last.author };
+  return { ...detail.thread, last_author: last.author, last_status: last.status_line };
 }
 
 export function ThreadView({

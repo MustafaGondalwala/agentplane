@@ -303,6 +303,8 @@ describe("Messages", () => {
           to_agent: "dev",
           status: "open",
           last_author: "dev",
+          last_status: "blocked",
+          eta_at: new Date(NOW + 10 * 60_000).toISOString(),
           deadline_at: ago(5),
         }),
       ],
@@ -320,12 +322,29 @@ describe("Messages", () => {
           to_agent: "dev",
           status: "open",
           last_author: "dev",
+          last_status: "working",
           eta_at: new Date(NOW + 10 * 60_000).toISOString(),
         }),
       ],
     })[0]!;
     expect(waitsForYou(working)).toBe(false);
     expect(splitMessages([working], NOW).forYou).toEqual([]);
+  });
+
+  it("stops waiting after the human answers a blocked reply", () => {
+    const answered = normalizeThreads({
+      threads: [
+        thread("answered-ask", {
+          from_agent: "human",
+          to_agent: "dev",
+          status: "open",
+          last_author: "human",
+          last_status: "answered",
+        }),
+      ],
+    })[0]!;
+    expect(waitsForYou(answered)).toBe(false);
+    expect(splitMessages([answered], NOW).forYou).toEqual([]);
   });
 
   it("still shows your question when 205 newer open messages hide it", async () => {
@@ -376,7 +395,12 @@ describe("One message", () => {
         projectId="core"
         phase="ready"
         detail={normalizeThreadDetail({
-          thread: thread("blocked", { from_agent: "human", to_agent: "dev", status: "open" }),
+          thread: thread("blocked", {
+            from_agent: "human",
+            to_agent: "dev",
+            status: "open",
+            eta_at: new Date(NOW + 10 * 60_000).toISOString(),
+          }),
           messages: [
             {
               msg_id: 1,

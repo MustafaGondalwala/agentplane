@@ -18,7 +18,7 @@ export function waitsForYou(thread: ThreadSummary): boolean {
     thread.from_agent === "human" &&
     thread.status === "open" &&
     thread.last_author === thread.to_agent &&
-    !thread.eta_at
+    thread.last_status === "blocked"
   );
 }
 
