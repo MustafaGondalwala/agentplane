@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shutil
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +11,8 @@ import pytest
 
 from agentplane.services import git_coordination
 from agentplane.services.home import home_overview
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import workflow as workflow_repo
 from tests.services.test_git_coordination import _NOW, _clock, _Health, _left_work
 from tests.services.test_handover import Project
 
@@ -105,6 +107,20 @@ def test_no_git_and_no_remote_give_no_error_and_no_nagging(tmp_path: Path) -> No
     items = _risks(_home(local))
     assert len(items) == 1
     assert "commit" not in str(items[0]["title"]).lower()
+
+
+def test_gone_for_more_than_seven_days_still_shows_on_home(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    tid = project.task()
+    work = project.worktree("dev", "feat/dev")
+    (work / "left.txt").write_text("keep\n", encoding="utf-8")
+    git_coordination.look(project.state, "dev", moment="at hand-in", task_id=tid, clock=_clock())
+    with write_connection(project.state) as conn:
+        workflow_repo.set_task_state(conn, tid, "cancelled", now=_NOW.isoformat())
+    later = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+    items = _risks(_home(project, moment=later))
+    assert len(items) == 1
+    assert str(items[0]["title"]).startswith("dev left ")
 
 
 def test_home_does_not_fail_when_a_reading_fails(

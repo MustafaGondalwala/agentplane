@@ -211,6 +211,23 @@ def _unsaved(
     if not database_file(state_dir).exists():
         return []
     now = clock()
+    repo_root = state_dir.absolute().parent
+    with read_connection(state_dir) as conn:
+        agents = {str(a["agent_id"]): a for a in agents_repo.list_agents(conn)}
+        payloads = {
+            agent_id: events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
+            for agent_id in agents
+        }
+        if not any(payloads.values()):
+            return []
+        tasks = workflow_repo.list_tasks(
+            conn, state=None, assignee=None, goal_id=None, limit=10_000
+        )
+        owners = {
+            str(task["task_id"]): str(task.get("assignee") or "")
+            for task in tasks
+            if task.get("state") not in _OVER
+        }
     seen = monitor.status(
         state_dir=state_dir,
         clock=clock,
@@ -218,33 +235,17 @@ def _unsaved(
     )
     rows = list(seen.get("agents") or [])
     status = {str(row["agent_id"]): str(row.get("agent_status") or "") for row in rows}
-    hidden = {str(row["agent_id"]) for row in rows if row.get("hidden")}
     masters_here = any(
         row.get("tier") == "master" and status.get(str(row["agent_id"])) in _HERE for row in rows
     )
     if masters_here:
         return []
-    repo_root = state_dir.absolute().parent
-    with read_connection(state_dir) as conn:
-        agents = {str(a["agent_id"]): a for a in agents_repo.list_agents(conn)}
-        tasks = workflow_repo.list_tasks(
-            conn, state=None, assignee=None, goal_id=None, limit=10_000
-        )
-        payloads = {
-            agent_id: events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
-            for agent_id in agents
-        }
-        owners = {
-            str(task["task_id"]): str(task.get("assignee") or "")
-            for task in tasks
-            if task.get("state") not in _OVER
-        }
     folders = {
         agent_id: _agent_folder(repo_root, agent_id, agents.get(agent_id)) for agent_id in agents
     }
     candidates: list[tuple[str, Path, dict[str, Any]]] = []
     for agent_id, payload in payloads.items():
-        if not payload or agent_id in hidden or status.get(agent_id) != "gone":
+        if not payload or status.get(agent_id) != "gone":
             continue
         folder = _payload_folder(payload, folders[agent_id])
         if _missing(folder):
