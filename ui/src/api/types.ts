@@ -198,6 +198,7 @@ export interface ThreadSummary {
   updated_at: string;
   created_at?: string;
   deadline_at?: string | null;
+  last_author?: string | null;
 }
 
 export interface ThreadMessage {

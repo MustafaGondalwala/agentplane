@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
-import { loadThread, replyToThread } from "../api/client";
-import type { LoadPhase, ReplyStatus, ThreadDetail } from "../api/types";
+import { closeThread, extendThread, loadThread, replyToThread } from "../api/client";
+import type { LoadPhase, ReplyStatus, ThreadDetail, ThreadSummary } from "../api/types";
 import { useRead } from "../api/useRead";
 import { PageHeader } from "../components/PageHeader";
 import { ErrorState, LoadingState } from "../components/states";
@@ -12,6 +12,12 @@ import "../styles/messages.css";
 const REPLIES: ReplyStatus[] = ["working", "blocked", "done", "answered", "declined"];
 const ANSWERS: ReplyStatus[] = ["answered", "done", "declined"];
 
+function withLastAuthor(detail: ThreadDetail): ThreadSummary {
+  const last = detail.messages.at(-1);
+  if (!last) return detail.thread;
+  return { ...detail.thread, last_author: last.author };
+}
+
 export function ThreadView({
   projectId,
   phase,
@@ -20,6 +26,8 @@ export function ThreadView({
   asOf,
   onRetry,
   onReply,
+  onClose,
+  onAskAgain,
 }: {
   projectId: string;
   phase: LoadPhase;
@@ -34,11 +42,14 @@ export function ThreadView({
     choice?: string;
     request_id: string;
   }) => Promise<void>;
+  onClose?: () => Promise<void>;
+  onAskAgain?: () => Promise<void>;
 }) {
-  const thread = detail?.thread ?? null;
+  const thread = detail ? withLastAuthor(detail) : null;
   const expired = thread !== null && thread.status === "escalated";
+  const ownExpired = thread !== null && thread.from_agent === "human" && expired;
   const yours = thread !== null && waitsForYou(thread);
-  const canReply = yours && thread.from_agent !== "human";
+  const canReply = yours && !ownExpired;
   const [status, setStatus] = useState<ReplyStatus>("answered");
   const [body, setBody] = useState("");
   const [eta, setEta] = useState("");
@@ -47,9 +58,11 @@ export function ThreadView({
   const [replyId, setReplyId] = useState(() => requestId());
   const sentence = !thread
     ? "This is one message, oldest first."
-    : canReply
-      ? "This message waits for you. Read it, then answer."
-      : "Read only: this message does not wait for you.";
+    : ownExpired
+      ? "Your question expired. Close it or ask again."
+      : canReply
+        ? "This message waits for you. Read it, then answer."
+        : "Read only: this message does not wait for you.";
 
   return (
     <>
@@ -153,8 +166,35 @@ export function ThreadView({
                 Send reply
               </button>
             </form>
-          ) : yours ? (
-            <p>Your question expired without an answer. You can follow it up in the chat.</p>
+          ) : ownExpired ? (
+            <div class="stack">
+              <p>Your question expired without an answer.</p>
+              {replyError ? <p class="field-error">{replyError}</p> : null}
+              <button
+                type="button"
+                class="btn btn--primary"
+                onClick={() => {
+                  setReplyError(null);
+                  void onClose?.().catch((err: unknown) => {
+                    setReplyError(err instanceof Error ? err.message : "Could not close the question.");
+                  });
+                }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  setReplyError(null);
+                  void onAskAgain?.().catch((err: unknown) => {
+                    setReplyError(err instanceof Error ? err.message : "Could not ask again.");
+                  });
+                }}
+              >
+                Ask again
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -175,6 +215,14 @@ export function ThreadPage({ threadId }: { threadId: string }) {
       onRetry={read.retry}
       onReply={async (input) => {
         await replyToThread(id, threadId, input);
+        read.retry();
+      }}
+      onClose={async () => {
+        await closeThread(id, threadId, "Closed from Messages.", requestId());
+        read.retry();
+      }}
+      onAskAgain={async () => {
+        await extendThread(id, threadId, "Asked again from Messages.", requestId());
         read.retry();
       }}
     />

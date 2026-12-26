@@ -36,9 +36,11 @@ describe("ThreadView on an expired question", () => {
     expect(offered).toEqual(["answered", "done", "declined"]);
   });
 
-  it("does not offer a reply on the human's own expired question", () => {
+  it("lets the human close or ask again on their own expired question", () => {
     const view = mount("human", "worker-1");
     expect(view.textContent).not.toContain("Send reply");
     expect(view.textContent).toContain("expired without an answer");
+    expect(view.textContent).toContain("Close");
+    expect(view.textContent).toContain("Ask again");
   });
 });

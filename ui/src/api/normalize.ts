@@ -672,6 +672,7 @@ function mapThread(row: Record<string, unknown>): ThreadSummary | null {
     updated_at: str(row.updated_at),
     created_at: str(row.created_at, str(row.updated_at)),
     deadline_at: strOrNull(row.deadline_at),
+    last_author: strOrNull(row.last_author),
   };
 }
 

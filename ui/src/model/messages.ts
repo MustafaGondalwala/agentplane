@@ -10,9 +10,16 @@ export interface MessageSections {
 
 const WAITING = new Set(["open", "escalated"]);
 
-/** A message waits for the human: a question to them, or one that expired and nobody else moves. */
+/** A message waits for the human: a question to them, an expired question, or a blocked reply on their ask. */
 export function waitsForYou(thread: ThreadSummary): boolean {
-  return thread.status === "escalated" || (thread.to_agent === "human" && thread.status === "open");
+  if (thread.status === "escalated") return true;
+  if (thread.to_agent === "human" && thread.status === "open") return true;
+  return (
+    thread.from_agent === "human" &&
+    thread.status === "open" &&
+    thread.last_author === thread.to_agent &&
+    !thread.eta_at
+  );
 }
 
 function stillWorking(thread: ThreadSummary, now: number): boolean {

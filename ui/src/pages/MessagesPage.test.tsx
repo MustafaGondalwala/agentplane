@@ -2,7 +2,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeController, normalizeThreadDetail, normalizeThreads } from "../api/normalize";
-import { isLate, messagesSentence, splitMessages, statusWord, whoActs } from "../model/messages";
+import { isLate, messagesSentence, splitMessages, statusWord, waitsForYou, whoActs } from "../model/messages";
 import { ProjectProvider } from "../project-context";
 import { MessagesPage, MessagesView } from "./MessagesPage";
 import { ThreadView } from "./ThreadPage";
@@ -56,6 +56,50 @@ function list(overrides: Partial<Parameters<typeof MessagesView>[0]> = {}): HTML
   );
 }
 
+async function showsMinePastBusy(status: "open" | "escalated"): Promise<void> {
+  const busy = Array.from({ length: 205 }, (_, i) =>
+    thread(`busy-${i}`, { status, deadline_at: status === "open" ? ago(5) : ago(5) }),
+  );
+  const mine = thread("mine-old", {
+    to_agent: "human",
+    status: "open",
+    created_at: ago(3 * 24 * 60),
+    subject: "Need your answer",
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      const url = String(path);
+      const body = url.includes("agent=human")
+        ? { threads: [mine] }
+        : url.includes("status=open")
+          ? { threads: status === "open" ? busy : [] }
+          : url.includes("status=escalated")
+            ? { threads: status === "escalated" ? busy : [] }
+            : url.includes("/threads")
+              ? { threads: busy.slice(0, 200) }
+              : url.includes("/controller")
+                ? { controller: { agents: [] } }
+                : url.includes("/v1/projects")
+                  ? { projects: [] }
+                  : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  const container = document.body.appendChild(document.createElement("div"));
+  await act(async () => {
+    render(
+      <ProjectProvider id="core" name="Core">
+        <MessagesPage />
+      </ProjectProvider>,
+      container,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain("Need your answer"));
+  expect(container.textContent).toContain("Waiting for you");
+}
+
 function one(extra: Record<string, unknown>): HTMLElement {
   const noop = () => Promise.resolve();
   return mount(
@@ -104,6 +148,7 @@ describe("Messages", () => {
   it("has no send or close control", () => {
     const view = list();
     expect(view.querySelectorAll("button, form, input, textarea, select")).toHaveLength(0);
+    expect(view.textContent).not.toContain("Ask again");
   });
 
   it("says so while loading, when empty and when it cannot load", () => {
@@ -250,6 +295,47 @@ describe("Messages", () => {
     expect(container.textContent).not.toContain("2 decisions wait for you on Home.");
   });
 
+  it("puts a blocked reply on your question under Waiting for you", () => {
+    const blocked = normalizeThreads({
+      threads: [
+        thread("blocked", {
+          from_agent: "human",
+          to_agent: "dev",
+          status: "open",
+          last_author: "dev",
+          deadline_at: ago(5),
+        }),
+      ],
+    })[0]!;
+    expect(waitsForYou(blocked)).toBe(true);
+    expect(isLate(blocked, NOW)).toBe(false);
+    expect(splitMessages([blocked], NOW).forYou.map((row) => row.thread_id)).toEqual(["blocked"]);
+  });
+
+  it("does not wait for you when the worker answered working", () => {
+    const working = normalizeThreads({
+      threads: [
+        thread("busy-ask", {
+          from_agent: "human",
+          to_agent: "dev",
+          status: "open",
+          last_author: "dev",
+          eta_at: new Date(NOW + 10 * 60_000).toISOString(),
+        }),
+      ],
+    })[0]!;
+    expect(waitsForYou(working)).toBe(false);
+    expect(splitMessages([working], NOW).forYou).toEqual([]);
+  });
+
+  it("still shows your question when 205 newer open messages hide it", async () => {
+    await showsMinePastBusy("open");
+  });
+
+  it("still shows your question when 205 newer expired messages hide it", async () => {
+    await showsMinePastBusy("escalated");
+  });
+
   it("folds late warnings past three into one count", () => {
     const late = normalizeThreads({
       threads: [1, 2, 3, 4].map((n) => thread(`late-${n}`, { status: "open", deadline_at: ago(5) })),
@@ -275,9 +361,52 @@ describe("One message", () => {
     expect(view.textContent?.split("Read only: this message does not wait for you.").length).toBe(2);
   });
 
-  it("does not offer a reply on your own expired question", () => {
+  it("lets you close or ask again on your own expired question", () => {
     const view = one({ from_agent: "human", status: "escalated" });
     expect(view.textContent).not.toContain("Send reply");
-    expect(view.querySelectorAll("button, textarea")).toHaveLength(0);
+    expect(view.textContent).toContain("Close");
+    expect(view.textContent).toContain("Ask again");
+    expect(view.querySelectorAll("textarea")).toHaveLength(0);
+  });
+
+  it("has an answer box when a worker blocked on your question", () => {
+    const noop = () => Promise.resolve();
+    const view = mount(
+      <ThreadView
+        projectId="core"
+        phase="ready"
+        detail={normalizeThreadDetail({
+          thread: thread("blocked", { from_agent: "human", to_agent: "dev", status: "open" }),
+          messages: [
+            {
+              msg_id: 1,
+              author: "human",
+              role: "question",
+              status_line: "",
+              body: "CSV or JSON?",
+              created_at: ago(2),
+              eta_at: null,
+              choice: null,
+            },
+            {
+              msg_id: 2,
+              author: "dev",
+              role: "reply",
+              status_line: "blocked",
+              body: "CSV or JSON",
+              created_at: ago(1),
+              eta_at: null,
+              choice: null,
+            },
+          ],
+        })}
+        error={null}
+        asOf={null}
+        onRetry={() => {}}
+        onReply={noop}
+      />,
+    );
+    expect(view.textContent).toContain("Send reply");
+    expect(view.textContent).toContain("This message waits for you");
   });
 });

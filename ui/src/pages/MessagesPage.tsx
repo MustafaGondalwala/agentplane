@@ -171,12 +171,13 @@ export function MessagesView({
 export function MessagesPage() {
   const { id } = useProject();
   const read = useRead(`messages:${id}`, async () => {
-    const [newest, open, escalated] = await Promise.all([
+    const [newest, open, escalated, mine] = await Promise.all([
       loadThreads(id, "all"),
       loadThreads(id, "open"),
       loadThreads(id, "escalated"),
+      loadThreads(id, "all", "human"),
     ]);
-    return joinThreads(newest, open, escalated);
+    return joinThreads(newest, open, escalated, mine);
   });
   const home = useRead(`messages-home:${id}`, () => loadHome());
   const agents = useRead(`messages-agents:${id}`, () => loadController(id));
