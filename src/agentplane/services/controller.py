@@ -265,6 +265,12 @@ def _collect_policy_items(
                         "prs": numbers,
                         "tasks": sorted({str(pull["task_id"]) for pull in early[aid]}),
                         "rule": "K15",
+                        # A new head or verdict is a new wait: the reminders start again.
+                        "cycle": ",".join(
+                            f"{pull['task_id']}#{pull['number']}@{pull['head_sha']}:"
+                            f"{pull['qa_verdict'] or ''}"
+                            for pull in early[aid]
+                        ),
                     },
                 )
             )
@@ -569,8 +575,15 @@ def _dispatch_nudges(
             repo.clear_nudge(conn, _nudge_key(it, HUMAN))  # the listener is up again
         prev = repo.get_nudge(conn, nudge_key)
         if prev is not None:
+            wait = cooldown_min
+            if details.get("rule") == "K15":
+                # This reminder backs off, then stops: the escalation below is the last word.
+                sent = int(prev["count"])
+                if sent >= max(1, max_nudges):
+                    continue
+                wait = cooldown_min * 2 ** (sent - 1)
             last_dt = parse_iso(prev["last_nudged_at"])
-            if last_dt is not None and (now - last_dt).total_seconds() / 60.0 < cooldown_min:
+            if last_dt is not None and (now - last_dt).total_seconds() / 60.0 < wait:
                 continue
 
         rec = repo.record_nudge(

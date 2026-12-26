@@ -21,7 +21,7 @@ from agentplane.domain.pulls import (
     resolve_head_sha,
 )
 from agentplane.services import bus
-from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.roles import master_address, qa_agent
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import pulls as pulls_repo
@@ -166,6 +166,22 @@ class PullService:
                 from agentplane.services.workflow import maybe_open_gate2
 
                 maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
+            # The result waits for the human: a fail takes it back, as submit-qa does.
+            elif task["state"] == "final_gate" and verdict == "FAIL" and row["state"] != "closed":
+                from agentplane.services.workflow import record_verdict
+
+                record_verdict(
+                    conn,
+                    self.state_dir,
+                    task,
+                    review_id=new_id("rev"),
+                    reviewer=by,
+                    kind="qa_test",
+                    verdict="fail",
+                    summary=f"PR #{number} failed the test at {matched}.",
+                    head_sha=matched,
+                    now=now,
+                )
         log.debug("QA %s on #%s of %s", verdict, number, task_id)
         return self.records(task_id)
 
