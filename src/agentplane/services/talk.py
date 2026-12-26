@@ -536,6 +536,7 @@ class Talk:
             rows = repo.list_threads(conn, agent_id=agent_id, status=status, kind=kind, limit=limit)
             for th in rows:
                 th["last_author"] = repo.last_author(conn, th["thread_id"])
+                th["last_status"] = repo.last_status(conn, th["thread_id"])
             return rows
 
     def post_status(self, agent_id: str, status: str, note: str = "") -> dict[str, Any]:

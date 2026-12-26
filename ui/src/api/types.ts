@@ -59,6 +59,8 @@ export interface ProjectSummary {
   last_activity_at: string | null;
   // false when the project's database could not be read (not when it has none yet).
   readable?: boolean;
+  // What makes an unreadable project readable again; empty when the daemon knows no step.
+  unreadable_step?: string;
   // null when the daemon did not say, such as for a project it could not read.
   master_permission?: MasterPermissionLevel | null;
   master_did?: MasterDidItem[];
@@ -196,6 +198,10 @@ export interface ThreadSummary {
   round: number;
   max_rounds: number;
   updated_at: string;
+  created_at?: string;
+  deadline_at?: string | null;
+  last_author?: string | null;
+  last_status?: string | null;
 }
 
 export interface ThreadMessage {
@@ -546,6 +552,8 @@ export type CiStatus = "pending" | "pass" | "fail";
 export type QaVerdict = "PASS" | "FAIL" | "none";
 
 export interface PullRequestRecord {
+  /** Its page on GitHub; absent when the project's code is not there. */
+  url?: string;
   number: number;
   title: string;
   state: PrState;

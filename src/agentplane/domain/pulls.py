@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -14,12 +15,21 @@ __all__ = [
     "head_moved",
     "is_stale",
     "resolve_head_sha",
+    "web_address",
 ]
 
 PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
 CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
 QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
 _CI_DISABLED: frozenset[str] = frozenset({"false", "off", "no", "0"})
+# The three ways a repository on github.com is written as a remote. A name or password
+# before the host is matched so that it is left out.
+_GITHUB = re.compile(
+    r"(?:https://(?:[^/@\s]*@)?github\.com/"
+    r"|ssh://(?:[^/@\s]*@)?github\.com(?::\d+)?/"
+    r"|(?:[^/@\s:]+@)?github\.com:)"
+    r"(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?"
+)
 
 
 def ci_is_required(value: str | None) -> bool:
@@ -36,6 +46,14 @@ def resolve_head_sha(given: str | None, expected: str | None) -> str | None:
     if g == e or (len(g) >= 7 and e.startswith(g)):
         return e
     return None
+
+
+def web_address(remote: str, number: int) -> str | None:
+    """Return the web page of pull request ``number``, or None when ``remote`` is not GitHub."""
+    found = _GITHUB.fullmatch(remote.strip())
+    if found is None or found["name"] in (".", ".."):
+        return None
+    return f"https://github.com/{found['owner']}/{found['name']}/pull/{int(number)}"
 
 
 def is_stale(record: Mapping[str, Any]) -> bool:

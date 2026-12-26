@@ -924,9 +924,15 @@ def test_unknown_flag_after_subcommand_is_usage_error() -> None:
 
 
 def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cfg = tmp_path / "config.toml"
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    from agentplane.cli.project import default_config_path
+
+    cfg = default_config_path()
     repo = tmp_path / "demo"
     (repo / ".claude").mkdir(parents=True)
     (repo / ".mcp.json").write_text(
@@ -934,7 +940,7 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     )
     (repo / "AGENTS.md").write_text("# Notes\n\nKeep this.\n", encoding="utf-8")
     rc, body = _run_json(
-        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        ["init", "--yes", str(repo), "--id", "demo"],
         env={},
         cwd=tmp_path,
         capsys=capsys,
@@ -966,7 +972,7 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     assert "agentplane --as <id> listen" in agents
     assert (repo / ".agentplane" / "backups").is_dir()
 
-    rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+    rc_un, removed = _run_json(["uninstall"], env={}, cwd=repo, capsys=capsys)
     assert rc_un == 0
     assert ".mcp.json" in removed["result"]["edited"]
     restored = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
@@ -980,6 +986,26 @@ def test_init_yes_writes_claude_files_and_uninstall_keeps_other_servers(
     from agentplane.cli.project import load_user_config
 
     assert load_user_config(cfg)["daemon"].get("autostart") is False
+
+
+def test_init_yes_with_a_trial_config_installs_no_login_item(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = tmp_path / "config.toml"
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    rc, _body = _run_json(
+        ["--config", str(cfg), "init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    unit = tmp_path / "LaunchAgents" / "com.agentplane.daemon.plist"
+    assert not unit.exists()
+    rc_un, removed = _run_json(["--config", str(cfg), "uninstall"], env={}, cwd=repo, capsys=capsys)
+    assert rc_un == 0
+    assert removed["result"]["autostart"]["removed"] == []
 
 
 def test_init_prompt_decline_names_next_command(
@@ -1202,6 +1228,29 @@ def test_doctor_rejects_a_world_readable_token_file(
 
 
 def test_doctor_names_init_when_agents_block_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    repo = tmp_path / "demo"
+    (repo / ".claude").mkdir(parents=True)
+    rc, _ = _run_json(
+        ["init", "--yes", str(repo), "--id", "demo"],
+        env={},
+        cwd=tmp_path,
+        capsys=capsys,
+    )
+    assert rc == 0
+    (repo / "AGENTS.md").write_text("# Notes only\n", encoding="utf-8")
+    rc, body = _run_json(["doctor"], env={}, cwd=repo, capsys=capsys)
+    assert rc == 1
+    assert _checks(body)["client"]["next"] == "agentplane init --yes"
+    assert "AGENTS.md block" in _checks(body)["client"]["detail"]
+
+
+def test_doctor_names_init_without_login_item_after_a_trial_config(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = tmp_path / "config.toml"
@@ -1217,7 +1266,7 @@ def test_doctor_names_init_when_agents_block_is_missing(
     (repo / "AGENTS.md").write_text("# Notes only\n", encoding="utf-8")
     rc, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
     assert rc == 1
-    assert _checks(body)["client"]["next"] == "agentplane init --yes"
+    assert _checks(body)["client"]["next"] == "agentplane init --yes --no-autostart"
     assert "AGENTS.md block" in _checks(body)["client"]["detail"]
 
 
@@ -2014,7 +2063,7 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
 
     # 5) QA's open decide (concern) and verify (fixed ticket) items wake listen
     desk = TicketDesk(sdir, knowledge=ks)
-    desk.raise_concern("core-1", "open concern")
+    concern_id = desk.raise_concern("core-1", "open concern")["concern_id"]
     rc_qa_sync2, _ = _run_json(
         ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
         env={},
@@ -2027,6 +2076,26 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
     )
     assert rc_qa_decide == 0
     assert "1 in inbox" in msg_qa_decide
+    assert concern_id in msg_qa_decide
+    rc_qa_sync_quiet, _ = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--advance", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_quiet == 0
+    rc_qa_quiet, msg_qa_quiet = run_listener(
+        sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
+    )
+    assert rc_qa_quiet == 2, msg_qa_quiet
+    rc_qa_sync_still, body_qa_sync_still = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_still == 0
+    assert any(item["id"] == concern_id for item in body_qa_sync_still["result"]["inbox"])
 
     tk = desk.report("ap-qa", "bug", "body", severity="major", evidence=["src/x.py"])["ticket_id"]
     desk.triage(tk, "ap-master", root_cause="rc", acceptance="acc")
@@ -2049,7 +2118,18 @@ def test_listen_ignores_non_waking_events_and_keeps_them_in_sync(
         sdir, "ap-qa", timeout_s=0.05, poll_s=0.01, clock=lambda: START
     )
     assert rc_qa_verify == 0
-    assert "2 in inbox" in msg_qa_verify
+    assert "1 in inbox" in msg_qa_verify
+    assert tk in msg_qa_verify
+    rc_qa_sync_both, body_qa_sync_both = _run_json(
+        ["--config", str(cfg), "--as", "ap-qa", "sync", "--limit", "50"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    assert rc_qa_sync_both == 0
+    listed = {item["id"] for item in body_qa_sync_both["result"]["inbox"]}
+    assert concern_id in listed
+    assert tk in listed
 
     # 6) plan.validation_failed wakes its planner
     with write_connection(sdir) as conn:

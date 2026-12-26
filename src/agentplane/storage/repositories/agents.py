@@ -24,11 +24,16 @@ __all__ = [
     "list_agents",
     "open_work",
     "set_finished",
+    "set_shown_marks",
     "set_status_and_metadata",
     "set_tier",
+    "shown_marks",
     "touch_agent",
     "upsert_agent",
 ]
+
+# Metadata key for verify and decide items that listen has already named.
+SHOWN_WAKE = "shown_wake"
 
 
 def _loads(raw: str | None, default: Any) -> Any:
@@ -220,6 +225,34 @@ def open_work(conn: sqlite3.Connection) -> dict[str, list[str]]:
         if row["a"]:
             held.setdefault(str(row["a"]), []).append(str(row["item"]))
     return held
+
+
+def shown_marks(conn: sqlite3.Connection, agent_id: str) -> dict[str, str]:
+    """The verify and decide items listen has already named, keyed by id to updated time."""
+    agent = get_agent(conn, agent_id)
+    metadata = agent.get("metadata") if agent else None
+    raw = metadata.get(SHOWN_WAKE) if isinstance(metadata, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {str(item_id): str(stamp) for item_id, stamp in raw.items()}
+
+
+def set_shown_marks(conn: sqlite3.Connection, agent_id: str, marks: dict[str, str]) -> None:
+    """Store shown marks on the agent. Other metadata keys, including finished, stay."""
+    row = conn.execute(
+        "SELECT metadata_json FROM agents WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    if not row:
+        return
+    metadata = {**_loads(row["metadata_json"], {})}
+    if marks:
+        metadata[SHOWN_WAKE] = dict(marks)
+    else:
+        metadata.pop(SHOWN_WAKE, None)
+    conn.execute(
+        "UPDATE agents SET metadata_json = ? WHERE agent_id = ?",
+        (json.dumps(metadata), agent_id),
+    )
 
 
 def set_finished(conn: sqlite3.Connection, agent_id: str, record: dict[str, Any]) -> None:

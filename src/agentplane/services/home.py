@@ -1,12 +1,14 @@
 """The Home page's project overview (docs/ux/data-contract.md section 3.1).
 
 Read only. Each project is read on its own: a project with no database gets nulls, and a
-project whose database cannot be read is reported as unreadable. Neither blanks the page.
+project whose database cannot be read is reported as unreadable, with the step that makes it
+readable again. Neither blanks the page.
 """
 
 from __future__ import annotations
 
 import logging
+import shlex
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -40,6 +42,9 @@ _GATE_WORDS = {"plan_approval": "Plan to approve", "final_go_ahead": "Final appr
 _GATE_WHAT = {"plan_approval": "plan", "final_go_ahead": "result"}
 # An open task with no change for this long is stuck.
 _STUCK_AFTER = timedelta(days=3)
+# SQLite result names, by cause: the file may not be opened, or its content is broken.
+_BLOCKED = ("SQLITE_CANTOPEN", "SQLITE_PERM", "SQLITE_READONLY", "SQLITE_AUTH")
+_DAMAGED = ("SQLITE_CORRUPT", "SQLITE_NOTADB")
 
 
 def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, Any]:
@@ -47,6 +52,7 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "id": project_id,
         "name": name,
         "readable": readable,
+        "unreadable_step": "",
         # No database yet means none was given; an unreadable project is unknown.
         "master_permission": "off" if readable else None,
         "open_tasks": None,
@@ -67,6 +73,30 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "threads_open": None,
         "master_did": [],
     }
+
+
+def _unreadable_step(project_id: str, exc: Exception) -> str:
+    """What makes the project readable again; empty when the cause is not known."""
+    if isinstance(exc, OlderDatabaseError):
+        command = f"agentplane upgrade --project {shlex.quote(project_id)}"
+        return f"Run {command} in a terminal and type yes, then reload."
+    if isinstance(exc, NewerDatabaseError):
+        return "A newer agentplane made its database. Upgrade agentplane, then restart the daemon."
+    code = str(getattr(exc, "sqlite_errorname", ""))
+    if isinstance(exc, PermissionError) or code.startswith(_BLOCKED):
+        return (
+            "agentplane may not read its database. Give it access to the .agentplane folder, "
+            "then reload."
+        )
+    if code.startswith(_DAMAGED):
+        return "Its database file is damaged. Restore .agentplane/plane.db from a copy."
+    return ""
+
+
+def _unreadable(project_id: str, name: str, exc: Exception) -> dict[str, Any]:
+    _log.warning("home: project %s could not be read: %s", project_id, exc)
+    step = _unreadable_step(project_id, exc)
+    return {**_empty(project_id, name, readable=False), "unreadable_step": step}
 
 
 def _still_yours(
@@ -105,8 +135,12 @@ def project_overview(
     A project whose database cannot be read is logged and reported as unreadable; it is not
     raised, so the other projects still show on Home.
     """
-    if not database_file(state_dir).exists():
-        return _empty(project_id, name)
+    try:
+        database_file(state_dir).stat()
+    except FileNotFoundError:
+        return _empty(project_id, name)  # none given yet
+    except OSError as exc:  # there may be one: a folder we may not look into is not new
+        return _unreadable(project_id, name, exc)
     now = (clock or utc_now)()
     try:
         mon = monitor.status(
@@ -153,8 +187,7 @@ def project_overview(
             did = master_gate.master_did(conn, tasks, now=now)
         still_yours = _still_yours(state_dir, permission, registered, gates)
     except (sqlite3.DatabaseError, OSError, NewerDatabaseError, OlderDatabaseError) as exc:
-        _log.warning("home: project %s could not be read: %s", project_id, exc)
-        return _empty(project_id, name, readable=False)
+        return _unreadable(project_id, name, exc)
 
     open_tasks = [t for t in tasks if t.get("state") not in _CLOSED]
     in_progress = [
@@ -227,6 +260,7 @@ def project_overview(
         "id": project_id,
         "name": name,
         "readable": True,
+        "unreadable_step": "",
         "master_permission": permission,
         "open_tasks": len(open_tasks),
         "pending_gates": len(gates),
