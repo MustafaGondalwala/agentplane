@@ -228,6 +228,7 @@ export function mapProject(row: Record<string, unknown>): ProjectSummary {
     agents_hidden: numOrNull(row.agents_hidden) ?? 0,
     last_activity_at: strOrNull(row.last_activity_at),
     readable: row.readable !== false,
+    unreadable_step: str(row.unreadable_step),
     master_permission:
       row.master_permission === "off" ||
       row.master_permission === "approve" ||

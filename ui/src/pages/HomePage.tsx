@@ -132,7 +132,8 @@ export function HomeView({
     projects.length > 0 &&
     model.attention?.length === 0 &&
     model.in_progress.length === 0 &&
-    projects.every((project) => project.has_master === false && !project.open_tasks);
+    // An unreadable project is unknown, not new.
+    projects.every((project) => project.readable !== false && project.has_master === false && !project.open_tasks);
   return (
     <>
       <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
@@ -156,7 +157,8 @@ export function HomeView({
                 .filter((project) => project.readable === false)
                 .map((project) => (
                   <p key={`unreadable-${project.id}`}>
-                    Project {project.name} could not be read, its decisions are missing here.
+                    Project {project.name} could not be read, its decisions are missing here.{" "}
+                    {project.unreadable_step || "Reload in a moment. If it stays, the daemon log says why."}
                   </p>
                 ))}
               {model.attention === null ? (

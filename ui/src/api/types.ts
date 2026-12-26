@@ -59,6 +59,8 @@ export interface ProjectSummary {
   last_activity_at: string | null;
   // false when the project's database could not be read (not when it has none yet).
   readable?: boolean;
+  // What makes an unreadable project readable again; empty when the daemon knows no step.
+  unreadable_step?: string;
   // null when the daemon did not say, such as for a project it could not read.
   master_permission?: MasterPermissionLevel | null;
   master_did?: MasterDidItem[];
