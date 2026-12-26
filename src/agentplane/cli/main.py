@@ -261,7 +261,11 @@ def _database_version(state_dir: Path) -> int:
 
 
 def _require_database_to_upgrade(
-    state_dir: Path, *, project_arg: str | None, config_path: Path | None
+    state_dir: Path,
+    *,
+    project_arg: str | None,
+    config_path: Path | None,
+    repo: Path,
 ) -> None:
     """Refuse upgrade when there is no database, so a write cannot create one."""
     if database_file(state_dir).is_file():
@@ -277,9 +281,14 @@ def _require_database_to_upgrade(
                     details={"project_id": raw},
                 ) from None
     path = database_file(state_dir)
+    quoted = shlex.quote(str(repo))
+    if quoted == str(repo):
+        quoted = "'" + str(repo).replace("'", "'\\''") + "'"
+    wanted = bool((load_user_config(config_path).get("daemon") or {}).get("autostart"))
+    nxt = f"agentplane init {quoted} --yes" + ("" if wanted else " --no-autostart")
     raise NotFoundError(
-        f"no database to upgrade: {path}. next: agentplane init --yes",
-        details={"db_path": str(path)},
+        f"no database to upgrade: {path}. next: {nxt}",
+        details={"db_path": str(path), "next": nxt},
     )
 
 
@@ -1471,7 +1480,9 @@ def _run_command(
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
-        _require_database_to_upgrade(sdir, project_arg=args.project, config_path=cfg)
+        _require_database_to_upgrade(
+            sdir, project_arg=args.project, config_path=cfg, repo=resolved.repo_path
+        )
         _upgrade_if_confirmed(sdir)
         with write_connection(sdir) as conn:
             version = schema_version(conn)

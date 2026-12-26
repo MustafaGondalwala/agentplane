@@ -611,7 +611,25 @@ def test_upgrade_refuses_unknown_project_and_missing_database(
     )
     assert rc_bare != 0
     assert "no database to upgrade" in missing["error"]["message"]
+    assert f"'{bare}'" in missing["error"]["message"]
+    assert "agentplane init" in missing["error"]["message"]
+    assert "--no-autostart" in missing["error"]["message"]
     assert not (bare / ".agentplane").exists()
+    assert not (empty / ".agentplane").exists()
+    printed = missing["error"]["message"].split("next: ", 1)[1]
+    init_argv = shlex.split(printed)
+    assert init_argv[0] == "agentplane"
+    with monkeypatch.context() as patch:
+        patch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+        rc_fix, _fixed = _run_json(
+            ["--config", str(cfg), *init_argv[1:], "--no-scan"],
+            env={},
+            cwd=empty,
+            capsys=capsys,
+        )
+    assert rc_fix == 0
+    assert (bare / ".agentplane" / "plane.db").is_file()
+    assert not (empty / ".agentplane").exists()
 
     repo = tmp_path / "demo"
     repo.mkdir()
