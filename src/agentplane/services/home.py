@@ -16,7 +16,7 @@ from typing import Any
 from agentplane.domain import master_gate as master_gate_rules
 from agentplane.domain.pulls import ci_is_required, gate2_blockers
 from agentplane.domain.tickets import TERMINAL_STATES
-from agentplane.services import master_gate, monitor, work_size
+from agentplane.services import git_coordination, master_gate, monitor, work_size
 from agentplane.services.clock import Clock, iso, utc_now
 from agentplane.services.ports import ListenerHealth
 from agentplane.storage.db import database_file, read_connection
@@ -215,6 +215,13 @@ def project_overview(
     )
     attention += _deaf_chats(
         project_id, {agent: n for agent, n in deaf.items() if agent not in hidden}, now=iso(now)
+    )
+    attention += _work_at_risk(
+        project_id,
+        state_dir,
+        listener_health=listener_health,
+        clock=clock or utc_now,
+        now=iso(now),
     )
     return {
         "id": project_id,
@@ -449,6 +456,52 @@ def _stuck_tasks(
             )
         )
     return out
+
+
+def _work_at_risk(
+    project_id: str,
+    state_dir: Path,
+    *,
+    listener_health: ListenerHealth | None,
+    clock: Clock,
+    now: str,
+) -> list[dict[str, Any]]:
+    """Unfinished work a gone chat left that nobody can save."""
+    try:
+        rows = git_coordination.unsaved(state_dir, listener_health=listener_health, clock=clock)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        _log.warning("home: unsaved work of %s could not be read: %s", project_id, exc)
+        return []
+    return [
+        _item(
+            project_id,
+            f"risk:{project_id}:{row['agent_id']}",
+            "alert",
+            _risk_sentence(row),
+            since=str(row.get("reported_at") or row.get("read_at") or now),
+            link=f"/p/{project_id}/agents",
+        )
+        for row in rows
+    ]
+
+
+def _risk_sentence(row: Mapping[str, Any]) -> str:
+    agent = str(row["agent_id"])
+    if row.get("unknown"):
+        return f"{agent} left work that could not be checked. You: look at what that chat was doing"
+    bits: list[str] = []
+    changed = int(row.get("changed_count") or 0)
+    new = int(row.get("new_count") or 0)
+    unpushed = row.get("unpushed")
+    if changed:
+        bits.append(f"{changed} changed file{'s' if changed != 1 else ''}")
+    if new:
+        bits.append(f"{new} new file{'s' if new != 1 else ''}")
+    if unpushed:
+        n = int(unpushed)
+        bits.append(f"{n} change{'s' if n != 1 else ''} only on this machine")
+    how = ", ".join(bits) if bits else "unfinished work"
+    return f"{agent} left {how}. You: save that work, or name who should"
 
 
 def _deaf_chats(project_id: str, deaf: Mapping[str, int], *, now: str) -> list[dict[str, Any]]:
