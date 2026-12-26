@@ -9,16 +9,39 @@ from typing import Any
 from agentplane.services.home import home_overview
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.task_text import FOR_YOU
 
 _START = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 
 
-def _home(state: Path, *, days: float) -> dict[str, Any]:
+class _BossListens:
+    def state(self, agent_id: str) -> dict[str, object]:
+        return {"health": "up" if agent_id == "boss" else "down", "down_since": None}
+
+
+def _master(state: Path) -> None:
+    with write_connection(state) as conn:
+        agents_repo.upsert_agent(
+            conn,
+            agent_id="boss",
+            role="master",
+            tier="master",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=_START.isoformat(),
+        )
+
+
+def _home(state: Path, *, days: float, listeners: Any = None) -> dict[str, Any]:
     return home_overview(
         [("demo", "Demo", state)],
-        listener_health_for=lambda _state: None,
+        listener_health_for=lambda _state: listeners,
         background_jobs=None,
         clock=lambda: _START + timedelta(days=days),
     )
@@ -98,16 +121,18 @@ def test_stuck_is_open_quiet_work_that_does_not_wait_for_the_human(tmp_path: Pat
     asked = _task(tmp_path, "Asked", stage="plan_review")
     _gate(tmp_path, asked, "plan_approval")
     _task(tmp_path, "Finished", stage="done")
+    # With a master there, a task nobody owns stays under Not started.
+    _master(tmp_path)
 
-    assert _home(tmp_path, days=2)["stuck"] == []
-    home = _home(tmp_path, days=4)
+    assert _home(tmp_path, days=2, listeners=_BossListens())["stuck"] == []
+    home = _home(tmp_path, days=4, listeners=_BossListens())
 
     assert {(item["title"], item["why"]) for item in home["stuck"]} == {
         ("Working", "In work by worker-1"),
         ("Reviewing", "Waits for lead-1 to review it"),
     }
     assert [item["title"] for item in home["not_started"]] == ["Free"]
-    assert home["projects"][0]["has_master"] is False
+    assert home["projects"][0]["has_master"] is True
 
 
 def test_a_project_says_whether_it_has_a_search_index(tmp_path: Path) -> None:
