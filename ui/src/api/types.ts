@@ -196,6 +196,10 @@ export interface ThreadSummary {
   round: number;
   max_rounds: number;
   updated_at: string;
+  created_at?: string;
+  deadline_at?: string | null;
+  last_author?: string | null;
+  last_status?: string | null;
 }
 
 export interface ThreadMessage {

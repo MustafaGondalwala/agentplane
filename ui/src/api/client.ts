@@ -290,10 +290,15 @@ export async function loadPulls(projectId: string, taskId: string): Promise<Pull
   }
 }
 
-export async function loadThreads(projectId: string, status: ThreadStatus | "all"): Promise<ThreadSummary[]> {
+export async function loadThreads(
+  projectId: string,
+  status: ThreadStatus | "all",
+  agent?: string,
+): Promise<ThreadSummary[]> {
   const filter = status === "all" ? "" : `&status=${encodeURIComponent(status)}`;
+  const who = agent ? `&agent=${encodeURIComponent(agent)}` : "";
   return normalizeThreads(
-    await requestJson(`${projectPath(projectId, "threads")}?limit=${LIST_LIMIT}${filter}`, { projectId }),
+    await requestJson(`${projectPath(projectId, "threads")}?limit=${LIST_LIMIT}${filter}${who}`, { projectId }),
   );
 }
 

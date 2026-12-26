@@ -13,7 +13,7 @@ from agentplane.cli.project import (
     knowledge_store,
     list_projects,
 )
-from agentplane.services import controller, monitor, usage
+from agentplane.services import controller, finishing, monitor, usage
 from agentplane.services.clock import Clock, utc_now
 from agentplane.services.knowledge import KnowledgeStore
 from agentplane.services.knowledge_freshness import FreshnessSweeper
@@ -104,6 +104,7 @@ class DaemonScheduler:
                         project_id=rec.id,
                         repo_path=rec.repo_path,
                     )
+                finishing.remove_finished(rec.state_dir, clock=self._clock)
                 try:
                     usage.collect(rec.state_dir, clock=self._clock)
                 except Exception as exc:  # noqa: BLE001 - counting must not end the sweep

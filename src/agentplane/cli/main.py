@@ -120,6 +120,7 @@ from agentplane.services import (
     bus,
     controller,
     delivery,
+    finishing,
     git_coordination,
     handover,
     monitor,
@@ -860,6 +861,10 @@ def build_parser() -> argparse.ArgumentParser:
     which = sp_ag_rm.add_mutually_exclusive_group(required=True)
     which.add_argument("--id", help="One agent not seen for 7 days with no open work")
     which.add_argument("--old", action="store_true", help="Every such agent")
+    sp_ag_fin = add(ag_sub, "finish", help="Master or human: say an agent's work is done")
+    sp_ag_fin.add_argument("--id", required=True)
+    sp_ag_reo = add(ag_sub, "reopen", help="Master or human: undo agent finish")
+    sp_ag_reo.add_argument("--id", required=True)
     sp_ag_grant = add(ag_sub, "grant", help="Human only: set a registered agent's tier")
     sp_ag_grant.add_argument("id")
     sp_ag_grant.add_argument("--tier", required=True, choices=PLANE_TIERS)
@@ -1686,6 +1691,21 @@ def _run_command(
                     conn, args.id, args.tier, human_via=terminal_human(actor.strip()), now=now
                 )
             return 0, granted, resolved
+        if args.ag_cmd in ("finish", "reopen"):
+            actor = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
+            via = terminal_human(actor)
+            if args.ag_cmd == "reopen":
+                reopened = finishing.reopen(sdir, args.id, actor=actor, human_via=via, clock=clock)
+                return 0, reopened, resolved
+            ended = finishing.finish(
+                sdir,
+                args.id,
+                actor=actor,
+                human_via=via,
+                listener_health=FileListenerHealth(sdir),
+                clock=clock,
+            )
+            return 0, ended, resolved
         if args.ag_cmd == "remove":
             actor = (args.as_agent or env.get("AGENT_PLANE_AGENT_ID") or "").strip()
             via = terminal_human(actor)
@@ -2802,13 +2822,20 @@ def main(
             return err.cli_exit
     ran_against: list[ResolvedProject] = []
     try:
+        began = clk()
         rc, result, resolved = _run_command(
             args, env=environ, cwd=work_dir, clock=clk, project_out=ran_against
         )
         if resolved is not None:
             caller = args.as_agent or environ.get("AGENT_PLANE_AGENT_ID") or ""
             with suppress(OlderDatabaseError):
-                record_activity(resolved.state_dir, caller, clock=clk)
+                record_activity(
+                    resolved.state_dir,
+                    caller,
+                    clock=clk,
+                    started=began,
+                    revives=args.cmd not in ("hook", "listen"),
+                )
         if (
             args.cmd == "init"
             and isinstance(result, dict)

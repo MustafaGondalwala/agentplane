@@ -11,14 +11,19 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
+from agentplane.domain.agents import FINISHED
 from agentplane.storage.repositories.settings import get_setting
 
 __all__ = [
     "addresses",
+    "clear_finished",
     "delete_agent",
+    "finished_ids",
     "get_agent",
+    "last_given_by_master",
     "list_agents",
     "open_work",
+    "set_finished",
     "set_status_and_metadata",
     "set_tier",
     "touch_agent",
@@ -215,6 +220,58 @@ def open_work(conn: sqlite3.Connection) -> dict[str, list[str]]:
         if row["a"]:
             held.setdefault(str(row["a"]), []).append(str(row["item"]))
     return held
+
+
+def set_finished(conn: sqlite3.Connection, agent_id: str, record: dict[str, Any]) -> None:
+    """Mark a registered agent finished: the status, and ``record`` under that key."""
+    row = conn.execute(
+        "SELECT metadata_json FROM agents WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    metadata = {**_loads(row["metadata_json"], {}), FINISHED: record}
+    conn.execute(
+        "UPDATE agents SET status = ?, metadata_json = ? WHERE agent_id = ?",
+        (FINISHED, json.dumps(metadata), agent_id),
+    )
+
+
+def clear_finished(conn: sqlite3.Connection, agent_id: str) -> bool:
+    """Drop the finished mark; False when there was none. Another status is left alone."""
+    row = conn.execute(
+        "SELECT metadata_json FROM agents WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    metadata = _loads(row["metadata_json"], {}) if row else {}
+    if FINISHED not in metadata:
+        return False
+    del metadata[FINISHED]
+    conn.execute(
+        "UPDATE agents SET metadata_json = ?, "
+        "status = CASE status WHEN ? THEN 'idle' ELSE status END WHERE agent_id = ?",
+        (json.dumps(metadata), FINISHED, agent_id),
+    )
+    return True
+
+
+def finished_ids(conn: sqlite3.Connection) -> set[str]:
+    """The finished agents that no unfinished task, ticket or thread waits on.
+
+    One given work again is not among them, so every warning about it applies again.
+    """
+    rows = conn.execute("SELECT agent_id FROM agents WHERE status = ?", (FINISHED,)).fetchall()
+    if not rows:
+        return set()
+    held = open_work(conn)
+    return {str(row["agent_id"]) for row in rows} - set(held)
+
+
+def last_given_by_master(conn: sqlite3.Connection, agent_id: str) -> str | None:
+    """When an agent that is a master now last gave it a task or an order, or None."""
+    row = conn.execute(
+        "SELECT MAX(ts) AS at FROM events WHERE to_agent = ? "
+        "AND kind IN ('task.assigned', 'task.reassigned', 'order.new') "
+        "AND from_agent IN (SELECT agent_id FROM agents WHERE tier = 'master')",
+        (agent_id,),
+    ).fetchone()
+    return str(row["at"]) if row["at"] else None
 
 
 _DELETE_AGENT = (

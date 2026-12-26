@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from agentplane.domain.agents import FINISHED
 from agentplane.domain.assignment import Candidate, propose_owner
 from agentplane.domain.knowledge import closing_report
 from agentplane.domain.modules import ModuleMap, parse_modules
@@ -133,6 +134,7 @@ class DispatchService:
                     load=_load(conn, str(agent["agent_id"])),
                 )
                 for agent in agent_repo.list_agents(conn)
+                if agent["status"] != FINISHED
             ]
         proposal = propose_owner(
             module_lead=module.lead,

@@ -1,8 +1,7 @@
 import { render } from "preact";
-import { LocationProvider } from "preact-iso";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ThreadDetail } from "../api/types";
-import { ThreadView } from "./TalkPage";
+import { ThreadView } from "./ThreadPage";
 
 const DETAIL: ThreadDetail = {
   as_of: "",
@@ -26,43 +25,27 @@ const DETAIL: ThreadDetail = {
   messages: [],
 };
 
-function button(label: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === label);
-  const last = found[found.length - 1];
-  if (!last) throw new Error(`no button ${label}`);
-  return last;
-}
-
-describe("ThreadView extend", () => {
+describe("ThreadView", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
-  it("shows why the thread could not be extended", async () => {
+  it("shows the answer box on a question that waits for you", () => {
     const container = document.body.appendChild(document.createElement("div"));
-    const noop = () => Promise.resolve();
     render(
-      <LocationProvider>
-        <ThreadView
-          projectId="core"
-          projectName="Core"
-          phase="ready"
-          detail={DETAIL}
-          error={null}
-          asOf={null}
-          onRetry={() => {}}
-          onReply={noop}
-          onClose={noop}
-          onExtend={() => Promise.reject(new Error("thread is not paused"))}
-        />
-      </LocationProvider>,
+      <ThreadView
+        projectId="core"
+        phase="ready"
+        detail={DETAIL}
+        error={null}
+        asOf={null}
+        onRetry={() => {}}
+        onReply={() => Promise.resolve()}
+      />,
       container,
     );
-    button("Extend thread").click();
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-    button("Extend thread").click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain("thread is not paused"),
-    );
+    expect(container.textContent).toContain("Colour?");
+    expect(container.textContent).toContain("Send reply");
+    expect(container.textContent).not.toContain("ask_1");
   });
 });

@@ -21,7 +21,7 @@ from agentplane.domain.pulls import (
     resolve_head_sha,
 )
 from agentplane.services import bus
-from agentplane.services.clock import Clock, iso, utc_now
+from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.roles import master_address, qa_agent
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import pulls as pulls_repo
@@ -117,6 +117,39 @@ class PullService:
         result = self.records(task_id)
         return {**result, "notice": notice} if notice else result
 
+    def mark_merged(self, task_id: str, number: int, *, by: str) -> dict[str, Any]:
+        """Record the pull request as merged after the approved head is in main."""
+        _check_number(number)
+        now = iso(self._clock())
+        with write_connection(self.state_dir) as conn:
+            _task(conn, task_id)
+            row = pulls_repo.get_pull(conn, task_id, number)
+            if row is None:
+                raise KeyError(f"PR #{number} is not linked to {task_id}")
+            pulls_repo.upsert_pull(
+                conn,
+                task_id=task_id,
+                number=number,
+                title=str(row["title"]),
+                head_sha=str(row["head_sha"]),
+                state="merged",
+                ci_status=str(row["ci_status"]),
+                linked_by=by,
+                now=now,
+            )
+            bus.publish(
+                conn,
+                channel=f"task:{task_id}",
+                from_agent=by,
+                to_agent="all",
+                kind="task.pr_merged",
+                summary=f"PR #{number} merged for {task_id}",
+                now=now,
+                task_id=task_id,
+                payload={"number": number, "head_sha": row["head_sha"]},
+            )
+        return self.records(task_id)
+
     def verdict(
         self, task_id: str, number: int, *, verdict: str, head_sha: str, by: str
     ) -> dict[str, Any]:
@@ -166,6 +199,22 @@ class PullService:
                 from agentplane.services.workflow import maybe_open_gate2
 
                 maybe_open_gate2(conn, task, requested_by=by, last_review_id=None, now=now)
+            # The result waits for the human: a fail takes it back, as submit-qa does.
+            elif task["state"] == "final_gate" and verdict == "FAIL" and row["state"] != "closed":
+                from agentplane.services.workflow import record_verdict
+
+                record_verdict(
+                    conn,
+                    self.state_dir,
+                    task,
+                    review_id=new_id("rev"),
+                    reviewer=by,
+                    kind="qa_test",
+                    verdict="fail",
+                    summary=f"PR #{number} failed the test at {matched}.",
+                    head_sha=matched,
+                    now=now,
+                )
         log.debug("QA %s on #%s of %s", verdict, number, task_id)
         return self.records(task_id)
 
