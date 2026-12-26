@@ -1119,7 +1119,8 @@ def _run_command(
         return 0, skill_verbs.run(args), None
 
     if cmd == "init":
-        repo = Path(args.path).expanduser().resolve()
+        given = Path(args.path or ".").expanduser()
+        repo = (given if given.is_absolute() else cwd / given).resolve()
         work_main = linked_work_main(repo)
         if work_main is not None:
             quoted = shlex.quote(str(work_main))

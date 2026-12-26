@@ -170,6 +170,29 @@ def test_a_new_repository_inside_a_work_folder_still_sets_up(
     assert started == ["daemon"]
 
 
+def test_init_uses_the_folder_main_was_given_not_the_process_folder(
+    tmp_path: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path / "fresh")
+    other = _repo(tmp_path / "other")
+    tree = tmp_path / "tree"
+    _git(other, "worktree", "add", "-q", "--detach", str(tree))
+    config = tmp_path / "config.toml"
+    monkeypatch.chdir(tree)
+    monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: False)
+    rc = main(
+        ["--config", str(config), "init", "--yes", "--no-autostart", "--no-scan"],
+        env={},
+        cwd=repo,
+    )
+    assert rc == 0
+    assert (repo / ".agentplane" / "plane.db").is_file()
+    assert not (tree / ".agentplane" / "plane.db").exists()
+    assert not (other / ".agentplane" / "plane.db").exists()
+    assert len(list_projects(config)) == 1
+    assert started == ["daemon"]
+
+
 def test_a_submodule_is_not_treated_as_a_work_folder(
     tmp_path: Path, started: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
