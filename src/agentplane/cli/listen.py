@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
+import tempfile
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from agentplane.domain.agents import finished_record
 from agentplane.services import bus, talk, tickets
@@ -22,7 +24,18 @@ from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import events as events_repo
 from agentplane.storage.repositories import workflow as workflow_repo
 
-__all__ = ["DEFAULT_TIMEOUT_S", "FileListenerHealth", "listener_pid_path", "run_listener"]
+__all__ = [
+    "DEFAULT_TIMEOUT_S",
+    "FileListenerHealth",
+    "Told",
+    "WakeSet",
+    "listener_pid_path",
+    "read_told",
+    "run_listener",
+    "told_path",
+    "wake_set",
+    "write_told",
+]
 
 log = logging.getLogger(__name__)
 
@@ -30,11 +43,52 @@ DEFAULT_TIMEOUT_S = 7200.0
 # The processes that take over a child whose parent has exited.
 _ADOPTERS = frozenset({"launchd", "systemd", "init"})
 _ORPHAN_GRACE_S = 5.0
+# The inbox actions an agent still owes, so they end a wait.
+_OWED_ACTIONS = ("reply", "moderate", "fix", "decide", "verify")
 
 
 def listener_pid_path(state_dir: Path, agent_id: str) -> Path:
     """Return the pidfile path for ``agent_id`` under ``state_dir``."""
     return state_dir / "listeners" / f"{agent_id}.pid"
+
+
+def told_path(state_dir: Path, agent_id: str) -> Path:
+    """Return the path of what a waiting chat was already told, beside the pidfile."""
+    return state_dir / "listeners" / f"{agent_id}.told"
+
+
+class Told(NamedTuple):
+    """What one chat was told: the highest event named, and how often each open item was."""
+
+    seq: int
+    items: dict[str, int]
+
+
+def read_told(state_dir: Path, agent_id: str, chat_id: str) -> Told:
+    """What ``chat_id`` was told. A missing, broken or other chat's record is nothing told."""
+    try:
+        path = require_inside(state_dir, told_path(state_dir, agent_id))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record["chat"] == chat_id:
+            items = {str(key): int(count) for key, count in record["items"].items()}
+            return Told(int(record["seq"]), items)
+    except (OSError, ValueError, OverflowError, KeyError, TypeError, AttributeError):
+        log.debug("no told record for %s", agent_id, exc_info=True)
+    return Told(0, {})
+
+
+def write_told(state_dir: Path, agent_id: str, chat_id: str, told: Told) -> None:
+    """Save what ``chat_id`` was told, written whole and then swapped in."""
+    path = require_inside(state_dir, told_path(state_dir, agent_id))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
+    draft = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"chat": chat_id, "seq": told.seq, "items": told.items}, fh)
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -209,6 +263,29 @@ def _is_assigned_task_block(
     return bool(assignee and (assignee == agent_id or assignee in aliases))
 
 
+class WakeSet(NamedTuple):
+    """What would wake an agent now, and how far its events were read."""
+
+    events: list[dict[str, Any]]
+    inbox: list[dict[str, Any]]
+    seen_seq: int
+
+
+def wake_set(conn: Any, agent_id: str, *, now: str, seen_seq: int = 0) -> WakeSet:
+    """The one rule for what wakes ``agent_id``, for every way of waiting.
+
+    Reads only: the sync cursor does not move and nothing is recorded as shown.
+    ``seen_seq`` skips events an earlier call of the same wait already looked at.
+    """
+    aliases = agents_repo.addresses(conn, agent_id)[1:]
+    events, seen_seq = _poll_wake_events(
+        conn, agent_id, now=now, aliases=aliases, local_seen_seq=seen_seq
+    )
+    items = talk.wake_items(conn, agent_id) + tickets.wake_items(conn, agent_id, now)
+    owed = [item for item in items if item.get("action") in _OWED_ACTIONS]
+    return WakeSet(events, owed, seen_seq)
+
+
 def _come_back(state_dir: Path, agent_id: str, clk: Clock) -> None:
     """A new listen brings a finished agent back before it waits."""
     if not database_file(state_dir).exists():
@@ -277,23 +354,9 @@ def _wait_for_wake(
                             f"[LISTEN agent={agent_id}] you are finished: stop here and "
                             "start no listener"
                         )
-                    aliases = agents_repo.addresses(conn, agent_id)[1:]
-                    now = iso(clk())
-                    wake_events, local_seen_seq = _poll_wake_events(
-                        conn,
-                        agent_id,
-                        now=now,
-                        aliases=aliases,
-                        local_seen_seq=local_seen_seq,
+                    wake_events, inbox, local_seen_seq = wake_set(
+                        conn, agent_id, now=iso(clk()), seen_seq=local_seen_seq
                     )
-                    inbox = [
-                        item
-                        for item in (
-                            talk.wake_items(conn, agent_id)
-                            + tickets.wake_items(conn, agent_id, now)
-                        )
-                        if item.get("action") in ("reply", "moderate", "fix", "decide", "verify")
-                    ]
             except (NewerDatabaseError, OlderDatabaseError) as exc:
                 return 1, f"[LISTEN agent={agent_id}] {exc}"
             if wake_events or inbox:
