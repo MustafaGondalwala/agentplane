@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ from agentplane.cli.autostart import (
     uninstall_autostart,
 )
 from agentplane.cli.main import _init_autostart
-from agentplane.cli.project import load_user_config, set_daemon_autostart
+from agentplane.cli.project import default_config_path, load_user_config, set_daemon_autostart
 
 
 def test_install_launchd_writes_plist(tmp_path: Path, monkeypatch: object) -> None:
@@ -184,7 +185,7 @@ def test_without_a_terminal_init_installs_nothing_and_keeps_the_setting(
         config_path=config, yes=flag == "--yes", force=flag == "--autostart", skip=False
     )
 
-    assert outcome["skipped"] is True and "agentplane init --autostart" in outcome["detail"]
+    assert outcome["skipped"] is True and "init --autostart" in outcome["detail"]
     assert installed == []
     assert load_user_config(config)["daemon"]["autostart"] is True
 
@@ -255,3 +256,43 @@ def test_dead_config_is_replaced_and_default_config_is_protected(
     replaced = install_autostart(config_path=scratch_cfg, system=system, bin_path="/bin/ap")
     assert replaced["ok"] is True
     assert autostart_config(unit) == scratch_cfg.resolve()
+
+
+def test_a_trial_config_installs_no_login_item_unless_autostart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    installed: list[object] = []
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart",
+        lambda **kwargs: installed.append(kwargs) or {"ok": True, "skipped": False},
+    )
+    scratch = tmp_path / "scratch config.toml"
+    quoted = shlex.quote(str(scratch.resolve()))
+    outcome = _init_autostart(config_path=scratch, yes=True, force=False, skip=False)
+    assert outcome["skipped"] is True
+    assert installed == []
+    assert outcome["next"] == f"agentplane --config {quoted} init --autostart"
+    forced = _init_autostart(config_path=scratch, yes=False, force=True, skip=False)
+    assert forced["ok"] is True
+    assert installed
+
+
+def test_the_default_config_still_installs_the_login_item_with_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    installed: list[object] = []
+    monkeypatch.setattr(
+        "agentplane.cli.main.install_autostart",
+        lambda **kwargs: installed.append(kwargs) or {"ok": True, "skipped": False},
+    )
+    outcome = _init_autostart(config_path=default_config_path(), yes=True, force=False, skip=False)
+    assert outcome["ok"] is True
+    assert installed

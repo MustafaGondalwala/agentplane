@@ -17,7 +17,7 @@ import { HomeView, loadMasterDid } from "./pages/HomePage";
 import { App } from "./App";
 import { SearchView } from "./pages/SearchPage";
 import { TaskView } from "./pages/TaskPage";
-import { TalkView } from "./pages/TalkPage";
+import { MessagesView } from "./pages/MessagesPage";
 import { filterTickets, groupTicketsByModule } from "./model/tickets";
 import type { HomeModel, PullRequestRecords } from "./api/types";
 
@@ -256,58 +256,33 @@ describe("dashboard pages", () => {
     expect(gates.textContent).toContain("Could not load gates.");
 
     const talk = mount(
-      <TalkView
+      <MessagesView
         projectId="core"
-        projectName="Core"
         phase="loading"
         threads={null}
+        decisions={null}
         error={null}
-        asOf={null}
         onRetry={noop}
-        filter="open"
-        onFilter={noop}
-        agents={[]}
-        agentsError={null}
-        onSend={asyncNoop}
       />,
     );
-    expect(talk.textContent).toContain("Loading threads…");
+    expect(talk.textContent).toContain("Loading messages…");
     render(
-      <TalkView
-        projectId="core"
-        projectName="Core"
-        phase="ready"
-        threads={[]}
-        error={null}
-        asOf={null}
-        onRetry={noop}
-        filter="open"
-        onFilter={noop}
-        agents={[]}
-        agentsError={null}
-        onSend={asyncNoop}
-      />,
+      <MessagesView projectId="core" phase="ready" threads={[]} decisions={0} error={null} onRetry={noop} />,
       talk,
     );
-    expect(talk.textContent).toContain("No threads yet");
+    expect(talk.textContent).toContain("No agent has sent a message");
     render(
-      <TalkView
+      <MessagesView
         projectId="core"
-        projectName="Core"
         phase="error"
         threads={null}
+        decisions={null}
         error="503"
-        asOf={null}
         onRetry={noop}
-        filter="open"
-        onFilter={noop}
-        agents={[]}
-        agentsError={null}
-        onSend={asyncNoop}
       />,
       talk,
     );
-    expect(talk.textContent).toContain("Could not load threads.");
+    expect(talk.textContent).toContain("Could not load the messages.");
   });
 
   it("renders the Search stub with project name and no inline styles", () => {
@@ -375,9 +350,8 @@ describe("dashboard pages", () => {
 
   it("shows ETA, rounds and the M13 table", () => {
     const talk = mount(
-      <TalkView
+      <MessagesView
         projectId="core"
-        projectName="Core"
         phase="ready"
         threads={[
           {
@@ -386,27 +360,23 @@ describe("dashboard pages", () => {
             from_agent: "ap-architect",
             to_agent: "ap-ux",
             subject: "Token handoff",
-            status: "open",
+            status: "answered",
             eta_at: "2026-12-07T12:40:00Z",
             eta_late: true,
             round: 2,
             max_rounds: 20,
             updated_at: "2026-12-07T09:00:00Z",
+            created_at: new Date().toISOString(),
           },
         ]}
+        decisions={0}
         error={null}
-        asOf={null}
         onRetry={noop}
-        filter="open"
-        onFilter={noop}
-        agents={[{ agent_id: "ap-architect", role: "lead", declared_status: "busy", observed_state: "active", listener_state: "up" }]}
-        agentsError={null}
-        onSend={asyncNoop}
       />,
     );
-    expect(talk.textContent).toContain("ETA passed");
-    expect(talk.textContent).toContain("Round 2 of 20");
-    expect(talk.textContent).toContain("ask");
+    expect(talk.textContent).toContain("Token handoff");
+    expect(talk.textContent).toContain("Between agents today");
+    expect(talk.querySelectorAll("button, form")).toHaveLength(0);
 
     const records: PullRequestRecords = {
       gate2_ready: false,
@@ -435,12 +405,20 @@ describe("dashboard pages", () => {
       ],
     };
     const prs = mount(
-      <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} />,
+      <PrTable phase="ready" records={records} error={null} asOf={null} onRetry={noop} onLink={asyncNoop} />,
     );
-    expect(prs.textContent).toContain("stale (PASS, before the last change)");
-    expect(prs.textContent).toContain("draft");
-    expect(prs.textContent).toContain("#23 is a draft");
-    expect(prs.textContent).not.toContain("c02e9f3");
+    expect([...prs.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Pull request #22", "Pull request #23"]);
+    expect([...prs.querySelectorAll(".pill")].map((p) => p.textContent)).toEqual(["Open", "Draft"]);
+    expect(prs.textContent).toContain("Passed, but it changed after that test");
+    expect(prs.textContent).toContain("pull request #23 is still a draft.");
+    // The details are folded, and the version is cut short.
+    expect([...prs.querySelectorAll("details")].some((d) => d.open)).toBe(false);
+    expect(prs.textContent).not.toContain("c02e9f3aaa");
+    // No answer on the review here: the delivered card gives the one answer.
+    expect(prs.textContent).not.toContain("waiting");
+    expect(prs.querySelector("table")).toBeNull();
+    // No address, so no link.
+    expect(prs.querySelector("a")).toBeNull();
   });
 
   it("shows task loading and error states", () => {
@@ -484,7 +462,7 @@ describe("dashboard pages", () => {
     );
     expect(container.textContent).toContain("Could not load this task.");
     // One error for an unknown task: the pull request box shows only for a loaded task.
-    expect(container.textContent).not.toContain("Could not load review records");
+    expect(container.textContent).not.toContain("Could not load the pull request");
     expect(container.querySelector("#pr-heading")).toBeNull();
     expect(container.querySelectorAll("[style]").length).toBe(0);
   });

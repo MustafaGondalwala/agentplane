@@ -1,37 +1,104 @@
-import { Fragment } from "preact";
 import { useState } from "preact/hooks";
-import { formatTime } from "../format";
+import { formatTime, shortSha } from "../format";
 import type { LoadPhase, PullRequestRecord, PullRequestRecords } from "../api/types";
-import { EmptyState, ErrorState, LoadingState, StatusPill } from "./states";
+import { blocked } from "../model/task";
+import { Icon } from "./Icon";
+import { ErrorState, LoadingState, StatusPill } from "./states";
 
-function ciLabel(status: PullRequestRecord["ci"]["status"]): string {
-  if (status === "pass") return "✓ pass";
-  if (status === "fail") return "▲ fail";
-  return "● running";
+const STATES = {
+  draft: { label: "Draft", tone: "neutral" },
+  ready: { label: "Open", tone: "info" },
+  merged: { label: "Merged", tone: "ok" },
+  closed: { label: "Closed", tone: "neutral" },
+} as const;
+
+/** Where the work is, and the automatic checks only when they stand in the way. */
+function sentence(pr: PullRequestRecord, blockers: string[]): string {
+  if (pr.state === "merged") return "This change is in your code now.";
+  if (pr.state === "closed") return "It was closed without being added to your code.";
+  const where = "The work is here. A pull request is the proposed change to your code.";
+  if (pr.ci.status === "fail") return `${where} Its automatic checks failed.`;
+  // The server says whether the project waits for checks: without them none is named.
+  const waiting = [`#${pr.number} has pending CI`, `#${pr.number} has unknown CI`];
+  return blockers.some((line) => waiting.includes(line)) ? `${where} Its automatic checks have not finished.` : where;
 }
 
-function reviewLabel(pr: PullRequestRecord): string {
-  const latest = pr.reviews[pr.reviews.length - 1];
-  if (!latest) return "· waiting";
-  return latest.verdict === "approved" ? "✓ approved" : "▲ changes";
+function checks(pr: PullRequestRecord): string {
+  const word = pr.ci.status === "pass" ? "Passed" : pr.ci.status === "fail" ? "Failed" : "No result yet";
+  return pr.ci.checks.length > 0 ? `${word}: ${pr.ci.checks.join(", ")}` : word;
 }
 
-function qaLabel(pr: PullRequestRecord): string {
-  if (pr.stale && pr.qa && pr.qa.verdict !== "none") {
-    return `▲ stale (${pr.qa.verdict}, before the last change)`;
-  }
-  if (!pr.qa || pr.qa.verdict === "none") {
-    return pr.state === "draft" ? "· waiting" : "▲ none";
-  }
-  const mark = pr.qa.verdict === "PASS" ? "✓" : "▲";
-  return `${mark} ${pr.qa.verdict}`;
+function tested(pr: PullRequestRecord): string {
+  if (!pr.qa || pr.qa.verdict === "none") return "Not tested yet";
+  const result = pr.qa.verdict === "PASS" ? "Passed" : "Failed";
+  return pr.stale ? `${result}, but it changed after that test` : `${result}, ${formatTime(pr.qa.at)}`;
 }
 
-function toneFor(text: string): "ok" | "warn" | "danger" | "info" | "neutral" {
-  if (text.startsWith("✓")) return "ok";
-  if (text.startsWith("▲")) return "warn";
-  if (text.startsWith("●")) return "info";
-  return "neutral";
+/** One pull request: its number, state and link, one sentence, and the rest folded. */
+function PullCard({ pr, headingId, blockers }: { pr: PullRequestRecord; headingId: string; blockers: string[] }) {
+  const state = STATES[pr.state];
+  return (
+    <section class="pr-block" aria-labelledby={headingId}>
+      <div class="pr-head">
+        <Icon name="pull" />
+        <h2 id={headingId}>Pull request #{pr.number}</h2>
+        <StatusPill tone={state.tone}>{state.label}</StatusPill>
+        {pr.url ? (
+          <a class="btn pr-open" href={pr.url} target="_blank" rel="noreferrer noopener">
+            Open on GitHub <Icon name="external" />
+          </a>
+        ) : null}
+      </div>
+      <p class="muted">{sentence(pr, blockers)}</p>
+      <details>
+        <summary>Details</summary>
+        <dl class="pr-facts">
+          <dt>Title</dt>
+          <dd>{pr.title}</dd>
+          <dt>Version</dt>
+          <dd class="mono">{shortSha(pr.head_sha) || "not given"}</dd>
+          <dt>Automatic checks</dt>
+          <dd>{checks(pr)}</dd>
+          <dt>Test of this pull request</dt>
+          <dd>{tested(pr)}</dd>
+        </dl>
+      </details>
+    </section>
+  );
+}
+
+function LinkForm({ onLink }: { onLink: (number: number) => Promise<void> }) {
+  const [prNumber, setPrNumber] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
+  return (
+    <details class="pr-link">
+      <summary>Link a pull request</summary>
+      <form
+        class="cluster"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const number = Number(prNumber);
+          if (!Number.isInteger(number) || number <= 0) {
+            setLinkError("Enter the pull request number.");
+            return;
+          }
+          setLinkError(null);
+          void onLink(number).catch((err: unknown) => {
+            setLinkError(err instanceof Error ? err.message : "Could not link the pull request.");
+          });
+        }}
+      >
+        <label class="field">
+          <span>Pull request number</span>
+          <input inputMode="numeric" value={prNumber} onInput={(event) => setPrNumber(event.currentTarget.value)} />
+        </label>
+        <button type="submit" class="btn">
+          Link pull request
+        </button>
+        {linkError ? <p class="field-error">{linkError}</p> : null}
+      </form>
+    </details>
+  );
 }
 
 export function PrTable({
@@ -48,169 +115,58 @@ export function PrTable({
   error: string | null;
   asOf: string | null;
   onRetry: () => void;
+  /** Absent on a finished task, where nothing is linked or approved any more. */
   onLink?: (number: number) => Promise<void>;
   /** False where the decision box already says why approval is blocked. */
   sayWhy?: boolean;
 }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const [prNumber, setPrNumber] = useState("");
-  const [linkError, setLinkError] = useState<string | null>(null);
   const prs = records?.prs ?? [];
-  const passCount = prs.filter((pr) => pr.qa?.verdict === "PASS" && !pr.stale).length;
+  const failed = (
+    <ErrorState
+      title={`Could not load the pull request${error ? ` (${error})` : ""}.`}
+      message="You cannot decide until it loads."
+      asOf={asOf}
+      onRetry={onRetry}
+    />
+  );
 
-  if (phase === "loading" && !records) {
+  if (!records && (phase === "loading" || phase === "error")) {
     return (
       <section class="pr-block" aria-labelledby="pr-heading">
-        <h2 id="pr-heading">Pull requests</h2>
-        <LoadingState label="Loading review records…" />
-      </section>
-    );
-  }
-  if (phase === "error" && !records) {
-    return (
-      <section class="pr-block" aria-labelledby="pr-heading">
-        <h2 id="pr-heading">Pull requests</h2>
-        <ErrorState
-          title={`Could not load review records${error ? ` (${error})` : ""}.`}
-          message="You cannot decide until the records load."
-          asOf={asOf}
-          onRetry={onRetry}
-        />
+        <h2 id="pr-heading">Pull request</h2>
+        {phase === "loading" ? <LoadingState label="Loading the pull request…" /> : failed}
       </section>
     );
   }
 
+  const whys = blocked(records, "", "").map((item) => item.why);
   return (
-    <section class="pr-block" aria-labelledby="pr-heading">
-      <h2 id="pr-heading">
-        Pull requests ({prs.length} linked, {passCount} with a current QA PASS)
-      </h2>
-      {phase === "error" ? (
-        <ErrorState
-          title={`Could not load review records${error ? ` (${error})` : ""}.`}
-          message="You cannot decide until the records load."
-          asOf={asOf}
-          onRetry={onRetry}
-        />
-      ) : null}
+    <div class="pr-list">
+      {phase === "error" ? failed : null}
       {prs.length === 0 ? (
-        <EmptyState title="No pull request is linked to this task. Link a PR with agentplane task link-pr or ask the author to open one. You can approve the result without one." />
+        <section class="pr-block" aria-labelledby="pr-heading">
+          <div class="pr-head">
+            <Icon name="pull" />
+            <h2 id="pr-heading">Pull request</h2>
+          </div>
+          <p class="muted">
+            No pull request is linked to this task.{onLink ? " You can approve the result without one." : ""}
+          </p>
+        </section>
       ) : (
-        <div class="table-wrap">
-          <table class="data-table">
-            <caption>Pull request review records.</caption>
-            <thead>
-              <tr>
-                <th scope="col">PR</th>
-                <th scope="col">Title</th>
-                <th scope="col">State</th>
-                <th scope="col">CI</th>
-                <th scope="col">Review</th>
-                <th scope="col">QA</th>
-              </tr>
-            </thead>
-            <tbody>
-              {prs.map((pr) => {
-                const expanded = open === pr.number;
-                const review = reviewLabel(pr);
-                const qa = qaLabel(pr);
-                const ci = ciLabel(pr.ci.status);
-                return (
-                  <Fragment key={pr.number}>
-                    <tr>
-                      <th scope="row">
-                        <button
-                          type="button"
-                          class="btn btn--ghost"
-                          aria-expanded={expanded}
-                          onClick={() => setOpen(expanded ? null : pr.number)}
-                        >
-                          {expanded ? "▾" : "▸"} #{pr.number}
-                        </button>
-                      </th>
-                      <td data-label="Title">{pr.title}</td>
-                      <td data-label="State">{pr.state}</td>
-                      <td data-label="CI">
-                        <StatusPill tone={toneFor(ci)}>{ci}</StatusPill>
-                      </td>
-                      <td data-label="Review">
-                        <StatusPill tone={toneFor(review)}>{review}</StatusPill>
-                      </td>
-                      <td data-label="QA">
-                        <StatusPill tone={toneFor(qa)}>{qa}</StatusPill>
-                      </td>
-                    </tr>
-                    {expanded ? (
-                      <tr key={`${pr.number}-detail`}>
-                        <td colSpan={6}>
-                          <p>
-                            PR #{pr.number} {pr.title} · {pr.state} · head {pr.head_sha}
-                          </p>
-                          <h3>Code review</h3>
-                          {pr.reviews.length === 0 ? (
-                            <p>No review on this head yet.</p>
-                          ) : (
-                            <ul>
-                              {pr.reviews.map((reviewRow) => (
-                                <li key={`${reviewRow.reviewer}-${reviewRow.at}`}>
-                                  {reviewRow.reviewer} · {reviewRow.verdict.replace("_", " ")} · {formatTime(reviewRow.at)} ·
-                                  on head {reviewRow.head_sha}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          <h3>QA</h3>
-                          <p>
-                            {pr.qa
-                              ? `${pr.qa.verdict} on head ${pr.qa.head_sha} · ${formatTime(pr.qa.at)}`
-                              : "No verdict on this head yet."}
-                            {pr.stale ? " Marked stale because the head moved." : ""}
-                          </p>
-                          <h3>Checks</h3>
-                          <p>{pr.ci.checks.length > 0 ? pr.ci.checks.join(" · ") : ci}</p>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        prs.map((pr, index) => (
+          <PullCard
+            key={pr.number}
+            pr={pr}
+            headingId={index === 0 ? "pr-heading" : `pr-heading-${pr.number}`}
+            blockers={records?.gate2_blockers ?? []}
+          />
+        ))
       )}
-      {sayWhy && records && records.gate2_blockers.length > 0 ? (
-        <p class="banner banner--warn">▲ You cannot approve the result yet: {records.gate2_blockers.join("; ")}</p>
+      {sayWhy && onLink && whys.length > 0 ? (
+        <p class="banner banner--warn">▲ You cannot approve the result yet: {whys.join("; ")}.</p>
       ) : null}
-      {onLink ? (
-        <form
-          class="cluster"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const number = Number(prNumber);
-            if (!Number.isInteger(number) || number <= 0) {
-              setLinkError("Enter the pull request number.");
-              return;
-            }
-            setLinkError(null);
-            void onLink(number).catch((err: unknown) => {
-              setLinkError(err instanceof Error ? err.message : "Could not link the pull request.");
-            });
-          }}
-        >
-          <label class="field">
-            <span>Pull request number</span>
-            <input
-              inputMode="numeric"
-              value={prNumber}
-              onInput={(event) => setPrNumber(event.currentTarget.value)}
-            />
-          </label>
-          <button type="submit" class="btn">
-            Link pull request
-          </button>
-          {linkError ? <p class="field-error">{linkError}</p> : null}
-        </form>
-      ) : null}
-    </section>
+      {onLink ? <LinkForm onLink={onLink} /> : null}
+    </div>
   );
 }

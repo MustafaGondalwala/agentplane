@@ -12,10 +12,14 @@ cd path/to/your/repo
 agentplane init --no-autostart
 ```
 
+`init` in a linked work folder, a subfolder of one, or a path that names one writes nothing. When the main checkout already has a board, it says the project is set up already and that agentplane commands work from this folder as they are. When the main checkout has no board, it prints `agentplane init` with the quoted main checkout path. A path with a space is quoted, and that command works when typed as printed.
+
 - `--no-autostart` skips the login item that would start the daemon after a reboot.
 - `--yes` writes the Claude Code files without asking. **At a terminal, `--yes` also installs the login
   item unless `--no-autostart` is given.** A script or an agent has no terminal and installs none; run
   `agentplane init --autostart` in a terminal to add it.
+- A `--config` that is not your own config installs no login item unless `--autostart` is given. The
+  printed next command is `agentplane --config` with the quoted path, then `init --autostart`.
 
 `init` first scans the repository and shows what it would change, then asks once. A no, end of input, or a
 run without a terminal and without `--yes` writes nothing, starts no daemon and exits 1, naming the command

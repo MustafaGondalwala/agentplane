@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
+import os
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -778,3 +781,65 @@ def test_rest_in_progress_task_notes_when_assignee_is_not_listening(daemon: Any)
     up_router = ApiRouter(config_path=cfg, listeners=lambda _sdir: _StubListeners("up"))
     detail_up = up_router.handle("GET", f"/v1/projects/demo/tasks/{tid}")
     assert detail_up.body["task"]["next_action"] == "approved; ap-core can start"
+
+
+def test_health_names_an_unreadable_project(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    alpha = tmp_path / "alpha"
+    beta = tmp_path / "beta"
+    for repo, pid in ((alpha, "alpha"), (beta, "beta")):
+        (repo / ".agentplane").mkdir(parents=True)
+        with write_connection(repo / ".agentplane") as conn:
+            settings_repo.set_setting(conn, "project_name", pid, now=START.isoformat())
+        add_project(repo, project_id=pid, name=pid, config_path=cfg)
+
+    auth = AuthManager("test-bearer", clock=lambda: START)
+    router = ApiRouter(config_path=cfg, clock=lambda: START)
+    srv = DaemonServer(port=0, auth=auth, router=router)
+    srv.start_background()
+    headers = {"Authorization": "Bearer test-bearer"}
+    beta_state = beta / ".agentplane"
+    saved_mode = beta_state.stat().st_mode
+    try:
+        st_401, _, body_401 = _request(srv.port, "GET", "/v1/health")
+        assert st_401 == 401
+        assert body_401["error"]["code"] == "unauthorized"
+
+        os.chmod(beta_state, 0)
+        st, _, body = _request(srv.port, "GET", "/v1/health", headers=headers)
+        assert st == 200
+        by_id = {row["id"]: row for row in body["projects"]}
+        assert by_id["beta"]["unreadable"] is True
+        assert by_id["alpha"]["unreadable"] is False
+        assert by_id["alpha"]["db_exists"] is True
+        os.chmod(beta_state, saved_mode)
+
+        shutil.rmtree(beta_state)
+        beta_state.write_text("not a folder", encoding="utf-8")
+        st_file, _, file_body = _request(srv.port, "GET", "/v1/health", headers=headers)
+        assert st_file == 200
+        file_by_id = {row["id"]: row for row in file_body["projects"]}
+        assert file_by_id["beta"]["unreadable"] is True
+        assert file_by_id["alpha"]["unreadable"] is False
+        assert file_by_id["alpha"]["db_exists"] is True
+        beta_state.unlink()
+        beta_state.mkdir()
+        with write_connection(beta_state) as conn:
+            settings_repo.set_setting(conn, "project_name", "beta", now=START.isoformat())
+
+        (beta_state / "plane.db").write_text("not a database", encoding="utf-8")
+        st_bad, _, bad = _request(srv.port, "GET", "/v1/health", headers=headers)
+        assert st_bad == 200
+        assert {row["id"] for row in bad["projects"]} == {"alpha", "beta"}
+
+        shutil.rmtree(beta_state)
+        st_gone, _, gone = _request(srv.port, "GET", "/v1/health", headers=headers)
+        assert st_gone == 200
+        gone_by_id = {row["id"]: row for row in gone["projects"]}
+        assert gone_by_id["beta"]["db_exists"] is False
+        assert gone_by_id["beta"]["unreadable"] is False
+        assert gone_by_id["alpha"]["db_exists"] is True
+    finally:
+        with contextlib.suppress(OSError):
+            os.chmod(beta_state, saved_mode)
+        srv.stop()

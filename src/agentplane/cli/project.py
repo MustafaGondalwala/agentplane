@@ -56,6 +56,7 @@ __all__ = [
     "get_project",
     "is_registered",
     "knowledge_store",
+    "linked_work_main",
     "list_projects",
     "load_user_config",
     "modules_toml_text",
@@ -555,6 +556,15 @@ def _main_checkout(root: Path) -> Path | None:
     except (OSError, UnicodeDecodeError):
         return None
     return common.parent
+
+
+def linked_work_main(folder: Path) -> Path | None:
+    """Return the main checkout when ``folder`` is a linked worktree or inside one."""
+    cur = folder.expanduser().resolve()
+    for parent in (cur, *cur.parents):
+        if (parent / ".git").exists():
+            return _main_checkout(parent)
+    return None
 
 
 def _walk_up_for_agentplane(cwd: Path, config_path: Path | None) -> Path | None:

@@ -1,36 +1,26 @@
 import { render } from "preact";
-import { LocationProvider } from "preact-iso";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { TalkView } from "./TalkPage";
+import { afterEach, describe, expect, it } from "vitest";
+import { MessagesView } from "./MessagesPage";
 
-describe("TalkView filters", () => {
+describe("Messages list", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
-  it("can ask for answered threads", () => {
-    const onFilter = vi.fn();
+  it("has no status filters", () => {
     const container = document.body.appendChild(document.createElement("div"));
     render(
-      <LocationProvider>
-        <TalkView
-          projectId="core"
-          projectName="Core"
-          phase="ready"
-          threads={[]}
-          error={null}
-          asOf={null}
-          onRetry={() => {}}
-          filter="open"
-          onFilter={onFilter}
-          agents={[]}
-          agentsError={null}
-          onSend={() => Promise.resolve()}
-        />
-      </LocationProvider>,
+      <MessagesView
+        projectId="core"
+        phase="ready"
+        threads={[]}
+        decisions={0}
+        error={null}
+        onRetry={() => {}}
+      />,
       container,
     );
-    [...container.querySelectorAll("button")].find((b) => b.textContent === "Answered")?.click();
-    expect(onFilter).toHaveBeenCalledWith("answered");
+    expect(container.querySelectorAll(".filters, .chip")).toHaveLength(0);
+    expect(container.textContent).not.toContain("Answered");
   });
 });
