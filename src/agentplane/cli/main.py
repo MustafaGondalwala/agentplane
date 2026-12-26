@@ -65,6 +65,7 @@ from agentplane.cli.project import (
     ensure_state_gitignore,
     format_project_banner,
     knowledge_store,
+    linked_work_main,
     list_projects,
     load_user_config,
     modules_toml_text,
@@ -1119,6 +1120,34 @@ def _run_command(
 
     if cmd == "init":
         repo = Path(args.path).expanduser().resolve()
+        work_main = linked_work_main(repo)
+        if work_main is not None:
+            quoted = shlex.quote(str(work_main))
+            if (work_main / ".agentplane" / "plane.db").is_file():
+                return (
+                    1,
+                    {
+                        "setup": {
+                            "ok": False,
+                            "detail": (
+                                f"This project is set up already at {quoted}. "
+                                "agentplane commands work from this folder as they are."
+                            ),
+                        }
+                    },
+                    None,
+                )
+            return (
+                1,
+                {
+                    "setup": {
+                        "ok": False,
+                        "next": f"agentplane init {quoted}",
+                        "note": f" The main checkout is {quoted}.",
+                    }
+                },
+                None,
+            )
         # Refuse a port that cannot work before anything is written.
         port = args.port or configured_port(cfg)
         running = read_daemon_pid(cfg)
@@ -1181,6 +1210,9 @@ def _run_command(
             force=bool(args.autostart),
             skip=bool(args.no_autostart),
         )
+        trial_note = str(summary["autostart"].get("detail") or "")
+        if "no login item was installed" in trial_note:
+            sys.stderr.write(trial_note + "\n")
         summary.update(
             init_offers.run_offers(
                 repo,
@@ -1955,6 +1987,23 @@ _NEXT_LISTEN = "agentplane listen --as"
 _NEXT_AUTOSTART = "agentplane init --autostart"
 
 
+def _autostart_next(config_path: Path | None) -> str:
+    """The command that adds a login item, carrying a trial --config when one is in use."""
+    if config_path is None:
+        return _NEXT_AUTOSTART
+    resolved = config_path.expanduser().resolve()
+    if resolved == default_config_path().expanduser().resolve():
+        return _NEXT_AUTOSTART
+    return f"agentplane --config {shlex.quote(str(resolved))} init --autostart"
+
+
+def _trial_config(config_path: Path | None) -> bool:
+    """True when ``--config`` names a file other than the user's own config."""
+    if config_path is None:
+        return False
+    return config_path.expanduser().resolve() != default_config_path().expanduser().resolve()
+
+
 def _init_yes_command(config_path: Path | None, repo: Path | None = None) -> str:
     """``init`` without questions, leaving the login item as the human has chosen it.
 
@@ -2566,13 +2615,21 @@ def _init_autostart(
     if skip:
         set_daemon_autostart(False, config_path)
         return {"ok": True, "skipped": True, "detail": "autostart skipped (--no-autostart)"}
+    nxt = _autostart_next(config_path)
+    if _trial_config(config_path) and not force:
+        return {
+            "ok": True,
+            "skipped": True,
+            "detail": f"no login item was installed. next: {nxt}",
+            "next": nxt,
+        }
     if not _at_terminal():
         # A script or an agent: nothing is installed and the saved setting stays.
         return {
             "ok": True,
             "skipped": True,
-            "detail": f"autostart not installed without a terminal. next: {_NEXT_AUTOSTART}",
-            "next": _NEXT_AUTOSTART,
+            "detail": f"autostart not installed without a terminal. next: {nxt}",
+            "next": nxt,
         }
     if force or yes:
         outcome = install_autostart(config_path=config_path, replace=force)
@@ -2585,8 +2642,8 @@ def _init_autostart(
         return {
             "ok": True,
             "skipped": True,
-            "detail": f"autostart not installed. next: {_NEXT_AUTOSTART}",
-            "next": _NEXT_AUTOSTART,
+            "detail": f"autostart not installed. next: {nxt}",
+            "next": nxt,
         }
     outcome = install_autostart(config_path=config_path, replace=False)
     if outcome.get("ok") and not outcome.get("skipped"):
@@ -2766,11 +2823,15 @@ def main(
             )
             return rc
         if args.cmd == "init" and isinstance(result, dict) and "setup" in result:
+            setup = result["setup"]
+            setup_message = str(setup.get("detail") or "") or (
+                "nothing was written and no daemon was started. "
+                f"next: {setup['next']}{setup['note']}"
+            )
             _emit_err(
                 "not_set_up",
-                "nothing was written and no daemon was started. "
-                f"next: {result['setup']['next']}{result['setup']['note']}",
-                details=result["setup"],
+                setup_message,
+                details=setup,
                 resolved=None,
                 as_json=as_json,
             )
