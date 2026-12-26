@@ -30,6 +30,7 @@ from agentplane.api.errors import (
     ConfigUnreadableError,
     ForbiddenError,
     InvalidStatusError,
+    NotFoundError,
     ProjectRequiredError,
 )
 from agentplane.cli import (
@@ -64,6 +65,7 @@ from agentplane.cli.project import (
     ensure_bearer_token,
     ensure_state_gitignore,
     format_project_banner,
+    get_project,
     knowledge_store,
     list_projects,
     load_user_config,
@@ -256,6 +258,29 @@ def _database_version(state_dir: Path) -> int:
         return 0
     with read_connection(state_dir, allow_older=True) as conn:
         return schema_version(conn)
+
+
+def _require_database_to_upgrade(
+    state_dir: Path, *, project_arg: str | None, config_path: Path | None
+) -> None:
+    """Refuse upgrade when there is no database, so a write cannot create one."""
+    if database_file(state_dir).is_file():
+        return
+    raw = (project_arg or "").strip()
+    if raw:
+        try:
+            get_project(raw, config_path)
+        except NotFoundError:
+            if not Path(raw).expanduser().exists():
+                raise NotFoundError(
+                    f"unknown project: {raw}",
+                    details={"project_id": raw},
+                ) from None
+    path = database_file(state_dir)
+    raise NotFoundError(
+        f"no database to upgrade: {path}. next: agentplane init --yes",
+        details={"db_path": str(path)},
+    )
 
 
 def _upgrade_if_confirmed(state_dir: Path) -> None:
@@ -1446,6 +1471,7 @@ def _run_command(
         return (0 if report["ok"] else 1), report, resolved
 
     if cmd == "upgrade":
+        _require_database_to_upgrade(sdir, project_arg=args.project, config_path=cfg)
         _upgrade_if_confirmed(sdir)
         with write_connection(sdir) as conn:
             version = schema_version(conn)
