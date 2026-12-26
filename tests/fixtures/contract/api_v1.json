@@ -98,6 +98,10 @@
     },
     {
       "method": "POST",
+      "path": "/v1/projects/{project}/agents/{agent}/actions/sync"
+    },
+    {
+      "method": "POST",
       "path": "/v1/projects/{project}/agents/{agent}/actions/grant"
     },
     {
