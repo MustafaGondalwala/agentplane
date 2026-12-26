@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it } from "vitest";
-import { normalizeTaskDetail } from "../api/normalize";
+import { normalizePulls, normalizeTaskDetail } from "../api/normalize";
 import type { PullRequestRecords, TaskDetail } from "../api/types";
 import { nextActor, TaskView } from "./TaskPage";
 
@@ -128,9 +128,10 @@ describe("TaskView plain words", () => {
       gate2_ready: true,
       gate2_blockers: [],
     });
-    const details = [...view.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Details")!;
-    expect(details.textContent).toContain("approval is checked against version 4bd7a10");
-    details.remove();
+    // Two folds carry versions: the pull request's and the page's own, last one.
+    const folds = [...view.querySelectorAll("details")].filter((node) => node.querySelector("summary")?.textContent === "Details");
+    expect(folds.at(-1)!.textContent).toContain("approval is checked against version 4bd7a10");
+    folds.forEach((node) => node.remove());
     for (const word of ["Gate 1", "Gate 2", "no module", "4bd7a10", "head SHA"]) {
       expect(view.textContent).not.toContain(word);
     }
@@ -440,5 +441,64 @@ describe("TaskView what was delivered", () => {
     const view = mount(task("planning", { plans: [{ plan_id: "2", version: 2, status: "changes_requested" }] }));
     expect(view.textContent).toContain("You asked for changes. maker is writing a new plan.");
     expect(view.textContent).toContain("Plan 2, you asked for changes");
+  });
+});
+
+describe("TaskView pull request card", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const task = (state: string) => normalizeTaskDetail({ task: { task_id: "task_1", state } });
+  const pulls = (extra: Record<string, unknown>, blockers: string[] = []) =>
+    normalizePulls({
+      prs: [{ number: 306, title: "Stop the copies", state: "draft", head_sha: "4bd7a10", ...extra }],
+      gate2_blockers: blockers,
+    });
+  const card = (view: HTMLDivElement) => view.querySelector(".pr-block")!;
+
+  it("gives the number, the state, the link and one sentence, with the rest folded", () => {
+    const url = "https://github.com/acme/app/pull/306";
+    const view = mount(task("in_progress"), pulls({ url, ci: { status: "pass", checks: ["lint"] } }));
+    const link = card(view).querySelector("a")!;
+
+    expect(card(view).querySelector("h2")?.textContent).toBe("Pull request #306");
+    expect(card(view).querySelector(".pill")?.textContent).toBe("Draft");
+    expect([link.getAttribute("href"), link.textContent?.trim()]).toEqual([url, "Open on GitHub"]);
+    expect([...card(view).querySelectorAll(":scope > p")].map((p) => p.textContent)).toEqual([
+      "The work is here. A pull request is the proposed change to your code.",
+    ]);
+    const fold = card(view).querySelector("details")!;
+    expect(fold.open).toBe(false);
+    expect(fold.textContent).toContain("Passed: lint");
+    expect(view.textContent).not.toContain("Pull request review records");
+    expect(view.textContent).not.toContain("current QA PASS");
+  });
+
+  it("links nowhere but GitHub", () => {
+    const view = mount(task("in_progress"), pulls({ url: "javascript:alert(1)" }));
+    expect(card(view).querySelector("a")).toBeNull();
+    expect(card(view).textContent).not.toContain("Open on GitHub");
+  });
+
+  it("says when the automatic checks failed or have not finished", () => {
+    const failed = mount(task("in_progress"), pulls({ ci: { status: "fail", checks: [] } }));
+    expect(card(failed).textContent).toContain("Its automatic checks failed.");
+
+    document.body.innerHTML = "";
+    const waiting = mount(task("in_progress"), pulls({}, ["#306 has pending CI"]));
+    expect(card(waiting).textContent).toContain("Its automatic checks have not finished.");
+
+    // A project without checks has them pending for ever, and nothing waits for them.
+    document.body.innerHTML = "";
+    const without = mount(task("in_progress"), pulls({}));
+    expect(card(without).textContent).not.toContain("Its automatic checks");
+  });
+
+  it("asks nothing of anybody on a finished task and says where the change went", () => {
+    const view = mount(task("done"), pulls({ state: "merged" }, ["#306 has no QA verdict"]));
+
+    expect(card(view).textContent).toContain("This change is in your code now.");
+    expect(view.textContent).not.toContain("You cannot approve the result yet");
   });
 });

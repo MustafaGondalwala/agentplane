@@ -468,6 +468,11 @@ def new_files(folder: Path) -> list[str] | None:
         return None
 
 
+def origin_address(folder: Path) -> str:
+    """Where ``origin`` points; empty without one. Nothing is asked of the remote."""
+    return (_read(folder, "remote", "get-url", "origin") or "").strip()
+
+
 def has_remote(folder: Path) -> bool:
     return bool((_read(folder, "remote") or "").strip())
 
