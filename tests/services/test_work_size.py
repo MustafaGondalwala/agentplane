@@ -249,14 +249,17 @@ def test_a_wider_plan_after_a_send_back_is_not_hidden_by_the_old_small_change(
     assert wf.get_task(task_id)["size"]["size"] == "big"
 
 
-def _handed_in(project: Project) -> str:
-    """A small result: handed in and linked as pull request 1, not yet reviewed."""
+def _building(project: Project) -> str:
+    """A task with an approved plan and a branch to work on."""
     task_id = project.plan(["src/app/a.py"])
     gate_id = project.gates(task_id)[0]["gate_id"]
     project.wf.decide_gate(gate_id, decision="approved", decided_by="human")
     _git(project.root, "switch", "-qc", "feat")
-    head = _commit_lines(project, 1)
-    project.wf.submit_work(
+    return task_id
+
+
+def _submit(project: Project, task_id: str) -> dict[str, Any]:
+    return project.wf.submit_work(
         task_id,
         "worker",
         summary="done",
@@ -264,6 +267,13 @@ def _handed_in(project: Project) -> str:
         test_summary="1 passed",
         knowledge=_none_knowledge(),
     )
+
+
+def _handed_in(project: Project) -> str:
+    """A small result: handed in and linked as pull request 1, not yet reviewed."""
+    task_id = _building(project)
+    head = _commit_lines(project, 1)
+    _submit(project, task_id)
     project.pulls.link(task_id, 1, by="worker", head_sha=head, state="ready")
     return task_id
 
@@ -452,7 +462,7 @@ def test_a_waiting_plan_names_its_own_size_beside_the_approved_one(
 
     assert shown["size"] == "small", "the approved work is still small"
     assert shown["reason"].startswith(before["reason"])
-    assert "The plan waiting for approval is Big: uv.lock is " in shown["reason"]
+    assert "If the waiting plan is approved, the work is Big: uv.lock is " in shown["reason"]
 
 
 def test_the_master_check_measures_the_head_of_the_pull_request(tmp_path: Path) -> None:
@@ -473,3 +483,124 @@ def test_the_master_check_measures_the_head_of_the_pull_request(tmp_path: Path) 
 
     assert any("no test pass on its current head" in line for line in untested), untested
     assert any("500 changed lines" in line for line in tested), tested
+
+
+def test_two_plans_each_small_say_big_together(project: tuple[Path, WorkflowEngine]) -> None:
+    _root, wf = project
+    task_id = _approved(wf, [f"src/a{n}.py" for n in range(4)])
+    wf.submit_plan(
+        task_id,
+        "ap-core",
+        summary="Change four more files",
+        steps=["Step 1"],
+        inputs=["src/a.py"],
+        outputs=["src/a.py"],
+        test_plan=["uv run pytest"],
+        files_to_touch=[f"src/b{n}.py" for n in range(4)],
+        risks=plain_risks(),
+        parts=plain_parts(),
+    )
+
+    shown = wf.get_task(task_id)["size"]
+
+    assert shown["size"] == "small", "the approved work is still small"
+    assert shown["reason"].endswith(
+        "If the waiting plan is approved, the work is Big: 8 files outside tests and docs, over 5."
+    )
+
+
+_OLDER = {"size": "big", "reason": "Big: the tested version is older than the work handed in."}
+
+
+@pytest.mark.parametrize("added", [2, 500])
+def test_a_pass_on_a_commit_older_than_the_hand_in_is_big(tmp_path: Path, added: int) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    older = _commit_lines(project, 1)
+    _commit_lines(project, added)
+    _submit(project, task_id)
+
+    _pass(project, task_id, "tester", "qa_test", older)
+
+    assert _shown(project, task_id) == _OLDER
+
+
+def test_a_pull_request_linked_at_an_older_commit_is_big(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    older = _commit_lines(project, 1)
+    project.pulls.link(task_id, 1, by="worker", head_sha=older, state="ready")
+    _commit_lines(project, 500)
+    _submit(project, task_id)
+    _pass(project, task_id, "critic", "code_review", older)
+    _pass(project, task_id, "tester", "qa_test", older)
+    project.pulls.link(task_id, 1, by="tester", ci="pass")
+
+    assert _shown(project, task_id) == _OLDER
+    gate = project.gates(task_id)[-1]
+    found = master_gate.refusals_for(project.state, gate, "boss", ask_remote=False)
+    assert any("older than the work handed in" in line for line in found), found
+
+
+def test_a_pass_on_a_commit_of_another_branch_is_big(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    _commit_lines(project, 500)
+    _submit(project, task_id)
+    _git(project.root, "switch", "-qc", "other", "main")
+    project.write("src/app/a.py", "one\ntwo\n")
+    elsewhere = project.commit("elsewhere")
+
+    _pass(project, task_id, "tester", "qa_test", elsewhere)
+
+    assert _shown(project, task_id)["reason"] == (
+        "Big: the tested version does not contain the work handed in."
+    )
+
+
+@pytest.mark.parametrize("committed", [0, 1])
+def test_work_handed_in_uncommitted_stays_big(tmp_path: Path, committed: int) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    if committed:
+        _commit_lines(project, committed)
+    project.write("src/app/a.py", "one\n" + "y\n" * 500)
+    assert _submit(project, task_id)["size"]["size"] == "big"
+    project.write("src/app/a.py", "one\nx\n" if committed else "one\n")
+    tested = _commit_lines(project, 2)
+
+    _pass(project, task_id, "tester", "qa_test", tested)
+
+    assert _shown(project, task_id) == {
+        "size": "big",
+        "reason": "Big: the hand-in measured more than its commit holds.",
+    }
+
+
+def test_work_made_smaller_after_the_hand_in_is_measured_as_tested(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    _commit_lines(project, 500)
+    _submit(project, task_id)
+    smaller = _commit_lines(project, 2)
+
+    _pass(project, task_id, "tester", "qa_test", smaller)
+
+    assert _shown(project, task_id)["size"] == "small"
+
+
+def test_an_unknown_handed_in_commit_cannot_be_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    head = _commit_lines(project, 1)
+    for name in ("head_of", "submitted_head"):
+        monkeypatch.setattr(f"agentplane.services.workflow.{name}", lambda *_: (None, None))
+    _submit(project, task_id)
+
+    _pass(project, task_id, "tester", "qa_test", head)
+
+    assert _shown(project, task_id)["reason"] == (
+        "Big: the tested version cannot be compared with the work handed in."
+    )

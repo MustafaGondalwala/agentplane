@@ -12,7 +12,7 @@ from typing import Any
 
 from agentplane.domain import protected, work_size
 from agentplane.domain.modules import ModuleMapError, parse_modules
-from agentplane.services.scope import commit_changes, line_changes
+from agentplane.services.scope import _behind, commit_changes, line_changes
 from agentplane.storage.db import read_connection
 from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings
@@ -76,16 +76,17 @@ def of_plan(
 def of_task(
     state_dir: Path, conn: sqlite3.Connection, task: dict[str, Any]
 ) -> dict[str, str] | None:
-    """What a task's size is now, and the size of a plan that waits beside an approved one."""
+    """What a task's size is now, and what it will be once a waiting plan is approved too."""
     answer = _of_work(state_dir, conn, task)
     plans = task["plans"]
     waiting = [p for p in plans if p["status"] == "pending_approval"][-1:]
     if answer is None or not waiting or not any(p["status"] == "approved" for p in plans):
         return answer
-    # Sized as if approved: the sentence added here already says that it waits.
-    alone = of_plan(state_dir, conn, [{**waiting[0], "status": "approved"}])
-    if alone is not None:
-        answer["reason"] += f" The plan waiting for approval is {alone['reason']}"
+    # What the human decides: two plans that are each small can be big together.
+    both = [*(p for p in plans if p["status"] == "approved"), *waiting]
+    together = of_plan(state_dir, conn, [{**p, "status": "approved"} for p in both])
+    if together is not None:
+        answer["reason"] += f" If the waiting plan is approved, the work is {together['reason']}"
     return answer
 
 
@@ -183,22 +184,57 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
         return unmeasured
 
 
+def _not_holding(root: Path, head: str, handed: str) -> dict[str, str] | None:
+    """Why ``head`` cannot stand for the work handed in at ``handed``; ``None`` when it can.
+
+    A test of an earlier commit says nothing about what was committed afterwards.
+    """
+    try:
+        if handed and _behind(root, handed, head):
+            return None
+        if handed:
+            if _behind(root, head, handed):
+                return work_size.big("Big: the tested version is older than the work handed in.")
+            return work_size.big("Big: the tested version does not contain the work handed in.")
+    except (OSError, ValueError) as exc:
+        _LOG.warning("could not compare commit %s with %s: %s", head, handed, exc)
+    return work_size.big("Big: the tested version cannot be compared with the work handed in.")
+
+
 def of_commit(state_dir: Path, task_id: str, head: str) -> dict[str, str] | None:
     """The size of what commit ``head`` changes, for a decision nobody else looks at.
 
     Built outputs count like any file: the module map that names them is not the human's.
+    A commit that does not hold the work handed in is big, whatever it changes itself.
     ``None`` when the change cannot be measured.
     """
+    root = state_dir.absolute().parent
     try:
         with read_connection(state_dir) as conn:
             planned = repo.approved_files(conn, task_id)
             extra = _project_list(conn)
-        changes = commit_changes(state_dir.absolute().parent, head)
+            handed_in = repo.latest_ready_for_review(conn, task_id)
+        changes = commit_changes(root, head)
         if changes is None:
             return None
         if not planned:
             return work_size.big("Big: there is no approved plan to compare with.")
-        return work_size.change_size(changes, planned=planned, extra=extra)
+        answer = work_size.change_size(changes, planned=planned, extra=extra)
+        if handed_in is None:
+            return answer
+        work = json.loads(handed_in["payload_json"])
+        commit = str(work.get("commit") or "")
+        missing = _not_holding(root, head, commit)
+        if missing is not None:
+            return missing
+        if answer["size"] == "small" and (work.get("size") or {}).get("size") == "big":
+            # A hand-in also measures what is not committed, which no tested commit holds.
+            alone = commit_changes(root, commit)
+            if not alone or (
+                work_size.change_size(alone, planned=planned, extra=extra)["size"] == "small"
+            ):
+                return work_size.big("Big: the hand-in measured more than its commit holds.")
+        return answer
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         _LOG.warning("could not measure commit %s of %s: %s", head, task_id, exc)
         return None
