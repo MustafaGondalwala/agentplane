@@ -1,0 +1,2 @@
+kind: changed
+Talk is now Messages, last in the menu and read only: the master orders of today, a warning when a message is not answered, and talk between agents folded. You answer only a message that waits for you. A question where the agent got stuck always shows under Waiting for you. On your own expired question you can Close it or Ask again. The old Talk address still opens it. Your own threads stay on the page even when many other messages are newer. While the page loads or cannot load, it says so. More than three late messages share one warning.

@@ -315,7 +315,12 @@ def test_reconcile_flags_k11_k14_k15_and_owned_paths(tmp_path: Path) -> None:
         tmp_path, clock=clock, apply=False, project_id="demo", repo_path=tmp_path
     )
     (k15,) = [item for item in moved["items"] if item["health"] == "pr_not_draft"]
-    assert k15["details"] == {"prs": [7], "tasks": [task["task_id"]], "rule": "K15"}
+    assert k15["details"] == {
+        "prs": [7],
+        "tasks": [task["task_id"]],
+        "rule": "K15",
+        "cycle": f"{task['task_id']}#7@def:PASS",
+    }
 
     pr_svc.link(task["task_id"], 7, by="ap-core", state="draft")
     drafted = controller.reconcile(
@@ -655,3 +660,67 @@ def test_the_plan_line_names_the_live_master(tmp_path: Path) -> None:
         )  # fmt: skip
         ((who, _line), _wait) = next_step._task_lines(conn, task_id, "ap-core")
     assert who == "master-2"
+
+
+def _ready_pull(tmp_path: Path, clock: Clock) -> tuple[pulls.PullService, str]:
+    """A ready pull request of ap-core that has no QA pass yet (K15)."""
+    wf_svc = workflow.WorkflowEngine(tmp_path, clock=clock, knowledge=_NullKnowledge())
+    task_id = str(wf_svc.create_task("Unchecked", "Unchecked", for_you=FOR_YOU)["task_id"])
+    wf_svc.assign_task(task_id, "ap-core", qa_agent="ap-qa", assigned_by="human")
+    service = pulls.PullService(tmp_path, clock=clock)
+    service.link(task_id, 7, by="ap-core", head_sha="a" * 40, state="ready")
+    return service, task_id
+
+
+def _reminders(tmp_path: Path) -> int:
+    sent = _nudges_to(tmp_path, "ap-core")
+    return sum("agent:ap-core:k15" in row["payload_json"] for row in sent)
+
+
+def _reminder_escalations(tmp_path: Path) -> int:
+    with write_connection(tmp_path) as conn:
+        return len(
+            conn.execute(
+                "SELECT 1 FROM events WHERE kind = 'controller.escalated' "
+                "AND summary LIKE '%agent:ap-core:k15%'"
+            ).fetchall()
+        )
+
+
+def test_the_reminder_about_a_missing_pass_backs_off_and_stops(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    _ready_pull(tmp_path, clock)
+    with write_connection(tmp_path) as conn:
+        settings_repo.set_setting(conn, "controller_max_nudges", "3", now=START.isoformat())
+    sent: list[int] = []
+    for minute in range(0, 200, 5):
+        clock.now = START + timedelta(minutes=minute)
+        before = _reminders(tmp_path)
+        controller.reconcile(
+            tmp_path, clock=clock, listener_health=_StubListenerHealth(),
+            background_jobs=_StubBackgroundJobs(), apply=True,
+        )  # fmt: skip
+        if _reminders(tmp_path) > before:
+            sent.append(minute)
+    assert sent == [0, 10, 30]  # the wait doubles, then nothing more
+    assert _reminder_escalations(tmp_path) == 1
+
+
+def test_the_reminder_starts_again_for_a_new_head_or_verdict(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    clock = Clock()
+    service, task_id = _ready_pull(tmp_path, clock)
+    for _ in range(6):
+        _round(tmp_path, clock)
+    assert _reminders(tmp_path) == 2  # controller_max_nudges
+
+    service.link(task_id, 7, by="ap-core", head_sha="b" * 40)
+    for _ in range(6):
+        _round(tmp_path, clock)
+    assert _reminders(tmp_path) == 4
+
+    service.verdict(task_id, 7, verdict="FAIL", head_sha="b" * 40, by="ap-qa")
+    for _ in range(6):
+        _round(tmp_path, clock)
+    assert _reminders(tmp_path) == 6

@@ -1,8 +1,7 @@
 import { render } from "preact";
-import { LocationProvider } from "preact-iso";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeThreadDetail } from "../api/normalize";
-import { ThreadView } from "./TalkPage";
+import { ThreadView } from "./ThreadPage";
 
 describe("ThreadView options", () => {
   afterEach(() => {
@@ -22,22 +21,16 @@ describe("ThreadView options", () => {
     });
     const onReply = vi.fn(() => Promise.resolve());
     const container = document.body.appendChild(document.createElement("div"));
-    const noop = () => Promise.resolve();
     render(
-      <LocationProvider>
-        <ThreadView
-          projectId="core"
-          projectName="Core"
-          phase="ready"
-          detail={detail}
-          error={null}
-          asOf={null}
-          onRetry={() => {}}
-          onReply={onReply}
-          onClose={noop}
-          onExtend={noop}
-        />
-      </LocationProvider>,
+      <ThreadView
+        projectId="core"
+        phase="ready"
+        detail={detail}
+        error={null}
+        asOf={null}
+        onRetry={() => {}}
+        onReply={onReply}
+      />,
       container,
     );
     expect(container.textContent).toContain("Options offered: blue, green");

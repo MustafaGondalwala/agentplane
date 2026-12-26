@@ -53,6 +53,8 @@ DEFAULT_SETTINGS: Final[Mapping[str, str]] = {
     "notify.desktop": "on",
     # When false, pending or unknown CI does not block Gate 2 (failing CI still blocks).
     "ci.enabled": "true",
+    # Human only: the command run on main plus the change before a merge. Empty refuses the merge.
+    "merge.check": "",
 }
 
 

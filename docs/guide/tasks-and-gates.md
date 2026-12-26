@@ -172,6 +172,11 @@ A pull request can also be linked after the QA test. A pass recorded with `--hea
 applied to it. If the pass named no commit or another one, `link-pr` says the head has no verdict and tells
 the tester to record one with `task pr-verdict`. Pass `--head` to `submit-qa` even when nothing is linked yet.
 
+A tester who finds a fault while the result waits at Gate 2 sends it back with `task submit-qa --verdict fail`,
+or with `task pr-verdict --verdict FAIL` on the linked head. Either withdraws the waiting approval and returns
+the task to `in_progress`. After `pr-verdict`, `submit-qa --verdict fail` may still follow, to say why. Before
+Gate 2 is waiting, a FAIL on the pull request holds the gate back and does not move the task.
+
 **Gate 2:** open the dashboard, go to the Gate centre and approve. A task with no linked pull request can be
 approved. When pull requests are linked, the dashboard blocks approval until each open or merged one is a
 ready (not draft) pull request with passing CI and a QA PASS on its current head (pending or unknown CI also
@@ -184,8 +189,12 @@ When `--ci` is omitted, `task link-pr` reads CI status from GitHub via `gh` when
 The permission is off in every new project. You switch it on from the dashboard. When the permission is on,
 the master may approve small work. The master then runs
 `agentplane --as <master> task master-approve --id <task>` on a waiting gate. It approves only when every
-check below passes. It never rejects and never merges. You still merge. Merge by the master comes later.
-Otherwise the command names each failed check, the gate stays yours, and Home shows the first reason.
+check below passes. It never rejects. When the permission is approve and merge, the master then runs
+`agentplane --as <master> task merge --id <task>`. Gate 2 stores the approved pull request head.
+That command merges only the commit approved at Gate 2,
+after a trial merge with main and `merge.check`. An older approval with no stored head is refused: merge the pull request on the host, then run this command again so it is recorded. The master may not merge big work or its own work. Without git or a pull request, or when the permission is
+not approve and merge, the merge stays with you. Otherwise the command names each failed check, the gate
+stays yours, and Home shows the first reason.
 
 | Check | Plan (Gate 1) | Result (Gate 2) |
 |---|---|---|
@@ -241,6 +250,9 @@ The daemon sweeps every project every 10 seconds (`agentplane serve --interval`)
 - If the agent who must act has no listener, a nudge would wake nobody. The human gets an `alert.raised` alert instead.
 
 A new submit or a new verdict starts a new wait with a fresh nudge and escalation count, so a reworked task is nudged again. The human is alerted about a dead listener at most `controller_max_nudges` times per wait, and again after the listener has come back and gone down once more.
+
+A ready pull request without a QA PASS on its head brings its worker at most `controller_max_nudges`
+reminders, each wait twice the one before, and one escalation. A new head or verdict starts them again.
 
 The wait for QA starts again when the code review passes. The master is a registered master-tier agent (for example `master-1`), not the `master_address` alias. With
 more than one, it is the master that created the task when that one is live (not offline, stale or
