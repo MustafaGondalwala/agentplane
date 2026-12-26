@@ -43,6 +43,28 @@ def test_owned_paths_and_metadata_round_trip(tmp_path: Path) -> None:
     assert row["metadata"] == {"k": 1}
 
 
+def test_shown_marks_keep_other_metadata_keys(tmp_path: Path) -> None:
+    with write_connection(tmp_path) as conn:
+        _register(
+            conn,
+            "ap-qa",
+            metadata={"k": 1, "finished": {"at": "t", "by": "human", "handover": None}},
+        )
+        agents.set_shown_marks(conn, "ap-qa", {"tkt_1": "2026-12-06T10:00:00Z"})
+        row = agents.get_agent(conn, "ap-qa")
+        marks = agents.shown_marks(conn, "ap-qa")
+        agents.set_shown_marks(conn, "ap-qa", {})
+        cleared = agents.get_agent(conn, "ap-qa")
+    assert row is not None
+    assert marks == {"tkt_1": "2026-12-06T10:00:00Z"}
+    assert row["metadata"]["k"] == 1
+    assert row["metadata"]["finished"] == {"at": "t", "by": "human", "handover": None}
+    assert cleared is not None
+    assert "shown_wake" not in cleared["metadata"]
+    assert cleared["metadata"]["k"] == 1
+    assert cleared["metadata"]["finished"]["by"] == "human"
+
+
 def test_touch_updates_status_and_reports_unknown_agents(tmp_path: Path) -> None:
     with write_connection(tmp_path) as conn:
         _register(conn, "ap-core")

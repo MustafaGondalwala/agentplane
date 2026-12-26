@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from agentplane.services.tickets import TicketDesk, inbox_items, waiting_items, wake_items
+from agentplane.services.tickets import (
+    TicketDesk,
+    inbox_items,
+    record_shown,
+    waiting_items,
+    wake_items,
+)
 from agentplane.storage.db import read_connection, write_connection
 from agentplane.storage.repositories import agents, events, settings
 from agentplane.storage.repositories import tickets as tickets_repo
@@ -411,3 +417,87 @@ def test_qa_verify_and_decide_items_wake_qa(tmp_path: Path) -> None:
     with read_connection(tmp_path) as conn:
         woken_ids = {item["id"] for item in wake_items(conn, "ap-qa", clock().isoformat())}
         assert woken_ids == {ticket_id, concern_id}
+
+
+def _register_qa(state: Path) -> None:
+    with write_connection(state) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="ap-qa",
+            role="qa",
+            tier="lead",
+            parent_agent=None,
+            runtime="claude",
+            session_ref=None,
+            status="active",
+            owned_paths=[],
+            metadata={"k": 1},
+            now="t",
+        )
+
+
+def test_a_shown_verify_or_decide_item_stays_quiet_until_it_changes(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    _register_qa(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    concern_id = desk.raise_concern("ap-core", "missing test")["concern_id"]
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    desk.mark_fixed(
+        ticket_id,
+        "ap-core",
+        note="fixed",
+        knowledge={"candidates": [], "none_reason": "test", "used": []},
+    )
+    with write_connection(tmp_path) as conn:
+        first = wake_items(conn, "ap-qa", clock().isoformat())
+        assert {item["id"] for item in first} == {ticket_id, concern_id}
+        record_shown(conn, "ap-qa", first)
+        assert wake_items(conn, "ap-qa", clock().isoformat()) == []
+        assert {item["id"] for item in inbox_items(conn, "ap-qa")} == {ticket_id, concern_id}
+    clock.advance(1)
+    desk.verify(ticket_id, "ap-qa", passed=False, note="still broken")
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    clock.advance(1)
+    desk.mark_fixed(
+        ticket_id,
+        "ap-core",
+        note="fixed again",
+        knowledge={"candidates": [], "none_reason": "test", "used": []},
+    )
+    with write_connection(tmp_path) as conn:
+        woken = {item["id"] for item in wake_items(conn, "ap-qa", clock().isoformat())}
+        assert woken == {ticket_id}
+        assert {item["id"] for item in inbox_items(conn, "ap-qa")} == {ticket_id, concern_id}
+
+
+def test_a_gone_item_drops_its_mark_and_other_metadata_stays(tmp_path: Path) -> None:
+    _setup(tmp_path)
+    _register_qa(tmp_path)
+    clock = Clock()
+    desk = _desk(tmp_path, clock, RecordingKnowledge())
+    ticket_id = _file_and_triage(desk)
+    desk.start(ticket_id, "ap-core", eta_minutes=30)
+    desk.mark_fixed(
+        ticket_id,
+        "ap-core",
+        note="fixed",
+        knowledge={"candidates": [], "none_reason": "test", "used": []},
+    )
+    with write_connection(tmp_path) as conn:
+        first = wake_items(conn, "ap-qa", clock().isoformat())
+        record_shown(conn, "ap-qa", first)
+        row = agents.get_agent(conn, "ap-qa")
+        assert row is not None
+        assert ticket_id in row["metadata"]["shown_wake"]
+        assert row["metadata"]["k"] == 1
+    clock.advance(1)
+    desk.verify(ticket_id, "ap-qa", passed=True, note="rechecked")
+    with write_connection(tmp_path) as conn:
+        record_shown(conn, "ap-qa", [])
+        row = agents.get_agent(conn, "ap-qa")
+        assert row is not None
+        assert ticket_id not in row["metadata"].get("shown_wake", {})
+        assert row["metadata"]["k"] == 1
+        assert wake_items(conn, "ap-qa", clock().isoformat()) == []
