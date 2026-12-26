@@ -117,6 +117,39 @@ class PullService:
         result = self.records(task_id)
         return {**result, "notice": notice} if notice else result
 
+    def mark_merged(self, task_id: str, number: int, *, by: str) -> dict[str, Any]:
+        """Record the pull request as merged after the approved head is in main."""
+        _check_number(number)
+        now = iso(self._clock())
+        with write_connection(self.state_dir) as conn:
+            _task(conn, task_id)
+            row = pulls_repo.get_pull(conn, task_id, number)
+            if row is None:
+                raise KeyError(f"PR #{number} is not linked to {task_id}")
+            pulls_repo.upsert_pull(
+                conn,
+                task_id=task_id,
+                number=number,
+                title=str(row["title"]),
+                head_sha=str(row["head_sha"]),
+                state="merged",
+                ci_status=str(row["ci_status"]),
+                linked_by=by,
+                now=now,
+            )
+            bus.publish(
+                conn,
+                channel=f"task:{task_id}",
+                from_agent=by,
+                to_agent="all",
+                kind="task.pr_merged",
+                summary=f"PR #{number} merged for {task_id}",
+                now=now,
+                task_id=task_id,
+                payload={"number": number, "head_sha": row["head_sha"]},
+            )
+        return self.records(task_id)
+
     def verdict(
         self, task_id: str, number: int, *, verdict: str, head_sha: str, by: str
     ) -> dict[str, Any]:

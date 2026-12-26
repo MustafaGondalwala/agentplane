@@ -900,6 +900,51 @@ def test_submit_qa_resolves_short_sha_to_full_head_and_refuses_stale_head(tmp_pa
     assert res["task"]["state"] == "final_gate"
 
 
+def test_gate_2_stores_each_linked_head_without_record(tmp_path: Path) -> None:
+    sdir = tmp_path / ".agentplane"
+    _setup(sdir)
+    wf = WorkflowEngine(sdir, clock=Clock())
+    pulls = PullService(sdir, clock=Clock())
+    tid = wf.create_task("Store heads", "Gate 2 stores heads", for_you=FOR_YOU)["task_id"]
+    wf.assign_task(tid, "ap-core", assigned_by="human")
+    plan = wf.submit_plan(
+        tid,
+        risks=plain_risks(),
+        parts=plain_parts(),
+        author="ap-core",
+        summary="Plan for storing Gate 2 heads",
+        steps=["step 1"],
+        inputs=["a.py"],
+        outputs=["b.py"],
+        test_plan=["pytest"],
+        files_to_touch=["b.py"],
+    )
+    wf.decide_gate(plan["gate"]["gate_id"], decision="approved", decided_by="human")
+    wf.submit_work(
+        tid,
+        author="ap-core",
+        summary="done",
+        changed_files=["b.py"],
+        test_summary="pytest",
+        knowledge={"candidates": [], "none_reason": "none", "used": []},
+    )
+    head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    pulls.link(tid, 1, by="ap-core", head_sha=head, state="ready", ci="pass")
+    pulls.link(tid, 2, by="ap-core", head_sha=head, state="ready", ci="pass")
+    wf.submit_review(tid, "human", kind="code_review", verdict="pass", summary="ok")
+    wf.submit_review(tid, "human", kind="qa_test", verdict="pass", summary="ok", head_sha=head)
+    pending = [g for g in wf.get_task(tid)["gates"] if g["status"] == "pending"]
+    decided = wf.decide_gate(
+        pending[-1]["gate_id"],
+        decision="approved",
+        decided_by="human",
+        expected_head_sha=head,
+    )
+    payload = decided["gate"]["payload"]
+    assert payload["heads"]["1"] == head
+    assert payload["heads"]["2"] == head
+
+
 def test_submit_qa_refuses_ambiguous_short_sha_across_linked_prs(tmp_path: Path) -> None:
     from agentplane.services.pulls import PullService
 
