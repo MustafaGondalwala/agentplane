@@ -82,7 +82,10 @@ def _many(count: int, noun: str) -> str:
 
 
 def _files_size(
-    files: Sequence[str], extra: Sequence[str], is_test: Callable[[str], bool]
+    files: Sequence[str],
+    extra: Sequence[str],
+    is_test: Callable[[str], bool],
+    max_files: int,
 ) -> dict[str, str]:
     """The rules that hold for a plan and for a real change: protected files and the count."""
     for path in files:
@@ -90,8 +93,8 @@ def _files_size(
         if reason is not None:
             return big(f"Big: {path} is {reason}.")
     counted = [p for p in files if not (is_test(p) or _is_doc(p))]
-    if len(counted) > MAX_FILES:
-        return big(f"Big: {_many(len(counted), 'file')} outside tests and docs, over {MAX_FILES}.")
+    if len(counted) > max_files:
+        return big(f"Big: {_many(len(counted), 'file')} outside tests and docs, over {max_files}.")
     return _small(f"Small: {_many(len(counted), 'file')} outside tests and docs, none protected.")
 
 
@@ -101,6 +104,7 @@ def plan_size(
     extra: Sequence[str] = (),
     built: Sequence[str] = (),
     folders: Collection[str] = (),
+    max_files: int = MAX_FILES,
 ) -> dict[str, str]:
     """The size a plan promises. ``folders`` are the entries that are folders on disk."""
     on_disk = {normal_path(f) for f in folders}
@@ -116,7 +120,7 @@ def plan_size(
         if _unknown(entry, on_disk):
             return big(f"Big: '{entry}' does not name one file.")
         named.append(entry)
-    return _files_size(named, extra, is_test_path)
+    return _files_size(named, extra, is_test_path, max_files)
 
 
 def change_size(
@@ -125,6 +129,8 @@ def change_size(
     planned: Sequence[str],
     extra: Sequence[str] = (),
     built: Sequence[str] = (),
+    max_files: int = MAX_FILES,
+    max_lines: int = MAX_LINES,
 ) -> dict[str, str]:
     """The size of the real change, against the files the approved plan named.
 
@@ -151,7 +157,7 @@ def change_size(
             _is_built(c.path, built) and in_plan(c.path) and protected_reason(c.path, extra) is None
         )
     ]
-    answer = _files_size([c.path for c in mine], extra, is_test)
+    answer = _files_size([c.path for c in mine], extra, is_test, max_files)
     if answer["size"] == "big":
         return answer
     lines = 0
@@ -169,6 +175,6 @@ def change_size(
         if change.lines is None:
             return big(f"Big: the changed lines of {change.path} cannot be counted.")
         lines += change.lines
-    if lines > MAX_LINES:
-        return big(f"Big: {_many(lines, 'changed line')} outside tests and docs, over {MAX_LINES}.")
+    if lines > max_lines:
+        return big(f"Big: {_many(lines, 'changed line')} outside tests and docs, over {max_lines}.")
     return _small(f"Small: {_many(lines, 'changed line')} outside tests and docs, none protected.")

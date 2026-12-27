@@ -68,6 +68,8 @@ HUMAN_ONLY_SETTINGS: Final[tuple[str, ...]] = (
     MASTER_LESSONS,
     "notify.desktop",
     "merge.check",
+    "master.small_max_files",
+    "master.small_max_lines",
 )
 
 
