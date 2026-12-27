@@ -395,3 +395,19 @@ def test_stale_chunks_are_deleted_in_batches_with_their_keywords(
         kept = {row["chunk_id"] for row in store.all_chunks()}
         keyed = {row[0] for row in store._conn.execute(f"SELECT chunk_id FROM {table}")}  # noqa: S608
     assert keyed == kept
+
+
+def test_progress_is_told_after_each_batch(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    told: list[tuple[int, int]] = []
+
+    result = sync_index(
+        repo,
+        state_dir=repo / ".agentplane",
+        provider=StubEmbeddingProvider(),
+        batch_size=2,
+        progress=lambda done, total: told.append((done, total)),
+    )
+
+    total = result["chunks_total"]
+    assert told == [(min(done + 2, total), total) for done in range(0, total, 2)]

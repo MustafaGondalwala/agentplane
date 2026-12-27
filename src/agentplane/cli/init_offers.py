@@ -7,7 +7,8 @@ import logging
 import shlex
 import sqlite3
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,39 @@ _LISTED = 20
 _NO = frozenset({"", "n", "no", "none", "no thanks", "no thank you"})
 _YES = frozenset({"y", "yes", "yes please"})
 _NEXT_INDEX = "agentplane index"
+
+
+def progress_line(every_s: float = 2.0) -> Callable[[int, int], None]:
+    """Say on stderr how far an index run is, at most once each ``every_s`` seconds."""
+    said = time.monotonic()
+
+    def show(done: int, total: int) -> None:
+        nonlocal said
+        if time.monotonic() - said >= every_s:
+            said = time.monotonic()
+            sys.stderr.write(f"indexed {done} of {total} passages...\n")
+
+    return show
+
+
+def index_command(
+    repo: Path, provider: str, *, config: Path | None = None, extra: Sequence[str] = ()
+) -> str:
+    """``agentplane index`` as it runs from any folder."""
+    named = [] if config is None else ["--config", str(config.expanduser().resolve())]
+    return shlex.join(["agentplane", *named, "index", str(repo), "--provider", provider, *extra])
+
+
+def pause_note(pending: int, command: str, *, with_key: bool = False) -> str:
+    """Why an index run stopped early, what still works and how to finish it."""
+    left = "1 passage was" if pending == 1 else f"{pending} passages were"
+    # A key is never printed, so the reader adds it; the command stays last, to copy.
+    key = ", with your --openai-api-key added" if with_key else ""
+    return (
+        f"paused because the computer is low on memory: {left} not embedded for search by "
+        f"meaning. Keyword search works now. To finish, free some memory and run this{key}: "
+        f"{command}"
+    )
 
 
 def lessons_source(repo: Path, given: str | None, cwd: Path) -> Path | None:
@@ -61,6 +95,7 @@ def run_offers(
     ask_line: Callable[[str], str],
     human_via: HumanVia | None,
     clock: Clock,
+    config: Path | None = None,
 ) -> dict[str, Any]:
     """Build the word index, then offer lessons and the protected list. None can fail init.
 
@@ -71,7 +106,8 @@ def run_offers(
     its case).
     """
     asking = not yes and sys.stdin.isatty()
-    result = {"index": _build_index(repo, lock_dir, meaning=build_index, skip=skip_index)}
+    index = _build_index(repo, lock_dir, meaning=build_index, skip=skip_index, config=config)
+    result = {"index": index}
     if lessons is not None:
         result["lessons"] = _offer_lessons(repo, lessons, asking, ask, clock)
     result["protected"] = _offer_protected(repo, human_via if asking else None, ask_line, clock)
@@ -162,7 +198,9 @@ def _said_yes(answer: str) -> bool:
     return answer in {"y", "yes"}
 
 
-def _build_index(repo: Path, lock_dir: Path, *, meaning: bool, skip: bool) -> dict[str, Any]:
+def _build_index(
+    repo: Path, lock_dir: Path, *, meaning: bool, skip: bool, config: Path | None
+) -> dict[str, Any]:
     if skip and not meaning:
         sys.stderr.write(f"search index not built. next: {_NEXT_INDEX}\n")
         return {"built": False, "next": _NEXT_INDEX}
@@ -180,7 +218,12 @@ def _build_index(repo: Path, lock_dir: Path, *, meaning: bool, skip: bool) -> di
                 state_dir=repo / ".agentplane",
                 provider=provider,
                 should_pause=memory_pressure if local else None,
+                progress=progress_line(),
             )
+        if counts["paused"]:
+            again = index_command(repo, provider.name, config=config)
+            counts["note"] = pause_note(counts["pending"], again)
+            sys.stderr.write(_shown(counts["note"]) + "\n")
     except (OSError, RuntimeError, ScanError, ValueError, sqlite3.Error) as exc:
         _log.warning("init could not build the search index: %s", exc)
         sys.stderr.write(f"search index not built ({exc}). next: {_NEXT_INDEX}\n")

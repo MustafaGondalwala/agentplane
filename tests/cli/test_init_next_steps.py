@@ -16,6 +16,7 @@ import pytest
 
 from agentplane.cli.main import _only_ours, main
 from agentplane.cli.serve import read_daemon_pid
+from agentplane.embeddings import get_provider
 
 
 class _Terminal(io.StringIO):
@@ -231,3 +232,26 @@ def test_a_note_in_the_header_of_the_module_map_is_not_ours(
 
     assert name not in _listed(footer, "Commit these files").split()
     assert name in _listed(footer, "Check these for secrets").split()
+
+
+def test_a_paused_search_build_says_why_and_how_to_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_daemon(monkeypatch)
+    monkeypatch.setattr(
+        "agentplane.cli.init_offers.get_provider", lambda _name: get_provider("stub")
+    )
+    monkeypatch.setattr("agentplane.cli.init_offers.loads_local_model", lambda _name: True)
+    monkeypatch.setattr("agentplane.cli.init_offers.memory_pressure", lambda: True)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "run.py").write_text("def run() -> None: ...\n")
+    for command in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tmp_path / "app"), *command], check=True)  # noqa: S603, S607
+
+    assert _init(tmp_path, "--yes", "--no-autostart", "--index") == 0
+
+    repo = (tmp_path / "app").resolve()
+    config = (tmp_path / "c.toml").resolve()
+    err = capsys.readouterr().err
+    assert "the computer is low on memory: 1 passage was not embedded" in err
+    assert f"run this: agentplane --config {config} index {repo} --provider stub\n" in err

@@ -47,6 +47,7 @@ def sync_index(
     batch_size: int = 16,
     pause_s: float = 0.0,
     should_pause: Callable[[], bool] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Scan → chunk → embed new/changed chunks into ``index.db``.
 
@@ -55,6 +56,7 @@ def sync_index(
     over are not embedded: new ones are stored for keyword search only and embedded
     by a later run, and unchanged ones keep the vector they have, even with ``force``.
     A chunk the provider rejects is logged and treated the same way; the run goes on.
+    ``progress`` is called after each batch with the chunks done and the chunks to do.
 
     Returns counts of embedded, reused, deleted, pending and rejected chunks. Callers that
     use a real local model must hold the model lock.
@@ -106,6 +108,8 @@ def sync_index(
             # Only a provider with real vectors embeds anything; keyword-only (dim 0) stores none.
             embedded += len(done) if provider.dim > 0 else 0
             rejected += len(refused)
+            if progress is not None:
+                progress(offset + len(batch), len(to_embed))
         stale = set(existing) - wanted_ids
         if stale:
             store.delete_ids(stale)

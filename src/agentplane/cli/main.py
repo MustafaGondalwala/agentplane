@@ -1288,6 +1288,7 @@ def _run_command(
                 ask_line=_typed,
                 human_via=terminal_human(claimed),
                 clock=clock,
+                config=cfg,
             )
         )
         summary[_FOOTER] = _init_next_steps(
@@ -1357,6 +1358,7 @@ def _run_command(
                 raise ValueError(
                     f"another local model job holds {lock_path}; retry later or use --provider none"
                 )
+            sys.stderr.write("reading the files to index...\n")
             try:
                 summary = index_service.sync_index(
                     repo,
@@ -1364,9 +1366,16 @@ def _run_command(
                     provider=provider,
                     force=bool(args.force),
                     should_pause=memory_pressure if local_model else None,
+                    progress=init_offers.progress_line(),
                 )
             except (ScanError, RuntimeError) as err:
                 raise ValueError(str(err)) from err
+        if summary["paused"]:
+            summary["note"] = init_offers.pause_note(
+                summary["pending"],
+                _index_again(args, repo, provider.name, cfg),
+                with_key=bool(args.openai_api_key),
+            )
         return 0, summary, index_resolved
 
     if cmd == "search":
@@ -2087,6 +2096,16 @@ def _trial_config(config_path: Path | None) -> bool:
     if config_path is None:
         return False
     return config_path.expanduser().resolve() != default_config_path().expanduser().resolve()
+
+
+def _index_again(args: argparse.Namespace, repo: Path, provider: str, config: Path | None) -> str:
+    """The command that finishes this index run: same repository, model and config."""
+    extra = ["--force"] if args.force else []
+    if args.openai_base_url:
+        extra += ["--openai-base-url", str(args.openai_base_url)]
+    if args.allow_remote is not None:
+        extra.append("--allow-remote" if args.allow_remote else "--no-allow-remote")
+    return init_offers.index_command(repo, provider, config=config, extra=extra)
 
 
 def _init_yes_command(config_path: Path | None, repo: Path | None = None) -> str:
