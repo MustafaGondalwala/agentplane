@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -277,6 +278,27 @@ def test_unknown_names_bad_map_and_zero_budget(tmp_path: Path) -> None:
     assert zero.tokens == 0
     with pytest.raises(ContextError):
         pack("worker-1", module=1, root=root, state_dir=state)  # type: ignore[arg-type]
+
+
+def test_an_unknown_module_key_is_logged_and_the_pack_does_not_change(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "repo"
+    _repo(root, rules="rules")
+    state = tmp_path / "state"
+    _board(state)
+    with caplog.at_level(logging.WARNING, logger="agentplane.services.context"):
+        plain = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
+        assert caplog.messages == []
+        profile = 'scopes = ["api"]\ntest_commands = ["pytest"]\ntest_command = "pytest"'
+        (root / ".agentplane" / "modules.toml").write_text(
+            _MODULES.replace('scopes = ["api"]', profile), encoding="utf-8"
+        )
+        packed = pack("worker-1", module="cards", budget=4000, root=root, state_dir=state)
+    assert packed.text == plain.text
+    (message,) = caplog.messages
+    assert "modules.toml at" in message
+    assert "cards: unknown key 'test_command' ignored" in message
 
 
 def test_module_pack_lists_latest_handoffs(tmp_path: Path) -> None:

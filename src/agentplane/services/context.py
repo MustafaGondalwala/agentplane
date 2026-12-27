@@ -295,10 +295,13 @@ def _read_modules(root: Path) -> ModuleMap | str:
         return "modules.toml could not be read; the TOML in .agentplane/modules.toml needs fixing"
     try:
         text = path.read_text(encoding="utf-8")
-        return parse_modules(text)
+        parsed = parse_modules(text)
     except (OSError, UnicodeError, ModuleMapError) as exc:
         _log.warning("modules.toml unreadable at %s: %s", path, exc)
         return "modules.toml could not be read; the TOML in .agentplane/modules.toml needs fixing"
+    for warning in parsed.warnings:
+        _log.warning("modules.toml at %s: %s", path, warning)
+    return parsed
 
 
 def _one_line(value: object) -> str:
