@@ -19,6 +19,12 @@ from agentplane.cli.serve import read_daemon_pid
 from agentplane.embeddings import get_provider
 
 
+@pytest.fixture(autouse=True)
+def _c_toml_is_the_users_own(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The tests' ``--config`` stands for the user's config, not for a trial's."""
+    monkeypatch.setattr("agentplane.cli.main.default_config_path", lambda: tmp_path / "c.toml")
+
+
 class _Terminal(io.StringIO):
     def isatty(self) -> bool:
         return True
@@ -255,3 +261,34 @@ def test_a_paused_search_build_says_why_and_how_to_finish(
     err = capsys.readouterr().err
     assert "the computer is low on memory: 1 passage was not embedded" in err
     assert f"run this: agentplane --config {config} index {repo} --provider stub\n" in err
+
+
+def test_the_last_lines_carry_a_config_of_its_own_and_name_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_daemon(monkeypatch)
+    monkeypatch.setattr("agentplane.cli.main.default_config_path", lambda: tmp_path / "own.toml")
+
+    assert _init(tmp_path, "--yes", "--no-autostart") == 0
+
+    footer = capsys.readouterr().err
+    config = (tmp_path / "c.toml").resolve()
+    repo = (tmp_path / "app").resolve()
+    note = _listed(footer, "This board is listed only in ")
+    assert f"every agentplane command needs --config {config}" in note
+    assert "also the ones a join prompt prints" in note
+    assert "Hooks and MCP entries do not carry it and stop with exit 66." in note
+    assert note.endswith(f"run: agentplane init {repo}")
+    for role in ("master", "worker", "qa"):
+        assert f"agentplane --config {config} join --role {role}\n" in footer
+
+
+def test_the_users_own_config_keeps_the_plain_join_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_daemon(monkeypatch)
+
+    footer = _footer(tmp_path, capsys, "--yes", "--no-autostart")
+
+    assert "Next, in the chat that leads the work: agentplane join --role master\n" in footer
+    assert "--config" not in footer

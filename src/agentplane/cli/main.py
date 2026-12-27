@@ -1293,7 +1293,11 @@ def _run_command(
             )
         )
         summary[_FOOTER] = _init_next_steps(
-            repo, daemon, link.getvalue(), autostart=summary["autostart"]
+            repo,
+            daemon,
+            link.getvalue(),
+            autostart=summary["autostart"],
+            config=cfg if _trial_config(cfg) else None,
         )
         return 0, summary, resolved
 
@@ -2614,8 +2618,12 @@ def _init_next_steps(
     link: str,
     *,
     autostart: Mapping[str, Any] | None = None,
+    config: Path | None = None,
 ) -> str:
-    """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
+    """The last lines of ``init``: what to commit, what to run next, and the dashboard.
+
+    ``config`` is a ``--config`` other than the user's own, the only place that lists the board.
+    """
     lines = [""]
     safe, check = _init_files(repo)
     if safe:
@@ -2632,9 +2640,19 @@ def _init_next_steps(
             "project's hook and MCP config, and the login item only when no other registered "
             "project needs it."
         )
-    lines.append("Next, in the chat that leads the work: agentplane join --role master")
-    lines.append("Then in each worker chat:            agentplane join --role worker")
-    lines.append("And in one more chat, the tester:    agentplane join --role qa")
+    join = "agentplane"
+    if config is not None:
+        named = shlex.quote(str(config.expanduser().resolve()))
+        join = f"agentplane --config {named}"
+        lines.append(
+            f"This board is listed only in {named}, so every agentplane command needs "
+            f"--config {named}, also the ones a join prompt prints. Hooks and MCP entries do "
+            "not carry it and stop with exit 66. For a board that chats can use without it, "
+            f"run: agentplane init {shlex.quote(str(repo))}"
+        )
+    lines.append(f"Next, in the chat that leads the work: {join} join --role master")
+    lines.append(f"Then in each worker chat:            {join} join --role worker")
+    lines.append(f"And in one more chat, the tester:    {join} join --role qa")
     if daemon.get("already"):
         lines.append(f"Dashboard: {daemon['detail']}")
     elif link:
