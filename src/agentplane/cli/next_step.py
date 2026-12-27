@@ -18,9 +18,17 @@ from typing import Any
 
 from agentplane.domain.gates import SHARED_FILES
 from agentplane.domain.master_gate import ALLOWING as MAY_APPROVE
-from agentplane.domain.pulls import ci_is_required, gate2_blockers, is_stale
+from agentplane.domain.pulls import (
+    IN_MAIN,
+    NOT_IN_MAIN,
+    UNKNOWN,
+    ci_is_required,
+    gate2_blockers,
+    is_stale,
+)
 from agentplane.domain.talk import HUMAN
 from agentplane.services import talk
+from agentplane.services.pulls import Landed, landing_of
 from agentplane.services.roles import (
     is_moderator,
     master_address,
@@ -45,7 +53,6 @@ Line = tuple[str, str]
 """``(agent who acts, what to do)``."""
 
 _TASK_ID = re.compile(r"task_[0-9a-f]+")
-_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 _TASK_VERBS = frozenset(
     {"create", "assign", "submit-plan", "submit-work", "submit-review", "submit-qa"}
 )
@@ -416,35 +423,73 @@ def _lesson_request(
 
 
 def _merge_note(conn: sqlite3.Connection, task_id: str) -> str:
-    """Where the work of a done task is and how the human brings it in.
+    """Whether the work of a done task is in the main branch, and how to bring it in.
 
-    agentplane merges nothing, so "done" does not mean the change is in the project.
-    A linked pull request counts before the branch and commit of the last submit-work.
+    agentplane merges nothing, so "done" does not mean the change is in the project. That
+    is read from git here, so a merge nobody recorded counts and a reported one alone does
+    not. A linked pull request counts before the commit of the last submit-work.
     """
-    linked = [pr for pr in pulls_repo.list_for_task(conn, task_id) if pr["state"] != "closed"]
-    if linked:
-        waiting = [pr for pr in linked if pr["state"] != "merged"]
-        if not waiting:
-            return "Its pull request is recorded as merged."
-        names = " and ".join(
-            f"#{int(pr['number'])}"
-            + (f" (commit {_clean(pr['head_sha'])})" if pr.get("head_sha") else "")
-            for pr in waiting
-        )
-        return f"agentplane merges nothing: tell the human to merge pull request {names}."
+    found = landing_of(conn, task_id)
+    if found[0].number is not None:
+        return _pulls_note(found)
     work = repo.latest_ready_for_review(conn, task_id)
     handed_in = json.loads(work["payload_json"]) if work else {}
-    commit = str(handed_in.get("commit") or "")
-    if not _COMMIT.fullmatch(commit):
+    [item] = found
+    if not item.commit:
         return (
             "No commit was recorded for it: tell the human where the work is, "
             "because agentplane merges nothing."
         )
+    if item.state == IN_MAIN:
+        return f"Its work, commit {item.commit}, is in {item.why}: there is nothing to merge."
     branch = _clean(handed_in.get("branch"))
     where = f"branch {_quoted(branch)}" if branch else "no branch"
+    told = (
+        "The main branch on this computer does not hold it"
+        if item.state == NOT_IN_MAIN
+        else "The board cannot tell whether that is done already"
+    )
     return (
-        f"agentplane merges nothing. The work was handed in on {where}, commit {commit}: "
-        f"tell the human to run this on their main branch: `git merge {commit}`"
+        f"agentplane merges nothing. The work was handed in on {where}, commit {item.commit}: "
+        f"tell the human to run this on their main branch: `git merge {item.commit}`. "
+        f"{told}{f': {item.why}' if item.why else ''}."
+    )
+
+
+def _pulls_note(found: Sequence[Landed]) -> str:
+    """The note for linked pull requests. Each that is not seen in main is named."""
+    out = [item for item in found if item.state == NOT_IN_MAIN]
+    unsure = [item for item in found if item.state == UNKNOWN and not item.merged]
+    claimed = [item for item in found if item.state == UNKNOWN and item.merged]
+    notes = []
+    if out:
+        why = "".join(f" #{item.number}: {item.why}." for item in out if item.why)
+        them = "them" if len(out) > 1 else "it"
+        notes.append(
+            f"agentplane merges nothing: tell the human to merge pull request {_pulls(out)}. "
+            f"The main branch on this computer does not hold {them}.{why}"
+        )
+    for item in unsure:
+        notes.append(
+            f"agentplane merges nothing and cannot tell whether pull request #{item.number} is "
+            f"in main: {item.why}. Tell the human to check, and to merge pull request "
+            f"{_pulls([item])} if it is not in."
+        )
+    for item in claimed:
+        notes.append(
+            f"Pull request #{item.number} is recorded as merged, but the board cannot confirm "
+            f"that its approved work is in main: {item.why}."
+        )
+    if notes:
+        return " ".join(notes)
+    branches = " and ".join(dict.fromkeys(item.why for item in found))
+    return f"Its work is in {branches}: there is nothing to merge."
+
+
+def _pulls(items: Sequence[Landed]) -> str:
+    return " and ".join(
+        f"#{item.number}" + (f" (commit {_clean(item.commit)})" if item.commit else "")
+        for item in items
     )
 
 

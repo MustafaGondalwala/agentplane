@@ -1,23 +1,32 @@
 """Link pull requests to a task and record a QA verdict per head commit (M13).
 
 The plane does not call GitHub: whoever links a pull request reports its title,
-head, state and CI.
+head, state and CI. Whether the approved work is in the main branch is read from git
+here, without fetching, and nothing about it is recorded.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import re
 import sqlite3
+import subprocess
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from agentplane.domain.pulls import (
     CI_STATUSES,
     PR_STATES,
     QA_VERDICTS,
+    UNKNOWN,
+    approved_head,
     ci_is_required,
     gate2_blockers,
     is_stale,
+    landing,
     resolve_head_sha,
     web_address,
 )
@@ -29,9 +38,166 @@ from agentplane.storage.repositories import pulls as pulls_repo
 from agentplane.storage.repositories import settings as settings_repo
 from agentplane.storage.repositories import workflow as tasks_repo
 
-__all__ = ["PullService"]
+__all__ = ["Landed", "PullService", "landing_of"]
 
 log = logging.getLogger(__name__)
+
+_SHA = re.compile(r"[0-9a-f]{7,64}")
+# The names a main branch goes by here. Those of the remote come first.
+_MAIN_REFS = ("origin/main", "origin/master", "origin/HEAD", "main", "master")
+_GIT_TIMEOUT_S = 30
+
+
+class Landed(NamedTuple):
+    """Whether one approved commit of a task is in the main branch."""
+
+    number: int | None
+    """The pull request, or None for work handed in without one."""
+    commit: str
+    state: str
+    why: str
+    """The branch that holds it, or why it is not seen or cannot be told."""
+    merged: bool
+    """Whether its record says merged."""
+
+
+def landing_of(conn: sqlite3.Connection, task_id: str) -> list[Landed]:
+    """What git in the project shows for each approved commit of a task.
+
+    One entry for each linked pull request that is not closed; without one, one entry for
+    the commit of the last submit-work.
+    """
+    root = _project_folder(conn)
+    rows = [row for row in pulls_repo.list_for_task(conn, task_id) if row["state"] != "closed"]
+    if not rows:
+        return [_handed_in(conn, task_id, root)]
+    approval = _gate2_record(conn, task_id)
+    found = []
+    for row in rows:
+        number, head = int(row["number"]), str(row["head_sha"] or "").strip()
+        approved = approved_head(approval, number) or head
+        merged = row["state"] == "merged"
+        seen, why = _seen(root, approved)
+        other = bool(not seen and head != approved and _seen(root, head)[0])
+        state = landing(seen, recorded_merged=merged, other_head=other)
+        if other:
+            why = f"the main branch holds commit {head[:40]}, not the approved commit"
+        elif state == UNKNOWN and seen is False:
+            why = why or "no main branch here holds the approved commit"
+        found.append(Landed(number, approved, state, why, merged))
+    return found
+
+
+def _handed_in(conn: sqlite3.Connection, task_id: str, root: Path | None) -> Landed:
+    work = tasks_repo.latest_ready_for_review(conn, task_id)
+    handed = json.loads(work["payload_json"]) if work else {}
+    commit = str(handed.get("commit") or "")
+    if not _SHA.fullmatch(commit):
+        return Landed(None, "", UNKNOWN, "no commit was recorded", False)
+    seen, why = _seen(root, commit)
+    if seen and root is not None:
+        baseline = tasks_repo.first_approval(conn, task_id)[1]
+        doubt = _not_the_work(root, commit, handed.get("changed_files") or [], baseline)
+        if doubt:
+            seen, why = None, doubt
+    return Landed(None, commit, landing(seen, recorded_merged=False), why, False)
+
+
+def _not_the_work(root: Path, commit: str, files: Sequence[str], baseline: dict[str, Any]) -> str:
+    """Why ``commit`` may not hold the handed-in work; empty when it does.
+
+    A hand-in records the commit of the checkout. With nothing committed that is the one
+    the work started from, which main holds whether the work is in or not.
+    """
+    if not baseline:
+        return "the board did not record where the work started"
+    checkouts = baseline.get("checkouts", {}).values()
+    starts = [str(one["head"]) for one in checkouts if one.get("head")]
+    if any(_git(root, "merge-base", "--is-ancestor", commit, start)[0] == 0 for start in starts):
+        return "the commit handed in was there before the work started"
+    for name in files:
+        before = [_git(root, "rev-parse", "--verify", "--quiet", f"{s}:./{name}") for s in starts]
+        after = _git(root, "rev-parse", "--verify", "--quiet", f"{commit}:./{name}")
+        if before and after in before:
+            return "the commit handed in does not hold every file handed in"
+    return ""
+
+
+def _gate2_record(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
+    """What the last approval of Gate 2 kept; empty without one."""
+    approved = [
+        gate.get("payload") or {}
+        for gate in tasks_repo.gates_for_task(conn, task_id)
+        if gate["gate_type"] == "final_go_ahead" and gate["status"] == "approved"
+    ]
+    return approved[-1] if approved else {}
+
+
+def _project_folder(conn: sqlite3.Connection) -> Path | None:
+    row = conn.execute("PRAGMA database_list").fetchone()
+    return Path(str(row["file"])).parent.parent if row and row["file"] else None
+
+
+def _git(root: Path, *args: str) -> tuple[int, str]:
+    """``(exit code, output)`` of one git command; code -1 when git did not run."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    fixed = ["git", "-C", str(root), "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    try:
+        # Fixed argv, no shell.
+        proc = subprocess.run(  # noqa: S603
+            [*fixed, *args], check=False, capture_output=True, timeout=_GIT_TIMEOUT_S, env=env
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("git did not run in %s: %s", root, exc)
+        return -1, ""
+    return proc.returncode, proc.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _seen(root: Path | None, sha: str) -> tuple[bool | None, str]:
+    """Whether a main branch of the checkout at ``root`` holds ``sha``, and which or why not.
+
+    A squash merge leaves the commit out of main. It is seen when merging the commit now
+    would change nothing. Nothing is fetched and no ref, index or file changes.
+    """
+    if not _SHA.fullmatch(sha):
+        return None, "no commit was recorded"
+    if root is None or _git(root, "rev-parse", "--git-dir")[0] != 0:
+        return None, "this folder has no git to look in"
+    code, commit = _git(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+    if code != 0:
+        return None, f"this computer does not have commit {sha}"
+    mains: dict[str, str] = {}
+    for ref in _MAIN_REFS:
+        code, tip = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if code == 0 and tip not in mains:
+            mains[tip] = ref
+    if not mains:
+        return None, "no main branch was found here"
+    for tip, name in mains.items():
+        if _git(root, "merge-base", "--is-ancestor", commit, tip)[0] == 0:
+            return True, _as_known(name)
+    if _git(root, "rev-parse", "--is-shallow-repository")[1] != "false":
+        return None, "this copy holds only part of the history"
+    conflict = failed = ""
+    for tip, name in mains.items():
+        code, merged = _git(root, "merge-tree", "--write-tree", tip, commit)
+        if code == 1:
+            conflict = conflict or name
+        elif code != 0:
+            failed = failed or name
+        elif merged.splitlines()[:1] == [_git(root, "rev-parse", f"{tip}^{{tree}}")[1]]:
+            return True, _as_known(name)
+    if failed:
+        return None, f"git could not compare it with {failed}"
+    if conflict:
+        squashed = "which also happens after a squash merge and later changes to the same lines"
+        return False, f"merging it into {conflict} now conflicts, {squashed}"
+    return False, ""
+
+
+def _as_known(ref: str) -> str:
+    """``ref`` as said of work found there: a branch of the remote may have moved on."""
+    return f"{ref} as last fetched" if ref.startswith("origin/") else ref
 
 
 class PullService:
