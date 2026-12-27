@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
@@ -48,8 +48,20 @@ _UNFILLED = (
     "<what is not included>",
     "<risk, and how to undo it>",
 )
-# A list item or a summary that is only one of these was never filled in.
-_UNFILLED_ITEMS = frozenset({"<step>", "<file>", "<file2>", "<check>", "<summary>"})
+# A summary, a list item or a field of a step object that is only one of these was never filled in.
+_UNFILLED_ITEMS = frozenset(
+    {
+        "<step>",
+        "<file>",
+        "<file2>",
+        "<check>",
+        "<summary>",
+        "<where>",
+        "<what>",
+        "<how>",
+        "<action>",
+    }
+)
 # Roles whose work may be documents only; every other role builds.
 NON_BUILDING_ROLES = frozenset({"master", "qa", "review", "research", "coordination", "docs"})
 # How the warning about a file of another open plan begins.
@@ -168,6 +180,19 @@ def _as_nonempty_items(val: Any) -> list[Any]:
         elif isinstance(item, dict) and item:
             out.append(item)
     return out
+
+
+def _texts(value: object) -> Iterator[str]:
+    """Every text in ``value``: itself, or what an object or a list holds at any depth."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
 
 
 def _spec_step_file(raw: Mapping[str, Any]) -> str | None:
@@ -518,9 +543,7 @@ def validate_plan(
         errors.append("files_to_touch must list target paths (or pass --no-code-changes)")
 
     for name in ("summary", "steps", "inputs", "outputs", "test_plan", "files_to_touch"):
-        value = plan.get(name)
-        items = value if isinstance(value, list) else [value]
-        if any(isinstance(item, str) and item.strip() in _UNFILLED_ITEMS for item in items):
+        if any(text.strip() in _UNFILLED_ITEMS for text in _texts(plan.get(name))):
             errors.append(f"{name} still holds a word of the template; write what it stands for")
 
     lock_conflicts: list[dict[str, str]] = []

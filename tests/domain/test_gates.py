@@ -605,3 +605,49 @@ def test_a_word_of_the_template_left_in_a_plan_is_refused(field: str, word: str)
 def test_a_step_that_talks_about_a_file_option_is_not_a_template() -> None:
     result = validate_plan({"steps": ["add --input <file> to the export command"]})
     assert not any("still holds" in error for error in result["errors"])
+
+
+_WRITTEN_STEP = {
+    "file": "src/a.py",
+    "action": "modify",
+    "where": "export",
+    "what": "add a --format <what> option",
+    "how": "read <how> many rows there are first",
+    "check": "uv run pytest tests/test_a.py",
+    "standards": ["docs/standards/python-style.md#1-runtime-and-typing"],
+    "depends_on": [],
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("file", "<file>"),
+        ("action", "<action>"),
+        ("where", "<where>"),
+        ("what", " <what> "),
+        ("how", "<how>"),
+        ("check", "<check>"),
+        ("standards", ["<file>"]),
+    ],
+)
+def test_a_blank_word_left_in_a_step_object_is_refused(field: str, value: object) -> None:
+    refused = validate_plan(_plan(steps=[{**_WRITTEN_STEP, field: value}]))
+    assert not refused["valid"]
+    assert "steps still holds a word of the template; write what it stands for" in refused["errors"]
+
+
+@pytest.mark.parametrize("word", ["<where>", "<what>", "<how>", "<action>"])
+def test_a_blank_step_word_left_as_a_text_step_is_refused(word: str) -> None:
+    refused = validate_plan(_plan(steps=[word]))
+    assert any(error.startswith("steps still holds") for error in refused["errors"])
+
+
+def test_a_written_step_object_that_mentions_the_words_passes() -> None:
+    assert validate_plan(_plan(steps=[_WRITTEN_STEP]))["valid"]
+
+
+@pytest.mark.parametrize("field", ["inputs", "outputs", "test_plan"])
+def test_a_blank_word_inside_an_object_in_any_list_is_refused(field: str) -> None:
+    refused = validate_plan(_plan(**{field: [{"name": "<what>"}]}))
+    assert any(error.startswith(f"{field} still holds") for error in refused["errors"])
