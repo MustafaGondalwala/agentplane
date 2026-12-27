@@ -2644,10 +2644,13 @@ def _init_next_steps(
     if config is not None:
         named = shlex.quote(str(config.expanduser().resolve()))
         join = f"agentplane --config {named}"
+        # Its daemon holds the port, so a plain ``init`` is refused while it runs.
+        stop = f": kill {daemon['pid']}" if daemon.get("pid") else ""
         lines.append(
             f"This board is listed only in {named}, so every agentplane command needs "
             f"--config {named}, also the ones a join prompt prints. Hooks and MCP entries do "
             "not carry it and stop with exit 66. For a board that chats can use without it, "
+            f"first stop this board's daemon, which holds the port{stop}. Then "
             f"run: agentplane init {shlex.quote(str(repo))}"
         )
     lines.append(f"Next, in the chat that leads the work: {join} join --role master")

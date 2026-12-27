@@ -278,6 +278,8 @@ def test_the_last_lines_carry_a_config_of_its_own_and_name_the_limit(
     assert f"every agentplane command needs --config {config}" in note
     assert "also the ones a join prompt prints" in note
     assert "Hooks and MCP entries do not carry it and stop with exit 66." in note
+    # That daemon holds the port, so the note says to stop it before the plain init.
+    assert "first stop this board's daemon, which holds the port: kill 7. Then run:" in note
     assert note.endswith(f"run: agentplane init {repo}")
     for role in ("master", "worker", "qa"):
         assert f"agentplane --config {config} join --role {role}\n" in footer
