@@ -176,7 +176,7 @@ def _http_command(
         path = f"/v1/projects/{pid}/tasks?{urlencode(params)}"
         status, body = _request("GET", path, port=port, token=token)
         _raise_for_status(status, body)
-        if body.get("truncated"):
+        if body.get("truncated") and args.as_json:
             sys.stderr.write(
                 f"showing the first {_TASK_LIST_ROWS} tasks; more match. "
                 "Narrow the list with --state or --assignee.\n"
