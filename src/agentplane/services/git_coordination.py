@@ -140,9 +140,16 @@ def _look(
             else "no remote, so commits are not counted"
         )
         risk = f"{len(changed)} changed, {len(new)} new file(s), {commits}"
-        risk += f", {len(stashed)} stash(es) {' '.join(stashed[:5])}" if stashed else ""
+    risk += f", {len(stashed)} stash(es) {' '.join(stashed[:5])}" if stashed else ""
     save = f"commits{' and pushes' if remote else ''}"
-    save = f"takes the stash back, {save}" if stashed else save
+    if stashed and shared:
+        # Everyone works in the shared folder, so a stash of its branch may be anyone's.
+        rest = changed or new or unpushed or facts["unknown"]
+        step = f"{agent_id} {save} the rest, or you name who saves it. The " if rest else "the "
+        step += "human decides about the stash, which may be anyone's: no agent takes it"
+    else:
+        save = f"takes the stash back, {save}" if stashed else save
+        step = f"{agent_id} {save} it, or you name who saves it"
     task_id = task_id or (open_tasks[0] if len(open_tasks) == 1 else None)
     with write_connection(state_dir) as conn:
         told = events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
@@ -157,8 +164,7 @@ def _look(
             summary=(
                 f"Work of {agent_id} at risk {moment}: {risk}, in "
                 f"{'the shared project folder' if shared else facts['folder']}. "
-                f"Next: {agent_id} {save} it, "
-                "or you name who saves it"
+                f"Next: {step}"
             ),
             now=clock().isoformat(),
             task_id=task_id,
@@ -308,13 +314,15 @@ def _read_candidates(
             _CACHE[(key_root, agent_id)] = (now, facts)
             held[agent_id] = facts
     found: list[dict[str, Any]] = []
-    for agent_id, _folder, _payload, reported_at in candidates:
+    shared = state_dir.absolute().parent.resolve()
+    for agent_id, folder, _payload, reported_at in candidates:
         facts = held.get(agent_id)
         if facts is None or not _still_at_risk(facts):
             continue
         found.append(
             {
                 "agent_id": agent_id,
+                "shared": folder.resolve() == shared,
                 "changed_count": int(facts.get("changed_count") or len(facts.get("changed") or [])),
                 "new_count": int(facts.get("new_count") or len(facts.get("new") or [])),
                 "unpushed": facts.get("unpushed"),

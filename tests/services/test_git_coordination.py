@@ -631,6 +631,26 @@ def test_a_stash_alone_is_told_to_the_master_and_stays_at_risk(tmp_path: Path) -
     assert row["stashed_count"] == 1 and row["changed_count"] == 0
 
 
+@pytest.mark.parametrize("other_work", [False, True], ids=["stash only", "with a new file"])
+def test_a_stash_in_the_shared_folder_is_left_to_the_human(
+    tmp_path: Path, other_work: bool
+) -> None:
+    project = Project(tmp_path)
+    _stash(project.root)
+    if other_work:
+        (project.root / "left.txt").write_text("keep\n", encoding="utf-8")
+
+    git_coordination.look(
+        project.state, "dev", moment="at hand-in", task_id=project.task(), clock=_clock()
+    )
+
+    (told,) = _told(project)
+    assert f"1 stash(es) {told['stashed'][0]}, in the shared project folder" in told["summary"]
+    assert "human decides about the stash, which may be anyone's: no agent" in told["summary"]
+    assert "takes the stash" not in told["summary"]
+    assert ("Next: dev commits the rest" in told["summary"]) is other_work
+
+
 def test_without_a_stash_the_mark_of_a_warning_is_what_it_was(tmp_path: Path) -> None:
     project = Project(tmp_path)
     work = _left_work(project)

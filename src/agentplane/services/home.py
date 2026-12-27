@@ -536,7 +536,16 @@ def _risk_sentence(row: Mapping[str, Any]) -> str:
         bits.append(f"{n} change{'s' if n != 1 else ''} only on this machine")
     stashed = int(row.get("stashed_count") or 0)
     if stashed:
-        bits.append(f"{stashed} set-aside change{'s' if stashed != 1 else ''} (git stash)")
+        aside = f"{stashed} set-aside change{'s' if stashed != 1 else ''} (git stash)"
+        if row.get("shared"):
+            # A stash in the shared folder may be anyone's: the human decides about it.
+            if not bits:
+                return (
+                    f"The shared project folder holds {aside}, perhaps not from {agent}. "
+                    "You: decide what happens to it"
+                )
+            aside += " that may be anyone's"
+        bits.append(aside)
     how = ", ".join(bits) if bits else "unfinished work"
     return f"{agent} left {how}. You: save that work, or name who should"
 
