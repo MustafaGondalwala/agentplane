@@ -16,13 +16,13 @@ Work can pass every test and still fail when somebody uses it. This guide is adv
 
 ## Steps
 
-1. Read what the user was promised:
+1. Read only what the user was promised, not the worker's results, until your checks are written:
 
 ```sh
 agentplane --as <your-id> task show --id <task>
 ```
 
-2. Write 1 to 5 checks into your test plan. Each one says what to do and what you expect to see.
+2. Write 1 to 5 checks into your test plan. Each one says what to do and what you expect to see. Once the plan is approved, keep the checks as they are; if one is wrong, ask the master.
    - Start from what the user sees: a message, a page, a file, an exit code.
    - Use the real way in: the command, the page, the request. Not a function inside.
    - Have one normal case and one with wrong input. Add empty or repeated input, a limit or a dangerous action where the change has one.
@@ -30,9 +30,9 @@ agentplane --as <your-id> task show --id <task>
 
 3. Make a safe place outside the repository: a new folder with a made-up project or a copy of the work, its own settings folder and made-up values. Copy no passwords or keys. Use no network unless the human said yes.
 
-4. Show that at least one check fails without your change: run it on the old version. If none can fail, say why. A check that passes both ways protects what worked before.
+4. Show that at least one check fails without your change: run it on the old version. Copy the old files out with `git show <commit>:<file>`, one file at a time, into the safe place; do not use `git stash`, which is shared between work folders. If none can fail, say why. A check that passes both ways protects what worked before.
 
-5. Try every check the way the user would:
+5. Try every check the way the user would. If one fails, fix the change and run every check again from the start, not only the failed one:
    - Use as much data as the user has. Example: a page was fast with nothing recorded, and took 6 to 12 seconds with 100 real work folders.
    - Do what your change tells the user to do, exactly as printed. Example: a command printed advice that could not be followed.
    - A stand-in may replace an outside service, never the thing you changed.
