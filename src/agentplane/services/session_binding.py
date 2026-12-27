@@ -69,7 +69,7 @@ def bind_on_register(
         command = f"agentplane bind --agent {shlex.quote(agent_id)} --session <session id>"
         return f"no session id is known, so this chat is not bound. To bind it: {command}"
     if actor and actor != agent_id:
-        return f"not bound: {actor} registered another agent and keeps its own chat"
+        return f"this chat stays with {actor}, which registered {agent_id}"
     owner = sessions_repo.resolve_session(conn, session_id)
     if owner not in (None, agent_id) and (
         not actor or listener_health.state(str(owner))["health"] == "up"

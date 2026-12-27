@@ -79,5 +79,19 @@ def test_registering_another_agent_keeps_the_callers_chat(
     repo: Path, capsys: pytest.CaptureFixture[str], actor: str | None
 ) -> None:
     _register(repo, capsys, "lead", actor="lead")
-    assert _register(repo, capsys, "w1", actor=actor).startswith("not bound")
+    said = _register(repo, capsys, "w1", actor=actor)
+    if actor:
+        assert said == "this chat stays with lead, which registered w1"
+    else:
+        assert said == "not bound: this chat belongs to lead"
     assert _owner(repo) == "lead"
+
+
+def test_the_master_registering_a_child_gets_a_plain_line(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _register(repo, capsys, "ap-master", actor="ap-master")
+    said = _register(repo, capsys, "debate-user", actor="ap-master")
+    assert said == "this chat stays with ap-master, which registered debate-user"
+    assert "not bound" not in said
+    assert _owner(repo) == "ap-master"
