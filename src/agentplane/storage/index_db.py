@@ -72,6 +72,8 @@ CREATE INDEX IF NOT EXISTS idx_chunk_terms_chunk ON chunk_terms(chunk_id);
 """
 
 _TERM = re.compile(r"[^\W_]+")
+# Ids per delete statement, under the oldest SQLite limit on placeholders.
+_DELETE_BATCH = 500
 
 
 def index_database_file(state_dir: Path) -> Path:
@@ -194,6 +196,7 @@ class IndexStore:
         file_hash: str,
     ) -> None:
         """Refresh the position and labels of an unchanged chunk, keeping its vector."""
+        stored = self._keyword_key(chunk_id)
         self._conn.execute(
             """
             UPDATE chunks
@@ -202,7 +205,8 @@ class IndexStore:
             """,
             (start_line, end_line, symbol, module, file_hash, chunk_id),
         )
-        if self._fts:
+        # A keyword row is found by scanning the whole table, so only a new label is written.
+        if self._fts and stored is not None and stored[1:3] != (symbol, module):
             self._conn.execute(
                 "UPDATE chunks_fts SET symbol = ?, module = ? WHERE chunk_id = ?",
                 (symbol, module, chunk_id),
@@ -226,6 +230,7 @@ class IndexStore:
     ) -> None:
         """Insert or replace one chunk and its FTS row."""
         blob = floats_to_blob(_unit(embedding))
+        stored = self._keyword_key(chunk_id)
         self._conn.execute(
             """
             INSERT INTO chunks (
@@ -260,7 +265,11 @@ class IndexStore:
                 len(embedding),
             ),
         )
-        self._delete_keywords(chunk_id)
+        # ``content_hash`` stands for the body, so an equal key means an equal keyword row.
+        if stored == (path, symbol, module, content_hash):
+            return
+        if stored is not None:
+            self._delete_keywords([chunk_id])
         if self._fts:
             self._conn.execute(
                 "INSERT INTO chunks_fts (chunk_id, path, symbol, module, body) "
@@ -275,15 +284,27 @@ class IndexStore:
             [(term, chunk_id, tf) for term, tf in counts.items()],
         )
 
-    def _delete_keywords(self, chunk_id: str) -> None:
+    def _keyword_key(self, chunk_id: str) -> tuple[str, str, str, str] | None:
+        """What the stored keyword row was made from; None for a chunk not stored yet."""
+        row = self._conn.execute(
+            "SELECT path, symbol, module, content_hash FROM chunks WHERE chunk_id = ?",
+            (chunk_id,),
+        ).fetchone()
+        return None if row is None else (row[0], row[1], row[2], row[3])
+
+    def _delete_keywords(self, chunk_ids: Sequence[str]) -> None:
         table = "chunks_fts" if self._fts else "chunk_terms"
-        self._conn.execute(f"DELETE FROM {table} WHERE chunk_id = ?", (chunk_id,))  # noqa: S608
+        marks = ",".join("?" * len(chunk_ids))
+        self._conn.execute(f"DELETE FROM {table} WHERE chunk_id IN ({marks})", chunk_ids)  # noqa: S608
 
     def delete_ids(self, chunk_ids: Iterable[str]) -> None:
-        """Remove chunks and keyword rows by id."""
-        for cid in chunk_ids:
-            self._conn.execute("DELETE FROM chunks WHERE chunk_id = ?", (cid,))
-            self._delete_keywords(cid)
+        """Remove chunks and keyword rows by id, one table scan for each batch."""
+        ids = list(chunk_ids)
+        for offset in range(0, len(ids), _DELETE_BATCH):
+            batch = ids[offset : offset + _DELETE_BATCH]
+            marks = ",".join("?" * len(batch))
+            self._conn.execute(f"DELETE FROM chunks WHERE chunk_id IN ({marks})", batch)  # noqa: S608
+            self._delete_keywords(batch)
 
     def commit(self) -> None:
         """Commit the current transaction."""

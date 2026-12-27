@@ -307,3 +307,91 @@ def test_keyword_only_index_reports_no_embedded_chunks(tmp_path: Path) -> None:
     report = sync_index(repo, state_dir=repo / ".agentplane", provider=get_provider("none"))
     assert report["chunks_total"] > 0
     assert report["embedded"] == 0
+
+
+def _keyword_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every statement any later index run sends that writes a keyword row."""
+    written: list[str] = []
+    opened = IndexStore.__init__
+    starts = tuple(
+        f"{verb} {table}"
+        for verb in ("INSERT INTO", "UPDATE", "DELETE FROM")
+        for table in ("chunks_fts", "chunk_terms")
+    )
+
+    def watched(store: IndexStore, state_dir: Path) -> None:
+        opened(store, state_dir)
+        store._conn.set_trace_callback(
+            lambda sql: written.append(sql) if sql.lstrip().startswith(starts) else None
+        )
+
+    monkeypatch.setattr(IndexStore, "__init__", watched)
+    return written
+
+
+@pytest.mark.parametrize("fts5", [True, False])
+def test_an_unchanged_second_sync_writes_no_keyword_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fts5: bool
+) -> None:
+    if not fts5:
+        monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    written = _keyword_writes(monkeypatch)
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    assert written
+    written.clear()
+
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider(), force=True)
+
+    assert written == []
+    assert search(state, "greeting", limit=10)
+
+
+def test_a_relabelled_chunk_is_found_by_its_new_module(tmp_path: Path) -> None:
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    state.mkdir()
+    modules = state / "modules.toml"
+    modules.write_text('[modules.walrus]\npaths = ["src"]\n', encoding="utf-8")
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+    before = {hit.path for hit in search(state, "walrus", limit=50)}
+    assert "src/mini_py/util.py" in before
+
+    modules.write_text('[modules.narwhal]\npaths = ["src"]\n', encoding="utf-8")
+    sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    assert {hit.path for hit in search(state, "narwhal", limit=50)} == before
+    assert search(state, "walrus", limit=50) == []
+
+    # A new model embeds every chunk again, which must relabel the keyword rows too.
+    modules.write_text('[modules.walrus]\npaths = ["src"]\n', encoding="utf-8")
+    sync_index(repo, state_dir=state, provider=StubEmbeddingProvider())
+
+    assert {hit.path for hit in search(state, "walrus", limit=50)} == before
+    assert search(state, "narwhal", limit=50) == []
+
+
+@pytest.mark.parametrize("fts5", [True, False])
+def test_stale_chunks_are_deleted_in_batches_with_their_keywords(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fts5: bool
+) -> None:
+    if not fts5:
+        monkeypatch.setattr(index_db, "_has_fts5", lambda conn: False)
+    monkeypatch.setattr(index_db, "_DELETE_BATCH", 2)
+    repo = _mini_repo(tmp_path)
+    state = repo / ".agentplane"
+    first = sync_index(repo, state_dir=state, provider=get_provider("none"))
+    shutil.rmtree(repo / "src")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+
+    result = sync_index(repo, state_dir=state, provider=get_provider("none"))
+
+    assert result["deleted"] > 2
+    assert result["chunks_total"] == first["chunks_total"] - result["deleted"]
+    table = "chunks_fts" if fts5 else "chunk_terms"
+    with IndexStore(state) as store:
+        kept = {row["chunk_id"] for row in store.all_chunks()}
+        keyed = {row[0] for row in store._conn.execute(f"SELECT chunk_id FROM {table}")}  # noqa: S608
+    assert keyed == kept
