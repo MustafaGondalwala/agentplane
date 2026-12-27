@@ -134,8 +134,16 @@ export function summaryLine(cards: TaskCard[], now: number): string {
   return `${count} for you; the oldest has waited ${days(daysSince(oldest.updated_at, now))}.`;
 }
 
+/** When the problem was filed; its last change when no filing date is there. */
+const filedAt = (ticket: TicketSummary) => ticket.created_at || ticket.updated_at;
+
+export function problemDays(ticket: TicketSummary, now: number): number {
+  return daysSince(filedAt(ticket), now);
+}
+
+/** Newest filed first, so the ages in a list read in order. */
 export function problemGroups(tickets: TicketSummary[]) {
-  const newest = [...tickets].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const newest = [...tickets].sort((a, b) => filedAt(b).localeCompare(filedAt(a)));
   return {
     open: newest.filter((t) => ["open", "awaiting_verify"].includes(ticketGroup(t.state))),
     hold: newest.filter((t) => ticketGroup(t.state) === "deferred"),
@@ -156,9 +164,7 @@ const PROBLEM_WORDS: Record<TicketSummary["state"], string> = {
   duplicate: "Already reported",
 };
 
-export function problemLine(ticket: TicketSummary, now: number): string {
-  let words = PROBLEM_WORDS[ticket.state];
-  if (ticket.state === "assigned" || ticket.state === "fixing") words += ` ${ticket.owner || "an agent"}`;
-  const age = daysSince(ticket.updated_at, now);
-  return `${words} · ${age === 0 ? "today" : days(age)}`;
+export function problemLine(ticket: TicketSummary): string {
+  const words = PROBLEM_WORDS[ticket.state];
+  return ticket.state === "assigned" || ticket.state === "fixing" ? `${words} ${ticket.owner || "an agent"}` : words;
 }

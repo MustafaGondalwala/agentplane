@@ -752,6 +752,7 @@ function mapTicket(row: Record<string, unknown>): TicketSummary | null {
     state: oneOf<TicketState>(row.state, TICKET_STATES, "reported"),
     qa_agent: str(row.qa_agent),
     updated_at: str(row.updated_at),
+    created_at: str(row.created_at),
     module: moduleName.length > 0 ? moduleName : null,
     short_id: shortId.length > 0 ? shortId : null,
     eta_at: str(row.eta_at) || null,

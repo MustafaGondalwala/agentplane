@@ -1,5 +1,6 @@
 import axe from "axe-core";
 import { render } from "preact";
+import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
@@ -87,6 +88,59 @@ describe("ProjectRoute when daemon is down", () => {
     );
     expect(retries.length).toBe(1);
   });
+});
+
+describe("ProjectRoute when the daemon stops after the page was read", () => {
+  const answers = (path: string): unknown => {
+    if (path.includes("/concerns")) return { concerns: [] };
+    if (path.includes("/tickets")) return { tickets: [] };
+    if (path.includes("/tasks")) return { tasks: [] };
+    if (path.endsWith("/v1/projects/demo")) return { id: "demo", name: "Demo" };
+    if (path.includes("/v1/health")) return { state: "ok" };
+    return { projects: [{ id: "demo", name: "Demo" }] };
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  for (const [tab, address, loaded] of [
+    ["Tasks board", "/p/demo/tasks", "No tasks yet"],
+    ["Problems tab", "/p/demo/tickets", "No problem is open."],
+  ] as const) {
+    it(`shows one card and one Retry on the ${tab}`, async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (path: string) => new Response(JSON.stringify(answers(String(path))))),
+      );
+      window.history.pushState({}, "", address);
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      render(<App />, container);
+      // Effects and answers both wait on the clock.
+      for (let step = 0; step < 5; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+      }
+      expect(container.querySelector("main")?.textContent).toContain(loaded);
+      expect(container.querySelector(".shell-project-name")?.textContent).toBe("Demo");
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+      );
+      for (let step = 0; step < 5; step += 1) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(step === 0 ? 15_000 : 100);
+        });
+      }
+
+      expect(container.querySelectorAll('[role="alert"]').length).toBe(1);
+      const retries = [...container.querySelectorAll("button")].filter((btn) => btn.textContent?.trim() === "Retry");
+      expect(retries.length).toBe(1);
+      render(null, container);
+    });
+  }
 });
 
 describe("ProjectRoute when signed out", () => {

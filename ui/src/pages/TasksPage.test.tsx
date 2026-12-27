@@ -96,8 +96,8 @@ describe("Tasks page", () => {
 
   it("lists open problems first and folds the closed ones", () => {
     const text = mount("problems").textContent ?? "";
-    expect(text).toContain("1 problem is open.");
-    expect(text).toContain("T-3 · major");
+    expect(text).toContain("1 problem is open; it has no owner yet. It was filed today.");
+    expect(text).toContain("T-3Major");
     expect(text.indexOf("Open one")).toBeLessThan(text.indexOf("Closed one"));
     expect(text).not.toContain("tkt_");
   });
@@ -127,5 +127,97 @@ describe("Tasks page", () => {
       "Old finished tasks are left out. Open tasks are all here.",
     );
     expect(mount("board").textContent).not.toContain("Old finished tasks are left out.");
+  });
+});
+
+
+describe("the Problems tab", () => {
+  const ticket = (id: number, more: Record<string, unknown>) => ({
+    ticket_id: `tkt_${id}`,
+    short_id: `T-${id}`,
+    title: `Problem ${id}`,
+    state: "reported",
+    severity: "minor",
+    updated_at: "2026-12-25T11:00:00Z",
+    ...more,
+  });
+  const problems = (...rows: Array<Record<string, unknown>>) =>
+    mount("problems", ready(CARDS), ready(normalizeTickets({ tickets: rows })));
+  const first = (view: HTMLElement) => ({
+    sentence: view.querySelector(".page-sentence")?.textContent,
+    hint: view.querySelector(".page-hint")?.textContent,
+    edge: view.querySelector(".page-intro")?.className,
+  });
+
+  it("says that none is open, with no line under it and no amber edge", () => {
+    expect(first(problems(ticket(1, { state: "closed" })))).toEqual({
+      sentence: "No problem is open.",
+      hint: undefined,
+      edge: "page-intro page-intro--calm",
+    });
+  });
+
+  it("says that a single one has no owner and names no major one", () => {
+    expect(first(problems(ticket(1, { created_at: "2026-12-22T12:00:00Z" })))).toEqual({
+      sentence: "1 problem is open; it has no owner yet. It is 3 days old.",
+      hint: "To fix one, tell the master in its chat.",
+      edge: "page-intro page-intro--wait",
+    });
+  });
+
+  it("counts the ones without an owner and names the major one that waited longest", () => {
+    const view = problems(
+      ticket(1, { severity: "major", title: "The list stops at 50 rows.", created_at: "2026-12-14T12:00:00Z" }),
+      ticket(2, { severity: "major", owner: "dev-1", state: "fixing", created_at: "2026-12-24T12:00:00Z" }),
+      ticket(3, { created_at: "2026-12-21T12:00:00Z" }),
+    );
+    expect(first(view).sentence).toBe("3 problems are open; 2 have no owner yet. The oldest is 11 days old.");
+    expect(first(view).hint).toBe(
+      "2 are major, among them: The list stops at 50 rows. To fix one, tell the master in its chat.",
+    );
+  });
+
+  it("puts a blocker first, and says when each has an owner or none has", () => {
+    const owned = problems(
+      ticket(1, { severity: "major", owner: "dev-1" }),
+      ticket(2, { severity: "blocker", owner: "dev-2", title: "Nothing loads" }),
+    );
+    expect(first(owned).sentence).toBe("2 problems are open; each has an owner. The oldest was filed today.");
+    expect(first(owned).hint).toContain("One is a blocker: Nothing loads. ");
+    expect(first(problems(ticket(1, {}), ticket(2, {}))).sentence).toContain("open; none has an owner yet.");
+  });
+
+  it("gives each row a severity pill and the age since filing at the right", () => {
+    const view = problems(
+      ticket(1, { severity: "major", created_at: "2026-12-21T12:00:00Z" }),
+      ticket(2, { updated_at: "2026-12-23T12:00:00Z" }),
+    );
+    const rows = [...view.querySelectorAll(".plain-row")].map((row) => ({
+      pill: row.querySelector(".pill")?.textContent,
+      tone: row.querySelector(".pill")?.className,
+      words: row.querySelector("div p:last-child")?.textContent,
+      age: row.querySelector(":scope > .plain-row-age")?.textContent,
+    }));
+    // Newest filed first; with no filing date the last change counts.
+    expect(rows).toEqual([
+      { pill: "Minor", tone: "pill pill--neutral", words: "Reported, not looked at", age: "2 days" },
+      { pill: "Major", tone: "pill pill--danger", words: "Reported, not looked at", age: "4 days" },
+    ]);
+  });
+
+  it("shows one error with one Retry that reads the problems and the concerns again", () => {
+    let again = 0;
+    const retry = () => {
+      again += 1;
+    };
+    const lost = <T,>(data: T): Read<T> => ({ phase: "error", data, error: "no answer", asOf: null, retry });
+    const raised: Concern[] = [{ concern_id: "cnc_1", raised_by: "qa-9", status: "open", created_at: "" }];
+    const view = mount("problems", ready(CARDS), lost(TICKETS), lost(raised));
+    expect(view.querySelectorAll('[role="alert"]').length).toBe(1);
+    // What was read before stays.
+    expect(view.textContent).toContain("Open one");
+    expect(view.textContent).toContain("Concerns (1)");
+    void act(() => [...view.querySelectorAll("button")].find((b) => b.textContent === "Retry")?.click());
+    expect(again).toBe(2);
   });
 });
