@@ -534,6 +534,9 @@ def _risk_sentence(row: Mapping[str, Any]) -> str:
     if unpushed:
         n = int(unpushed)
         bits.append(f"{n} change{'s' if n != 1 else ''} only on this machine")
+    stashed = int(row.get("stashed_count") or 0)
+    if stashed:
+        bits.append(f"{stashed} set-aside change{'s' if stashed != 1 else ''} (git stash)")
     how = ", ".join(bits) if bits else "unfinished work"
     return f"{agent} left {how}. You: save that work, or name who should"
 

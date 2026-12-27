@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -464,3 +465,179 @@ def test_one_unreadable_folder_does_not_hide_the_others(tmp_path: Path) -> None:
         works["dev"].chmod(0o755)
     assert "ann" in found and found["ann"]["unknown"] is None
     assert "dev" in found and found["dev"]["unknown"]
+
+
+_NEEDS_MODES = pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0, reason="needs a folder mode"
+)
+
+
+@_NEEDS_MODES
+def test_a_closed_folder_with_a_new_file_is_unknown_and_never_clean(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    notes = work / "notes"
+    notes.mkdir()
+    (notes / "idea.txt").write_text("n\n", encoding="utf-8")
+    notes.chmod(0)
+    try:
+        facts = git_coordination.read_folder(work)
+        listed = (scope.new_files(work), scope.uncommitted(work))
+    finally:
+        notes.chmod(0o755)
+
+    assert facts is not None and facts["unknown"] == "git could not list everything"
+    assert listed == (None, None)
+
+
+@_NEEDS_MODES
+@pytest.mark.parametrize("mode", [0o000, 0o600], ids=["closed", "listed but not entered"])
+def test_a_changed_file_in_a_closed_folder_is_unknown(tmp_path: Path, mode: int) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    notes = work / "notes"
+    notes.mkdir()
+    (notes / "idea.txt").write_text("n\n", encoding="utf-8")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-qm", "notes")
+    (notes / "idea.txt").write_text("a longer second text\n", encoding="utf-8")
+    notes.chmod(mode)
+    try:
+        facts = git_coordination.read_folder(work)
+        listed = scope.uncommitted(work, untracked=False)
+    finally:
+        notes.chmod(0o755)
+
+    assert facts is not None and facts["unknown"] == "git could not list everything"
+    assert listed is None
+
+
+@_NEEDS_MODES
+def test_a_closed_folder_of_the_plane_or_an_ignored_one_stays_clean(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    (project.root / ".gitignore").write_text(".agentplane/\ncache/\n", encoding="utf-8")
+    _git(project.root, "commit", "-qam", "do not ignore the worktrees")
+    closed = (project.worktree("dev", "feat/x"), project.root / "cache")
+    closed[1].mkdir()
+    for folder in closed:
+        folder.chmod(0)
+    try:
+        facts = git_coordination.read_folder(project.root)
+    finally:
+        for folder in closed:
+            folder.chmod(0o755)
+
+    assert facts is not None and facts["unknown"] is None
+    assert facts["changed"] == [] and facts["new"] == []
+
+
+@_NEEDS_MODES
+def test_an_ignore_file_that_cannot_be_read_hides_no_work_and_is_no_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    home = tmp_path / "home"
+    rules = home / ".config" / "git" / "ignore"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("*.log\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    rules.chmod(0)
+    try:
+        facts = git_coordination.read_folder(work)
+    finally:
+        rules.chmod(0o644)
+
+    assert facts is not None and facts["unknown"] is None
+    assert facts["changed"] == [] and facts["new"] == []
+
+
+def _stash(folder: Path, message: str = "SECRET-MESSAGE") -> None:
+    (folder / ".gitignore").write_text(f"{message}\n", encoding="utf-8")
+    _git(folder, "stash", "push", "-q", "-m", message)
+
+
+def test_only_a_stash_of_the_branch_of_the_folder_is_named(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    other = project.worktree("qa", "feat/x-later")
+    _stash(other)
+    before = git_coordination.read_folder(work)
+    assert before is not None and before["stashed"] == [] and before["unknown"] is None
+
+    _stash(work)
+    (work / ".gitignore").write_text("a plain stash, with no message\n", encoding="utf-8")
+    _git(work, "stash", "push", "-q")
+    facts = git_coordination.read_folder(work)
+    theirs = git_coordination.read_folder(other)
+
+    assert facts is not None and theirs is not None
+    assert len(facts["stashed"]) == 2 and len(theirs["stashed"]) == 1
+    assert not set(facts["stashed"]) & set(theirs["stashed"])
+    assert facts["changed"] == [] and "SECRET" not in json.dumps(facts)
+    assert f"set aside with git stash: 2 ({', '.join(facts['stashed'])})" in render_git(
+        [{**facts, "agents": ["dev"]}]
+    )
+
+
+def test_a_detached_folder_names_only_a_stash_made_on_its_commit(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    _git(work, "checkout", "-q", "--detach")
+    _stash(work)
+    here = git_coordination.read_folder(work)
+
+    _git(work, "commit", "-q", "--allow-empty", "-m", "moved on")
+    moved = git_coordination.read_folder(work)
+
+    assert here is not None and len(here["stashed"]) == 1
+    assert moved is not None and moved["stashed"] == []
+
+
+def test_a_stash_list_that_cannot_be_read_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(tmp_path)
+    _stash(project.root)
+    real = scope._git
+
+    def no_log(root: Path, *args: str, **kwargs: Any) -> str | None:
+        if args[0] == "log":
+            raise ValueError("git failed")
+        return real(root, *args, **kwargs)
+
+    monkeypatch.setattr(scope, "_git", no_log)
+    facts = git_coordination.read_folder(project.root)
+
+    assert facts is not None and facts["unknown"] == "git could not list everything"
+    assert facts["stashed"] == []
+
+
+def test_a_stash_alone_is_told_to_the_master_and_stays_at_risk(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    _stash(work)
+
+    git_coordination.look(
+        project.state, "dev", moment="at hand-in", task_id=project.task(), clock=_clock()
+    )
+
+    (told,) = _told(project)
+    assert f"1 stash(es) {told['stashed'][0]}" in told["summary"]
+    assert "Next: dev takes the stash back, commits it" in told["summary"]
+    assert told["stashed_count"] == 1 and "SECRET" not in json.dumps(told)
+    (row,) = _unsaved(project)
+    assert row["stashed_count"] == 1 and row["changed_count"] == 0
+
+
+def test_without_a_stash_the_mark_of_a_warning_is_what_it_was(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = _left_work(project)
+    facts = git_coordination.read_folder(work)
+    assert facts is not None
+    old = [facts["folder"], facts["commit"], [], ["left.txt"], 0, None]
+
+    (told,) = _told(project)
+
+    assert told["fingerprint"] == hashlib.sha256(json.dumps(old).encode()).hexdigest()

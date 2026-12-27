@@ -52,6 +52,7 @@ def read_folder(folder: Path, *, clock: Clock = utc_now) -> dict[str, Any] | Non
         "changed": [],
         "new": [],
         "unpushed": None,
+        "stashed": [],
         "unknown": None,
         "read_at": clock().isoformat(),
     }
@@ -64,12 +65,14 @@ def read_folder(folder: Path, *, clock: Clock = utc_now) -> dict[str, Any] | Non
     new = scope.new_files(folder)
     remote = scope.has_remote(folder)
     facts["unpushed"] = scope.unpushed(folder, "HEAD") if remote else None
-    if changed is None or new is None or (remote and facts["unpushed"] is None):
+    stashed = scope.stashes(folder, branch, commit)
+    if None in (changed, new, stashed) or (remote and facts["unpushed"] is None):
         facts["unknown"] = "git could not list everything"
     elif (folder / ".gitmodules").is_file():
         facts["unknown"] = "changes inside submodules are not read"
     facts["changed"] = sorted(p for p in changed or [] if not p.startswith(_OWN_STATE))
     facts["new"] = new or []
+    facts["stashed"] = stashed or []
     return facts
 
 
@@ -119,9 +122,12 @@ def _look(
     if facts is None:
         return
     changed, new, unpushed = facts["changed"], facts["new"], facts["unpushed"] or 0
-    if not (changed or new or unpushed or facts["unknown"]):
+    stashed = facts["stashed"]
+    if not (changed or new or unpushed or stashed or facts["unknown"]):
         return
     seen = [facts["folder"], facts["commit"], changed, new, unpushed, facts["unknown"]]
+    # Added only when there is one, so what was told before is not told again.
+    seen += [stashed] if stashed else []
     fingerprint = hashlib.sha256(json.dumps(seen).encode()).hexdigest()
     shared = Path(facts["folder"]).resolve() == repo_root.resolve()
     remote = facts["unpushed"] is not None
@@ -134,6 +140,9 @@ def _look(
             else "no remote, so commits are not counted"
         )
         risk = f"{len(changed)} changed, {len(new)} new file(s), {commits}"
+        risk += f", {len(stashed)} stash(es) {' '.join(stashed[:5])}" if stashed else ""
+    save = f"commits{' and pushes' if remote else ''}"
+    save = f"takes the stash back, {save}" if stashed else save
     task_id = task_id or (open_tasks[0] if len(open_tasks) == 1 else None)
     with write_connection(state_dir) as conn:
         told = events_repo.latest_payload(conn, kind=_KIND, from_agent=agent_id)
@@ -148,7 +157,7 @@ def _look(
             summary=(
                 f"Work of {agent_id} at risk {moment}: {risk}, in "
                 f"{'the shared project folder' if shared else facts['folder']}. "
-                f"Next: {agent_id} commits{' and pushes' if remote else ''} it, "
+                f"Next: {agent_id} {save} it, "
                 "or you name who saves it"
             ),
             now=clock().isoformat(),
@@ -157,6 +166,8 @@ def _look(
                 **facts,
                 "changed": changed[:_NAMES],
                 "new": new[:_NAMES],
+                "stashed": stashed[:_NAMES],
+                "stashed_count": len(stashed),
                 "changed_count": len(changed),
                 "new_count": len(new),
                 "fingerprint": fingerprint,
@@ -307,6 +318,7 @@ def _read_candidates(
                 "changed_count": int(facts.get("changed_count") or len(facts.get("changed") or [])),
                 "new_count": int(facts.get("new_count") or len(facts.get("new") or [])),
                 "unpushed": facts.get("unpushed"),
+                "stashed_count": len(facts.get("stashed") or []),
                 "unknown": facts.get("unknown"),
                 "read_at": str(facts.get("read_at") or now.isoformat()),
                 "reported_at": reported_at,
@@ -325,6 +337,7 @@ def _read_one(folder: Path, *, clock: Clock) -> dict[str, Any] | None:
             "changed": [],
             "new": [],
             "unpushed": None,
+            "stashed": [],
             "unknown": "this folder could not be read",
             "read_at": clock().isoformat(),
         }
@@ -393,4 +406,4 @@ def _still_at_risk(facts: dict[str, Any] | None) -> bool:
     if facts.get("unknown"):
         return True
     unpushed = facts.get("unpushed") or 0
-    return bool(facts.get("changed") or facts.get("new") or unpushed)
+    return bool(facts.get("changed") or facts.get("new") or facts.get("stashed") or unpushed)
