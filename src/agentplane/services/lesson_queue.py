@@ -41,10 +41,14 @@ class LessonQueue:
 
     def waiting(self) -> list[dict[str, Any]]:
         """Proposals nobody decided, then kept lessons that need a new check."""
-        rows = [self._shown(lesson_id(raw), raw, "proposed") for raw in self._candidates().values()]
+        extra = self._store.protected_paths()
+        rows = [
+            self._shown(lesson_id(raw), raw, "proposed", extra)
+            for raw in self._candidates().values()
+        ]
         statuses = self._store.statuses()
         rows += [
-            self._shown(key, raw, "needs_review")
+            self._shown(key, raw, "needs_review", extra)
             for key, raw in self._entries().items()
             if statuses.get(key) == "needs_review"
         ]
@@ -229,7 +233,8 @@ class LessonQueue:
                 paths=[*evidence_paths(raw.get("evidence")), *evidence_paths(list(extra))],
                 scopes=list(raw.get("scopes") or []),
                 kept_by_human=human_kept(self._store.lines(self._store.actions_path), target),
-                task_id=str(raw.get("ref_id", "")),
+                # A kept entry names no task; follow it back to its first lesson.
+                task_id=str(raw.get("ref_id") or self._store.first_ref(target)),
             )
         if refusal:
             raise PermissionError(refusal)
@@ -256,7 +261,9 @@ class LessonQueue:
             if raw.get("type") != "status"
         }
 
-    def _shown(self, key: str, raw: Mapping[str, Any], status: str) -> dict[str, Any]:
+    def _shown(
+        self, key: str, raw: Mapping[str, Any], status: str, extra: Sequence[str]
+    ) -> dict[str, Any]:
         paths = evidence_paths(raw.get("evidence"))
         return {
             "id": key,
@@ -265,7 +272,7 @@ class LessonQueue:
             "summary": raw.get("summary", ""),
             "author": raw.get("author", ""),
             "evidence": paths,
-            "touches_rules": touches_rules(paths, list(raw.get("scopes") or [])),
+            "touches_rules": touches_rules(paths, list(raw.get("scopes") or []), extra),
         }
 
     @contextlib.contextmanager

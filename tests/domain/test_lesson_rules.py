@@ -54,3 +54,56 @@ def test_protected_evidence_touches_the_rules(path: str) -> None:
 def test_ordinary_code_does_not_and_a_protected_scope_does() -> None:
     assert not touches_rules(["src/app.py", "docs/guide/knowledge.md"], ["interfaces"])
     assert touches_rules(["src/app.py"], ["storage"])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # What the lesson list named before and ``domain/protected.py`` now answers.
+        "claude.md",
+        "x/.gitlab-ci.yml",
+        "Jenkinsfile",
+        ".env.local",
+        ".envs/production",
+        "keys/server.key",
+        "home/id_rsa",
+        "db/schema.prisma",
+        "db/seed.sql",
+        # Still only the lesson list: a name it protects that work size does not.
+        ".github",
+        ".circleci",
+        "skills/x/SKILL.md",
+        "src/.claude",
+        ".cursor/settings.json",
+        ".agentplane/knowledge/entries.jsonl",
+        "config/client_secret.json",
+        "app/credential_store.py",
+        "app/token.py",
+        "tests/test_auth.py",
+        "tests/migration_test.py",
+        "app/storage",
+        "gateway.py",
+        # New here because work size already protects it.
+        "pyproject.toml",
+        "web/uv.lock",
+        "Dockerfile",
+        "infra/terraform/main.py",
+        ".gitignore",
+        "app/permissions.py",
+        ".\\certs\\server.pem",
+    ],
+)
+def test_one_list_says_which_files_are_protected(path: str) -> None:
+    assert touches_rules([path], [])
+
+
+def test_the_projects_own_list_counts_for_a_file_and_a_folder() -> None:
+    assert not touches_rules(["src/billing/total.py", "src/app.py"], [])
+    assert touches_rules(["src/billing/total.py"], [], ("src/billing",))
+    assert touches_rules(["src/app.py"], [], ("src/*.py",))
+    assert not touches_rules(["src/app.py"], [], ("src/billing",))
+
+
+@pytest.mark.parametrize("path", ["", "src/environment.py", "docs/identity.md"])
+def test_a_near_miss_is_not_protected(path: str) -> None:
+    assert not touches_rules([path], [])

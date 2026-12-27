@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from agentplane.domain.knowledge import KnowledgeError, parse_lesson
+from agentplane.domain.protected import protected_reason
 
 __all__ = [
     "MAX_WORDS",
@@ -34,30 +35,21 @@ RULES: Final[dict[str, tuple[str, ...]]] = {
 # A second sentence starts with a capital after ".", "!" or "?"; "e.g. this" does not.
 _SECOND_SENTENCE = re.compile(r"[.!?]\s+[A-Z]")
 
-# Matched against every folder and file name of a path, in lower case.
-_PROTECTED_NAMES: Final[tuple[str, ...]] = (
-    "agents.md",
-    "claude.md",
+# What a lesson adds to ``domain/protected.py``: matched against every folder and file name of
+# a path, in lower case. A lesson is stricter than work size, so tests count here too.
+_LESSON_ONLY_NAMES: Final[tuple[str, ...]] = (
     "skill.md",
     ".claude",
     ".cursor",
     ".agentplane",
     ".github",
-    ".gitlab-ci.yml",
     ".circleci",
-    "jenkinsfile",
-    ".env*",
-    "*.pem",
-    "*.key",
-    "id_*",
     "*secret*",
     "*credential*",
     "*token*",
     "*auth*",
     "storage",
     "*migration*",
-    "schema.*",
-    "*.sql",
     "standards",
     "roles.*",
     "workflow.py",
@@ -97,13 +89,23 @@ def check_form(title: str, summary: str) -> tuple[str, str]:
     return parsed
 
 
-def touches_rules(paths: Sequence[str], scopes: Sequence[str]) -> bool:
-    """Whether a lesson with this evidence and scope is only the human's to decide."""
+def touches_rules(paths: Sequence[str], scopes: Sequence[str], extra: Sequence[str] = ()) -> bool:
+    """Whether a lesson with this evidence and scope is only the human's to decide.
+
+    ``extra`` is the project's own protected list.
+    """
     if any(scope.strip().lower() in _PROTECTED_SCOPES for scope in scopes):
         return True
-    return any(
-        fnmatch.fnmatchcase(part, pattern)
-        for path in paths
-        for part in path.lower().split("/")
-        for pattern in _PROTECTED_NAMES
-    )
+    return any(_protected_path(path, extra) for path in paths)
+
+
+def _protected_path(path: str, extra: Sequence[str]) -> bool:
+    parts = path.replace("\\", "/").split("/")
+    if any(
+        fnmatch.fnmatchcase(part.lower(), pattern)
+        for part in parts
+        for pattern in _LESSON_ONLY_NAMES
+    ):
+        return True
+    # A folder above the file counts as well, so everything inside ``.envs/`` is protected.
+    return any(protected_reason("/".join(parts[:end]), extra) for end in range(1, len(parts) + 1))

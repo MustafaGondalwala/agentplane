@@ -36,12 +36,13 @@ def lesson_page(
     }
     named.update(entries)
     statuses = store.statuses()
+    protected = store.protected_paths()
 
     def yours(key: str, raw: Mapping[str, Any], paths: list[str]) -> bool:
         return (
             raw.get("author") == HUMAN
             or human_kept(actions, key)
-            or touches_rules(paths, list(raw.get("scopes") or []))
+            or touches_rules(paths, list(raw.get("scopes") or []), protected)
         )
 
     waiting = [

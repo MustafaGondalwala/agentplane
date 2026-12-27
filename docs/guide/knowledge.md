@@ -42,9 +42,11 @@ wording of the kept lesson and the evidence of both.
 Who may decide:
 
 - A master, the knowledge agent or you. Nobody decides a lesson they wrote.
-- A lesson a master wrote may also be decided by the tester of its task.
-- Only you, at a terminal without `--as`: a lesson that touches the rules (`AGENTS.md` and other agent files,
-  `.agentplane` settings, CI, secrets, stored data, roles, gates, sign-in), and a lesson you wrote or kept.
+- A lesson a master wrote may also be decided by the tester of its task: keep, merge, drop, retire and undo.
+- Only you, at a terminal without `--as`: a lesson you wrote or kept, and a lesson that touches the rules. That
+  is one that cites a file [work size](tasks-and-gates.md) counts as protected, your own `protected.paths` list
+  included; or `skill.md`, `.claude`, `.cursor`, `.agentplane`, `standards`, stored data, roles, gates, sign-in,
+  secrets or tokens, tests of these too.
 
 Every action is recorded in `.agentplane/knowledge/lesson-actions.jsonl` with who, when, the rule and the
 reason. Nothing is rewritten.

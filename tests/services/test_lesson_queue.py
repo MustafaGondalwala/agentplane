@@ -12,7 +12,7 @@ from agentplane.domain.knowledge import KnowledgeError, evidence_line_hash
 from agentplane.services.knowledge import KnowledgeStore, read_bank
 from agentplane.services.lesson_queue import LessonQueue
 from agentplane.storage.db import write_connection
-from agentplane.storage.repositories import agents, settings
+from agentplane.storage.repositories import agents, settings, workflow
 
 NOW = "2026-12-24T08:00:00+00:00"
 CODE = "import os\n\ndef a():\n    return 1\n"
@@ -262,3 +262,93 @@ def test_with_the_switch_off_the_master_is_refused_and_the_human_is_not(tmp_path
 
     LessonQueue(store, repo, at_terminal=True).keep(lesson, by="human", rule="useful", reason=WHY)
     assert LessonQueue(store, repo).waiting() == []
+
+
+def _masters_task(tmp_path: Path) -> tuple[Path, KnowledgeStore]:
+    """``task_1`` is tested by t2, while the ``qa_agent`` setting names ``tester``."""
+    repo, store = _project(tmp_path)
+    with write_connection(store.state_dir) as conn:
+        agents.upsert_agent(
+            conn,
+            agent_id="t2",
+            role="qa",
+            tier="worker",
+            parent_agent=None,
+            runtime="cli",
+            session_ref=None,
+            status="idle",
+            owned_paths=[],
+            metadata={},
+            now=NOW,
+        )
+        workflow.insert_task(
+            conn,
+            task_id="task_1",
+            goal_id=None,
+            title="t",
+            description="d",
+            role="coding",
+            module=None,
+            priority=2,
+            owned_paths_json="[]",
+            artifacts_dir=str(repo),
+            created_by="boss",
+            now=NOW,
+        )
+        conn.execute("UPDATE tasks SET qa_agent = 't2' WHERE task_id = 'task_1'")
+    return repo, store
+
+
+def test_the_tasks_tester_keeps_merges_retires_and_undoes(tmp_path: Path) -> None:
+    repo, store = _masters_task(tmp_path)
+    queue = LessonQueue(store, repo)
+    first = _propose(store, author="boss")
+    second = _propose(store, author="boss", title="WHEN a runs DO expect one")
+    said = {"reason": WHY}
+    [entry] = queue.keep(first, by="t2", rule="useful", **said)["made"]
+
+    for other in ("tester", "w1"):
+        with pytest.raises(PermissionError):
+            queue.merge(second, into=entry, by=other, rule="duplicate", **said)
+    [joined] = queue.merge(second, into=entry, by="t2", rule="duplicate", **said)["made"]
+
+    with pytest.raises(PermissionError):
+        queue.retire(joined, by="tester", rule="outdated", **said)
+    retired = queue.retire(joined, by="t2", rule="outdated", **said)
+    assert store.active() == []
+
+    with pytest.raises(PermissionError):
+        queue.undo(retired["id"], by="tester", **said)
+    queue.undo(retired["id"], by="t2", **said)
+    assert [row["record_id"] for row in store.active()] == [joined]
+
+
+def test_the_tasks_tester_may_take_back_what_another_retired(tmp_path: Path) -> None:
+    repo, store = _masters_task(tmp_path)
+    queue = LessonQueue(store, repo)
+    [entry] = queue.keep(_propose(store, author="boss"), by="t2", rule="useful", reason=WHY)["made"]
+    retired = queue.retire(entry, by="chief", rule="outdated", reason=WHY)
+
+    queue.undo(retired["id"], by="t2", reason=WHY)
+
+    assert [row["record_id"] for row in store.active()] == [entry]
+
+
+@pytest.mark.parametrize(
+    ("listed", "path"),
+    [("app.py", "app.py"), ("", "pyproject.toml")],
+)
+def test_a_file_work_size_protects_is_the_humans_to_keep(
+    tmp_path: Path, listed: str, path: str
+) -> None:
+    repo, store = _project(tmp_path)
+    (repo / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    with write_connection(store.state_dir) as conn:
+        settings.set_setting(conn, "protected.paths", listed, now=NOW)
+    lesson = _propose(store, evidence=[{"path": path}])
+    queue = LessonQueue(store, repo)
+
+    assert queue.waiting()[0]["touches_rules"]
+    with pytest.raises(PermissionError, match="only the human"):
+        queue.keep(lesson, by="boss", rule="useful", reason=WHY)
+    assert store.active() == []
