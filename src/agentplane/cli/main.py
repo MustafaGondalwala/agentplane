@@ -95,6 +95,7 @@ from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.attachments import MAX_BYTES as MAX_ATTACH_BYTES
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError, ScanResult
+from agentplane.domain.talk import HUMAN
 from agentplane.embeddings import get_provider, query_provider
 from agentplane.embeddings.host import (
     LOCK_NAME,
@@ -1528,7 +1529,7 @@ def _run_command(
 
     if cmd == "doctor":
         try:
-            report = _doctor_report(resolved, config_path=cfg)
+            report = _doctor_report(resolved, config_path=cfg, clock=clock)
         except NewerDatabaseError as err:
             # Another check read the database first: still say ahead, not behind.
             report = {
@@ -2135,7 +2136,9 @@ def _command_in_groups(groups: list[Any], command: str) -> bool:
     return False
 
 
-def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
+def _doctor_report(
+    resolved: ResolvedProject, *, config_path: Path | None, clock: Clock
+) -> dict[str, Any]:
     """Check daemon, port, token, client files, hooks, autostart, listeners, and schema.
 
     When this project's board cannot be read, the checks that open its files are left out.
@@ -2151,7 +2154,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
     checks += [_doctor_autostart(config_path), _doctor_dashboard(config_path)]
     if opens:
         checks += [
-            _doctor_listeners(resolved),
+            _doctor_listeners(resolved, clock=clock),
             _doctor_schema(resolved, config_path),
             _doctor_roles(resolved),
         ]
@@ -2360,22 +2363,40 @@ def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
     )
 
 
-def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
+def _doctor_listeners(resolved: ResolvedProject, *, clock: Clock) -> dict[str, Any]:
+    """Agents that should have a listener and do not. Old and finished ones are counted only."""
     if not database_file(resolved.state_dir).exists():
         return _check("listeners", True, "no project database", None)
+    health = FileListenerHealth(resolved.state_dir)
     with read_connection(resolved.state_dir, allow_older=True) as conn:
         agents = agents_repo.list_agents(conn)
-    health = FileListenerHealth(resolved.state_dir)
-    down = [
+        try:
+            gone = roster.old_agents(conn, now=clock(), listener_health=health)
+            gone |= agents_repo.finished_ids(conn)
+        except sqlite3.Error as exc:
+            log.debug("doctor counts every agent, this database cannot say which are old: %s", exc)
+            gone = set()
+    silent = [
         str(agent["agent_id"])
         for agent in agents
-        if health.state(str(agent["agent_id"]))["health"] != "up"
+        if str(agent["agent_id"]) != HUMAN
+        and agent.get("tier") != "human"
+        and health.state(str(agent["agent_id"]))["health"] != "up"
     ]
+    down = [agent_id for agent_id in silent if agent_id not in gone]
+    left_out = len(silent) - len(down)
+    note = ""
+    if left_out:
+        word = "agent" if left_out == 1 else "agents"
+        note = f" ({left_out} old or finished {word} left out)"
     if not down:
-        detail = "no registered agents" if not agents else "listeners are up"
-        return _check("listeners", True, detail, None)
+        fine = "no registered agents" if not agents else "listeners are up"
+        if left_out == len(agents) > 0:
+            fine = "no agent needs a listener"
+        return _check("listeners", True, fine + note, None)
     nxt = f"{_NEXT_LISTEN} {down[0]}"
-    return _check("listeners", False, f"listeners down: {', '.join(down)}. next: {nxt}", nxt)
+    detail = f"listeners down: {', '.join(down)}{note}. next: {nxt}"
+    return _check("listeners", False, detail, nxt)
 
 
 def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:

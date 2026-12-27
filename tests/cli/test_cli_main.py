@@ -9,11 +9,12 @@ import re
 import shlex
 import shutil
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -2722,3 +2723,84 @@ def test_a_long_index_run_says_how_far_it_is(
 
     said = capsys.readouterr().err.splitlines()
     assert said[-2:] == ["indexed 16 of 20 passages...", "indexed 20 of 20 passages..."]
+
+
+def test_doctor_counts_old_and_finished_agents_without_calling_them_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    for name in ("long-gone", "old-with-work", "finished-one", "recent"):
+        _run_json(
+            ["--config", str(cfg), "agent", "register", "--id", name, "--tier", "worker"],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+    eight_days = (START - timedelta(days=8)).isoformat()
+    state = repo / ".agentplane"
+    with write_connection(state) as conn:
+        conn.execute(
+            "UPDATE agents SET last_seen = ? WHERE agent_id IN ('long-gone', 'old-with-work')",
+            (eight_days,),
+        )
+        conn.execute("UPDATE agents SET status = 'finished' WHERE agent_id = 'finished-one'")
+    engine = WorkflowEngine(state)
+    task = engine.create_task("Held", "Held", for_you=FOR_YOU)
+    engine.assign_task(task["task_id"], "old-with-work", assigned_by="human")
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert not listeners["ok"]
+    assert listeners["detail"].startswith("listeners down: ")
+    assert "old-with-work" in listeners["detail"]
+    assert "recent" in listeners["detail"]
+    assert "long-gone" not in listeners["detail"]
+    assert "finished-one" not in listeners["detail"]
+    assert "(2 old or finished agents left out)" in listeners["detail"]
+
+
+def test_doctor_passes_a_board_that_only_has_old_agents(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "long-gone", "--tier", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    with write_connection(repo / ".agentplane") as conn:
+        conn.execute(
+            "UPDATE agents SET last_seen = ?",
+            ((START - timedelta(days=8)).isoformat(),),
+        )
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert listeners["ok"]
+    assert listeners["detail"] == "no agent needs a listener (1 old or finished agent left out)"
+
+
+def test_doctor_counts_every_agent_when_an_older_database_cannot_say_which_are_old(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "long-gone", "--tier", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    conn = sqlite3.connect(repo / ".agentplane" / "plane.db")
+    conn.execute("DROP TABLE presence")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert listeners["next"] == "agentplane listen --as long-gone"
+    assert "left out" not in listeners["detail"]
