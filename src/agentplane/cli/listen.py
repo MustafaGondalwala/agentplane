@@ -481,7 +481,7 @@ def _wait_as_hook(
                 break
             owner = delivery.owning_chat(conn, agent_id)
             found = wake_set(conn, agent_id, now=iso(clk()), seen_seq=seen_seq)
-            mark = delivery.named_up_to(conn, agent_id)
+            mark = delivery.named_up_to(conn, agent_id, chat=chat)
         # Asked first: the new owner's wait may have taken the pidfile already.
         if owner != chat:
             _give_way(state_dir, agent_id, chat, owner, clk)
@@ -532,7 +532,7 @@ def _wait_as_hook(
             # Saved first: a notice that cannot be recorded would wake the chat for ever.
             write_told(state_dir, agent_id, chat, Told(highest, counts))
             if new:
-                _share_mark(state_dir, agent_id, highest, clk)
+                _share_mark(state_dir, agent_id, chat, highest, clk)
             return _hook_notice(agent_id, new, [owed[key] for key in named])
         if deadline is not None and time.monotonic() >= deadline:
             break
@@ -540,11 +540,11 @@ def _wait_as_hook(
     return ""
 
 
-def _share_mark(state_dir: Path, agent_id: str, seq: int, clk: Clock) -> None:
+def _share_mark(state_dir: Path, agent_id: str, chat: str, seq: int, clk: Clock) -> None:
     """Tell the note after a tool call what the wait named."""
     try:
         with write_connection(state_dir) as conn:
-            delivery.mark_named(conn, agent_id, seq, now=iso(clk()))
+            delivery.mark_named(conn, agent_id, seq, chat=chat, now=iso(clk()))
     except sqlite3.Error as exc:
         # The notice is still sent: the worst is that the one after a tool call repeats it.
         log.debug("could not mark what %s was told: %s", agent_id, exc)

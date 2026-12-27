@@ -224,6 +224,30 @@ def test_a_second_chat_on_the_name_does_not_silence_the_one_that_waits(board: _B
     assert _tool_call(board, "chat-2") is None
 
 
+def _by_a_tool_call(board: _Board) -> None:
+    assert _tool_call(board)
+
+
+def _by_its_wait(board: _Board) -> None:
+    assert board.hook().code == 2
+
+
+@pytest.mark.parametrize("told", [_by_a_tool_call, _by_its_wait], ids=["tool call", "wait"])
+def test_a_chat_that_takes_over_a_name_hears_what_the_closed_one_was_told(
+    board: _Board, told: Callable[[_Board], None]
+) -> None:
+    board.assign()
+    told(board)
+    env = {"CLAUDE_CODE_SESSION_ID": "chat-2"}
+    board.run(ME, "agent", "register", "--id", ME, "--role", "coding", env=env)
+    board.time.sleeps = 0
+
+    ended = board.hook(session_id="chat-2")
+
+    assert ended.code == 2
+    assert "1 new (task.assigned from peer)" in ended.err
+
+
 def test_a_wait_whose_mark_cannot_be_written_still_wakes(
     board: _Board, monkeypatch: pytest.MonkeyPatch
 ) -> None:

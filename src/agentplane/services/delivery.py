@@ -1,11 +1,12 @@
 """Tell a working chat about a new message, after its next tool call.
 
 The note names the sender and the kind, never the text: what another agent wrote does
-not enter a chat unasked. Each message is mentioned once, and reading it stays
-``sync``'s job: the agent's read cursor does not move.
+not enter a chat unasked. Each message is mentioned to a chat once, and reading it
+stays ``sync``'s job: the agent's read cursor does not move.
 
-The mark of what was named is shared with the hook wait, so that a message one of them
-named is not announced again by the other.
+The mark of what was named is kept for each chat and shared with that chat's hook wait,
+so that a message one of them named is not announced again by the other. A chat that
+takes over a name has its own mark: what the closed chat was told does not silence it.
 """
 
 from __future__ import annotations
@@ -36,16 +37,16 @@ _PAGE = 200
 
 
 def _mark(agent: str, chat: str) -> str:
-    return f"hook:{agent}:{chat}" if chat else f"hook:{agent}"
+    return f"hook:{agent}:{chat}"
 
 
-def named_up_to(conn: sqlite3.Connection, agent: str, *, chat: str = "") -> int:
-    """The last event marked as named to ``agent``, or to its second chat ``chat``."""
+def named_up_to(conn: sqlite3.Connection, agent: str, *, chat: str) -> int:
+    """The last event marked as named to ``chat`` of ``agent``."""
     return events.get_cursor(conn, _mark(agent, chat))
 
 
-def mark_named(conn: sqlite3.Connection, agent: str, seq: int, *, now: str, chat: str = "") -> None:
-    """Keep that events up to ``seq`` were named. The mark never moves backwards."""
+def mark_named(conn: sqlite3.Connection, agent: str, seq: int, *, chat: str, now: str) -> None:
+    """Keep that events up to ``seq`` were named to ``chat``. The mark never moves back."""
     events.set_cursor(conn, _mark(agent, chat), seq, now=now)
 
 
@@ -110,20 +111,13 @@ def notice(state_dir: Path, session_id: str, *, clock: Clock | None = None) -> s
             agent = sessions.resolve_session(conn, session_id)
             if not agent:
                 return None
-            # A second chat on the name keeps its own mark: what it was told must not
-            # silence the chat that is woken for the name.
             chat = session_id.strip()
-            second = "" if owning_chat(conn, agent) == chat else chat
-            seen = max(
-                events.get_cursor(conn, agent),
-                named_up_to(conn, agent),
-                named_up_to(conn, agent, chat=second),
-            )
+            seen = max(events.get_cursor(conn, agent), named_up_to(conn, agent, chat=chat))
             new, last = _wake_events(conn, agent, seen)
         if last == seen:
             return None
         with write_connection(state_dir) as conn:
-            mark_named(conn, agent, last, now=iso((clock or utc_now)()), chat=second)
+            mark_named(conn, agent, last, chat=chat, now=iso((clock or utc_now)()))
     except (OSError, sqlite3.Error) as exc:
         _log.warning("hook could not look for new messages: %s", exc)
         return None
