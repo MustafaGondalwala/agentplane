@@ -6,6 +6,7 @@ from typing import Any
 
 from tests.api.test_server_rest import _request, daemon  # noqa: F401
 
+from agentplane.api.auth import session_cookie_name
 from agentplane.cli.project import knowledge_store
 
 BEARER = {"Authorization": "Bearer test-bearer"}
@@ -27,7 +28,7 @@ def test_only_the_dashboard_decides_and_switches(daemon: Any) -> None:  # noqa: 
     )
     session = auth.exchange_pair_code(auth.create_pair_code())
     human = {
-        "Cookie": f"ap_session={session.session_id}",
+        "Cookie": f"{session_cookie_name(srv.port)}={session.session_id}",
         "X-AgentPlane-CSRF": session.csrf_token,
     }
 

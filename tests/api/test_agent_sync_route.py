@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
+from agentplane.api.auth import AuthManager, session_cookie_name
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.main import main
@@ -155,7 +155,7 @@ def test_the_call_counts_as_the_activity_of_the_agent(plane: _Plane) -> None:
 def test_a_dashboard_call_is_not_the_activity_of_the_agent(plane: _Plane) -> None:
     session = plane.auth.exchange_pair_code(plane.auth.create_pair_code())
     headers = {
-        "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
+        "Cookie": f"{session_cookie_name(plane.server.port)}={session.session_id}",
         "X-AgentPlane-CSRF": session.csrf_token,
     }
 

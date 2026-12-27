@@ -8,26 +8,34 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 
 from agentplane.api.errors import ForbiddenError, UnauthorizedError
 from agentplane.services.clock import Clock, utc_now
 
 __all__ = [
     "PAIR_CODE_TTL",
-    "SESSION_COOKIE_NAME",
     "SESSION_IDLE_TTL",
     "SESSION_TTL",
     "AuthManager",
     "BrowserSession",
+    "session_cookie_name",
 ]
 
-SESSION_COOKIE_NAME = "ap_session"
 CSRF_HEADER_NAME = "X-AgentPlane-CSRF"
 PAIR_CODE_TTL = timedelta(minutes=10)
 SESSION_TTL = timedelta(hours=12)
 SESSION_IDLE_TTL = timedelta(hours=2)
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def session_cookie_name(port: int) -> str:
+    """The session cookie of the daemon on ``port``.
+
+    A browser shares the cookies of 127.0.0.1 over all ports, so one name for every daemon
+    would let a second dashboard replace the session of the first.
+    """
+    return f"ap_session_{port}"
 
 
 @dataclass
@@ -110,11 +118,11 @@ class AuthManager:
         if code:
             self._pair_codes[code] = self._clock() + PAIR_CODE_TTL
 
-    def session_cookie_header(self, session: BrowserSession) -> str:
+    def session_cookie_header(self, session: BrowserSession, *, port: int) -> str:
         """Build the ``Set-Cookie`` header value for ``session``."""
         max_age = int(SESSION_TTL.total_seconds())
         return (
-            f"{SESSION_COOKIE_NAME}={session.session_id}; "
+            f"{session_cookie_name(port)}={session.session_id}; "
             f"HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
         )
 
@@ -159,8 +167,11 @@ class AuthManager:
         raw_cookie = lowered.get("cookie") or ""
         if raw_cookie:
             cookie = SimpleCookie()
-            cookie.load(raw_cookie)
-            morsel = cookie.get(SESSION_COOKIE_NAME)
+            try:
+                cookie.load(raw_cookie)
+            except CookieError as exc:
+                raise UnauthorizedError("invalid Cookie header") from exc
+            morsel = cookie.get(session_cookie_name(port))
             if morsel is not None:
                 sid = morsel.value
                 now = self._clock()

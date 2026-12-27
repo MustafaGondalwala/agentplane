@@ -15,7 +15,7 @@ import pytest
 from tests.plan_parts import plain_parts, plain_risks
 from tests.task_text import FOR_YOU
 
-from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
+from agentplane.api.auth import AuthManager, session_cookie_name
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
@@ -54,7 +54,7 @@ def _register(
     """Register agents from a dashboard session: only the human may make a master."""
     session = auth.exchange_pair_code(auth.create_pair_code())
     headers = {
-        "Cookie": f"ap_session={session.session_id}",
+        "Cookie": f"{session_cookie_name(port)}={session.session_id}",
         "X-AgentPlane-CSRF": session.csrf_token,
     }
     for aid, tier in agents:
@@ -413,7 +413,7 @@ def test_rest_v1_tickets_tasks_gates_and_static_web(tmp_path: Path) -> None:
         assert [g["gate_id"] for g in b_pending["gates"]] == [gate_id]
 
         session = auth.exchange_pair_code(auth.create_pair_code())
-        cookie = {"Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}"}
+        cookie = {"Cookie": f"{session_cookie_name(srv.port)}={session.session_id}"}
         approved = {"decision": "approved", "decided_by": "someone-else"}
         assert _request(srv.port, "POST", decide, body=approved, headers=cookie)[0] == 403
         st_ok, _, b_ok = _request(
@@ -843,3 +843,32 @@ def test_health_names_an_unreadable_project(tmp_path: Path) -> None:
         with contextlib.suppress(OSError):
             os.chmod(beta_state, saved_mode)
         srv.stop()
+
+
+def test_two_daemons_stay_signed_in_in_one_browser(tmp_path: Path) -> None:
+    """A browser sends the cookies of 127.0.0.1 to every port, so both travel together."""
+    auths = [AuthManager("test-bearer", clock=lambda: START) for _ in range(2)]
+    router = ApiRouter(config_path=tmp_path / "config.toml", clock=lambda: START)
+    servers = [DaemonServer(port=0, auth=auth, router=router) for auth in auths]
+    try:
+        cookies, csrfs = [], []
+        for server, auth in zip(servers, auths, strict=True):
+            server.start_background()
+            status, headers, body = _request(
+                server.port, "POST", "/v1/auth/pair", body={"code": auth.create_pair_code()}
+            )
+            assert status == 200
+            cookies.append(headers["Set-Cookie"].split(";")[0])
+            csrfs.append(body["csrf_token"])
+        jar = {"Cookie": "; ".join(cookies)}
+
+        for server in servers:
+            assert _request(server.port, "GET", "/v1/health", headers=jar)[0] == 200
+        others = {**jar, "X-AgentPlane-CSRF": csrfs[1]}
+        status, _, refused = _request(
+            servers[0].port, "POST", "/v1/projects/demo/agents", body={}, headers=others
+        )
+        assert (status, refused["error"]["code"]) == (403, "forbidden")
+    finally:
+        for server in servers:
+            server.stop()

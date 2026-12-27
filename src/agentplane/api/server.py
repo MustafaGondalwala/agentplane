@@ -237,7 +237,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     200,
                     {"csrf_token": session.csrf_token, "expires_in": 43200},
-                    extra_headers={"Set-Cookie": self.server.auth.session_cookie_header(session)},
+                    extra_headers={
+                        "Set-Cookie": self.server.auth.session_cookie_header(session, port=port)
+                    },
                 )
                 return
 

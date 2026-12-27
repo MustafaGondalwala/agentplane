@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agentplane.api.auth import SESSION_COOKIE_NAME
+from agentplane.api.auth import session_cookie_name
 from agentplane.cli.compose import DaemonRuntime
 from agentplane.cli.main import main
 from agentplane.cli.project import add_project, read_bearer_token
@@ -115,7 +115,7 @@ class Plane:
         auth = self.runtime.auth
         session = auth.exchange_pair_code(auth.create_pair_code())
         headers = {
-            "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
+            "Cookie": f"{session_cookie_name(self.runtime.port)}={session.session_id}",
             "X-AgentPlane-CSRF": session.csrf_token,
         }
         conn = HTTPConnection("127.0.0.1", self.runtime.port, timeout=10)

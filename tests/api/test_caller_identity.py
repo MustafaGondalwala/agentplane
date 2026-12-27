@@ -12,7 +12,7 @@ import pytest
 from tests.plan_parts import plain_parts, plain_risks
 from tests.task_text import FOR_YOU
 
-from agentplane.api.auth import SESSION_COOKIE_NAME, AuthManager
+from agentplane.api.auth import AuthManager, session_cookie_name
 from agentplane.api.routes import ApiRouter
 from agentplane.api.server import DaemonServer
 from agentplane.cli.project import add_project
@@ -58,7 +58,7 @@ class _Plane:
         session = self.auth.exchange_pair_code(self.auth.create_pair_code())
         self.bearer = {"Authorization": "Bearer test-token"}
         self.session = {
-            "Cookie": f"{SESSION_COOKIE_NAME}={session.session_id}",
+            "Cookie": f"{session_cookie_name(self.server.port)}={session.session_id}",
             "X-AgentPlane-CSRF": session.csrf_token,
         }
 
