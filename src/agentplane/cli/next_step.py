@@ -86,7 +86,8 @@ def plan_command(agent: str, task_id: str) -> str:
         "--outputs-json '[\"<file>\"]' --test-plan-json '[\"<check>\"]' "
         '--risks-json \'["<risk and undo>"]\' --parts-json \'{"for_you": "<for you>", '
         '"notice": "<notice>", "risk_and_undo": "<risk and undo>", "proof": "<proof>", '
-        '"not_included": "<not included>"}\'',
+        '"not_included": "<not included>", '
+        '"try": [{"do": "<do this>", "expect": "<expect that>", "input": "wrong"}]}\'',
     )
 
 

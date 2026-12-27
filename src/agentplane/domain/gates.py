@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from agentplane.domain.work_spec import MAX_CHANGED_LINES, validate_steps
@@ -23,8 +23,17 @@ __all__ = [
 ]
 
 _MIN_SUMMARY_CHARS = 10
-# The seven checks every plan has, plus one per plain part and one for the risk list.
-_BASE_CHECKS = 13
+# The seven checks every plan has, plus one per plain part, one for the risk list and one for
+# the try-it checks.
+_BASE_CHECKS = 14
+# Try-it checks: how a user would try the change. A plan carries some, or says why none.
+_MAX_TRY_CHECKS = 5
+_MIN_SKIP_CHARS = 10
+_TRY_INPUTS = ("normal", "wrong")
+_TRY_SHAPE = (
+    'next: in --parts-json give "try": [{"do": "...", "expect": "...", "input": "wrong"}], '
+    "1 to 5 checks with input normal or wrong"
+)
 # The five plain parts every plan opens with: key in the plan's "parts", and the label.
 PLAIN_PARTS: tuple[tuple[str, str], ...] = (
     ("for_you", "what changes for you and why"),
@@ -47,9 +56,24 @@ _UNFILLED = (
     "<how we prove it>",
     "<what is not included>",
     "<risk, and how to undo it>",
+    "<do this>",
+    "<expect that>",
+    "<why nothing needs trying>",
 )
-# A list item or a summary that is only one of these was never filled in.
-_UNFILLED_ITEMS = frozenset({"<step>", "<file>", "<file2>", "<check>", "<summary>"})
+# A summary, a list item or a field of a step object that is only one of these was never filled in.
+_UNFILLED_ITEMS = frozenset(
+    {
+        "<step>",
+        "<file>",
+        "<file2>",
+        "<check>",
+        "<summary>",
+        "<where>",
+        "<what>",
+        "<how>",
+        "<action>",
+    }
+)
 # Roles whose work may be documents only; every other role builds.
 NON_BUILDING_ROLES = frozenset({"master", "qa", "review", "research", "coordination", "docs"})
 # How the warning about a file of another open plan begins.
@@ -168,6 +192,19 @@ def _as_nonempty_items(val: Any) -> list[Any]:
         elif isinstance(item, dict) and item:
             out.append(item)
     return out
+
+
+def _texts(value: object) -> Iterator[str]:
+    """Every text in ``value``: itself, or what an object or a list holds at any depth."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
 
 
 def _spec_step_file(raw: Mapping[str, Any]) -> str | None:
@@ -414,6 +451,46 @@ def _is_written(value: object) -> bool:
     return not any(word in value for word in _UNFILLED)
 
 
+def _try_errors(plan: Mapping[str, Any], parts: Mapping[str, Any]) -> list[str]:
+    """Why the try-it checks are refused: 1 to 5 of them, or one reason for having none."""
+    checks = parts.get("try")
+    skip = parts.get("try_skip")
+    if (checks is None) == (skip is None):
+        found = "neither" if checks is None else "both"
+        return [f"plan needs try-it checks or try_skip, not {found}. {_TRY_SHAPE}"]
+    if skip is not None:
+        errors = []
+        if not _is_tried(skip) or len(str(skip).strip()) < _MIN_SKIP_CHARS:
+            errors.append(
+                f"try_skip must say in {_MIN_SKIP_CHARS} characters or more why nothing "
+                "needs trying"
+            )
+        files = _as_nonempty_items(plan.get("files_to_touch"))
+        if not (bool(plan.get("no_code_changes", False)) or _only_docs(files)):
+            errors.append(f"try_skip is only for a plan that changes documents. {_TRY_SHAPE}")
+        return errors
+    if not isinstance(checks, list) or not 1 <= len(checks) <= _MAX_TRY_CHECKS:
+        return [f"try must be a list of 1 to {_MAX_TRY_CHECKS} checks. {_TRY_SHAPE}"]
+    errors = []
+    for number, check in enumerate(checks, start=1):
+        if not isinstance(check, Mapping):
+            errors.append(f"try check {number} is not an object. {_TRY_SHAPE}")
+            continue
+        for key in ("do", "expect"):
+            if not _is_tried(check.get(key)):
+                errors.append(f"try check {number} needs {key}: one written sentence")
+        if check.get("input") not in _TRY_INPUTS:
+            errors.append(f"try check {number} needs input: normal or wrong")
+    if not any(isinstance(check, Mapping) and check.get("input") == "wrong" for check in checks):
+        errors.append("try needs one check with input wrong: wrong, empty or repeated input")
+    return errors
+
+
+def _is_tried(value: object) -> bool:
+    """A written sentence that is not one of the blank words of the template."""
+    return _is_written(value) and str(value).strip() not in _UNFILLED_ITEMS
+
+
 def validate_plan(
     plan: Mapping[str, Any],
     *,
@@ -469,6 +546,12 @@ def validate_plan(
         else:
             errors.append(f"plan part missing: {key} ({label}); give one plain sentence for it")
 
+    try_errors = _try_errors(plan, parts)
+    if try_errors:
+        errors.extend(try_errors)
+    else:
+        checks_passed += 1
+
     risks = plan.get("risks")
     if isinstance(risks, list) and risks and all(_is_written(risk) for risk in risks):
         checks_passed += 1
@@ -518,9 +601,7 @@ def validate_plan(
         errors.append("files_to_touch must list target paths (or pass --no-code-changes)")
 
     for name in ("summary", "steps", "inputs", "outputs", "test_plan", "files_to_touch"):
-        value = plan.get(name)
-        items = value if isinstance(value, list) else [value]
-        if any(isinstance(item, str) and item.strip() in _UNFILLED_ITEMS for item in items):
+        if any(text.strip() in _UNFILLED_ITEMS for text in _texts(plan.get(name))):
             errors.append(f"{name} still holds a word of the template; write what it stands for")
 
     lock_conflicts: list[dict[str, str]] = []
@@ -606,6 +687,21 @@ def _fmt_list(items: Sequence[Any], *, numbered: bool = False) -> list[str]:
     return lines
 
 
+def _try_lines(parts: Mapping[str, Any]) -> list[str]:
+    """The try-it section of a plan, numbered; nothing for a plan written without one."""
+    checks = parts.get("try")
+    heading = ["", "## How a user will try it"]
+    if isinstance(checks, list) and checks:
+        for number, check in enumerate(checks, start=1):
+            said = check if isinstance(check, Mapping) else {}
+            mark = " _(wrong or edge input)_" if said.get("input") == "wrong" else ""
+            do, expect = (" ".join(str(said.get(key, "")).split()) for key in ("do", "expect"))
+            heading += [f"{number}. Do: {do}{mark}", f"   Expect: {expect}"]
+        return heading
+    skip = " ".join(str(parts.get("try_skip") or "").split())
+    return [*heading, f"No check: {skip}"] if skip else []
+
+
 def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> str:
     """Render a task execution plan, its I/O contract and its test contract as Markdown."""
     val = plan.get("validation") or {}
@@ -633,6 +729,7 @@ def render_plan_markdown(task: Mapping[str, Any], plan: Mapping[str, Any]) -> st
         "",
         "## How we prove it",
         str(parts.get("proof") or "_missing_"),
+        *_try_lines(parts),
         "",
         "## What is not included",
         str(parts.get("not_included") or "_missing_"),

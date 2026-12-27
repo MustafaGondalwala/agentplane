@@ -41,6 +41,8 @@ _VALUES = {
     "notice": "One new function.",
     "proof": "python app.py",
     "not included": "Other files.",
+    "do this": "Run python app.py with no name.",
+    "expect that": "It greets the world.",
 }
 
 
@@ -501,7 +503,8 @@ def _widen(plane: _Plane, decision: str = "rejected") -> None:
         "--risks-json '[\"the second file may break greet; undo by reverting\"]' "
         '--parts-json \'{"for_you": "Greet in a second file.", "notice": "Two files change.", '
         '"risk_and_undo": "greet may break; revert the commit", "proof": "python app.py", '
-        '"not_included": "Other files."}\''
+        '"not_included": "Other files.", "try": [{"do": "Run other.py twice.", '
+        '"expect": "The same greeting.", "input": "wrong"}]}\''
     )
     plane.run(command)
     plane.approve("plan_approval", decision, "too wide")

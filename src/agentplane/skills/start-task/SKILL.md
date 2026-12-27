@@ -30,10 +30,10 @@ agentplane --as <your-id> reply --thread <thread> --status working --eta <minute
 agentplane --as <your-id> task show --id <task>
 ```
 
-4. Send your plan. Each step names a file, what to change, how, and the check command. List every file after --files, separated by spaces. For the checks in your test plan, read `agentplane skill show try-it`:
+4. Send your plan. Each step names a file, what to change, how, and the check command. List every file after --files, separated by spaces. In `try`, write 1 to 5 checks a user could do, with at least one `wrong` one (wrong, empty or repeated input). A plan that changes only documents may give `"try_skip": "why"` instead. To write the checks, read `agentplane skill show try-it`:
 
 ```sh
-agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --files <file> <file2> --steps-json '["<step>"]' --inputs-json '["<file>"]' --outputs-json '["<file>"]' --test-plan-json '["<check>"]' --risks-json '["<risk, and how to undo it>"]' --parts-json '{"for_you": "<what changes for you>", "notice": "<what you will notice>", "risk_and_undo": "<the risk and how to undo it>", "proof": "<how we prove it>", "not_included": "<what is not included>"}'
+agentplane --as <your-id> task submit-plan --id <task> --summary "<summary>" --files <file> <file2> --steps-json '["<step>"]' --inputs-json '["<file>"]' --outputs-json '["<file>"]' --test-plan-json '["<check>"]' --risks-json '["<risk, and how to undo it>"]' --parts-json '{"for_you": "<what changes for you>", "notice": "<what you will notice>", "risk_and_undo": "<the risk and how to undo it>", "proof": "<how we prove it>", "not_included": "<what is not included>", "try": [{"do": "<do this>", "expect": "<expect that>", "input": "wrong"}]}'
 ```
 
 5. Wait for Gate 1. Use listen. Do not write code yet:

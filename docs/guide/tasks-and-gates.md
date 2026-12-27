@@ -59,7 +59,10 @@ agentplane --as master task create --title "Add CSV export" --for-you "You can o
 agentplane --as master task assign --id <task_id> --assignee core-1 --reviewer qa-1 --qa qa-1
 ```
 
-The assignee submits a plan. All of these options are needed.
+The assignee submits a plan. All of these options are needed. `try` says how a user would try the
+change: 1 to 5 checks of what to do and what to expect, at least one with wrong, empty or repeated
+input (`"input": "wrong"`). A plan that changes only documents may give `"try_skip": "why"`
+instead. The checks are numbered in the plan file that Gate 1 is about.
 
 ```sh
 agentplane --as core-1 task submit-plan --id <task_id> \
@@ -72,7 +75,9 @@ agentplane --as core-1 task submit-plan --id <task_id> \
     "notice": "A new export command.",
     "risk_and_undo": "A file could open wrong; revert the change.",
     "proof": "A test that reads the file back.",
-    "not_included": "Other file formats."}' \
+    "not_included": "Other file formats.",
+    "try": [{"do": "Export with no rows.", "expect": "A file with the header only.",
+             "input": "wrong"}]}' \
   --files src/export.py tests/test_export.py
 ```
 

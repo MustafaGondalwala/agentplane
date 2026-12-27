@@ -594,3 +594,47 @@ def test_submit_qa_checks_github_when_the_linked_pr_has_no_recorded_head(
 
     rc, out = task_verb("qa", "submit-qa", "--verdict", "pass", "--summary", "ok", "--head", wrong)
     assert rc != 0 and f"at '{real}' on GitHub" in out["message"], out
+
+
+def test_a_plan_needs_try_it_checks_and_shows_them_numbered(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, task = _run(
+        repo, capsys, "--as", "master", "task", "create", "--for-you", FOR_YOU, "--title", "T"
+    )
+    assert rc == 0, task
+    tid = task["task_id"]
+    rc, out = _run(
+        repo, capsys, "--as", "master", "task", "assign", "--id", tid, "--assignee", "dev"
+    )
+    assert rc == 0, out
+    argv = _plan_args(tid)
+    at = argv.index("--parts-json") + 1
+    without = {key: value for key, value in plain_parts().items() if key != "try"}
+    argv[at] = json.dumps(without)
+
+    rc, out = _run(repo, capsys, "--as", "dev", *argv)
+
+    assert rc != 0
+    assert "plan needs try-it checks or try_skip, not neither" in out["message"]
+    assert _run(repo, capsys, "task", "show", "--id", tid)[1]["state"] == "planning"
+
+    checks = [
+        {"do": "Export with no rows.", "expect": "A file with the header only.", "input": "wrong"},
+        {"do": "Export two rows.", "expect": "Two lines\nunder the header.", "input": "normal"},
+    ]
+    argv[at] = json.dumps({**without, "try": checks})
+    rc, out = _run(repo, capsys, "--as", "dev", *argv)
+
+    assert rc == 0, out
+    shown = _run(repo, capsys, "task", "show", "--id", tid)[1]
+    assert shown["state"] == "plan_review"
+    assert shown["plans"][-1]["parts"]["try"] == checks
+    plan = Path(out["artifact_path"]).read_text(encoding="utf-8")
+    assert (
+        "## How a user will try it\n"
+        "1. Do: Export with no rows. _(wrong or edge input)_\n"
+        "   Expect: A file with the header only.\n"
+        "2. Do: Export two rows.\n"
+        "   Expect: Two lines under the header.\n"
+    ) in plan

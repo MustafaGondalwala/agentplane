@@ -36,12 +36,12 @@ def _plan(**overrides: Any) -> dict[str, Any]:
     return base
 
 
-def test_complete_plan_passes_all_thirteen_checks() -> None:
+def test_complete_plan_passes_every_check() -> None:
     result = validate_plan(_plan())
     assert result["valid"] is True
     assert result["errors"] == []
-    assert result["checks_passed"] == 13
-    assert result["checks_total"] == 13
+    assert result["checks_passed"] == 14
+    assert result["checks_total"] == 14
 
 
 def test_short_summary_is_an_error() -> None:
@@ -53,7 +53,7 @@ def test_short_summary_is_an_error() -> None:
 def test_missing_steps_inputs_outputs_and_tests_are_errors() -> None:
     result = validate_plan(_plan(steps=[], inputs=[], outputs=[], test_plan=[]))
     assert result["valid"] is False
-    assert result["checks_passed"] == 9
+    assert result["checks_passed"] == 10
     assert len(result["errors"]) == 4
 
 
@@ -76,7 +76,7 @@ def test_scope_violation_is_a_warning_when_not_strict() -> None:
     assert result["valid"] is True
     assert result["scope_violations"] == ["src/agentplane/domain/talk.py"]
     assert result["warnings"] and "outside allowed module scope" in result["warnings"][0]
-    assert result["checks_total"] == 14
+    assert result["checks_total"] == 15
 
 
 def test_scope_violation_is_an_error_when_strict() -> None:
@@ -88,7 +88,7 @@ def test_scope_violation_is_an_error_when_strict() -> None:
 def test_scope_check_passes_inside_allowed_glob() -> None:
     result = validate_plan(_plan(), allowed_paths=["src/agentplane/**"], strict_scope=True)
     assert result["valid"] is True
-    assert result["checks_passed"] == 14
+    assert result["checks_passed"] == 15
 
 
 def _spec_step(**overrides: Any) -> dict[str, Any]:
@@ -136,8 +136,8 @@ def test_a_stored_require_spec_flag_is_what_the_check_reads() -> None:
 def test_free_text_plan_stays_valid_when_require_spec_is_off() -> None:
     result = validate_plan(_plan())
     assert result["valid"] is True
-    assert result["checks_passed"] == 13
-    assert result["checks_total"] == 13
+    assert result["checks_passed"] == 14
+    assert result["checks_total"] == 14
 
 
 def test_require_spec_accepts_a_structured_plan() -> None:
@@ -148,8 +148,8 @@ def test_require_spec_accepts_a_structured_plan() -> None:
     )
     assert result["valid"] is True
     assert result["errors"] == []
-    assert result["checks_passed"] == 14
-    assert result["checks_total"] == 14
+    assert result["checks_passed"] == 15
+    assert result["checks_total"] == 15
 
 
 def test_require_spec_refuses_free_text_steps() -> None:
@@ -506,7 +506,7 @@ def test_a_plan_missing_one_plain_part_is_refused_and_the_part_is_named(key: str
     result = validate_plan(_plan(parts=parts))
     assert result["valid"] is False
     assert any(f"plan part missing: {key}" in error for error in result["errors"])
-    assert result["checks_passed"] == 13 - 1
+    assert result["checks_passed"] == 14 - 1
 
 
 def test_a_blank_plain_part_counts_as_missing() -> None:
@@ -544,7 +544,7 @@ def test_rendered_plan_shows_the_five_parts_before_the_summary() -> None:
     positions = [text.index(heading) for heading in headings]
     assert positions == sorted(positions)
     assert text.index("## What is not included") < text.index("## Summary")
-    assert "Validation:** PASS (13/13 checks)" in text
+    assert "Validation:** PASS (14/14 checks)" in text
 
 
 def test_the_printed_template_pasted_as_it_is_is_refused() -> None:
@@ -577,6 +577,8 @@ def test_every_template_of_the_submit_command_is_refused() -> None:
         risks = json.loads(re.findall(r"--risks-json '([^']*)'", text)[0])
         errors = validate_plan(_plan(parts=parts, risks=risks))["errors"]
         assert sum(error.startswith("plan part missing") for error in errors) == 5
+        assert "try check 1 needs do: one written sentence" in errors
+        assert "try check 1 needs expect: one written sentence" in errors
         assert any(error.startswith("risks must name") for error in errors)
 
 
@@ -605,3 +607,147 @@ def test_a_word_of_the_template_left_in_a_plan_is_refused(field: str, word: str)
 def test_a_step_that_talks_about_a_file_option_is_not_a_template() -> None:
     result = validate_plan({"steps": ["add --input <file> to the export command"]})
     assert not any("still holds" in error for error in result["errors"])
+
+
+_WRITTEN_STEP = {
+    "file": "src/a.py",
+    "action": "modify",
+    "where": "export",
+    "what": "add a --format <what> option",
+    "how": "read <how> many rows there are first",
+    "check": "uv run pytest tests/test_a.py",
+    "standards": ["docs/standards/python-style.md#1-runtime-and-typing"],
+    "depends_on": [],
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("file", "<file>"),
+        ("action", "<action>"),
+        ("where", "<where>"),
+        ("what", " <what> "),
+        ("how", "<how>"),
+        ("check", "<check>"),
+        ("standards", ["<file>"]),
+    ],
+)
+def test_a_blank_word_left_in_a_step_object_is_refused(field: str, value: object) -> None:
+    refused = validate_plan(_plan(steps=[{**_WRITTEN_STEP, field: value}]))
+    assert not refused["valid"]
+    assert "steps still holds a word of the template; write what it stands for" in refused["errors"]
+
+
+@pytest.mark.parametrize("word", ["<where>", "<what>", "<how>", "<action>"])
+def test_a_blank_step_word_left_as_a_text_step_is_refused(word: str) -> None:
+    refused = validate_plan(_plan(steps=[word]))
+    assert any(error.startswith("steps still holds") for error in refused["errors"])
+
+
+def test_a_written_step_object_that_mentions_the_words_passes() -> None:
+    assert validate_plan(_plan(steps=[_WRITTEN_STEP]))["valid"]
+
+
+@pytest.mark.parametrize("field", ["inputs", "outputs", "test_plan"])
+def test_a_blank_word_inside_an_object_in_any_list_is_refused(field: str) -> None:
+    refused = validate_plan(_plan(**{field: [{"name": "<what>"}]}))
+    assert any(error.startswith(f"{field} still holds") for error in refused["errors"])
+
+
+_CHECK = {"do": "Export with no rows.", "expect": "A header only.", "input": "wrong"}
+
+
+def _tried(**try_parts: object) -> dict[str, Any]:
+    """The five plain parts with the given ``try`` and ``try_skip`` and no others."""
+    parts = {key: value for key, value in plain_parts().items() if key != "try"}
+    return {**parts, **try_parts}
+
+
+@pytest.mark.parametrize(
+    ("parts", "said"),
+    [
+        (_tried(), "not neither"),
+        (_tried(**{"try": None}), "not neither"),
+        (_tried(**{"try": [_CHECK], "try_skip": "Only a document changes."}), "not both"),
+        (_tried(**{"try": []}), "try must be a list of 1 to 5 checks"),
+        (_tried(**{"try": [_CHECK] * 6}), "try must be a list of 1 to 5 checks"),
+        (_tried(**{"try": "run it"}), "try must be a list of 1 to 5 checks"),
+        (_tried(**{"try": _CHECK}), "try must be a list of 1 to 5 checks"),
+        (_tried(**{"try": [_CHECK, "run it"]}), "try check 2 is not an object"),
+        (_tried(**{"try": [{**_CHECK, "do": "  "}]}), "try check 1 needs do"),
+        (_tried(**{"try": [{**_CHECK, "do": 7}]}), "try check 1 needs do"),
+        (_tried(**{"try": [{**_CHECK, "do": "<do this>"}]}), "try check 1 needs do"),
+        (_tried(**{"try": [{**_CHECK, "do": "<what>"}]}), "try check 1 needs do"),
+        (_tried(**{"try": [{**_CHECK, "expect": "<expect that>"}]}), "needs expect"),
+        (_tried(**{"try": [{"do": "Export.", "input": "wrong"}]}), "needs expect"),
+        (_tried(**{"try": [{**_CHECK, "input": "odd"}]}), "try check 1 needs input"),
+        (_tried(**{"try": [{**_CHECK, "input": ["wrong"]}]}), "try check 1 needs input"),
+        (_tried(**{"try": [{**_CHECK, "input": "normal"}]}), "one check with input wrong"),
+    ],
+)
+def test_try_it_checks_that_are_missing_or_unfinished_are_refused(
+    parts: dict[str, Any], said: str
+) -> None:
+    result = validate_plan(_plan(parts=parts))
+    assert not result["valid"]
+    assert any(said in error for error in result["errors"]), result["errors"]
+    assert result["checks_passed"] == result["checks_total"] - 1
+
+
+@pytest.mark.parametrize("count", [1, 5])
+def test_one_to_five_checks_pass(count: int) -> None:
+    checks = [{**_CHECK, "input": "normal"}] * (count - 1) + [_CHECK]
+    assert validate_plan(_plan(parts=_tried(**{"try": checks})))["valid"]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"files_to_touch": ["docs/guide.md", "README.md", "changes/x.md"]},
+        {"files_to_touch": [], "no_code_changes": True},
+    ],
+)
+def test_a_plan_that_changes_documents_may_skip_with_a_reason(over: dict[str, Any]) -> None:
+    parts = _tried(try_skip="Only words in a guide change.")
+    assert validate_plan(_plan(parts=parts, **over))["valid"]
+
+
+@pytest.mark.parametrize(
+    ("skip", "files", "said"),
+    [
+        ("Only words in a guide change.", ["src/a.py"], "only for a plan that changes documents"),
+        ("Only words in a guide change.", ["README.md", "src/a.py"], "only for a plan that"),
+        ("short", ["docs/guide.md"], "10 characters or more"),
+        ("<why nothing needs trying>", ["docs/guide.md"], "10 characters or more"),
+        (["Only words change."], ["docs/guide.md"], "10 characters or more"),
+    ],
+)
+def test_a_skip_on_code_or_without_a_reason_is_refused(
+    skip: object, files: list[str], said: str
+) -> None:
+    result = validate_plan(_plan(parts=_tried(try_skip=skip), files_to_touch=files))
+    assert not result["valid"]
+    assert any(said in error for error in result["errors"]), result["errors"]
+
+
+def _rendered(parts: dict[str, Any]) -> str:
+    task = {"task_id": "task_1", "title": "Export"}
+    plan = {
+        "version": 1,
+        "author": "dev",
+        "status": "pending_approval",
+        "created_at": "2026-12-27T00:00:00+00:00",
+        "summary": "Add an export command",
+        "parts": parts,
+    }
+    return render_plan_markdown(task, plan)
+
+
+def test_the_plan_text_shows_the_skip_reason_or_nothing_for_an_older_plan() -> None:
+    skipped = _rendered(_tried(try_skip="Only words in a guide change."))
+    assert "## How a user will try it\nNo check: Only words in a guide change." in skipped
+    assert "How a user will try it" not in _rendered(_tried())
+    # A refused plan is still written down, whatever it holds.
+    assert "## How a user will try it\n1. Do: \n" in _rendered(_tried(**{"try": [7]}))
+    assert "How a user will try it" not in _rendered(_tried(**{"try": "run it"}))
