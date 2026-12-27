@@ -16,10 +16,10 @@ Work can pass every test and still fail when somebody uses it. This guide is adv
 
 ## Steps
 
-1. Read only what the user was promised, not the worker's results, until your checks are written. From the `result` of this command read only `for_you` and `description`; skip `plans`, `reviews` and `delivered`, which hold the worker's results. To print just those two fields, pipe the output through `python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["for_you"]); print(r["description"])'`:
+1. Read only what the user was promised, not the worker's results, until your checks are written. This line prints only `for_you` and `description`:
 
 ```sh
-agentplane --as <your-id> task show --id <task> --json
+agentplane --as <your-id> task show --id <task> --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r["for_you"]); print(r["description"])'
 ```
 
 2. Write 1 to 5 checks into your test plan. Each one says what to do and what you expect to see. Once the plan is approved, keep the checks as they are; if one is wrong, ask the master.
