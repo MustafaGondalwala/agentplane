@@ -39,13 +39,41 @@ export function PlanAdds({ changes }: { changes: PlanChanges }) {
   );
 }
 
+const SHARED = /^also in the open plan of (\S+) \((.*)\): (.*)$/;
+
+interface Problem {
+  text: string;
+  /** Ids and paths, folded under Details. */
+  under: string;
+}
+
+/** What the check found, in plain words. A warning written another way is shown as it is. */
+function planProblems(plan: TaskPlan): Problem[] {
+  const found: Problem[] = [];
+  const outside = plan.validation.scope_violations;
+  if (outside.length > 0) {
+    const what = outside.length === 1 ? "One file is" : `${outside.length} files are`;
+    found.push({ text: `${what} outside the part of the code this task is for.`, under: outside.join(", ") });
+  }
+  for (const warning of plan.validation.warnings) {
+    // The scope warning has its own line.
+    if (warning.startsWith("files outside allowed module scope")) continue;
+    const [, task, title, files] = SHARED.exec(warning) ?? [];
+    if (!task || !files) {
+      found.push({ text: `Warning: ${warning}`, under: "" });
+      continue;
+    }
+    const count = files.split(", ").length;
+    const many = count === 1 ? "one of these files" : `${count} of these files`;
+    found.push({ text: `The work “${title}” also plans to change ${many}.`, under: `${task}: ${files}` });
+  }
+  return found;
+}
+
 /** One plan in plain words; the text for the agent is folded. */
 export function PlanView({ plan }: { plan: TaskPlan }) {
   const written = PARTS.filter(([key]) => plan.parts[key]);
-  const problems = [...plan.validation.scope_violations.map((item) => `Scope: ${item}`), ...plan.validation.warnings
-    // The scope warning has its own line.
-    .filter((warning) => !warning.startsWith("files outside allowed module scope"))
-    .map((warning) => `Warning: ${warning}`)];
+  const problems = planProblems(plan);
   return (
     <section class="card task-plan" aria-labelledby={`plan-${plan.id}`}>
       <h2 id={`plan-${plan.id}`}>{plan.version ? `Plan ${plan.version}${plan.status === "changes_requested" ? ", you asked for changes" : " in plain words"}` : "The plan"}</h2>
@@ -63,7 +91,15 @@ export function PlanView({ plan }: { plan: TaskPlan }) {
         </>
       )}
       {problems.map((problem) => (
-        <p key={problem} class="banner banner--warn">{problem}</p>
+        <div key={`${problem.text} ${problem.under}`} class="banner banner--warn">
+          <p>{problem.text}</p>
+          {problem.under ? (
+            <details>
+              <summary>Details</summary>
+              <p class="mono">{problem.under}</p>
+            </details>
+          ) : null}
+        </div>
       ))}
       <details>
         <summary>For the agent: steps, files and checks</summary>

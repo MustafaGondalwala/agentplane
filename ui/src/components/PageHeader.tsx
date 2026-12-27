@@ -16,7 +16,7 @@ export function PageHeader({
   title: ComponentChildren;
   sentence: string;
   hint?: string;
-  tone?: "decide" | "wait" | "calm";
+  tone?: "decide" | "wait" | "calm" | "done";
   children?: ComponentChildren;
 }) {
   const signedOut = useContext(SignedOutContext)?.signedOut;

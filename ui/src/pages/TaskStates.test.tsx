@@ -502,3 +502,38 @@ describe("TaskView pull request card", () => {
     expect(view.textContent).not.toContain("You cannot approve the result yet");
   });
 });
+
+describe("TaskView in plain words and coloured edges", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const task = (fields: Record<string, unknown>, records?: Parameters<typeof mount>[1]) =>
+    mount(normalizeTaskDetail({ task: { task_id: "task_1", ...fields } }), records);
+  const edge = (view: HTMLDivElement) => view.querySelector(".page-intro")?.className;
+
+  it.each(["intake", "assigned"])("says a task in %s with no owner is not started", (state) => {
+    const view = task({ state, next_action: "master assigns an owner" });
+    expect(view.querySelector(".pill")?.textContent).toBe("Not started");
+    expect(view.querySelector(".cluster .muted")?.textContent).toBe("No owner yet");
+    expect(view.querySelector(".page-hint")).toBeNull();
+    for (const word of ["Intake", "unassigned", "master assigns an owner"]) {
+      expect(view.textContent).not.toContain(word);
+    }
+  });
+
+  it("does not call an assigned task with an owner not started", () => {
+    const view = task({ state: "assigned", assignee: "worker-2", next_action: "worker-2 writes the plan" });
+    expect(view.querySelector(".pill")?.textContent).toBe("Plan");
+    expect(view.querySelector(".page-hint")?.textContent).toBe("worker-2 writes the plan");
+  });
+
+  it("colours the first box by whose turn it is", () => {
+    expect(edge(task({ state: "done" }))).toBe("page-intro page-intro--done");
+    expect(edge(task({ state: "blocked" }))).toBe("page-intro page-intro--wait");
+    expect(edge(task({ state: "plan_review" }))).toBe("page-intro page-intro--decide");
+    expect(edge(task({ state: "in_progress", assignee: "worker-2" }))).toBe("page-intro page-intro--calm");
+    const held = { prs: [], gate2_ready: false, gate2_blockers: ["#20 has failing CI"] };
+    expect(edge(task({ state: "final_gate" }, held))).toBe("page-intro page-intro--wait");
+  });
+});
