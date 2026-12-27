@@ -54,3 +54,21 @@ def _per_test_time_limit(request: pytest.FixtureRequest) -> Iterator[None]:
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _git_reads_no_settings_of_this_user(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """git must not read the settings or ignore files of whoever runs the tests.
+
+    An ignore list that names a file a test writes, such as AGENTS.md, changed the result.
+    """
+    folder = tmp_path_factory.mktemp("git-settings")
+    settings = folder / "gitconfig"
+    settings.write_text("[user]\n\tname = test\n\temail = test@example.invalid\n")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        patch.setenv("XDG_CONFIG_HOME", str(folder / "xdg"))
+        yield

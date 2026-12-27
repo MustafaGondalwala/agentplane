@@ -2,6 +2,7 @@
 
 Start with `agentplane doctor` in the repository. Each failed check names a next command. A
 `listeners down` failure only means that some registered agent has no listener running right now.
+Finished agents, and agents with no open work that were not seen for 7 days, are only counted.
 
 ## Stop or restart the daemon
 
@@ -42,6 +43,7 @@ A daemon started in the foreground has no pid file; stop it with `Ctrl-C`.
 | `Invalid or expired link` or `Expired or missing pairing code` | The link was used or is older than 10 minutes, or it has no code. [Get a new one](dashboard.md#pair-a-browser) |
 | `missing or invalid CSRF token` | Reload the page. If it stays, pair again |
 | `cannot read project <id>`, or `readable: false` in `agentplane project list` | agentplane may not open that project folder, or a folder link in it loops. The other projects keep working. Give your user access or fix the link, then run `agentplane doctor`. If you no longer use the project, run `agentplane project remove <id>` |
+| `paused because the computer is low on memory` after `agentplane index` or `init --index` | Keyword search already works. Free some memory, then run the command the message ends with. |
 
 ## The daemon is down
 

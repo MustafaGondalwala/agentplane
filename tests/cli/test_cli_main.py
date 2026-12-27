@@ -9,11 +9,12 @@ import re
 import shlex
 import shutil
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -26,6 +27,7 @@ from agentplane.cli.compose import build_daemon
 from agentplane.cli.listen import FileListenerHealth, listener_pid_path, run_listener
 from agentplane.cli.main import build_parser, main
 from agentplane.cli.project import add_project, ensure_bearer_token
+from agentplane.embeddings import StubEmbeddingProvider
 from agentplane.runtimes.hook_events import handle_hook
 from agentplane.services.checkpoints import list_checkpoints
 from agentplane.services.workflow import WorkflowEngine
@@ -2640,3 +2642,165 @@ def test_next_step_names_who_clears_gate2_blockers_instead_of_offering_gate2(
     assert "qa-2" in next_lines2
     assert "task pr-verdict" in next_lines2
     assert "cafebabe" in next_lines2
+
+
+class _SlowModel(StubEmbeddingProvider):
+    """A local model as far as the pause check goes, without a model."""
+
+    name = "ollama"
+
+
+def _indexed_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "my app"
+    repo.mkdir()
+    for number in range(20):
+        (repo / f"mod{number}.py").write_text(f"def walrus{number}() -> None: ...\n")
+    for command in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(repo), *command], check=True)  # noqa: S603, S607
+    monkeypatch.setattr("agentplane.cli.main.get_provider", lambda _name, **_: _SlowModel())
+    return repo
+
+
+def test_a_paused_index_says_why_and_the_printed_command_finishes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _indexed_repo(tmp_path, monkeypatch)
+    low = [True]
+    monkeypatch.setattr("agentplane.cli.main.memory_pressure", lambda: low[0])
+    config = tmp_path / "my config" / "config.toml"
+    argv = ["--config", str(config), "--json", "index", str(repo), "--provider", "ollama"]
+
+    assert main([*argv, "--force"], env={}, cwd=tmp_path) == 0
+
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)["result"]
+    assert "reading the files to index" in captured.err
+    assert result["pending"] == result["chunks_total"] == 20
+    note = result["note"]
+    assert "the computer is low on memory: 20 passages were not embedded" in note
+    assert "Keyword search works now." in note
+    command = shlex.split(note.partition("run this: ")[2])
+    assert command == [
+        *("agentplane", "--config", str(config.resolve()), "index", str(repo.resolve())),
+        *("--provider", "ollama", "--force"),
+    ]
+
+    low[0] = False
+    assert main(["--json", *command[1:]], env={}, cwd=tmp_path) == 0
+    finished = json.loads(capsys.readouterr().out)["result"]
+    assert finished["pending"] == 0
+    assert finished["embedded"] == 20
+    assert "note" not in finished
+
+
+def test_the_pause_command_keeps_the_address_and_never_prints_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _indexed_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("agentplane.cli.main.memory_pressure", lambda: True)
+    argv = [
+        *("index", str(repo), "--provider", "openai-compatible", "--no-allow-remote"),
+        *("--openai-base-url", "http://127.0.0.1:9/v1", "--openai-api-key", "sekret"),
+    ]
+
+    assert main(argv, env={}, cwd=tmp_path) == 0
+
+    out = capsys.readouterr().out
+    assert "with your --openai-api-key added: agentplane index " in out
+    assert "--openai-base-url http://127.0.0.1:9/v1 --no-allow-remote" in out
+    assert "sekret" not in out
+
+
+def test_a_long_index_run_says_how_far_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _indexed_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("agentplane.cli.main.memory_pressure", lambda: False)
+    ticks = iter(range(0, 1000, 3))
+    monkeypatch.setattr("agentplane.cli.init_offers.time.monotonic", lambda: next(ticks))
+
+    assert main(["index", str(repo), "--provider", "ollama"], env={}, cwd=tmp_path) == 0
+
+    said = capsys.readouterr().err.splitlines()
+    assert said[-2:] == ["indexed 16 of 20 passages...", "indexed 20 of 20 passages..."]
+
+
+def test_doctor_counts_old_and_finished_agents_without_calling_them_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    for name in ("long-gone", "old-with-work", "finished-one", "recent"):
+        _run_json(
+            ["--config", str(cfg), "agent", "register", "--id", name, "--tier", "worker"],
+            env={},
+            cwd=repo,
+            capsys=capsys,
+        )
+    eight_days = (START - timedelta(days=8)).isoformat()
+    state = repo / ".agentplane"
+    with write_connection(state) as conn:
+        conn.execute(
+            "UPDATE agents SET last_seen = ? WHERE agent_id IN ('long-gone', 'old-with-work')",
+            (eight_days,),
+        )
+        conn.execute("UPDATE agents SET status = 'finished' WHERE agent_id = 'finished-one'")
+    engine = WorkflowEngine(state)
+    task = engine.create_task("Held", "Held", for_you=FOR_YOU)
+    engine.assign_task(task["task_id"], "old-with-work", assigned_by="human")
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert not listeners["ok"]
+    assert listeners["detail"].startswith("listeners down: ")
+    assert "old-with-work" in listeners["detail"]
+    assert "recent" in listeners["detail"]
+    assert "long-gone" not in listeners["detail"]
+    assert "finished-one" not in listeners["detail"]
+    assert "(2 old or finished agents left out)" in listeners["detail"]
+
+
+def test_doctor_passes_a_board_that_only_has_old_agents(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "long-gone", "--tier", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    with write_connection(repo / ".agentplane") as conn:
+        conn.execute(
+            "UPDATE agents SET last_seen = ?",
+            ((START - timedelta(days=8)).isoformat(),),
+        )
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert listeners["ok"]
+    assert listeners["detail"] == "no agent needs a listener (1 old or finished agent left out)"
+
+
+def test_doctor_counts_every_agent_when_an_older_database_cannot_say_which_are_old(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg, repo = _init_demo(tmp_path, capsys)
+    _run_json(
+        ["--config", str(cfg), "agent", "register", "--id", "long-gone", "--tier", "worker"],
+        env={},
+        cwd=repo,
+        capsys=capsys,
+    )
+    conn = sqlite3.connect(repo / ".agentplane" / "plane.db")
+    conn.execute("DROP TABLE presence")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    _, body = _run_json(["--config", str(cfg), "doctor"], env={}, cwd=repo, capsys=capsys)
+
+    listeners = _checks(body)["listeners"]
+    assert listeners["next"] == "agentplane listen --as long-gone"
+    assert "left out" not in listeners["detail"]

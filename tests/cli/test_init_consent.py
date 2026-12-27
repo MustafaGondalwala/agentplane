@@ -107,6 +107,8 @@ def test_one_yes_sets_up_everything_and_names_a_tester(
     monkeypatch.setattr("agentplane.cli.main._CLAUDE.detect", lambda _repo: True)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", answer)
+    # c.toml stands for the user's own config here: the join lines are those of a normal init.
+    monkeypatch.setattr("agentplane.cli.main.default_config_path", lambda: tmp_path / "c.toml")
 
     rc = main(
         ["--json", "--config", str(tmp_path / "c.toml"), "init", str(repo), "--no-autostart"],

@@ -95,6 +95,7 @@ from agentplane.domain.agents import PLANE_TIERS
 from agentplane.domain.attachments import MAX_BYTES as MAX_ATTACH_BYTES
 from agentplane.domain.bus import is_reserved_event
 from agentplane.domain.scan import ScanError, ScanResult
+from agentplane.domain.talk import HUMAN
 from agentplane.embeddings import get_provider, query_provider
 from agentplane.embeddings.host import (
     LOCK_NAME,
@@ -1288,10 +1289,15 @@ def _run_command(
                 ask_line=_typed,
                 human_via=terminal_human(claimed),
                 clock=clock,
+                config=cfg,
             )
         )
         summary[_FOOTER] = _init_next_steps(
-            repo, daemon, link.getvalue(), autostart=summary["autostart"]
+            repo,
+            daemon,
+            link.getvalue(),
+            autostart=summary["autostart"],
+            config=cfg if _trial_config(cfg) else None,
         )
         return 0, summary, resolved
 
@@ -1357,6 +1363,7 @@ def _run_command(
                 raise ValueError(
                     f"another local model job holds {lock_path}; retry later or use --provider none"
                 )
+            sys.stderr.write("reading the files to index...\n")
             try:
                 summary = index_service.sync_index(
                     repo,
@@ -1364,9 +1371,16 @@ def _run_command(
                     provider=provider,
                     force=bool(args.force),
                     should_pause=memory_pressure if local_model else None,
+                    progress=init_offers.progress_line(),
                 )
             except (ScanError, RuntimeError) as err:
                 raise ValueError(str(err)) from err
+        if summary["paused"]:
+            summary["note"] = init_offers.pause_note(
+                summary["pending"],
+                _index_again(args, repo, provider.name, cfg),
+                with_key=bool(args.openai_api_key),
+            )
         return 0, summary, index_resolved
 
     if cmd == "search":
@@ -1519,7 +1533,7 @@ def _run_command(
 
     if cmd == "doctor":
         try:
-            report = _doctor_report(resolved, config_path=cfg)
+            report = _doctor_report(resolved, config_path=cfg, clock=clock)
         except NewerDatabaseError as err:
             # Another check read the database first: still say ahead, not behind.
             report = {
@@ -2089,6 +2103,16 @@ def _trial_config(config_path: Path | None) -> bool:
     return config_path.expanduser().resolve() != default_config_path().expanduser().resolve()
 
 
+def _index_again(args: argparse.Namespace, repo: Path, provider: str, config: Path | None) -> str:
+    """The command that finishes this index run: same repository, model and config."""
+    extra = ["--force"] if args.force else []
+    if args.openai_base_url:
+        extra += ["--openai-base-url", str(args.openai_base_url)]
+    if args.allow_remote is not None:
+        extra.append("--allow-remote" if args.allow_remote else "--no-allow-remote")
+    return init_offers.index_command(repo, provider, config=config, extra=extra)
+
+
 def _init_yes_command(config_path: Path | None, repo: Path | None = None) -> str:
     """``init`` without questions, leaving the login item as the human has chosen it.
 
@@ -2116,7 +2140,9 @@ def _command_in_groups(groups: list[Any], command: str) -> bool:
     return False
 
 
-def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> dict[str, Any]:
+def _doctor_report(
+    resolved: ResolvedProject, *, config_path: Path | None, clock: Clock
+) -> dict[str, Any]:
     """Check daemon, port, token, client files, hooks, autostart, listeners, and schema.
 
     When this project's board cannot be read, the checks that open its files are left out.
@@ -2132,7 +2158,7 @@ def _doctor_report(resolved: ResolvedProject, *, config_path: Path | None) -> di
     checks += [_doctor_autostart(config_path), _doctor_dashboard(config_path)]
     if opens:
         checks += [
-            _doctor_listeners(resolved),
+            _doctor_listeners(resolved, clock=clock),
             _doctor_schema(resolved, config_path),
             _doctor_roles(resolved),
         ]
@@ -2341,22 +2367,40 @@ def _doctor_autostart(config_path: Path | None) -> dict[str, Any]:
     )
 
 
-def _doctor_listeners(resolved: ResolvedProject) -> dict[str, Any]:
+def _doctor_listeners(resolved: ResolvedProject, *, clock: Clock) -> dict[str, Any]:
+    """Agents that should have a listener and do not. Old and finished ones are counted only."""
     if not database_file(resolved.state_dir).exists():
         return _check("listeners", True, "no project database", None)
+    health = FileListenerHealth(resolved.state_dir)
     with read_connection(resolved.state_dir, allow_older=True) as conn:
         agents = agents_repo.list_agents(conn)
-    health = FileListenerHealth(resolved.state_dir)
-    down = [
+        try:
+            gone = roster.old_agents(conn, now=clock(), listener_health=health)
+            gone |= agents_repo.finished_ids(conn)
+        except sqlite3.Error as exc:
+            log.debug("doctor counts every agent, this database cannot say which are old: %s", exc)
+            gone = set()
+    silent = [
         str(agent["agent_id"])
         for agent in agents
-        if health.state(str(agent["agent_id"]))["health"] != "up"
+        if str(agent["agent_id"]) != HUMAN
+        and agent.get("tier") != "human"
+        and health.state(str(agent["agent_id"]))["health"] != "up"
     ]
+    down = [agent_id for agent_id in silent if agent_id not in gone]
+    left_out = len(silent) - len(down)
+    note = ""
+    if left_out:
+        word = "agent" if left_out == 1 else "agents"
+        note = f" ({left_out} old or finished {word} left out)"
     if not down:
-        detail = "no registered agents" if not agents else "listeners are up"
-        return _check("listeners", True, detail, None)
+        fine = "no registered agents" if not agents else "listeners are up"
+        if left_out == len(agents) > 0:
+            fine = "no agent needs a listener"
+        return _check("listeners", True, fine + note, None)
     nxt = f"{_NEXT_LISTEN} {down[0]}"
-    return _check("listeners", False, f"listeners down: {', '.join(down)}. next: {nxt}", nxt)
+    detail = f"listeners down: {', '.join(down)}{note}. next: {nxt}"
+    return _check("listeners", False, detail, nxt)
 
 
 def _doctor_schema(resolved: ResolvedProject, config_path: Path | None) -> dict[str, Any]:
@@ -2574,8 +2618,12 @@ def _init_next_steps(
     link: str,
     *,
     autostart: Mapping[str, Any] | None = None,
+    config: Path | None = None,
 ) -> str:
-    """The last lines of ``init``: what to commit, what to run next, and the dashboard."""
+    """The last lines of ``init``: what to commit, what to run next, and the dashboard.
+
+    ``config`` is a ``--config`` other than the user's own, the only place that lists the board.
+    """
     lines = [""]
     safe, check = _init_files(repo)
     if safe:
@@ -2592,9 +2640,22 @@ def _init_next_steps(
             "project's hook and MCP config, and the login item only when no other registered "
             "project needs it."
         )
-    lines.append("Next, in the chat that leads the work: agentplane join --role master")
-    lines.append("Then in each worker chat:            agentplane join --role worker")
-    lines.append("And in one more chat, the tester:    agentplane join --role qa")
+    join = "agentplane"
+    if config is not None:
+        named = shlex.quote(str(config.expanduser().resolve()))
+        join = f"agentplane --config {named}"
+        # Its daemon holds the port, so a plain ``init`` is refused while it runs.
+        stop = f": kill {daemon['pid']}" if daemon.get("pid") else ""
+        lines.append(
+            f"This board is listed only in {named}, so every agentplane command needs "
+            f"--config {named}, also the ones a join prompt prints. Hooks and MCP entries do "
+            "not carry it and stop with exit 66. For a board that chats can use without it, "
+            f"first stop this board's daemon, which holds the port{stop}. Then "
+            f"run: agentplane init {shlex.quote(str(repo))}"
+        )
+    lines.append(f"Next, in the chat that leads the work: {join} join --role master")
+    lines.append(f"Then in each worker chat:            {join} join --role worker")
+    lines.append(f"And in one more chat, the tester:    {join} join --role qa")
     if daemon.get("already"):
         lines.append(f"Dashboard: {daemon['detail']}")
     elif link:
