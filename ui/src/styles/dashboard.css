@@ -466,6 +466,10 @@ h1, h2, h3, p {
   border-left-color: var(--border);
 }
 
+.page-intro--done {
+  border-left-color: var(--ok);
+}
+
 .page-sentence {
   margin: 0;
   font-size: var(--t-xl);
@@ -672,6 +676,11 @@ section[aria-labelledby="gate-decision-heading"] {
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-raised);
+}
+
+/* Approval is blocked: amber, not the colour of a decision that is yours. */
+section.task-held[aria-labelledby="gate-decision-heading"] {
+  border-left-color: var(--warn);
 }
 
 section[aria-labelledby="gate-decision-heading"] h2,

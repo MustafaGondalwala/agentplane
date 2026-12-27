@@ -79,13 +79,17 @@ export function TaskView({
   const head = gate === 2 ? expectedHead(pulls) : null;
   const heldByRecords = (pulls?.gate2_blockers.length ?? 0) > 0;
   const sentence = detail ? turnSentence(detail, holds.length > 0, now) : "This page shows one task.";
-  // With nothing to decide, the server's line names who acts (review, a blocked task).
-  const next = task && !gate && task.next_action !== sentence ? task.next_action : "";
+  const notStarted = task?.state === "intake" || (task?.state === "assigned" && !task.assignee);
+  // With nothing to decide, the server's line names who acts (review, a blocked task). Before the
+  // start it only says the sentence again.
+  const next = task && !gate && !notStarted && task.next_action !== sentence ? task.next_action : "";
   const sentBack = detail ? sentBackBy(detail) : null;
   const read = gate === 2 ? "Read what was delivered, then decide." : "Read what it gives you and the plan, then decide.";
   const hint = gate ? (holds.length === 0 ? read : "") : sentBack ? "Nothing is needed from you." : next;
   const showDelivered = Boolean(sentBack) || ["in_review", "final_gate", "done"].includes(task?.state ?? "");
   const finished = task?.state === "done" || task?.state === "cancelled";
+  const waits = task?.state === "blocked" || holds.length > 0;
+  const tone = task?.state === "done" ? "done" : waits ? "wait" : gate ? "decide" : "calm";
   return (
     <>
       <p>
@@ -94,6 +98,7 @@ export function TaskView({
       <PageHeader
         title={task ? task.title : "Task"}
         sentence={sentence}
+        tone={tone}
         {...(hint ? { hint } : {})}
       />
       {phase === "loading" && !detail ? <LoadingState label="Loading task…" /> : null}
@@ -107,10 +112,10 @@ export function TaskView({
           ) : null}
           <p class="cluster">
             <StatusPill tone={task.state === "blocked" ? "warn" : task.state === "done" ? "ok" : "neutral"}>
-              {gate === 1 ? "Plan review" : gate === 2 ? "Result review" : stageName(task.state)}
+              {gate === 1 ? "Plan review" : gate === 2 ? "Result review" : notStarted ? "Not started" : stageName(task.state)}
             </StatusPill>
             <span class="muted">
-              {[task.module, task.assignee || "unassigned"].filter(Boolean).join(" · ")}
+              {[task.module, task.assignee || "No owner yet"].filter(Boolean).join(" · ")}
             </span>
           </p>
           {detail.for_you ? (

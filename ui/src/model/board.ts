@@ -49,9 +49,9 @@ export function stageName(state: TaskState): string {
   if (state === "final_gate") return "Gate 2";
   if (state === "in_review") return "Rev/QA";
   if (state === "in_progress") return "Approved / in work";
-  if (state === "planning") return "Plan";
+  if (state === "assigned" || state === "planning") return "Plan";
   if (state === "done") return "Done";
-  return "Intake";
+  return "Not started";
 }
 
 export function ticketGroup(state: TicketState): TicketFilter {
