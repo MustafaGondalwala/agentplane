@@ -6,7 +6,7 @@ import { AppShell } from "../components/AppShell";
 import {
   FirstRun,
   homeSentence,
-  NoIndex,
+  NotForYou,
   NotStarted,
   StuckList,
   WaitingRow,
@@ -16,38 +16,12 @@ import { LessonsDone } from "../components/LessonsDone";
 import { MasterDid } from "../components/MasterDid";
 import { MasterPermissions } from "../components/MasterPermission";
 import { EmptyState, ErrorState, LoadingState } from "../components/states";
-import { formatTime, projectHref } from "../format";
+import { formatTime } from "../format";
 import { PageHeader } from "../components/PageHeader";
 import "../styles/home.css";
 import "../styles/lessons.css";
 
 export type HomeLessonDone = LessonDecision & { project: string };
-
-function count(value: number | null): string {
-  return value === null ? "—" : String(value);
-}
-
-// The daemon's checks, or, when it reports none, one database check per project. Say which.
-function checksSummary(checks: { check: string; ok: boolean }[]): string {
-  const databases = checks.length > 0 && checks.every((check) => check.check.startsWith("database of "));
-  const ok = checks.filter((check) => check.ok).length;
-  return databases
-    ? ` · ${ok} of ${checks.length} project databases ok`
-    : ` · ${ok} of ${checks.length} checks ok`;
-}
-
-// Hidden agents are never active or listening, so showing them only raises the totals.
-function agentCell(project: ProjectSummary, showAll: boolean): string {
-  if (project.agents_active === null || project.agents_total === null) return "—";
-  return `${project.agents_active}/${project.agents_total + (showAll ? (project.agents_hidden ?? 0) : 0)}`;
-}
-
-function listenerCell(project: ProjectSummary, showAll: boolean): string {
-  if (project.listeners_up === null || project.listeners_total === null) return "—";
-  const total = project.listeners_total + (showAll ? (project.agents_hidden ?? 0) : 0);
-  if (total === 0) return "— none";
-  return `${project.listeners_up} up / ${total}`;
-}
 
 function AllowButton({ item, onDone }: { item: AttentionItem; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -82,6 +56,7 @@ export function onlyProject(model: HomeModel | null, projectId: string | null): 
   return {
     ...model,
     attention: model.attention?.filter((item) => item.project === projectId) ?? null,
+    not_for_you: (model.not_for_you ?? []).filter((item) => item.project === projectId),
     in_progress: model.in_progress.filter((item) => item.project === projectId),
     stuck: (model.stuck ?? []).filter((item) => item.project === projectId),
     not_started: (model.not_started ?? []).filter((item) => item.project === projectId),
@@ -123,9 +98,10 @@ export function HomeView({
   onUndoLesson?: (item: HomeLessonDone) => void;
 }) {
   const projects = model?.projects ?? [];
-  const [showAll, setShowAll] = useState(false);
-  const hidden = projects.reduce((sum, project) => sum + (project.agents_hidden ?? 0), 0);
   const waiting = model ? waitingItems(model) : [];
+  const unreadable = projects.filter((project) => project.readable === false);
+  const lessons = (masterDid ?? []).filter((row) => row.by !== "human");
+  const did = lessons.length + projects.reduce((sum, project) => sum + (project.master_did?.length ?? 0), 0);
   const nameOf = (id: string) => projects.find((project) => project.id === id)?.name ?? id;
   const firstRun =
     model !== null &&
@@ -136,7 +112,7 @@ export function HomeView({
     projects.every((project) => project.readable !== false && project.has_master === false && !project.open_tasks);
   return (
     <>
-      <PageHeader title="Home" tone={model?.attention?.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
+      <PageHeader title="Home" tone={waiting.length ? "decide" : "calm"} {...homeSentence(model, now, firstRun)} />
       {phase === "loading" && !model ? <LoadingState label="Loading projects…" /> : null}
       {phase === "error" ? (
         <ErrorState
@@ -149,25 +125,21 @@ export function HomeView({
       {model ? (
         <div class="stack">
           {firstRun ? <FirstRun /> : null}
-          {firstRun ? null : (
+          {firstRun || (model.attention !== null && waiting.length === 0 && unreadable.length === 0) ? null : (
             <section aria-labelledby="attention-heading" class="home-block">
               <h2 id="attention-heading">Waits for you{model.attention ? ` (${waiting.length})` : ""}</h2>
               <p class="home-note">Oldest first. Read and decide opens the page where you decide.</p>
-              {projects
-                .filter((project) => project.readable === false)
-                .map((project) => (
-                  <p key={`unreadable-${project.id}`}>
-                    Project {project.name} could not be read, its decisions are missing here.{" "}
-                    {project.unreadable_step || "Reload in a moment. If it stays, the daemon log says why."}
-                  </p>
-                ))}
+              {unreadable.map((project) => (
+                <p key={`unreadable-${project.id}`}>
+                  Project {project.name} could not be read, its decisions are missing here.{" "}
+                  {project.unreadable_step || "Reload in a moment. If it stays, the daemon log says why."}
+                </p>
+              ))}
               {model.attention === null ? (
                 <p>The waiting decisions could not be loaded.</p>
-              ) : waiting.length === 0 ? (
-                projects.some((project) => project.readable === false) ? null : <p>Nothing needs you right now.</p>
               ) : (
                 <ul class="home-list">
-                  {/* The server's order: what you can decide now first, then what waits on others, oldest first in each. */}
+                  {/* The server's order: oldest first. */}
                   {waiting.map((item, index) => (
                     <WaitingRow
                       key={item.id}
@@ -186,116 +158,39 @@ export function HomeView({
               )}
             </section>
           )}
+          <NotForYou items={model.not_for_you ?? []} projects={projects} now={now} />
           <MasterPermissions projects={projects} onDone={onRetry} />
-          <MasterDid projects={projects} onDone={onRetry} />
           {lessonsFailed ? <p role="alert">Not changed: {lessonsFailed}</p> : null}
-          {masterDid && masterDid.some((row) => row.by !== "human") ? (
-            <LessonsDone
-              title="Master did"
-              done={masterDid
-                .filter((row) => row.by !== "human")
-                .map((row) =>
-                  showLessonProject ? { ...row, title: `${nameOf(row.project)} · ${row.title || "A lesson"}` } : row,
-                )}
-              busy={lessonsBusy}
-              onUndo={(actionId) => {
-                const item = masterDid.find((row) => row.id === actionId);
-                if (item) onUndoLesson?.(item);
-              }}
-            />
-          ) : null}
+          {did === 0 ? null : (
+            <details class="home-fold">
+              <summary>
+                Master did: {did} {did === 1 ? "thing" : "things"} in the last 7 days
+              </summary>
+              <div class="stack">
+                <MasterDid projects={projects} onDone={onRetry} />
+                {lessons.length ? (
+                  <LessonsDone
+                    title="Lessons"
+                    done={lessons.map((row) =>
+                      showLessonProject ? { ...row, title: `${nameOf(row.project)} · ${row.title || "A lesson"}` } : row,
+                    )}
+                    busy={lessonsBusy}
+                    onUndo={(actionId) => {
+                      const item = lessons.find((row) => row.id === actionId);
+                      if (item) onUndoLesson?.(item);
+                    }}
+                  />
+                ) : null}
+              </div>
+            </details>
+          )}
           <StuckList items={model.stuck ?? []} projects={projects} now={now} />
           <NotStarted items={model.not_started ?? []} projects={projects} />
-          <NoIndex projects={projects} />
-          <details class="home-fold">
-            <summary>Projects and daemon</summary>
-            <div class="stack">
-          <section aria-labelledby="progress-heading">
-            <h2 id="progress-heading">Approved / in work ({model.in_progress.length})</h2>
-            {model.in_progress.length === 0 ? (
-              <p>No task is approved or in work.</p>
-            ) : (
-              <ul class="stack">
-                {model.in_progress.map((item) => (
-                  <li key={`${item.project}/${item.id}`}>
-                    <a href={item.link}>{item.title}</a> · project {item.project}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section aria-labelledby="projects-heading">
-            <h2 id="projects-heading">Projects ({projects.length})</h2>
-            {projects.length === 0 ? (
-              <EmptyState title="No projects yet. Add a repository to start.">
-                <p>Run agentplane init in a repository, then open that project from the header.</p>
-              </EmptyState>
-            ) : (
-              <div class="table-wrap">
-                <table class="data-table" aria-label="Registered projects">
-                  <thead>
-                    <tr>
-                      <th scope="col">Name</th>
-                      <th scope="col">Id</th>
-                      <th scope="col">Open tasks</th>
-                      <th scope="col">Gates</th>
-                      <th scope="col">Agents</th>
-                      <th scope="col">Listeners</th>
-                      <th scope="col">Last activity</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {projects.map((project) => (
-                      <tr key={project.id}>
-                        <th scope="row">
-                          <a href={projectHref(project.id, "")}>{project.name}</a>
-                        </th>
-                        <td data-label="Id" class="mono">{project.id}</td>
-                        <td data-label="Open tasks">{count(project.open_tasks)}</td>
-                        <td data-label="Gates">{count(project.pending_gates)}</td>
-                        <td data-label="Agents">{agentCell(project, showAll)}</td>
-                        <td data-label="Listeners">{listenerCell(project, showAll)}</td>
-                        <td data-label="Last activity">
-                          {project.readable === false ? "could not be read" : formatTime(project.last_activity_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {hidden > 0 ? (
-              <button type="button" class="btn btn--ghost" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
-                {showAll ? `Hide old agents (${hidden})` : `Show all (${hidden} hidden)`}
-              </button>
-            ) : null}
-          </section>
-          <section aria-labelledby="coordination-heading">
-            <h2 id="coordination-heading">Coordination</h2>
-            {model.coordination ? (
-              <p>
-                Agents working {count(model.coordination.agents_active)} · Tickets open{" "}
-                {count(model.coordination.tickets_open)} · Threads open {count(model.coordination.threads_open)}
-              </p>
-            ) : (
-              <p>No coordination counts yet.</p>
-            )}
-          </section>
-          <section aria-labelledby="daemon-heading">
-            <h2 id="daemon-heading">Daemon</h2>
-            {model.daemon ? (
-              <p>
-                {model.daemon.state} · {model.daemon.version}
-                {model.daemon.port === null ? "" : ` · port ${model.daemon.port}`}
-                {model.daemon.schema_version === null ? "" : ` · schema ${model.daemon.schema_version}`}
-                {model.daemon.doctor.length === 0 ? "" : checksSummary(model.daemon.doctor)}
-              </p>
-            ) : (
-              <p>Daemon status was not returned.</p>
-            )}
-          </section>
-            </div>
-          </details>
+          {projects.length === 0 ? (
+            <EmptyState title="No projects yet. Add a repository to start.">
+              <p>Run agentplane init in a repository, then open that project from the header.</p>
+            </EmptyState>
+          ) : null}
         </div>
       ) : null}
     </>

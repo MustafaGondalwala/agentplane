@@ -39,7 +39,9 @@ export function MasterDid({
 
   return (
     <section aria-labelledby="master-did-heading">
-      <h2 id="master-did-heading">Master did ({items.length})</h2>
+      <h2 id="master-did-heading">
+        {items.some((item) => item.what === "merge") ? "Approvals and merges" : "Approvals"} ({items.length})
+      </h2>
       {notice ? <p role="status">{notice}</p> : null}
       {revertUrl ? (
         <p role="status">

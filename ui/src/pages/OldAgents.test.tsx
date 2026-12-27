@@ -3,9 +3,8 @@ import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeAgents } from "../api/client";
 import { AgentUsageView } from "../components/AgentUsage";
-import { normalizeController, normalizeHome, normalizeUsage } from "../api/normalize";
+import { normalizeController, normalizeUsage } from "../api/normalize";
 import { AgentsView } from "./AgentsPage";
-import { HomeView } from "./HomePage";
 
 const AGENTS = [{ agent_id: "here" }, { agent_id: "gone", hidden: true }];
 
@@ -94,27 +93,6 @@ describe("old agents", () => {
       <AgentUsageView phase="ready" usage={usage} error={null} onRetry={() => {}} hide={new Set(["gone"])} />,
     );
     expect([...view.querySelectorAll("li .mono")].map((item) => item.textContent)).toEqual(["here"]);
-  });
-
-  it("are left out of the Home counts until Show all", async () => {
-    const project = {
-      id: "core",
-      agents_active: 1,
-      agents_total: 2,
-      listeners_up: 1,
-      listeners_total: 2,
-      agents_hidden: 3,
-    };
-    const view = mount(
-      <HomeView phase="ready" model={normalizeHome({ projects: [project] }, null)} error={null} onRetry={() => {}} />,
-    );
-    const cell = (label: string) => view.querySelector(`td[data-label="${label}"]`)?.textContent;
-    expect(cell("Agents")).toBe("1/2");
-
-    await click(view, "Show all (3 hidden)");
-
-    expect(cell("Agents")).toBe("1/5");
-    expect(cell("Listeners")).toBe("1 up / 5");
   });
 
   it("are removed through the two actions", async () => {

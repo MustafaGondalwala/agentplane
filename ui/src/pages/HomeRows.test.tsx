@@ -67,7 +67,7 @@ describe("Home rows", () => {
       not_started: [{ id: "f", project: "demo", title: "Free", link: "/p/demo/tasks/f" }],
     });
 
-    expect(view.textContent).toContain("Nothing waits for you.");
+    expect(view.textContent).toContain("Nothing needs you; no agent is working.");
     expect(view.textContent).not.toContain("Task without an owner");
   });
 
@@ -87,20 +87,6 @@ describe("Home rows", () => {
     expect(on.querySelector(".home-limit")!.textContent).toContain("could switch this on without you");
     expect(on.querySelector("details .home-limit")).toBeNull();
     expect(off.querySelector(".home-limit")).toBeNull();
-  });
-
-  it("names the projects with no search index in one sentence", () => {
-    const view = show({
-      projects: [
-        { ...projects[0], indexed: false },
-        { id: "two", name: "Two", open_tasks: 1, has_master: true, indexed: true },
-      ],
-      attention: [],
-    });
-
-    expect(view.querySelector(".home-index")!.textContent).toBe(
-      "No search index yet for Demo: run agentplane index in its folder, so agents find code faster.",
-    );
   });
 
   it("keeps a project Home to its own lists and counts", () => {

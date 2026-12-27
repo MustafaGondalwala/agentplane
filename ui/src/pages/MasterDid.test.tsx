@@ -77,7 +77,8 @@ describe("Master did", () => {
     const view = mount(<HomeView phase="ready" model={model()} error={null} onRetry={() => {}} />);
 
     expect(view.textContent).toContain("yours because: Big: 9 files.");
-    expect(view.textContent).toContain("Master did (1)");
+    expect(view.textContent).toContain("Master did: 1 thing in the last 7 days");
+    expect(view.textContent).toContain("Approvals (1)");
   });
 
   it("sends an approval back with a note", async () => {
@@ -103,6 +104,7 @@ describe("Master did", () => {
     expect(view.textContent).toContain(
       "Merged: Fix the count (2 files). Reviewed by critic-1, tested by tester-1.",
     );
+    expect(view.querySelector("h2")?.textContent).toBe("Approvals and merges (1)");
     expect(button(view, "Send back")).toBeDefined();
   });
 

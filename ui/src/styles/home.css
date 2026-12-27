@@ -155,6 +155,3 @@ a.home-row-title:focus-visible {
 
 /* One plain sentence under the permission line, and for a missing index. */
 .home-limit,
-.home-index {
-  color: var(--text-muted);
-}

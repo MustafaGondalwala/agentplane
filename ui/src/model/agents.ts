@@ -10,6 +10,8 @@ export interface AgentEntry {
   open: number;
   /** Tasks of this agent that wait for the human. */
   forYou: number;
+  /** Blocked tasks of an agent that cannot be reached: parked, not work it holds. */
+  parked: TaskCard[];
 }
 
 export interface AgentGroup {
@@ -47,21 +49,44 @@ const GROUPS: Array<Omit<AgentGroup, "agents">> = [
 ];
 
 function entry(row: ControllerRow, tasks: readonly TaskCard[], now: number, tasksKnown: boolean): AgentEntry {
-  if (!tasksKnown) return { row, line: "", open: 0, forYou: 0 };
-  const open = tasks.filter((task) => task.assignee === row.agent_id && !FINISHED.has(task.state));
+  if (!tasksKnown) return { row, line: "", open: 0, forYou: 0, parked: [] };
+  const held = tasks.filter((task) => task.assignee === row.agent_id && !FINISHED.has(task.state));
+  const away = row.agent_status === "not reachable" || row.agent_status === "gone";
+  const parked = away ? held.filter((task) => task.state === "blocked") : [];
+  const open = held.filter((task) => !parked.includes(task));
   const forYou = open.filter((task) => FOR_YOU.has(task.state)).length;
   const first = open[0];
   const more = open.length > 1 ? ` · and ${open.length - 1} more` : "";
   const line = first
     ? `${first.title} · ${STATE_WORDS[first.state]} · ${ageBetween(first.updated_at, now)}${more}`
-    : "no open task";
-  return { row, line, open: open.length, forYou };
+    : parked.length
+      ? "only a parked task"
+      : "no open task";
+  return { row, line, open: open.length, forYou, parked };
 }
 
 /** Work that only waits for the human: a closed chat is fine, so the row sits in Waiting. */
 export function waitsOnlyForYou(found: AgentEntry): boolean {
   const status = found.row.agent_status;
   return found.open > 0 && found.forYou === found.open && (status === "not reachable" || status === "gone");
+}
+
+/** The warnings worth showing: a closed chat that waits for you, or holds only parked work, is fine. */
+export function shownWarnings(found: AgentEntry): ControllerRow["violations"] {
+  const quiet = waitsOnlyForYou(found) || (found.open === 0 && found.parked.length > 0);
+  return quiet
+    ? found.row.violations.filter((item) => item.rule !== "deaf" && item.rule !== "stale")
+    : found.row.violations;
+}
+
+/** One line for the tasks that wait on an agent nobody can reach. */
+export function parkedSentence(groups: readonly AgentGroup[]): string {
+  const parked = groups
+    .flatMap((group) => group.agents)
+    .flatMap((found) => found.parked.map((task) => `${task.title}, held by ${found.row.agent_id}`));
+  if (parked.length === 0) return "";
+  const what = parked.length === 1 ? "1 task is parked" : `${parked.length} tasks are parked`;
+  return `${what}: ${parked.join("; ")}.`;
 }
 
 function groupOf(found: AgentEntry, tasksKnown: boolean): AgentGroupKey {

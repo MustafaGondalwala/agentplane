@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { AttentionItem, HomeModel, InProgressItem, ProjectSummary, StuckItem } from "../api/types";
+import type { AsideGroup, AttentionItem, HomeModel, InProgressItem, ProjectSummary, StuckItem } from "../api/types";
 import { waitingFor } from "../format";
 
 /** A task listed as stuck or not started is not listed a second time as an alert. */
@@ -11,6 +11,17 @@ export function waitingItems(model: HomeModel): AttentionItem[] {
 
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
+}
+
+/** "stopped 5 hours ago", from the same ages the waiting rows use. */
+function stoppedAgo(since: string, now: number): string | null {
+  const waiting = waitingFor(since, now);
+  return waiting === null ? null : `stopped ${waiting.replace("waiting ", "")} ago`;
+}
+
+function working(projects: ProjectSummary[]): string {
+  const count = projects.reduce((sum, project) => sum + (project.agents_active ?? 0), 0);
+  return count === 0 ? "no agent is working" : `${count} ${plural(count, "agent is", "agents are")} working`;
 }
 
 /** What the top of Home says: one sentence, and what to do about it. */
@@ -36,20 +47,27 @@ export function homeSentence(
     stuck ? `${stuck} ${plural(stuck, "task is", "tasks are")} stuck` : "",
     free ? `${free} ${plural(free, "has", "have")} not started` : "",
   ].filter(Boolean);
+  // A plan, a result, a question or a permission is a decision; a chore is a thing.
+  const things = waiting.some((item) => item.kind === "alert");
   const hint = [
     rest.length ? `${rest.join(" and ")}.` : "",
-    waiting.length ? "Start with the oldest decision below." : "",
+    waiting.length ? `Start with the oldest ${things ? "one" : "decision"} below.` : "",
   ]
     .filter(Boolean)
     .join(" ");
-  const unreadable = model.projects.some((project) => project.readable === false);
-  const sentence =
-    waiting.length === 0
-      ? unreadable
+  if (waiting.length === 0) {
+    const unreadable = model.projects.some((project) => project.readable === false);
+    return {
+      sentence: unreadable
         ? "A project could not be read, so this list may be incomplete."
-        : "Nothing waits for you."
-      : `${waiting.length} ${plural(waiting.length, "decision waits", "decisions wait")} for you` +
-        (oldest ? `; the oldest has waited ${oldest.replace("waiting ", "")}.` : ".");
+        : `Nothing needs you; ${working(model.projects)}.`,
+    };
+  }
+  const what = things
+    ? plural(waiting.length, "thing waits", "things wait")
+    : plural(waiting.length, "decision waits", "decisions wait");
+  const sentence =
+    `${waiting.length} ${what} for you` + (oldest ? `; the oldest has waited ${oldest.replace("waiting ", "")}.` : ".");
   return hint ? { sentence, hint } : { sentence };
 }
 
@@ -78,7 +96,7 @@ export function WaitingRow({ item, project, first, now, extra }: {
   now: number;
   extra?: ComponentChildren;
 }) {
-  const waiting = waitingFor(item.since, now);
+  const waiting = item.group === "stopped_chat" ? stoppedAgo(item.since, now) : waitingFor(item.since, now);
   const meta = [
     item.from ? `from ${item.from}` : "",
     waiting ?? "",
@@ -157,15 +175,42 @@ export function NotStarted({ items, projects }: { items: InProgressItem[]; proje
   );
 }
 
-/** One sentence for the projects whose code has no search index. */
-export function NoIndex({ projects }: { projects: ProjectSummary[] }) {
-  const without = projects.filter((project) => project.indexed === false).map((project) => project.name);
-  if (without.length === 0) return null;
+const ASIDE: Array<[AsideGroup, string, string]> = [
+  ["stopped_chat", "stopped chat", "stopped chats"],
+  ["blocked_task", "blocked task", "blocked tasks"],
+  ["not_ready", "result not ready", "results not ready"],
+  ["agent_question", "question between agents", "questions between agents"],
+];
+
+/** One closed line for what somebody else sees to, or nobody can act on yet. */
+export function NotForYou({ items, projects, now }: { items: AttentionItem[]; projects: ProjectSummary[]; now: number }) {
+  const name = names(projects);
+  if (items.length === 0) return null;
+  const counts = ASIDE.map(([group, one, many]) => {
+    const count = items.filter((item) => item.group === group).length;
+    return count ? `${count} ${plural(count, one, many)}` : "";
+  }).filter(Boolean);
   return (
-    <p class="home-index">
-      No search index yet for {without.join(", ")}: run <code>agentplane index</code> in{" "}
-      {without.length === 1 ? "its" : "each"} folder, so agents find code faster.
-    </p>
+    <details class="home-fold">
+      <summary>Not for you: {counts.join(", ") || items.length}</summary>
+      <ul class="home-list">
+        {items.map((item) => {
+          const meta = [
+            item.from ? `from ${item.from}` : "",
+            item.group === "stopped_chat" ? (stoppedAgo(item.since, now) ?? "") : "",
+            item.note ?? "",
+          ].filter(Boolean);
+          return (
+            <Row key={item.id} project={name(item.project)}>
+              <a class="home-row-title" href={item.link}>
+                {item.title}
+              </a>
+              <span class="home-row-meta">{meta.join(" · ")}</span>
+            </Row>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 

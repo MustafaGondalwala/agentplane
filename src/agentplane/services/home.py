@@ -42,6 +42,8 @@ _GATE_WORDS = {"plan_approval": "Plan to approve", "final_go_ahead": "Final appr
 _GATE_WHAT = {"plan_approval": "plan", "final_go_ahead": "result"}
 # An open task with no change for this long is stuck.
 _STUCK_AFTER = timedelta(days=3)
+# A master that is there to take a row on; unsaved work is judged by the same rule.
+_HERE = ("working", "waiting")
 # SQLite result names, by cause: the file may not be opened, or its content is broken.
 _BLOCKED = ("SQLITE_CANTOPEN", "SQLITE_PERM", "SQLITE_READONLY", "SQLITE_AUTH")
 _DAMAGED = ("SQLITE_CORRUPT", "SQLITE_NOTADB")
@@ -64,6 +66,7 @@ def _empty(project_id: str, name: str, *, readable: bool = True) -> dict[str, An
         "listeners_total": None,
         "last_activity_at": None,
         "attention": [],
+        "not_for_you": [],
         "in_progress": [],
         "stuck": [],
         "not_started": [],
@@ -130,7 +133,10 @@ def project_overview(
     background_jobs: Any,
     clock: Clock | None = None,
 ) -> dict[str, Any]:
-    """Counts, waiting gates and tasks in progress for one project.
+    """Counts, waiting rows and tasks in progress for one project.
+
+    ``attention`` holds the rows where the human acts and ``not_for_you`` the rest. While
+    no master can be reached, what a master would see to moves to ``attention``.
 
     A project whose database cannot be read is logged and reported as unreadable; it is not
     raised, so the other projects still show on Home.
@@ -202,17 +208,15 @@ def project_overview(
     ]
     titles = {str(t["task_id"]): str(t.get("title") or t["task_id"]) for t in tasks}
     owners = {str(t["task_id"]): str(t.get("assignee") or "") for t in tasks}
+    reachable = any(a["tier"] == "master" and a.get("agent_status") in _HERE for a in everyone)
     attention = [
         {
             "id": str(g["gate_id"]),
             "project": project_id,
             "kind": "gate",
             "severity": "warn",
-            "title": (
-                f"{_gate_words(g)}{' not ready' if str(g['gate_id']) in held else ''}: "
-                f"{_task_title(titles, g)}"
-            ),
-            "held": str(g["gate_id"]) in held,
+            "title": f"{_gate_words(g)}: {_task_title(titles, g)}",
+            "held": False,
             "master_refusal": still_yours.get(str(g["gate_id"])),
             "task_title": _task_title(titles, g),
             "what": _GATE_WHAT.get(str(g["gate_type"]), "decision"),
@@ -222,6 +226,26 @@ def project_overview(
             "link": f"/p/{project_id}/tasks/{g['task_id']}",
         }
         for g in gates
+        if str(g["gate_id"]) not in held
+    ]
+    # A result that cannot be approved yet gives the human nothing to press.
+    held_note = "it cannot be approved yet" + ("" if reachable else " · no master can be reached")
+    not_for_you = [
+        {
+            **_item(
+                project_id,
+                str(g["gate_id"]),
+                "gate",
+                f"Result: {_task_title(titles, g)}",
+                since=str(g.get("created_at") or iso(now)),
+                link=f"/p/{project_id}/tasks/{g['task_id']}",
+            ),
+            "group": "not_ready",
+            "note": held_note,
+            "from": owners.get(str(g["task_id"]), ""),
+        }
+        for g in gates
+        if str(g["gate_id"]) in held
     ]
     # A question a chat asked the human waits on the human, not on a gate.
     attention += [
@@ -239,16 +263,46 @@ def project_overview(
     ]
     hidden = {str(a["agent_id"]) for a in everyone if a.get("hidden")}
     attention += _waiting_masters(project_id, registered, hidden=hidden)
-    attention += _expired_questions(project_id, expired)
-    attention += _stuck_tasks(
+    stuck = _stuck_work(
         project_id,
         open_tasks,
-        has_master=any(a["tier"] == "master" for a in registered),
+        waiting={str(g["task_id"]) for g in gates},
         reasons=reasons,
+        now=now,
     )
-    attention += _deaf_chats(
-        project_id, {agent: n for agent, n in deaf.items() if agent not in hidden}, now=iso(now)
-    )
+    not_started = [
+        {
+            "id": str(t["task_id"]),
+            "project": project_id,
+            "title": titles[str(t["task_id"])],
+            "link": f"/p/{project_id}/tasks/{t['task_id']}",
+        }
+        for t in open_tasks
+        if t.get("state") == "intake" and not t.get("assignee")
+    ]
+    for yours, others in (
+        _expired_questions(project_id, expired, reachable=reachable),
+        _stuck_tasks(
+            project_id,
+            open_tasks,
+            reachable=reachable,
+            reasons=reasons,
+            in_stuck={row["id"] for row in stuck},
+        ),
+        _deaf_chats(
+            project_id,
+            {agent: n for agent, n in deaf.items() if agent not in hidden},
+            reachable=reachable,
+            since=_stopped_since(deaf, registered, listener_health, now=iso(now)),
+        ),
+    ):
+        attention += yours
+        not_for_you += others
+    if not reachable:
+        # Their rows wait for the human now, so they are not listed a second time.
+        blocked = {str(t["task_id"]) for t in open_tasks if t.get("state") == "blocked"}
+        stuck = [row for row in stuck if row["id"] not in blocked]
+        not_started = []
     attention += _work_at_risk(
         project_id,
         state_dir,
@@ -271,24 +325,10 @@ def project_overview(
         "listeners_total": len(agents),
         "last_activity_at": last_at,
         "attention": attention,
+        "not_for_you": not_for_you,
         "in_progress": in_progress,
-        "stuck": _stuck_work(
-            project_id,
-            open_tasks,
-            waiting={str(g["task_id"]) for g in gates},
-            reasons=reasons,
-            now=now,
-        ),
-        "not_started": [
-            {
-                "id": str(t["task_id"]),
-                "project": project_id,
-                "title": titles[str(t["task_id"])],
-                "link": f"/p/{project_id}/tasks/{t['task_id']}",
-            }
-            for t in open_tasks
-            if t.get("state") == "intake" and not t.get("assignee")
-        ],
+        "stuck": stuck,
+        "not_started": not_started,
         "has_master": any(a["tier"] == "master" for a in registered),
         "indexed": index_database_file(state_dir).is_file(),
         "tickets_open": tickets_open,
@@ -305,7 +345,7 @@ def home_overview(
     background_jobs: Any,
     clock: Clock | None = None,
 ) -> dict[str, Any]:
-    """Every project's overview, plus the ranked attention list and the coordination totals."""
+    """Every project's overview, plus the ranked rows and the coordination totals."""
     now = (clock or utc_now)()
     rows: list[dict[str, Any]] = []
     for project_id, name, state_dir in projects:
@@ -320,9 +360,11 @@ def home_overview(
             )
         )
     attention = sorted(
-        (item for row in rows for item in row.pop("attention")),
-        # What the human can decide now comes before what waits for someone else.
-        key=lambda item: (bool(item.get("held")), str(item["since"])),
+        (item for row in rows for item in row.pop("attention")), key=lambda item: str(item["since"])
+    )
+    not_for_you = sorted(
+        (item for row in rows for item in row.pop("not_for_you")),
+        key=lambda item: str(item["since"]),
     )
     in_progress = [item for row in rows for item in row.pop("in_progress")]
     stuck = sorted(
@@ -338,6 +380,7 @@ def home_overview(
     return {
         "projects": rows,
         "attention": attention,
+        "not_for_you": not_for_you,
         "in_progress": in_progress,
         "stuck": stuck,
         "not_started": not_started,
@@ -433,63 +476,90 @@ def _item(
     }
 
 
+_Rows = tuple[list[dict[str, Any]], list[dict[str, Any]]]
+"""The rows the human acts on, and the rows somebody else sees to."""
+
+
 def _expired_questions(
-    project_id: str, threads: Iterable[Mapping[str, Any]]
-) -> list[dict[str, Any]]:
-    """Questions that ran out of time or rounds. Nobody else moves them on."""
-    out = []
+    project_id: str, threads: Iterable[Mapping[str, Any]], *, reachable: bool
+) -> _Rows:
+    """Questions that ran out of time or rounds. Between agents, a master answers them."""
+    yours: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
     for t in threads:
         asker, asked, tid = t["from_agent"], t["to_agent"], str(t["thread_id"])
+        between = "human" not in (asker, asked)
         if asker == "human":
             what = f"Your {t['kind']} to {asked} expired. You: extend or close it"
+        elif between and reachable:
+            noun = "Order" if t["kind"] == "order" else "Question"
+            what = f"{noun} from {asker} to {asked} ran out of time"
+        elif between:
+            what = (
+                f"Expired {t['kind']} from {asker} to {asked}, and no master can be reached. "
+                "You: answer it"
+            )
         else:
             what = f"Expired {t['kind']} from {asker} to {asked}. You: answer it"
-        out.append(
-            _item(
-                project_id,
-                tid,
-                "thread",
-                f"{what}: {t['subject']}",
-                since=str(t["updated_at"]),
-                link=f"/p/{project_id}/talk/{tid}",
-            )
+        item = _item(
+            project_id,
+            tid,
+            "thread",
+            f"{what}: {t['subject']}",
+            since=str(t["updated_at"]),
+            link=f"/p/{project_id}/talk/{tid}",
         )
-    return out
+        if between and reachable:
+            others.append({**item, "group": "agent_question", "note": "the master answers it"})
+        else:
+            yours.append(item)
+    return yours, others
 
 
 def _stuck_tasks(
     project_id: str,
     open_tasks: Iterable[Mapping[str, Any]],
     *,
-    has_master: bool,
+    reachable: bool,
     reasons: Mapping[str, str],
-) -> list[dict[str, Any]]:
-    """Blocked tasks and tasks nobody owns."""
-    assigns = "A master assigns it" if has_master else "You: give a master its rights first"
-    out = []
+    in_stuck: set[str],
+) -> _Rows:
+    """Blocked tasks and tasks nobody owns.
+
+    With a master there, a blocked task is the master's (and stays under Stuck when it is
+    already listed there) and a task nobody owns is under Not started.
+    """
+    yours: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
     for task in open_tasks:
         task_id, title = str(task["task_id"]), str(task.get("title") or task["task_id"])
-        owner = task.get("assignee")
-        if task.get("state") == "blocked":
-            reason = reasons.get(task_id) or "no reason recorded"
-            waits = f"{owner} waits" if owner else "nobody is on it"
-            what = f"Blocked task: {title} ({reason}). A master unblocks it; {waits}"
-        elif task.get("state") == "intake" and not owner:
-            # Only a new task waits for an owner; every later state was given one.
-            what = f"Task without an owner: {title}. {assigns}"
-        else:
+        blocked = task.get("state") == "blocked"
+        # Only a new task waits for an owner; every later state was given one.
+        free = task.get("state") == "intake" and not task.get("assignee")
+        if not (blocked or free) or (reachable and (free or task_id in in_stuck)):
             continue
-        out.append(
-            _item(
-                project_id,
-                f"task:{project_id}:{task_id}",
-                "alert",
-                what,
-                since=str(task.get("updated_at") or ""),
-                link=f"/p/{project_id}/tasks/{task_id}",
+        if blocked:
+            what = f"Blocked task: {title} ({reasons.get(task_id) or 'no reason recorded'})"
+            if not reachable:
+                what += ". No master can be reached. You: start a master to unblock it"
+        else:
+            what = (
+                f"Task without an owner: {title}. No master can be reached. "
+                "You: start a master to give it to someone"
             )
+        item = _item(
+            project_id,
+            f"task:{project_id}:{task_id}",
+            "alert",
+            what,
+            since=str(task.get("updated_at") or ""),
+            link=f"/p/{project_id}/tasks/{task_id}",
         )
-    return out
+        if reachable:
+            others.append({**item, "group": "blocked_task", "note": "the master unblocks it"})
+        else:
+            yours.append(item)
+    return yours, others
 
 
 def _work_at_risk(
@@ -538,20 +608,49 @@ def _risk_sentence(row: Mapping[str, Any]) -> str:
     return f"{agent} left {how}. You: save that work, or name who should"
 
 
-def _deaf_chats(project_id: str, deaf: Mapping[str, int], *, now: str) -> list[dict[str, Any]]:
+def _stopped_since(
+    deaf: Mapping[str, int],
+    registered: Iterable[Mapping[str, Any]],
+    listener_health: ListenerHealth | None,
+    *,
+    now: str,
+) -> dict[str, str]:
+    """When each of these chats stopped: its listener's end or its last command, the later."""
+    last_seen = {str(a["agent_id"]): str(a.get("last_seen") or "") for a in registered}
+    found: dict[str, str] = {}
+    for agent in deaf:
+        ended = None if listener_health is None else listener_health.state(agent).get("down_since")
+        moments = [m for m in (str(ended or ""), last_seen.get(agent, "")) if m]
+        found[agent] = max(moments, key=datetime.fromisoformat, default=now)
+    return found
+
+
+def _deaf_chats(
+    project_id: str, deaf: Mapping[str, int], *, reachable: bool, since: Mapping[str, str]
+) -> _Rows:
     """Chats that stopped listening while something waits for them."""
-    return [
-        _item(
+    yours: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
+    for agent, waiting in sorted(deaf.items()):
+        what = f"{agent} stopped listening with {waiting} waiting"
+        if not reachable:
+            what += (
+                f", and no master can be reached. You: run agentplane --as {agent} listen "
+                "in that chat, or start a master"
+            )
+        item = _item(
             project_id,
             f"deaf:{project_id}:{agent}",
             "alert",
-            f"{agent} stopped listening with {waiting} waiting. You: tell that chat to run "
-            f"agentplane --as {agent} listen again",
-            since=now,
+            what,
+            since=since[agent],
             link=f"/p/{project_id}/listeners",
         )
-        for agent, waiting in sorted(deaf.items())
-    ]
+        if reachable:
+            others.append({**item, "group": "stopped_chat", "note": "the master sees to it"})
+        else:
+            yours.append({**item, "group": "stopped_chat"})
+    return yours, others
 
 
 def _gate_words(gate: Mapping[str, Any]) -> str:
