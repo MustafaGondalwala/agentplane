@@ -63,7 +63,8 @@ def test_every_command_in_steps_parses_with_the_real_parser(name: str) -> None:
     for command in commands:
         # Placeholders stand in for values: "1" fits any text, id or number flag.
         filled = PLACEHOLDER.sub("1", command)
-        argv = shlex.split(filled)
+        # A pipe feeds the output to another program; only the agentplane part is parsed here.
+        argv = shlex.split(filled.split(" | ", 1)[0])
         assert argv[0] == "agentplane", command
         parser.parse_args(argv[1:])  # an unknown command or flag exits with an error
 
