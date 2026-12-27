@@ -654,6 +654,8 @@ def test_a_change_within_the_set_line_limit_is_small_and_one_above_is_big(
     assert shown == {
         "size": "big",
         "reason": "Big: 21 changed lines outside tests and docs, over 20.",
+        "max_files": "5",
+        "max_lines": "20",
     }
 
 
@@ -679,3 +681,74 @@ def test_a_wide_limit_does_not_make_a_protected_file_small(
     _set_limit(root, "master.small_max_files", "20")
     task_id = _approved(wf, ["uv.lock"])
     assert wf.get_task(task_id)["size"]["size"] == "big"
+
+
+@pytest.mark.parametrize(("before", "added"), [(None, 301), ("10", 20)])
+def test_a_line_limit_raised_after_the_hand_in_counts_for_the_tested_commit(
+    tmp_path: Path, before: str | None, added: int
+) -> None:
+    project = Project(tmp_path)
+    if before:
+        _set_limit(project.root, "master.small_max_lines", before)
+    task_id = _building(project)
+    head = _commit_lines(project, added)
+    assert _submit(project, task_id)["size"]["size"] == "big"
+    _set_limit(project.root, "master.small_max_lines", "1000")
+
+    _pass(project, task_id, "tester", "qa_test", head)
+
+    assert _shown(project, task_id) == {
+        "size": "small",
+        "reason": f"Small: {added} changed lines outside tests and docs, none protected.",
+    }
+
+
+def test_a_file_limit_raised_after_the_hand_in_counts_for_the_tested_commit(
+    tmp_path: Path,
+) -> None:
+    project = Project(tmp_path)
+    files = [f"src/app/m{n}.py" for n in range(6)]
+    task_id = project.plan(files)
+    project.wf.decide_gate(project.gates(task_id)[0]["gate_id"], decision="approved")
+    _git(project.root, "switch", "-qc", "feat")
+    for name in files:
+        project.write(name, "x\n")
+    head = project.commit("six files")
+    project.publish(head)
+    handed = project.wf.submit_work(
+        task_id,
+        "worker",
+        summary="done",
+        changed_files=files,
+        test_summary="1 passed",
+        knowledge=_none_knowledge(),
+    )
+    assert handed["size"]["reason"] == "Big: 6 files outside tests and docs, over 5."
+    _set_limit(project.root, "master.small_max_files", "6")
+
+    _pass(project, task_id, "tester", "qa_test", head)
+
+    assert _shown(project, task_id)["size"] == "small"
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_a_raised_limit_does_not_hide_what_the_commit_does_not_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, measured: bool
+) -> None:
+    project = Project(tmp_path)
+    task_id = _building(project)
+    head = _commit_lines(project, 400)
+    if measured:
+        project.write("src/app/a.py", "one\n" + "y\n" * 500)
+    else:
+        monkeypatch.setattr("agentplane.services.work_size.line_changes", lambda *_: None)
+    assert _submit(project, task_id)["size"]["size"] == "big"
+    project.write("src/app/a.py", "one\n" + "x\n" * 400)
+    _set_limit(project.root, "master.small_max_lines", "1000")
+
+    _pass(project, task_id, "tester", "qa_test", head)
+
+    assert _shown(project, task_id) == {
+        "size": "big",
+        "reason": "Big: the hand-in measured more than its commit holds.",
+    }

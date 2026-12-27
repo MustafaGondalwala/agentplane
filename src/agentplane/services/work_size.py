@@ -48,6 +48,13 @@ def _limits(conn: sqlite3.Connection) -> tuple[int, int]:
     return files, lines
 
 
+def _limits_of(size: dict[str, str]) -> tuple[int, int]:
+    """The limits a hand-in was judged by; one that records none had the start values."""
+    files = _whole_limit(str(size.get("max_files", "")), work_size.MAX_FILES)
+    lines = _whole_limit(str(size.get("max_lines", "")), work_size.MAX_LINES)
+    return files, lines
+
+
 def _built_outputs(state_dir: Path) -> tuple[str, ...]:
     """The ``outputs`` of the module map; none when the project has no readable map."""
     try:
@@ -191,7 +198,7 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
         changes = line_changes(folder, baseline)
         if changes is None:
             return unmeasured
-        return work_size.change_size(
+        answer = work_size.change_size(
             changes,
             planned=planned,
             extra=extra,
@@ -199,6 +206,10 @@ def of_change(state_dir: Path, task_id: str, folder: Path | None) -> dict[str, s
             max_files=max_files,
             max_lines=max_lines,
         )
+        if (max_files, max_lines) != (work_size.MAX_FILES, work_size.MAX_LINES):
+            # The human may set other limits before this hand-in is tested.
+            answer.update(max_files=str(max_files), max_lines=str(max_lines))
+        return answer
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         _LOG.warning("could not measure the change of %s: %s", task_id, exc)
         return unmeasured
@@ -250,15 +261,21 @@ def of_commit(state_dir: Path, task_id: str, head: str) -> dict[str, str] | None
         missing = _not_holding(root, head, commit)
         if missing is not None:
             return missing
-        if answer["size"] == "small" and (work.get("size") or {}).get("size") == "big":
+        at_hand_in = work.get("size") or {}
+        if answer["size"] == "small" and at_hand_in.get("size") == "big":
             # A hand-in also measures what is not committed, which no tested commit holds.
+            # Judged by the limits of the hand-in, a commit that holds all of it reads the same.
             alone = commit_changes(root, commit)
-            if not alone or (
-                work_size.change_size(
-                    alone, planned=planned, extra=extra, max_files=max_files, max_lines=max_lines
-                )["size"]
-                == "small"
-            ):
+            files_then, lines_then = _limits_of(at_hand_in)
+            judged = work_size.change_size(
+                alone or [],
+                planned=planned,
+                extra=extra,
+                built=_built_outputs(state_dir),
+                max_files=files_then,
+                max_lines=lines_then,
+            )
+            if not alone or judged["size"] == "small" or judged["reason"] != at_hand_in["reason"]:
                 return work_size.big("Big: the hand-in measured more than its commit holds.")
         return answer
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
