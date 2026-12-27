@@ -23,6 +23,12 @@ __all__ = [
 ]
 
 _LIST_FIELDS = ("paths", "docs", "tests", "entry", "outputs", "scopes", "depends_on")
+_PROFILE_LIST_FIELDS = ("test_commands", "test_names", "test_fakes", "test_env")
+_PATH_FIELDS = ("test_names", "test_fakes")
+_TEXT_FIELDS = ("title", "role", "lead", "summary")
+_KNOWN_KEYS = tuple(sorted((*_TEXT_FIELDS, *_LIST_FIELDS, *_PROFILE_LIST_FIELDS, "test_one")))
+_ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
+_DRIVE_RE = re.compile(r"[A-Za-z]:")
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 _TOKEN_RE = re.compile(r"<[^>]+>")
 _LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
@@ -38,7 +44,11 @@ class ModuleMapError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Module:
-    """One module in the map. ``name`` is the TOML table key."""
+    """One module in the map. ``name`` is the TOML table key.
+
+    The ``test_*`` fields are its testing profile: how its tests run, what they are
+    called, the shared fakes and the settings they need. Empty when the map says nothing.
+    """
 
     name: str
     title: str
@@ -52,6 +62,11 @@ class Module:
     outputs: tuple[str, ...]
     scopes: tuple[str, ...]
     depends_on: tuple[str, ...]
+    test_commands: tuple[str, ...] = ()
+    test_one: str = ""
+    test_names: tuple[str, ...] = ()
+    test_fakes: tuple[str, ...] = ()
+    test_env: tuple[str, ...] = ()
 
     @property
     def match_patterns(self) -> tuple[str, ...]:
@@ -64,6 +79,8 @@ class ModuleMap:
     """Modules in source order."""
 
     modules: tuple[Module, ...]
+    warnings: tuple[str, ...] = ()
+    """What the text says that was ignored, one line each. The caller reports them."""
 
     def get(self, name: str) -> Module | None:
         """Return the module named ``name``, or ``None`` when it is absent."""
@@ -115,8 +132,10 @@ def parse_modules(text: str) -> ModuleMap:
     Defaults: ``title`` is the module name, ``role`` is ``coding``, ``lead`` and
     ``summary`` are empty, and every list field is empty. A list that is present
     must be an array of strings. ``depends_on`` may name only modules in this
-    file. Raises :class:`ModuleMapError` with every problem when the text is
-    not a valid map. An empty document is an empty map.
+    file. The testing profile keys are optional and checked when present. A key
+    that is not known is ignored and named in :attr:`ModuleMap.warnings`.
+    Raises :class:`ModuleMapError` with every problem when the text is not a valid
+    map. An empty document is an empty map.
     """
     try:
         data = tomllib.loads(text)
@@ -126,6 +145,7 @@ def parse_modules(text: str) -> ModuleMap:
     if not isinstance(raw_mods, dict):
         raise ModuleMapError(["modules must be a table of modules"])
     errors: list[str] = []
+    warnings: list[str] = []
     modules: list[Module] = []
     names: list[str] = []
     for name, raw in raw_mods.items():
@@ -136,10 +156,16 @@ def parse_modules(text: str) -> ModuleMap:
         if not isinstance(raw, dict):
             errors.append(f"{name}: module must be a table")
             continue
-        lists, list_errors = _string_lists(name, raw)
+        lists, list_errors = _string_lists(name, raw, _LIST_FIELDS)
         errors.extend(list_errors)
         strings, string_errors = _strings(name, raw)
         errors.extend(string_errors)
+        profile, profile_errors = _string_lists(name, raw, _PROFILE_LIST_FIELDS)
+        errors.extend(profile_errors)
+        errors.extend(_profile_errors(name, profile))
+        test_one, test_one_errors = _test_one(name, raw)
+        errors.extend(test_one_errors)
+        warnings.extend(_unknown_keys(name, raw))
         modules.append(
             Module(
                 name=name,
@@ -154,6 +180,11 @@ def parse_modules(text: str) -> ModuleMap:
                 outputs=lists["outputs"],
                 scopes=lists["scopes"],
                 depends_on=lists["depends_on"],
+                test_commands=profile["test_commands"],
+                test_one=test_one,
+                test_names=profile["test_names"],
+                test_fakes=profile["test_fakes"],
+                test_env=profile["test_env"],
             )
         )
     known = set(names)
@@ -163,7 +194,7 @@ def parse_modules(text: str) -> ModuleMap:
                 errors.append(f"{module.name}.depends_on: unknown module {dep}")
     if errors:
         raise ModuleMapError(errors)
-    return ModuleMap(tuple(modules))
+    return ModuleMap(tuple(modules), tuple(warnings))
 
 
 def strip_line_suffix(path: str) -> str:
@@ -219,10 +250,12 @@ def _glob_to_re(pattern: str) -> re.Pattern[str]:
     return re.compile("^" + "".join(parts) + "$")
 
 
-def _string_lists(name: str, raw: dict[str, Any]) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+def _string_lists(
+    name: str, raw: dict[str, Any], keys: tuple[str, ...]
+) -> tuple[dict[str, tuple[str, ...]], list[str]]:
     lists: dict[str, tuple[str, ...]] = {}
     errors: list[str] = []
-    for key in _LIST_FIELDS:
+    for key in keys:
         value = raw.get(key, [])
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             errors.append(f"{name}.{key} must be an array of strings")
@@ -244,3 +277,52 @@ def _strings(name: str, raw: dict[str, Any]) -> tuple[dict[str, str], list[str]]
         else:
             values[key] = value
     return values, errors
+
+
+def _profile_errors(name: str, lists: dict[str, tuple[str, ...]]) -> list[str]:
+    """What is wrong with the profile entries. An entry is named by its number only.
+
+    A value is never repeated: a ``test_env`` entry may hold a secret by mistake.
+    """
+    errors: list[str] = []
+    for key, values in lists.items():
+        for number, value in enumerate(values, start=1):
+            where = f"{name}.{key} entry {number}"
+            if not value.strip():
+                errors.append(f"{where} must not be blank")
+            elif key in _PATH_FIELDS and not _stays_inside(value):
+                errors.append(f"{where} must stay inside the repository")
+            elif key == "test_env" and _ENV_RE.fullmatch(value) is None:
+                errors.append(f"{where} must be NAME=value")
+    return errors
+
+
+def _stays_inside(pattern: str) -> bool:
+    """Whether a path or name pattern from the map cannot point out of the repository."""
+    text = pattern.strip().replace("\\", "/")
+    if text.startswith(("/", "~")) or _DRIVE_RE.match(text):
+        return False
+    return ".." not in text.split("/")
+
+
+def _test_one(name: str, raw: dict[str, Any]) -> tuple[str, list[str]]:
+    """The command that runs one test file; ``{file}`` marks where the file goes."""
+    if "test_one" not in raw:
+        return "", []
+    value = raw["test_one"]
+    if not isinstance(value, str):
+        return "", [f"{name}.test_one must be a string"]
+    if "{file}" not in value:
+        return "", [f"{name}.test_one must hold {{file}}"]
+    return value, []
+
+
+def _unknown_keys(name: str, raw: dict[str, Any]) -> list[str]:
+    """One warning for the keys of a module that are not read; none when all are known."""
+    unknown = [key for key in raw if key not in _KNOWN_KEYS]
+    if not unknown:
+        return []
+    # repr keeps a key that holds a line break on one line
+    listed = ", ".join(repr(key) for key in unknown)
+    word = "key" if len(unknown) == 1 else "keys"
+    return [f"{name}: unknown {word} {listed} ignored; known keys: {', '.join(_KNOWN_KEYS)}"]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from agentplane.domain.modules import (
@@ -10,6 +12,11 @@ from agentplane.domain.modules import (
     path_matches,
     strip_line_suffix,
 )
+from agentplane.domain.scan import ModuleProposal
+from agentplane.services.scan import render_modules_toml
+
+_REPO = Path(__file__).resolve().parents[2]
+_PROFILE_KEYS = ("test_commands", "test_one", "test_names", "test_fakes", "test_env")
 
 
 def test_missing_fields_take_origin_defaults() -> None:
@@ -175,3 +182,116 @@ def test_strip_line_suffix_removes_a_line_or_a_range_only() -> None:
     assert strip_line_suffix("src/x.py") == "src/x.py"
     assert strip_line_suffix(" src/x.py:12 ") == "src/x.py"
     assert strip_line_suffix("cnc_2c6fd05d18") == "cnc_2c6fd05d18"
+
+
+def test_the_testing_profile_is_read_as_written() -> None:
+    parsed = parse_modules("""
+[modules.gateway]
+paths = ["gateway"]
+tests = ["gateway/__tests__"]
+test_commands = ["npm test", "npm run test:e2e"]
+test_one = "node_modules/.bin/jest {file}"
+test_names = ["*.test.js"]
+test_fakes = ["gateway/__tests__/__mocks__"]
+test_env = ["DATABASE_URL=fake://db"]
+""")
+    module = parsed.modules[0]
+    assert module.test_commands == ("npm test", "npm run test:e2e")
+    assert module.test_one == "node_modules/.bin/jest {file}"
+    assert module.test_names == ("*.test.js",)
+    assert module.test_fakes == ("gateway/__tests__/__mocks__",)
+    assert module.test_env == ("DATABASE_URL=fake://db",)
+    assert parsed.warnings == ()
+
+
+def test_a_module_without_a_testing_profile_is_as_before() -> None:
+    parsed = parse_modules('[modules.core]\npaths = ["src"]\ntests = ["tests"]\n')
+    module = parsed.modules[0]
+    assert (module.test_commands, module.test_one, module.test_names) == ((), "", ())
+    assert (module.test_fakes, module.test_env) == ((), ())
+    assert module.match_patterns == ("src", "tests")
+    assert parsed.warnings == ()
+
+
+def test_shared_fakes_and_name_patterns_do_not_decide_who_owns_a_path() -> None:
+    parsed = parse_modules(
+        '[modules.core]\npaths = ["src"]\ntest_fakes = ["fakes"]\ntest_names = ["*.spec"]\n'
+    )
+    assert parsed.resolve("fakes/db.py") == ()
+    assert parsed.resolve("a.spec") == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ('test_commands = "npm test"', "core.test_commands must be an array of strings"),
+        ("test_commands = [1]", "core.test_commands must be an array of strings"),
+        ('test_names = "*.py"', "core.test_names must be an array of strings"),
+        ("test_fakes = [2]", "core.test_fakes must be an array of strings"),
+        ('test_env = { A = "1" }', "core.test_env must be an array of strings"),
+        ('test_one = ["run {file}"]', "core.test_one must be a string"),
+        ('test_one = "pytest"', "core.test_one must hold {file}"),
+        ('test_one = ""', "core.test_one must hold {file}"),
+        ('test_commands = ["  "]', "core.test_commands entry 1 must not be blank"),
+        ('test_env = [""]', "core.test_env entry 1 must not be blank"),
+        ('test_fakes = ["ok", "../up"]', "core.test_fakes entry 2 must stay inside"),
+        ('test_fakes = ["/etc/fakes"]', "core.test_fakes entry 1 must stay inside"),
+        ('test_fakes = ["~/fakes"]', "core.test_fakes entry 1 must stay inside"),
+        ('test_fakes = ["C:/fakes"]', "core.test_fakes entry 1 must stay inside"),
+        ("test_fakes = ['..\\up']", "core.test_fakes entry 1 must stay inside"),
+        ('test_fakes = [" /etc"]', "core.test_fakes entry 1 must stay inside"),
+        ('test_names = ["a/../../*.py"]', "core.test_names entry 1 must stay inside"),
+    ],
+)
+def test_a_bad_profile_value_is_refused_and_names_the_key(line: str, message: str) -> None:
+    with pytest.raises(ModuleMapError) as exc:
+        parse_modules(f"[modules.core]\n{line}\n")
+    assert message in str(exc.value)
+
+
+@pytest.mark.parametrize("entry", ["s3cret", "=s3cret", "1A=s3cret", "A B=s3cret", " A=s3cret"])
+def test_a_bad_setting_is_refused_without_repeating_it(entry: str) -> None:
+    with pytest.raises(ModuleMapError) as exc:
+        parse_modules(f'[modules.core]\ntest_env = ["{entry}"]\n')
+    assert "core.test_env entry 1 must be NAME=value" in str(exc.value)
+    assert "s3cret" not in str(exc.value)
+
+
+def test_every_problem_of_a_profile_is_listed() -> None:
+    with pytest.raises(ModuleMapError) as exc:
+        parse_modules('[modules.core]\ntest_one = "x"\ntest_env = ["x"]\ntest_fakes = ["/x"]\n')
+    assert len(exc.value.errors) == 3
+
+
+def test_unusual_values_that_are_fine() -> None:
+    module = parse_modules(
+        '[modules.core]\ntest_fakes = ["**/__mocks__", "a..b/x"]\ntest_env = ["EMPTY=", "U=a=b"]\n'
+    ).modules[0]
+    assert module.test_fakes == ("**/__mocks__", "a..b/x")
+    assert module.test_env == ("EMPTY=", "U=a=b")
+
+
+def test_an_unknown_key_warns_and_is_not_refused() -> None:
+    parsed = parse_modules('[modules.core]\npaths = ["src"]\ntest_command = "pytest"\n')
+    assert parsed.modules[0].paths == ("src",)
+    (warning,) = parsed.warnings
+    assert warning.startswith("core: unknown key 'test_command' ignored; known keys: ")
+    for key in (*_PROFILE_KEYS, "paths", "depends_on", "title"):
+        assert key in warning
+
+
+def test_unknown_keys_of_a_module_share_one_line() -> None:
+    parsed = parse_modules('[modules.core]\n"bad\\nkey" = 1\n[modules.core.try]\nrun = "x"\n')
+    (warning,) = parsed.warnings
+    assert "unknown keys 'bad\\nkey', 'try' ignored" in warning
+    assert "\n" not in warning
+
+
+def test_the_map_of_this_repository_gives_no_warning() -> None:
+    text = (_REPO / ".agentplane" / "modules.toml").read_text(encoding="utf-8")
+    assert parse_modules(text).warnings == ()
+
+
+def test_a_map_written_by_scan_gives_no_warning() -> None:
+    proposal = ModuleProposal(name="core", title="Core", lead="ada", summary="s", paths=("src",))
+    assert parse_modules(render_modules_toml([proposal])).warnings == ()
