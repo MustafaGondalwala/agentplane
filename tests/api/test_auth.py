@@ -72,7 +72,7 @@ def test_pair_code_single_use_ttl_and_session_csrf() -> None:
     with pytest.raises(UnauthorizedError):
         auth.exchange_pair_code(code2)
 
-    cookie_hdr = f"ap_session={session.session_id}"
+    cookie_hdr = f"ap_session_8766={session.session_id}"
     assert (
         auth.authenticate({"Host": "localhost:8766", "Cookie": cookie_hdr}, method="GET", port=8766)
         == "session"
@@ -106,7 +106,7 @@ def test_pair_code_single_use_ttl_and_session_csrf() -> None:
     clock.advance(hours=12)
     with pytest.raises(UnauthorizedError):
         auth.authenticate(
-            {"Host": "localhost:8766", "Cookie": f"ap_session={s2.session_id}"},
+            {"Host": "localhost:8766", "Cookie": f"ap_session_8766={s2.session_id}"},
             method="GET",
             port=8766,
         )
@@ -116,7 +116,7 @@ def test_an_idle_session_expires_and_use_keeps_it_alive() -> None:
     clock = Clock()
     auth = AuthManager("tok", clock=clock)
     session = auth.exchange_pair_code(auth.create_pair_code())
-    headers = {"Host": "localhost:8766", "Cookie": f"ap_session={session.session_id}"}
+    headers = {"Host": "localhost:8766", "Cookie": f"ap_session_8766={session.session_id}"}
 
     for _ in range(3):
         clock.advance(hours=1.5)
@@ -124,3 +124,29 @@ def test_an_idle_session_expires_and_use_keeps_it_alive() -> None:
     clock.advance(hours=2)
     with pytest.raises(UnauthorizedError):
         auth.authenticate(headers, method="GET", port=8766)
+
+
+def test_only_the_cookie_of_this_port_signs_in() -> None:
+    first, second = AuthManager("tok", clock=Clock()), AuthManager("tok", clock=Clock())
+    one = first.exchange_pair_code(first.create_pair_code())
+    two = second.exchange_pair_code(second.create_pair_code())
+    mine = first.session_cookie_header(one, port=8766).split(";")[0]
+    other = second.session_cookie_header(two, port=8767).split(";")[0]
+    assert mine != other and mine.startswith("ap_session_8766=")
+
+    for jar in (f"{mine}; {other}", f"{other}; {mine}"):
+        headers = {"Host": "localhost:8766", "Cookie": jar}
+        assert first.authenticate(headers, method="GET", port=8766) == "session"
+    # The other daemon's cookie, and the one name every daemon used before.
+    for cookie in (other, f"ap_session={one.session_id}"):
+        with pytest.raises(UnauthorizedError):
+            first.authenticate(
+                {"Host": "localhost:8766", "Cookie": cookie}, method="GET", port=8766
+            )
+
+
+@pytest.mark.parametrize("cookie", ["{bad}=1", "a@=1; x=2", "ap_session_8766", ";;;", "=x"])
+def test_a_broken_cookie_header_is_refused_not_a_crash(cookie: str) -> None:
+    auth = AuthManager("tok", clock=Clock())
+    with pytest.raises(UnauthorizedError):
+        auth.authenticate({"Host": "localhost:8766", "Cookie": cookie}, method="GET", port=8766)
