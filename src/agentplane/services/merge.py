@@ -899,8 +899,8 @@ def _already_in_main(root: Path, head: str, number: int | None) -> bool:
         if landed is None:
             raise ValueError(
                 f"Pull request #{number} was merged on the host with a head that is not the "
-                "approved one, and what it brought into main could not be compared with the "
-                "approved commit. Nothing was recorded."
+                "approved one, and main could not be shown to hold the approved commit and "
+                "nothing else. Nothing was recorded."
             )
         return landed
     if host == "open":
@@ -912,7 +912,8 @@ def _landed_only_approved(root: Path, head: str, remote: str, number: int) -> bo
     """Whether the host brought the approved change into main and nothing else.
 
     ``remote`` is the head the host merged; after Update branch it is the approved ``head``
-    with main merged in. ``None`` when the trees cannot be compared.
+    with main merged in. ``False`` when that head brought something else, ``None`` when
+    neither answer can be shown.
     """
     commit = _gh_merge_commit(root, number)
     if not commit or not _commit_in_main(root, commit):
@@ -920,17 +921,24 @@ def _landed_only_approved(root: Path, head: str, remote: str, number: int) -> bo
     try:
         # The branch may be deleted on the host; the pull request keeps its head.
         _git(root, "fetch", "-q", "origin", f"refs/pull/{number}/head")
-        before = _git(root, "rev-parse", f"{commit}^1")
-        taken = _git(root, "merge-base", remote, before)
-        found = [_git(root, "rev-parse", f"{rev}^{{tree}}") for rev in (commit, remote)]
+        parent = _git(root, "rev-parse", f"{commit}^1")
+        taken = _git(root, "merge-base", remote, parent)
+        own = int(_git(root, "rev-list", "--count", "--no-merges", remote, f"^{parent}"))
+        landed, merged = (_git(root, "rev-parse", f"{r}^{{tree}}") for r in (commit, remote))
     except ValueError:
         return None
-    # What landed must be main as it was plus the approved head. The merged head must be
-    # that too: after a rebase merge ``before`` is already a commit of the pull request.
-    expected = [_merge_tree(root, before, head), _merge_tree(root, taken, head)]
-    if not all(expected):
+    # The head the host merged must be the approved head brought up to date, no more.
+    updated = _merge_tree(root, taken, head)
+    if not updated:
         return None
-    return expected == found
+    if updated != merged:
+        return False
+    # And main must be what it was before the merge plus that head. A squash or merge commit
+    # is one step; a rebase merge is a step for each commit it replayed, and it drops some.
+    steps = range(1, max(own, 1) + 1)
+    if any(_merge_tree(root, f"{commit}~{back}", head) == landed for back in steps):
+        return True
+    return None
 
 
 def _trial_changes_nothing(root: Path, head: str) -> bool:

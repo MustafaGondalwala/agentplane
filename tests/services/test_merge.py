@@ -94,7 +94,9 @@ class Project:
         _git(self.root, "push", "-q", "-f", "origin", f"{head}:refs/pull/1/head")
         _git(self.root, "push", "-q", "-f", "origin", f"{head}:refs/heads/feat")
 
-    def finish(self, *, state: str = "ready") -> tuple[str, str]:
+    def finish(
+        self, *, state: str = "ready", texts: tuple[str, ...] = ("one\ntwo\n",)
+    ) -> tuple[str, str]:
         task = self.wf.create_task("Change a", "d", for_you=FOR_YOU, created_by="boss")
         task_id = str(task["task_id"])
         self.wf.assign_task(
@@ -116,8 +118,11 @@ class Project:
         gate1 = planned["gate"]["gate_id"]
         self.wf.decide_gate(gate1, decision="approved", decided_by="human")
         _git(self.root, "checkout", "-q", "-b", "feat")
-        self.write("src/app/a.py", "one\ntwo\n")
-        head = self.commit("change")
+        for text in texts:
+            self.write("src/app/a.py", text)
+            _git(self.root, "add", "-A")
+            _git(self.root, "commit", "-q", "--allow-empty", "-m", "change")
+        head = _git(self.root, "rev-parse", "HEAD")
         self.publish(head)
         self.wf.submit_work(
             task_id,
@@ -599,14 +604,14 @@ def _update_branch(host: Path) -> None:
     _push_pull_head(host)
 
 
-def _merge_on_host(host: Path, how: str, commit: str) -> None:
-    """Squash the pull request, or replay its one commit, onto main."""
+def _merge_on_host(host: Path, how: str, *commits: str) -> None:
+    """Squash the pull request, or replay its commits, onto main."""
     _git(host, "checkout", "-q", "main")
     if how == "squash":
         _git(host, "merge", "-q", "--squash", "feat")
         _git(host, "commit", "-q", "-m", "squash")
     else:
-        _git(host, "cherry-pick", commit)
+        _git(host, "cherry-pick", *commits)
     _git(host, "push", "-q", "origin", "main")
 
 
@@ -616,13 +621,22 @@ def _not_recorded(project: Project, task_id: str) -> bool:
 
 
 @pytest.mark.parametrize("how", ["squash", "rebase"])
+@pytest.mark.parametrize(
+    "texts",
+    [("one\ntwo\n",), ("one\ntwo\n", "one\nthree\n")],
+    ids=["one commit", "two commits on one line"],
+)
 def test_update_branch_then_a_host_merge_is_recorded(
-    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+    project: Project,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    texts: tuple[str, ...],
 ) -> None:
-    task_id, head = project.finish()
+    task_id, head = project.finish(texts=texts)
     host = _host(tmp_path, project)
     _update_branch(host)
-    _merge_on_host(host, how, head)
+    _merge_on_host(host, how, *(f"{head}~{back}" for back in reversed(range(len(texts)))))
     _git(host, "push", "-q", "origin", ":refs/heads/feat")  # the host deletes the branch
     _install_host_gh(tmp_path, monkeypatch, base="main")
 
@@ -634,6 +648,18 @@ def test_update_branch_then_a_host_merge_is_recorded(
     merged = finals[-1]["payload"]["merged"]
     assert merged["commit"] == _git(host, "rev-parse", "main")
     assert merged["head"] == head
+
+
+def test_a_rebase_merge_that_drops_an_empty_commit_is_recorded(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, head = project.finish(texts=("one\ntwo\n", "one\ntwo\n", "one\nthree\n"))
+    host = _host(tmp_path, project)
+    _update_branch(host)
+    _merge_on_host(host, "rebase", f"{head}~2", head)
+    _install_host_gh(tmp_path, monkeypatch, base="main")
+
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
 
 
 def test_a_file_added_after_approval_stays_refused_after_a_host_squash(
@@ -676,16 +702,22 @@ def test_a_rebase_merge_of_a_rewritten_branch_with_an_added_file_is_not_recorded
     assert _not_recorded(project, task_id)
 
 
+@pytest.mark.parametrize("why", ["no merge commit", "main holds more than was approved"])
 def test_a_host_merge_that_cannot_be_compared_is_refused_and_changes_nothing(
-    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
     task_id, head = project.finish()
     host = _host(tmp_path, project)
     _update_branch(host)
     _merge_on_host(host, "squash", head)
-    _install_host_gh(tmp_path, monkeypatch, base="main", merge_commit=False)
+    if why == "main holds more than was approved":
+        (host / "extra.txt").write_text("put in by the merge\n", encoding="utf-8")
+        _git(host, "add", "-A")
+        _git(host, "commit", "-q", "--amend", "--no-edit")
+        _git(host, "push", "-q", "-f", "origin", "main")
+    _install_host_gh(tmp_path, monkeypatch, base="main", merge_commit=why != "no merge commit")
 
-    with pytest.raises(ValueError, match="could not be compared"):
+    with pytest.raises(ValueError, match="could not be shown"):
         project.merge.merge(task_id, "boss", folder=project.root)
 
     assert project.task(task_id)["state"] == "done"
