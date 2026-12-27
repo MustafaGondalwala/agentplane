@@ -33,9 +33,13 @@ export function SignedOutBox({ asOf }: { asOf: string | null }) {
     <div class="signed-out" role="alert">
       <h2>▲ You are signed out.</h2>
       <p>
-        In a terminal, run <code>agentplane dashboard</code>.
+        In a terminal, run <code>agentplane dashboard</code> and open the new link.
       </p>
-      {asOf ? <p class="muted">Showing the last good data from {asOf}.</p> : null}
+      {asOf ? (
+        <p class="muted">
+          What you see is from {asOf} and does not update. Nothing you press is saved until you sign in again.
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -770,7 +770,7 @@ describe("connection header when the page cannot read", () => {
     document.body.appendChild(container);
     render(<App />, container);
 
-    await vi.waitFor(() => expect(container.querySelector(".conn-pill")?.textContent).toContain("Offline"));
+    await vi.waitFor(() => expect(container.querySelector(".conn-pill")?.textContent).toBe("Signed out"));
     expect(container.querySelector(".conn-pill")?.textContent).not.toContain("Connected");
   });
 });

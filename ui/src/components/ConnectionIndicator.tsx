@@ -2,6 +2,7 @@ export type ConnectionState =
   | "connected"
   | "reconnecting"
   | "offline"
+  | "signed_out"
   | "paused"
   | "stale";
 
@@ -25,6 +26,8 @@ function labelFor(props: ConnectionIndicatorProps): {
         text: props.lastSeen ? `Offline, data from ${props.lastSeen}` : "Offline",
         tone: "danger",
       };
+    case "signed_out":
+      return { text: "Signed out", tone: "warn" };
     case "paused":
       return {
         text: `Paused, ${props.bufferedCount ?? 0} new`,

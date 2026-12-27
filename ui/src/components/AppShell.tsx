@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import { loadHome } from "../api/client";
 import type { HomeModel } from "../api/types";
-import { subscribeConnection } from "../api/useRead";
+import { noteSignedInAgain, noteSignedOut, readAgain, subscribeConnection } from "../api/useRead";
 import { formatTime, projectHref } from "../format";
 import { ConnectionIndicator, type ConnectionState } from "./ConnectionIndicator";
 import { waitingItems } from "./HomeRows";
@@ -53,6 +53,9 @@ export function AppShell({
   const { route } = useLocation();
   const [connection, setConnection] = useState<ConnectionState>("connected");
   const [lastSeen, setLastSeen] = useState<string | null>(null);
+  // When the shell's own read last worked: what the page shows after the session ends is from then.
+  // Another read may succeed without any answer, so it says nothing about that.
+  const [answeredAt, setAnsweredAt] = useState<string | null>(null);
   // One entry per failed read that is on screen now, so the box leaves with the last of them.
   const [reports, setReports] = useState<ReadonlyArray<{ asOf: string | null }>>([]);
   const report = useCallback((asOf: string | null) => {
@@ -60,14 +63,18 @@ export function AppShell({
     setReports((current) => [...current, entry]);
     return () => setReports((current) => current.filter((item) => item !== entry));
   }, []);
-  const signedOut = reports.length ? (reports.find((item) => item.asOf) ?? { asOf: null }) : null;
+  // The first read to be refused pauses the others, so a page may show its data and report nothing.
+  const signedOut =
+    reports.length || connection === "signed_out"
+      ? { asOf: reports.find((item) => item.asOf)?.asOf ?? answeredAt }
+      : null;
   const [waiting, setWaiting] = useState(0);
   const baseTitle = projectId ? `${page} · ${projectName} · agentplane` : `${page} · agentplane`;
   document.title = waiting > 0 ? `(${waiting}) ${baseTitle}` : baseTitle;
 
   useEffect(() => {
     return subscribeConnection((state, asOf) => {
-      setConnection(state === "offline" ? "offline" : "connected");
+      setConnection(state);
       if (asOf) setLastSeen(formatTime(asOf));
     });
   }, []);
@@ -78,18 +85,21 @@ export function AppShell({
       loadHome()
         .then((model) => {
           if (cancelled) return;
+          noteSignedInAgain();
+          setAnsweredAt(formatTime(new Date().toISOString()));
           const scoped = scopedHome(model, projectId);
           setWaiting(scoped ? waitingItems(scoped).length : 0);
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           // Keep the last count: a failed read must not flash the number away.
+          if (!cancelled) noteSignedOut(err, null);
         });
     };
     read();
-    const timer = window.setInterval(read, 15_000);
+    const stop = readAgain(read);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stop();
     };
   }, [projectId]);
 
@@ -113,7 +123,7 @@ export function AppShell({
           <label class="shell-switch">
             <span class="muted">Project:</span>
             <strong class="shell-project-name">{shownName}</strong>
-            {projectId ? <span class="mono shell-project-id">{projectId}</span> : null}
+            {projectId && projectId !== shownName ? <span class="mono shell-project-id">{projectId}</span> : null}
             <Icon name="chevron" />
             <select
               aria-label="Switch project"

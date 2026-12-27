@@ -43,10 +43,10 @@ _PAIR_HTML = """<!doctype html>
 <title>Sign in · agentplane</title>
 <style>
 :root { --bg:#F7F7F8; --surface:#FFFFFF; --hairline:#E7E7EC; --border:#858792; --text:#1A1B1F;
-  --muted:#5F616B; --accent:#4F46E5; --on-accent:#FFFFFF; }
+  --muted:#5F616B; --accent:#4F46E5; --on-accent:#FFFFFF; --warn:#B45309; }
 @media (prefers-color-scheme: dark) {
   :root { --bg:#0E0F12; --surface:#18191E; --hairline:#2B2D35; --border:#737685; --text:#EDEEF1;
-    --muted:#A3A6B1; --accent:#5B5BD6; }
+    --muted:#A3A6B1; --accent:#5B5BD6; --warn:#E0A23A; }
 }
 body { margin:0; background:var(--bg); color:var(--text);
   font:14px/22px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -55,6 +55,7 @@ header { background:var(--surface); border-bottom:1px solid var(--hairline); pad
 main { max-width:640px; margin:48px auto; padding:0 16px; }
 .card { background:var(--surface); border:1px solid var(--hairline); border-radius:12px;
   padding:20px 24px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
+.card.wait { border-left:4px solid var(--warn); }
 h1 { margin:0; font-size:20px; line-height:28px; }
 .command { display:flex; gap:12px; align-items:center; justify-content:space-between;
   margin:16px 0 8px; padding:8px 8px 8px 16px; border:1px solid var(--border);
@@ -74,7 +75,7 @@ button { min-height:44px; min-width:72px; border:0; border-radius:8px; backgroun
 <div id="help" hidden>
   <div class="command"><code id="command">agentplane dashboard</code>
     <button type="button" id="copy">Copy</button></div>
-  <p class="note">In a terminal, run agentplane dashboard. A link works once, for 10 minutes.</p>
+  <p class="note">It prints a new link. A link works once, for 10 minutes.</p>
 </div>
 </main>
 <script>
@@ -85,6 +86,7 @@ button { min-height:44px; min-width:72px; border:0; border-radius:8px; backgroun
   const el = document.getElementById("status");
   function failed(words) {
     el.textContent = words;
+    el.parentElement.classList.add("wait");
     document.getElementById("help").hidden = false;
   }
   document.getElementById("copy").addEventListener("click", function () {

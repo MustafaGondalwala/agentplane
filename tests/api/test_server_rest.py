@@ -96,8 +96,11 @@ def test_pair_flow_and_browser_cookie_csrf(daemon: Any) -> None:
         assert resp.getheader("Referrer-Policy") == "no-referrer"
         page = resp.read().decode("utf-8")
         assert "history.replaceState" in page
-        # The expired-link line gives the one command for a new link, and no kill command.
-        assert "run agentplane dashboard" in page
+        # A failed link shows the new-link command once, on an amber card, and no kill command.
+        help_block = page.split('<div id="help" hidden>')[1].split("</main>")[0]
+        assert help_block.count("agentplane dashboard") == 1
+        assert ".card.wait { border-left:4px solid var(--warn); }" in page
+        assert 'classList.add("wait")' in page
         # Signing in first; an expired link shows why, with the command ready to copy.
         assert "Signing in" in page
         assert "has expired or was already used" in page
