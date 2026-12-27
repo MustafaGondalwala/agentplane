@@ -98,15 +98,18 @@ def test_a_linked_pull_request_is_named_instead(tmp_path: Path) -> None:
 
     note = _note(tmp_path)
 
-    assert f"merge pull request #7 (commit {_SHA})." in note
+    assert f"merge pull request #7 (commit {_SHA}) if it is not in." in note
     assert "#8" not in note
     assert "git merge" not in note
 
 
-def test_a_merged_pull_request_leaves_nothing_to_merge(tmp_path: Path) -> None:
+def test_a_reported_merge_alone_is_not_confirmed(tmp_path: Path) -> None:
     _link(tmp_path, 7, "merged")
 
-    assert _note(tmp_path) == "Its pull request is recorded as merged."
+    assert _note(tmp_path) == (
+        "Pull request #7 is recorded as merged, but the board cannot confirm that its "
+        "approved work is in main: this folder has no git to look in."
+    )
 
 
 def test_the_next_line_of_a_done_task_carries_the_note(tmp_path: Path) -> None:

@@ -1,4 +1,5 @@
-"""Pull request records on a task and the Gate 2 rule over them (M13). Pure, no I/O."""
+"""Pull request records on a task, the Gate 2 rule over them (M13) and whether approved
+work reached the main branch. Pure, no I/O."""
 
 from __future__ import annotations
 
@@ -8,12 +9,17 @@ from typing import Any
 
 __all__ = [
     "CI_STATUSES",
+    "IN_MAIN",
+    "NOT_IN_MAIN",
     "PR_STATES",
     "QA_VERDICTS",
+    "UNKNOWN",
+    "approved_head",
     "ci_is_required",
     "gate2_blockers",
     "head_moved",
     "is_stale",
+    "landing",
     "resolve_head_sha",
     "web_address",
 ]
@@ -21,6 +27,8 @@ __all__ = [
 PR_STATES: tuple[str, ...] = ("draft", "ready", "merged", "closed")
 CI_STATUSES: tuple[str, ...] = ("pending", "pass", "fail")
 QA_VERDICTS: tuple[str, ...] = ("PASS", "FAIL")
+# Whether approved work reached the main branch.
+IN_MAIN, NOT_IN_MAIN, UNKNOWN = "in_main", "not_in_main", "unknown"
 _CI_DISABLED: frozenset[str] = frozenset({"false", "off", "no", "0"})
 # The three ways a repository on github.com is written as a remote. A name or password
 # before the host is matched so that it is left out.
@@ -54,6 +62,28 @@ def web_address(remote: str, number: int) -> str | None:
     if found is None or found["name"] in (".", ".."):
         return None
     return f"https://github.com/{found['owner']}/{found['name']}/pull/{int(number)}"
+
+
+def approved_head(payload: Mapping[str, Any], number: int) -> str:
+    """The head of pull request ``number`` that a Gate 2 approval kept; empty without one."""
+    heads = payload.get("heads")
+    named = heads.get(str(number)) if isinstance(heads, Mapping) else None
+    return str(named or payload.get("head_sha") or "").strip()
+
+
+def landing(seen: bool | None, *, recorded_merged: bool, other_head: bool = False) -> str:
+    """Whether one approved commit reached the main branch.
+
+    ``seen`` is what git on this computer shows: True when a main branch holds the commit
+    or its changes, False when none does, None when that cannot be read. A reported merge
+    is never proof. ``other_head`` says that main holds a later head of the pull request
+    instead of the approved one.
+    """
+    if seen:
+        return IN_MAIN
+    if seen is False and not recorded_merged and not other_head:
+        return NOT_IN_MAIN
+    return UNKNOWN
 
 
 def is_stale(record: Mapping[str, Any]) -> bool:
