@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,7 +38,6 @@ from agentplane.storage.repositories import talk as talk_repo
 __all__ = ["finish", "remove_finished", "reopen"]
 
 _log = logging.getLogger(__name__)
-_GIT_TIMEOUT_S = 30
 _WAITING = ("open", "escalated")
 # What a question that had expired gets when it is passed on: as ``thread extend``.
 _EXTRA_ROUNDS = 20
@@ -458,7 +456,7 @@ def _unsaved(
         if facts is None:
             continue
         checked.append(str(folder))
-        what = _left_in(folder, facts)
+        what = _left_in(facts)
         if what:
             owner = leftover.get(folder)
             if owner:
@@ -471,39 +469,14 @@ def _unsaved(
     return "; ".join(found), checked
 
 
-def _left_in(folder: Path, facts: dict[str, Any]) -> str:
-    """What of ``folder`` may exist nowhere else, else empty."""
+def _left_in(facts: dict[str, Any]) -> str:
+    """What of a folder may exist nowhere else, else empty."""
     if facts["unknown"]:
         return f"unknown, {facts['unknown']}"
-    if _skips_a_folder(folder):
-        return "unknown, a folder inside cannot be read"
     counts = (
         (len(facts["changed"]), "changed"),
         (len(facts["new"]), "new"),
         (facts["unpushed"] or 0, "commit(s) only on this machine"),
+        (len(facts["stashed"]), "stash(es) to take back or drop"),
     )
     return ", ".join(f"{number} {what}" for number, what in counts if number)
-
-
-def _skips_a_folder(folder: Path) -> bool:
-    """True when git cannot open a folder inside, which it only warns about.
-
-    Its files are then in no list, so the folder would read as clean.
-    """
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    try:
-        # Fixed argv, no shell. Listing untracked files starts no filter or hook.
-        proc = subprocess.run(  # noqa: S603
-            [
-                *("git", "-C", str(folder), "-c", "core.fsmonitor=false"),
-                *("ls-files", "--others", "--exclude-standard", "-z"),
-            ],
-            check=False,
-            capture_output=True,
-            timeout=_GIT_TIMEOUT_S,
-            env={**env, "LC_ALL": "C"},
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        _log.warning("cannot list the files of %s: %s", folder, exc)
-        return True
-    return proc.returncode != 0 or b"could not open directory" in proc.stderr

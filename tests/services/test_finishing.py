@@ -173,9 +173,20 @@ def test_a_folder_that_cannot_be_opened_counts_as_unsaved(tmp_path: Path) -> Non
     (closed / "unsaved.txt").write_text("n\n", encoding="utf-8")
     closed.chmod(0)
     try:
-        _refused(project, "unsaved work in .*dev: unknown, a folder inside cannot be read")
+        _refused(project, "unsaved work in .*dev: unknown, git could not list everything")
     finally:
         closed.chmod(0o755)
+
+
+def test_work_set_aside_with_git_stash_counts_as_unsaved(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    work = project.worktree("dev", "feat/x")
+    (work / ".gitignore").write_text("other\n", encoding="utf-8")
+    _git(work, "stash", "push", "-q")
+
+    _refused(project, r"unsaved work in .*dev: 1 stash\(es\) to take back or drop\. It commits")
+    _git(work, "stash", "drop", "-q")
+    assert _finish(project)["finished_by"] == "master"
 
 
 def test_the_folder_of_the_last_warning_is_read_when_it_has_no_other(tmp_path: Path) -> None:

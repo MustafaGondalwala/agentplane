@@ -214,6 +214,9 @@ def render_git(folders: Sequence[Mapping[str, Any]]) -> str:
             f"  changed: {len(facts['changed'])}, new: {len(facts['new'])}, "
             f"commits only on this machine: {only_here}"
         )
+        if facts["stashed"]:
+            names = ", ".join(facts["stashed"][:5])
+            out.append(f"  set aside with git stash: {len(facts['stashed'])} ({names})")
         if facts["unknown"]:
             out.append(f"  unknown: {facts['unknown']}")
         out.append(f"  read at {facts['read_at']}")

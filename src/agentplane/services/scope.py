@@ -48,11 +48,30 @@ _REBASE_STEPS = ("(pick)", "(reword)", "(edit)", "(squash)", "(fixup)", "(contin
 # The plane's state, the agents' worktrees and the file the client writes whenever the
 # human allows a command are not part of anyone's work.
 _SKIP_UNTRACKED = (".agentplane/", ".worktrees/", ".claude/settings.local.json")
+# What git only warns about, exiting 0, when it is not let into something: what is in
+# there is then missing from the list.
+_DENIED = (b"could not open directory", b"Permission denied", b"Operation not permitted")
+# The plane's own folders hold no work of this one. A file of settings or ignore rules that
+# git cannot read hides nothing: at most more files are listed.
+_HARMLESS = (b"'.agentplane/", b"'.worktrees/", b"warning: unable to access ")
 
 
-def _git(root: Path, *args: str, allow: tuple[int, ...] = ()) -> str | None:
-    """Output of one git command, or ``None`` when it exits with a code in ``allow``."""
+def _denied(stderr: bytes) -> bool:
+    """True when git was not let into something that can hold work."""
+    return any(
+        any(word in line for word in _DENIED) and not any(part in line for part in _HARMLESS)
+        for line in stderr.splitlines()
+    )
+
+
+def _git(root: Path, *args: str, allow: tuple[int, ...] = (), whole: bool = False) -> str | None:
+    """Output of one git command, or ``None`` when it exits with a code in ``allow``.
+
+    With ``whole`` a list that git could not complete is an error, not a short list.
+    """
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    if whole:
+        env["LC_ALL"] = "C"
     try:
         # Fixed argv, no shell.
         proc = subprocess.run(  # noqa: S603
@@ -69,6 +88,8 @@ def _git(root: Path, *args: str, allow: tuple[int, ...] = ()) -> str | None:
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError(f"cannot check the changed files: git failed in {root}: {detail}")
+    if whole and _denied(proc.stderr):
+        raise ValueError(f"cannot check the changed files: git could not read all of {root}")
     return os.fsdecode(proc.stdout)
 
 
@@ -223,9 +244,9 @@ def _generated(path: str) -> bool:
     return name in (".DS_Store", ".coverage") or name.endswith(".pyc")
 
 
-def _untracked(root: Path) -> set[str]:
+def _untracked(root: Path, *, whole: bool = False) -> set[str]:
     """Files git neither tracks nor ignores, without the plane's own and generated ones."""
-    listed = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
+    listed = _git(root, "ls-files", "--others", "--exclude-standard", "-z", whole=whole) or ""
     return {
         p for p in listed.split("\0") if not p.startswith(_SKIP_UNTRACKED) and not _generated(p)
     }
@@ -368,10 +389,10 @@ def _registered_worktree(agent: dict[str, Any] | None) -> object:
     return agent["metadata"].get("worktree") if agent else None
 
 
-def _read(folder: Path, *args: str) -> str | None:
+def _read(folder: Path, *args: str, whole: bool = False) -> str | None:
     """One git command that only reads; ``None`` when git cannot answer."""
     try:
-        return _git(folder, "--no-optional-locks", *args, allow=(1, 128))
+        return _git(folder, "--no-optional-locks", *args, allow=(1, 128), whole=whole)
     except (ValueError, OSError):
         return None
 
@@ -454,6 +475,7 @@ def uncommitted(folder: Path, *, untracked: bool = True) -> list[str] | None:
         "--no-renames",
         "--ignore-submodules=dirty",
         f"--untracked-files={'all' if untracked else 'no'}",
+        whole=True,
     )
     if out is None:
         return None
@@ -463,9 +485,36 @@ def uncommitted(folder: Path, *, untracked: bool = True) -> list[str] | None:
 def new_files(folder: Path) -> list[str] | None:
     """Files git does not know yet and does not ignore; ``None`` when git cannot say."""
     try:
-        return sorted(p for p in _untracked(folder) if p)
+        return sorted(p for p in _untracked(folder, whole=True) if p)
     except (ValueError, OSError):
         return None
+
+
+def stashes(folder: Path, branch: str | None, commit: str) -> list[str] | None:
+    """Short ids of the stashes that belong to ``folder``; ``None`` when git cannot say.
+
+    A repository has one stash list, and only the text of an entry names its branch. A
+    detached folder has no branch name, so only an entry made on its commit counts. No
+    message is returned.
+    """
+    try:
+        if _commit(folder, "refs/stash") is None:
+            return []
+        # No signature display: it would start a program named by the project.
+        listed = _git(
+            folder,
+            *("log", "-g", "--no-show-signature", "--format=%H%x09%P%x09%gs", "refs/stash", "--"),
+        )
+    except (ValueError, OSError):
+        return None
+    marks = tuple(f"{how} {branch or '(no branch)'}: " for how in ("WIP on", "On"))
+    found = []
+    for line in (listed or "").split("\n"):
+        entry, _, rest = line.partition("\t")
+        parents, _, subject = rest.partition("\t")
+        if subject.startswith(marks) and (branch or parents.split()[:1] == [commit]):
+            found.append(entry[:12])
+    return found
 
 
 def origin_address(folder: Path) -> str:

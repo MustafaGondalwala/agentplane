@@ -14,7 +14,7 @@ from agentplane.services.home import home_overview
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import workflow as workflow_repo
 from tests.services.test_git_coordination import _NOW, _clock, _Health, _left_work
-from tests.services.test_handover import Project
+from tests.services.test_handover import Project, _git
 from tests.task_text import FOR_YOU
 
 _GIT_WORDS = ("branch", "commit", "push", "git", "worktree", ".py", "/")
@@ -84,6 +84,45 @@ def test_unreadable_folder_is_said_as_unknown(tmp_path: Path) -> None:
     items = _risks(_home(project, moment=later))
     assert len(items) == 1
     assert "could not be checked" in str(items[0]["title"])
+
+
+def test_work_set_aside_is_named_on_home(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    work = project.worktree("dev", "feat/dev")
+    (work / ".gitignore").write_text("other\n", encoding="utf-8")
+    _git(work, "stash", "push", "-q")
+    git_coordination.look(
+        project.state, "dev", moment="at hand-in", task_id=project.task(), clock=_clock()
+    )
+
+    (item,) = _risks(_home(project))
+
+    assert str(item["title"]).startswith("dev left 1 set-aside change (git stash). You: save")
+
+
+@pytest.mark.parametrize(
+    ("other_work", "said"),
+    [
+        (False, "The shared project folder holds 1 set-aside change (git stash), perhaps not"),
+        (True, "dev left 1 new file, 1 set-aside change (git stash) that may be anyone's. You:"),
+    ],
+    ids=["stash only", "with a new file"],
+)
+def test_a_stash_in_the_shared_folder_is_not_called_the_agents(
+    tmp_path: Path, other_work: bool, said: str
+) -> None:
+    project = Project(tmp_path)
+    (project.root / ".gitignore").write_text(".agentplane/\n.worktrees/\nx\n", encoding="utf-8")
+    _git(project.root, "stash", "push", "-q")
+    if other_work:
+        (project.root / "left.txt").write_text("keep\n", encoding="utf-8")
+    git_coordination.look(
+        project.state, "dev", moment="at hand-in", task_id=project.task(), clock=_clock()
+    )
+
+    (item,) = _risks(_home(project))
+
+    assert str(item["title"]).startswith(said)
 
 
 def test_no_git_and_no_remote_give_no_error_and_no_nagging(tmp_path: Path) -> None:
