@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from agentplane.cli import next_step
 from agentplane.domain.pulls import IN_MAIN, NOT_IN_MAIN, UNKNOWN
@@ -202,6 +205,37 @@ def test_a_squash_is_seen_until_main_changes_the_same_lines(tmp_path: Path) -> N
 
     _link(project.state, project.task, 7, head, "merged")
     assert _seen(project.state, project.task)[0][1] == UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("attributes", "settings_of_git", "branch_text"),
+    [
+        ("a.txt merge=mine\n", ["merge.mine.driver"], "two\n"),
+        ("", ["merge.mine.driver", "merge.default"], "two\n"),
+        # No program at all: a rule of git's own that drops what the branch removed.
+        ("a.txt merge=union\n", [], ""),
+    ],
+    ids=["a program for one file", "a program for every file", "keep both sides"],
+)
+def test_merge_settings_of_the_project_are_not_followed(
+    tmp_path: Path, attributes: str, settings_of_git: list[str], branch_text: str
+) -> None:
+    project = _Project(tmp_path)
+    head = project.branch("feat", text=branch_text)
+    _commit(project.host, "a.txt", "three\n")
+    project.publish()
+    _link(project.state, project.task, 7, head)
+    ran = tmp_path / "ran"
+    values = {"merge.mine.driver": f"touch {shlex.quote(ran.as_posix())}", "merge.default": "mine"}
+    for name in settings_of_git:
+        _git(project.root, "config", name, values[name])
+    (project.root / ".gitattributes").write_text(attributes, encoding="utf-8")
+    before = _git(project.root, "count-objects", "-v")
+
+    assert _seen(project.state, project.task)[0][1] == NOT_IN_MAIN
+    assert not ran.exists()
+    # The trial merge leaves nothing in the project's git store either.
+    assert _git(project.root, "count-objects", "-v") == before
 
 
 def test_a_commit_this_computer_does_not_have(tmp_path: Path) -> None:

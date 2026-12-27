@@ -13,6 +13,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -138,9 +139,11 @@ def _project_folder(conn: sqlite3.Connection) -> Path | None:
     return Path(str(row["file"])).parent.parent if row and row["file"] else None
 
 
-def _git(root: Path, *args: str) -> tuple[int, str]:
+def _git(root: Path, *args: str, more: dict[str, str] | None = None) -> tuple[int, str]:
     """``(exit code, output)`` of one git command; code -1 when git did not run."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    # A partial clone would otherwise fetch what it lacks.
+    env |= {"GIT_NO_LAZY_FETCH": "1", **(more or {})}
     fixed = ["git", "-C", str(root), "--no-optional-locks", "-c", "core.fsmonitor=false"]
     try:
         # Fixed argv, no shell.
@@ -151,6 +154,34 @@ def _git(root: Path, *args: str) -> tuple[int, str]:
         log.warning("git did not run in %s: %s", root, exc)
         return -1, ""
     return proc.returncode, proc.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _merged_tree(root: Path, tip: str, commit: str) -> tuple[int, str]:
+    """``git merge-tree`` of ``commit`` into ``tip``, apart from the settings of ``root``.
+
+    Git settings and attributes can name programs that merge files, or a rule that keeps
+    one side: they would run while a line is read and decide what it says. So the merge
+    happens in an empty repository that only borrows the objects, and writes its own.
+    """
+    code, objects = _git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    if code != 0:
+        return code, ""
+    kind = _git(root, "rev-parse", "--show-object-format")[1]
+    alone = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="agentplane-merge-") as scratch:
+            bare = Path(scratch)
+            code = _git(bare, "init", "-q", "--bare", "--template=",
+                        f"--object-format={kind}", more=alone)[0]  # fmt: skip
+            if code != 0:
+                return code, ""
+            (bare / "objects" / "info" / "alternates").write_text(f"{objects}\n", encoding="utf-8")
+            no_attributes = f"core.attributesFile={os.devnull}"
+            merge = ("merge-tree", "--write-tree", tip, commit)
+            return _git(bare, "-c", no_attributes, *merge, more=alone)
+    except OSError as exc:
+        log.warning("no scratch repository for a trial merge: %s", exc)
+        return -1, ""
 
 
 def _seen(root: Path | None, sha: str) -> tuple[bool | None, str]:
@@ -180,7 +211,7 @@ def _seen(root: Path | None, sha: str) -> tuple[bool | None, str]:
         return None, "this copy holds only part of the history"
     conflict = failed = ""
     for tip, name in mains.items():
-        code, merged = _git(root, "merge-tree", "--write-tree", tip, commit)
+        code, merged = _merged_tree(root, tip, commit)
         if code == 1:
             conflict = conflict or name
         elif code != 0:
