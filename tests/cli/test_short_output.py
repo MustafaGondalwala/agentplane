@@ -11,13 +11,15 @@ from typing import Any
 import pytest
 from tests.task_text import FOR_YOU
 
-from agentplane.cli import render
+from agentplane.cli import daemon_client, render
 from agentplane.cli.compose import build_daemon
 from agentplane.cli.main import _short_agent_list, main
 from agentplane.cli.project import add_project, ensure_bearer_token
 from agentplane.services.workflow import WorkflowEngine
 from agentplane.storage.db import write_connection
 from agentplane.storage.repositories import agents
+
+_CALLER = "test-caller"
 
 
 def _run(repo: Path, capsys: pytest.CaptureFixture[str], *argv: str) -> str:
@@ -71,6 +73,26 @@ def test_the_board_stays_short_with_many_tasks_and_shows_work_in_use_first(
     assert "more open tasks not shown (0 of them in progress or in review)" in out
     whole = json.loads(_run(repo, capsys, "--json", "task", "board"))["result"]
     assert len(whole["tasks"]) == 50 and "by_state" in whole
+
+
+def test_a_cut_task_list_from_the_daemon_has_one_true_count_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [{"task_id": f"task_{n}", "state": "planning", "assignee": "dev"} for n in range(1000)]
+    monkeypatch.setattr(
+        daemon_client,
+        "_request",
+        lambda *_args, **_kwargs: (200, {"tasks": rows, "truncated": True}),
+    )
+    args = argparse.Namespace(cmd="task", ts_cmd="list", state=None, assignee=None, as_json=False)
+    _, tasks = daemon_client._http_command(
+        args, argparse.Namespace(id="app"), port=1, token=_CALLER, actor="ap-master"
+    )
+
+    out = render.task_list(tasks).splitlines()
+    assert out[-1] == "50 of at least 1000 tasks shown. Narrow with --state or --assignee."
+    assert sum("tasks shown" in line for line in out) == 1
+    assert capsys.readouterr().err == ""
 
 
 def test_the_agent_list_stays_short_and_names_the_live_master(

@@ -14,7 +14,13 @@ _CALLER = "test-caller"
 
 
 def _list_args(**overrides: Any) -> SimpleNamespace:
-    values: dict[str, Any] = {"cmd": "task", "ts_cmd": "list", "state": None, "assignee": None}
+    values: dict[str, Any] = {
+        "cmd": "task",
+        "ts_cmd": "list",
+        "state": None,
+        "assignee": None,
+        "as_json": False,
+    }
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -58,14 +64,26 @@ def test_one_filter_is_sent_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     assert paths == ["/v1/projects/app/tasks?limit=1000&assignee=dev-8"]
 
 
-def test_a_cut_list_says_so_and_how_to_narrow_it(
+def test_a_cut_json_list_says_so_and_how_to_narrow_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _run_list(monkeypatch, _list_args(), {"tasks": [{"task_id": "t"}], "truncated": True})
+    _run_list(
+        monkeypatch,
+        _list_args(as_json=True),
+        {"tasks": [{"task_id": "t"}], "truncated": True},
+    )
 
     err = capsys.readouterr().err
     assert "showing the first 1000 tasks" in err
     assert "--state or --assignee" in err
+
+
+def test_a_cut_text_list_writes_no_note_to_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run_list(monkeypatch, _list_args(), {"tasks": [{"task_id": "t"}], "truncated": True})
+
+    assert capsys.readouterr().err == ""
 
 
 def test_a_full_list_writes_nothing_to_stderr(
