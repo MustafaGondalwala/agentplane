@@ -7,6 +7,8 @@ from pathlib import Path
 
 from agentplane.services.lesson_page import lesson_page
 from agentplane.services.lesson_queue import LessonQueue
+from agentplane.storage.db import write_connection
+from agentplane.storage.repositories import settings
 from tests.services.test_lesson_queue import NOW, WHY, _project, _propose
 
 LATER = datetime.fromisoformat(NOW) + timedelta(hours=1)
@@ -33,6 +35,20 @@ def test_it_lists_what_waits_what_was_done_and_what_is_kept(tmp_path: Path) -> N
     assert done["title"] == "WHEN a is called DO expect one"
     assert [row["title"] for row in page["kept"]] == ["WHEN a is called DO expect one"]
     assert "outdated" in page["drop_rules"]
+
+
+def test_a_file_on_the_projects_list_is_marked_as_yours(tmp_path: Path) -> None:
+    repo, store = _project(tmp_path)
+    lesson = _propose(store)
+
+    def yours() -> list[tuple[str, bool]]:
+        page = lesson_page(store.state_dir, repo, store, now=LATER)
+        return [(row["id"], row["yours"]) for row in page["waiting"]]
+
+    assert yours() == [(lesson, False)]
+    with write_connection(store.state_dir) as conn:
+        settings.set_setting(conn, "protected.paths", "app.py", now=NOW)
+    assert yours() == [(lesson, True)]
 
 
 def test_old_actions_leave_the_done_list_and_an_undone_one_says_so(tmp_path: Path) -> None:

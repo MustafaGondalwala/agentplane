@@ -44,12 +44,14 @@ from agentplane.domain.knowledge import (
 )
 from agentplane.domain.lesson_rules import touches_rules
 from agentplane.domain.modules import parse_modules
+from agentplane.domain.protected import SETTING as PROTECTED_SETTING
+from agentplane.domain.protected import parse_protected_list
 from agentplane.domain.talk import HUMAN
 from agentplane.services import bus
 from agentplane.services.clock import Clock, iso, new_id, utc_now
 from agentplane.services.ports import SuggestionOutcome
 from agentplane.services.roles import MASTER_LESSONS, is_moderator
-from agentplane.storage.db import read_connection, write_connection
+from agentplane.storage.db import database_file, read_connection, write_connection
 from agentplane.storage.repo_paths import is_inside, require_inside
 from agentplane.storage.repositories import agents as agents_repo
 from agentplane.storage.repositories import knowledge as repo
@@ -306,7 +308,7 @@ class KnowledgeStore:
             if line.get("type") != "status" and str(line.get("id", "")).strip() == entry_id
         )
         kept_by_human = human_kept(self.lines(self.actions_path), entry_id)
-        task_id = self._first_ref(entry_id)
+        task_id = self.first_ref(entry_id)
 
         def allow(paths: Sequence[str]) -> None:
             with read_connection(self.state_dir) as conn:
@@ -352,7 +354,14 @@ class KnowledgeStore:
         )
         return entry
 
-    def _first_ref(self, entry_id: str) -> str:
+    def protected_paths(self) -> tuple[str, ...]:
+        """The human's own protected list; empty when the project has no database."""
+        if not database_file(self.state_dir).exists():
+            return ()
+        with read_connection(self.state_dir) as conn:
+            return _project_list(conn)
+
+    def first_ref(self, entry_id: str) -> str:
         """The task or ticket the lesson behind an entry came from, "" when none is known.
 
         Follows what the entry supersedes, else the action that made it, back to the
@@ -1072,6 +1081,10 @@ def _scope_names(raw: Mapping[str, Any]) -> list[str]:
     return [str(item) for item in scopes] if isinstance(scopes, list) else []
 
 
+def _project_list(conn: sqlite3.Connection) -> tuple[str, ...]:
+    return parse_protected_list(settings_repo.get_setting(conn, PROTECTED_SETTING))
+
+
 def lesson_refusal(
     conn: sqlite3.Connection,
     actor: str,
@@ -1092,7 +1105,7 @@ def lesson_refusal(
         return None if at_terminal else "only the human can act as human, at a terminal"
     if author == HUMAN or kept_by_human:
         return "the human wrote or kept this lesson, so only the human changes it"
-    if touches_rules(paths, scopes):
+    if touches_rules(paths, scopes, _project_list(conn)):
         return "this lesson touches the rules, so only the human decides it, at a terminal"
     if actor == author:
         return "nobody decides a lesson they wrote; ask the task's tester or the human"
