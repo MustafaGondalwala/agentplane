@@ -178,10 +178,13 @@ uv sync --group dev          # create .venv with the dev tools
 uv run ruff check .          # lint
 uv run ruff format --check . # format check
 uv run mypy                  # strict type check of src/agentplane
-uv run pytest --cov          # tests and coverage (gate: 85%)
+uv run pytest tests/<file>   # only the tests of the files you changed
 uv build                     # wheel and sdist in dist/
 pre-commit install           # optional: run the same checks on each commit
 ```
+
+Do not run the whole suite on your machine. GitHub runs it with coverage (`pytest --cov`, gate: 85%) on every pull
+request, and that check is the full run.
 
 ## License
 
