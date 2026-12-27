@@ -177,6 +177,29 @@ def test_a_wait_running_through_the_turn_leaves_the_reminder_to_the_next_one(
     _quiet_wait(board)
 
 
+@pytest.mark.parametrize(
+    ("later", "left"),
+    [
+        (_Board.assign, "1 to do (ask reply)"),
+        (_Board.ask, "2 to do (ask reply; ask reply)"),
+    ],
+    ids=["a message", "a second question"],
+)
+def test_a_later_message_in_the_turn_brings_no_second_reminder(
+    board: _Board, later: Callable[[_Board], None], left: str
+) -> None:
+    def a_question_is_named_mid_turn() -> None:
+        board.ask()
+        assert _tool_call(board)
+
+    # The wait is woken by what arrives next, and moves past the question it never named.
+    board.time.steps = [a_question_is_named_mid_turn, lambda: later(board)]
+    assert board.hook().code == 2
+
+    assert board.hook().err.startswith(f"agentplane: {left}. Run:")
+    _quiet_wait(board)
+
+
 def test_a_reopened_chat_hears_what_a_tool_call_named_before(board: _Board) -> None:
     board.ask()
     assert _tool_call(board)

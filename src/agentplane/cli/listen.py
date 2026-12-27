@@ -502,6 +502,8 @@ def _wait_as_hook(
         new = [ev for ev in found.events if not delivery.was_named(ev, after=after, upto=mark)]
         counts = dict(told.items)
         fresh = [key for key in owed if key not in counts]
+        # Named after a tool call since this wait began.
+        inside: list[str] = []
         if fresh:
             if about_at != (mark, found.seen_seq):
                 with read_connection(state_dir) as conn:
@@ -512,6 +514,7 @@ def _wait_as_hook(
                 if began_at < at <= mark:
                     # Named inside a turn that is still going: nothing to add yet.
                     fresh.remove(key)
+                    inside.append(key)
                 elif 0 < at <= began_at and event != "SessionStart":
                     fresh.remove(key)
                     counts[key] = 1
@@ -523,10 +526,13 @@ def _wait_as_hook(
             due = time.monotonic() + settle_s
         elif time.monotonic() >= due:
             named = [*fresh, *again]
+            # What was named inside the turn is told once: the record saved here moves
+            # past its event, so a later wait could not tell that from never told.
+            told_now = {*named, *inside}
             counts = {
-                key: counts.get(key, 0) + (key in named)
+                key: counts.get(key, 0) + (key in told_now)
                 for key in owed
-                if key in counts or key in named
+                if key in counts or key in told_now
             }
             highest = max([told.seq, *(int(ev["seq"]) for ev in new)])
             # Saved first: a notice that cannot be recorded would wake the chat for ever.
