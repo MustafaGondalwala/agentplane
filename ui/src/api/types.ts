@@ -263,6 +263,8 @@ export interface TicketSummary {
   state: TicketState;
   qa_agent: string;
   updated_at: string;
+  /** When it was filed. Absent on older responses. */
+  created_at?: string;
   /** Module ownership (lane E). Absent on older responses → "unassigned". */
   module: string | null;
   /** Short display id such as T-12. */

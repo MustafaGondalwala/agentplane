@@ -8,7 +8,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/states";
 import { TaskBoard } from "../components/TaskBoard";
 import { TaskList } from "../components/TaskList";
 import { formatTime } from "../format";
-import { problemGroups, summaryLine } from "../model/tasks";
+import { days, problemDays, problemGroups, summaryLine } from "../model/tasks";
 import { useProject } from "../project-context";
 import "../styles/tasks.css";
 
@@ -22,11 +22,35 @@ export interface Read<T> {
   retry: () => void;
 }
 
-function problemSentence(tickets: TicketSummary[] | null): string {
-  if (!tickets) return "These are the problems your agents reported.";
-  const open = problemGroups(tickets).open.length;
-  if (open === 0) return "No problem is open.";
-  return open === 1 ? "1 problem is open." : `${open} problems are open.`;
+/** How many are open, how many have no owner and how old the oldest is; then the worst and what to do. */
+function problemSummary(tickets: TicketSummary[] | null, now: number): { sentence: string; hint?: string; open: number } {
+  if (!tickets) return { sentence: "These are the problems your agents reported.", open: 0 };
+  const open = problemGroups(tickets).open;
+  const count = open.length;
+  if (count === 0) return { sentence: "No problem is open.", open: 0 };
+
+  const free = open.filter((ticket) => !ticket.owner).length;
+  let owners = `${free} ${free === 1 ? "has" : "have"} no owner yet`;
+  if (free === 0) owners = count === 1 ? "it has an owner" : "each has an owner";
+  else if (free === count) owners = count === 1 ? "it has no owner yet" : "none has an owner yet";
+  const oldest = Math.max(...open.map((ticket) => problemDays(ticket, now)));
+  const subject = count === 1 ? "It" : "The oldest";
+  const age = oldest === 0 ? `${subject} was filed today.` : `${subject} is ${days(oldest)} old.`;
+  const sentence = `${count === 1 ? "1 problem is" : `${count} problems are`} open; ${owners}. ${age}`;
+
+  const worst = ["blocker", "major"]
+    .map((severity) => open.filter((ticket) => ticket.severity === severity))
+    .find((found) => found.length > 0);
+  // The list is newest first, so the last one has waited longest.
+  const named = worst?.[worst.length - 1];
+  let which = "";
+  if (worst && named) {
+    const blocker = named.severity === "blocker";
+    const one = blocker ? "One is a blocker" : "One is major";
+    const several = `${worst.length} are ${blocker ? "blockers" : "major"}, among them`;
+    which = `${worst.length === 1 ? one : several}: ${named.title.replace(/\.$/, "")}. `;
+  }
+  return { sentence, hint: `${which}To fix one, tell the master in its chat.`, open: count };
 }
 
 export function TasksView({
@@ -50,21 +74,31 @@ export function TasksView({
   const problems = tab === "problems";
   const read: Read<unknown> = problems ? tickets : tasks;
   const what = problems ? "problems" : "tasks";
-  const sentence = problems
-    ? problemSentence(tickets.data)
+  const about = problems ? problemSummary(tickets.data, now) : null;
+  const sentence = about
+    ? about.sentence
     : tasks.data
       ? summaryLine(tasks.data, now)
       : "These are the tasks of this project.";
-  const hint =
-    !problems && tasks.data && cutFinished
+  const hint = about
+    ? about.hint
+    : tasks.data && cutFinished
       ? "Old finished tasks are left out. Open tasks are all here."
       : undefined;
+  // One Retry: on the Problems tab it reads the concerns again too.
+  const retry = problems
+    ? () => {
+        tickets.retry();
+        concerns.retry();
+      }
+    : tasks.retry;
 
   return (
     <>
       <PageHeader
         title={problems ? "Problems" : "Tasks"}
         sentence={sentence}
+        tone={about && about.open > 0 ? "wait" : "calm"}
         {...(hint ? { hint } : {})}
       />
       {problems ? null : (
@@ -78,12 +112,12 @@ export function TasksView({
       )}
       {read.phase === "loading" && !read.data ? <LoadingState label={`Loading ${what}…`} /> : null}
       {read.phase === "error" ? (
-        <ErrorState title={`Could not load ${what}.`} message={read.error} asOf={read.asOf} onRetry={read.retry} />
+        <ErrorState title={`Could not load ${what}.`} message={read.error} asOf={read.asOf} onRetry={retry} />
       ) : null}
       {problems ? (
         <>
           {tickets.data ? <ProblemList projectId={projectId} tickets={tickets.data} now={now} /> : null}
-          <Concerns read={concerns} />
+          <Concerns read={concerns} card={tickets.phase === "ready"} />
         </>
       ) : tasks.data ? (
         tasks.data.length === 0 ? (
@@ -98,9 +132,12 @@ export function TasksView({
   );
 }
 
-/** Concerns agents raised that are not tickets; nothing is shown while there is none. */
-function Concerns({ read }: { read: Read<Concern[]> }) {
-  if (read.phase === "error") {
+/**
+ * Concerns agents raised that are not tickets; nothing is shown while there is none. Its own error
+ * card shows only when the problems were read, else the card above already says it.
+ */
+function Concerns({ read, card }: { read: Read<Concern[]>; card: boolean }) {
+  if (read.phase === "error" && card) {
     return <ErrorState title="Could not load concerns." message={read.error} asOf={null} onRetry={read.retry} />;
   }
   if (!read.data || read.data.length === 0) return null;

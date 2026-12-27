@@ -111,7 +111,9 @@ function ProjectFrame({
             />
           ) : (
             <>
-              {project.phase === "error" ? (
+              {/* With the name already read, a later failed read is the page's to show, once. Signed out
+                  still reports to the one signed-out box. */}
+              {project.phase === "error" && (!project.data || project.error === SIGNED_OUT) ? (
                 <ErrorState
                   title="Could not load the project name."
                   message={project.error}
