@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 from agentplane.services import bus, delivery
 from agentplane.services.talk import Talk
 from agentplane.storage.db import read_connection, write_connection
-from agentplane.storage.repositories import agents, events, sessions
+from agentplane.storage.repositories import agents, events, sessions, settings
 from tests.cli.test_listen_hook import CHAT, ME, SILENT, _Board, _StillWaiting, board
 
 __all__ = ["board"]
@@ -119,14 +120,44 @@ def test_named_by_the_wait_is_not_named_again_after_a_tool_call(board: _Board) -
     assert _tool_call(board) is None
 
 
-def test_a_question_named_inside_the_turn_gets_one_reminder_at_its_end(board: _Board) -> None:
+def _a_question(board: _Board) -> None:
     board.ask()
+
+
+def _a_concern(board: _Board) -> None:
+    with write_connection(board.state) as conn:
+        settings.set_setting(conn, "qa_agent", ME, now=NOW.isoformat())
+    board.run("peer", "ticket", "raise-concern", "--title", "the door sticks")
+
+
+def _a_ticket(board: _Board) -> None:
+    with write_connection(board.state) as conn:
+        agents.set_tier(conn, "peer", "master")
+    seen = ("--severity", "major", "--evidence", "door.py:1")
+    board.run("peer", "ticket", "report", "--title", "the door sticks", *seen)
+    with read_connection(board.state) as conn:
+        ticket = str(conn.execute("SELECT ticket_id FROM tickets").fetchone()["ticket_id"])
+    found = ("--root-cause", "a loose hinge", "--acceptance", "it shuts")
+    board.run("peer", "ticket", "triage", "--id", ticket, *found)
+    board.run("peer", "ticket", "assign", "--id", ticket, "--owner", ME)
+
+
+# Every kind of open item a wait names: each is found by the id its events carry.
+@pytest.mark.parametrize(
+    ("opened", "to_do"),
+    [(_a_question, "ask reply"), (_a_concern, "concern decide"), (_a_ticket, "ticket fix")],
+    ids=["question", "concern", "ticket"],
+)
+def test_an_item_named_inside_the_turn_gets_one_reminder_at_its_end(
+    board: _Board, opened: Callable[[_Board], None], to_do: str
+) -> None:
+    opened(board)
     assert _tool_call(board)
 
     reminder = board.hook()
 
     assert reminder.code == 2
-    assert reminder.err.startswith("agentplane: 1 to do (ask reply). Run:")
+    assert reminder.err.startswith(f"agentplane: 1 to do ({to_do}). Run:")
     _quiet_wait(board)
 
 

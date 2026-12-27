@@ -65,12 +65,12 @@ def owning_chat(conn: sqlite3.Connection, agent: str) -> str:
 
 
 def latest_about(conn: sqlite3.Connection, agent: str, since: int) -> dict[str, int]:
-    """For each thread or ticket with a waking event after ``since``: its latest number."""
+    """For each thread, ticket or concern with a waking event after ``since``: its latest."""
     latest: dict[str, int] = {}
     for row in _wake_events(conn, agent, since)[0]:
         payload = row.get("payload")
         if isinstance(payload, Mapping):
-            for key in ("thread_id", "ticket_id"):
+            for key in ("thread_id", "ticket_id", "concern_id"):
                 if payload.get(key):
                     latest[str(payload[key])] = int(row["seq"])
     return latest
