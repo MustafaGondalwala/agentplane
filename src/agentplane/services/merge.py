@@ -410,10 +410,6 @@ class MergeService:
     def merge_status(self, task_id: str, *, folder: Path | None = None) -> str:
         """``merged``, ``open``, or ``unknown`` after a fetch and a host check."""
         root = self._root(folder)
-        try:
-            _git(root, "fetch", "-q", "origin")
-        except ValueError:
-            return "unknown"
         with read_connection(self.state_dir) as conn:
             linked = [
                 row
@@ -425,6 +421,11 @@ class MergeService:
                 for row in linked
                 if row.get("number") is not None
             }
+        try:
+            _git(root, "fetch", "-q", "origin")
+        except ValueError:
+            # A recorded merge stays merged when the remote cannot be read.
+            return "merged" if any(row["state"] == "merged" for row in linked) else "unknown"
         unknown = False
         for row in linked:
             number = int(row["number"]) if row.get("number") is not None else None
@@ -482,48 +483,38 @@ class MergeService:
             _git(root, "clone", "-q", str(root / ".git"), str(work))
             _git(work, "remote", "set-url", "origin", _origin_url(root))
             _git(work, "fetch", "-q", "origin")
-            remote_branch = _git(work, "ls-remote", "--heads", "origin", branch, allow=(1,))
-            if remote_branch:
-                opened = _try_gh_create(
-                    work, branch, f"Revert {title}", f"Revert pull request #{number}."
+            # A revert branch that is on the remote may hold commits of others by now, so
+            # it is never pushed to again: only its pull request is asked for.
+            if _git(work, "ls-remote", "--heads", "origin", branch, allow=(1,)):
+                left = f"The branch {branch} was there already and was not changed"
+            else:
+                left = f"Pushed branch: {branch}"
+                _git(work, "checkout", "-q", "-B", branch, "origin/main")
+                targets = _revert_targets(work, target, head, number)
+                if not targets:
+                    raise ValueError(
+                        "The merge commit of this task could not be found with certainty. "
+                        "Nothing was reverted."
+                    )
+                for commit in targets:
+                    _revert_commit(work, commit, name, email)
+                _git(
+                    work,
+                    "-c",
+                    f"user.name={name}",
+                    "-c",
+                    f"user.email={email}",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    f"Revert {title}",
                 )
-                if opened:
-                    return {
-                        "branch": branch,
-                        "url": opened,
-                        "number": number,
-                        "by": actor,
-                        "commit": target,
-                    }
-            _git(work, "checkout", "-q", "-B", branch, "origin/main")
-            targets = _revert_targets(work, target, head, number)
-            if not targets:
-                raise ValueError(
-                    "The merge commit of this task could not be found with certainty. "
-                    "Nothing was reverted."
-                )
-            for commit in targets:
-                _revert_commit(work, commit, name, email)
-            _git(
-                work,
-                "-c",
-                f"user.name={name}",
-                "-c",
-                f"user.email={email}",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-m",
-                f"Revert {title}",
-            )
-            push = ["push", "-q", "-u", "origin", branch]
-            if remote_branch:
-                push = ["push", "-q", "--force-with-lease", "-u", "origin", branch]
-            _git(work, *push)
+                _git(work, "push", "-q", "-u", "origin", branch)
             try:
                 url = _gh_create(work, branch, f"Revert {title}", f"Revert pull request #{number}.")
             except ValueError as exc:
-                raise ValueError(f"{exc} Pushed branch: {branch}") from exc
+                raise ValueError(f"{exc} {left}") from exc
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return {"branch": branch, "url": url, "number": number, "by": actor, "commit": target}
@@ -902,10 +893,44 @@ def _already_in_main(root: Path, head: str, number: int | None) -> bool:
     host = _host_merge_answer(root, number)
     if host == "merged":
         remote = _remote_head(root, number)
-        return remote is None or remote == head
+        if remote is None or remote == head:
+            return True
+        landed = _landed_only_approved(root, head, remote, number)
+        if landed is None:
+            raise ValueError(
+                f"Pull request #{number} was merged on the host with a head that is not the "
+                "approved one, and what it brought into main could not be compared with the "
+                "approved commit. Nothing was recorded."
+            )
+        return landed
     if host == "open":
         return False
     return _trial_changes_nothing(root, head)
+
+
+def _landed_only_approved(root: Path, head: str, remote: str, number: int) -> bool | None:
+    """Whether the host brought the approved change into main and nothing else.
+
+    ``remote`` is the head the host merged; after Update branch it is the approved ``head``
+    with main merged in. ``None`` when the trees cannot be compared.
+    """
+    commit = _gh_merge_commit(root, number)
+    if not commit or not _commit_in_main(root, commit):
+        return None
+    try:
+        # The branch may be deleted on the host; the pull request keeps its head.
+        _git(root, "fetch", "-q", "origin", f"refs/pull/{number}/head")
+        before = _git(root, "rev-parse", f"{commit}^1")
+        taken = _git(root, "merge-base", remote, before)
+        found = [_git(root, "rev-parse", f"{rev}^{{tree}}") for rev in (commit, remote)]
+    except ValueError:
+        return None
+    # What landed must be main as it was plus the approved head. The merged head must be
+    # that too: after a rebase merge ``before`` is already a commit of the pull request.
+    expected = [_merge_tree(root, before, head), _merge_tree(root, taken, head)]
+    if not all(expected):
+        return None
+    return expected == found
 
 
 def _trial_changes_nothing(root: Path, head: str) -> bool:
@@ -1183,13 +1208,6 @@ def _merge_tree(root: Path, left: str, right: str) -> str:
         return ""
     lines = (proc.stdout or "").splitlines()
     return lines[0] if lines else ""
-
-
-def _try_gh_create(root: Path, branch: str, title: str, body: str) -> str | None:
-    try:
-        return _gh_create(root, branch, title, body)
-    except ValueError:
-        return None
 
 
 def _gh_create(root: Path, branch: str, title: str, body: str) -> str:

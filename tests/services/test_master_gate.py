@@ -1015,6 +1015,51 @@ def _merged_ready(project: Project) -> tuple[str, str, str]:
     return task_id, head, gate_id
 
 
+def test_send_back_of_a_recorded_squash_with_the_remote_offline_refuses(
+    project: Project,
+) -> None:
+    task_id = project.plan(["src/app/a.py"])
+    master_gate.approve(project.wf, task_id, "boss")
+    head = project.hand_in(task_id)
+    master_gate.approve(project.wf, task_id, "boss")
+    gate_id = project.gates(task_id)[-1]["gate_id"]
+    _git(project.root, "checkout", "-q", "main")
+    _git(project.root, "merge", "-q", "--squash", head)
+    _git(project.root, "commit", "-q", "-m", "squash")
+    _git(project.root, "push", "-q", "origin", "main")
+    project.pulls.mark_merged(task_id, 1, by="boss")
+    _git(project.root, "remote", "set-url", "origin", str(project.root / "missing.git"))
+
+    with pytest.raises(ValueError, match="Nothing was recorded"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+    assert project.task(task_id)["state"] == "done"
+
+
+def test_send_back_keeps_a_commit_added_by_hand_to_the_revert_branch(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, _head, gate_id = _merged_ready(project)
+    _install_state_gh(tmp_path, monkeypatch, state=None)
+    branch = f"revert-{task_id}-1"
+    with pytest.raises(ValueError, match=f"Pushed branch: {branch}"):
+        master_gate.send_back(project.wf, gate_id, "undo")
+    other = tmp_path / "by-hand"
+    _git(tmp_path, "clone", "-q", "--branch", branch, str(project.remote), str(other))
+    (other / "note.txt").write_text("added by hand\n", encoding="utf-8")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-q", "-m", "by hand")
+    _git(other, "push", "-q", "origin", branch)
+
+    with pytest.raises(ValueError, match="was there already and was not changed"):
+        master_gate.send_back(project.wf, gate_id, "again")
+
+    kept = _git(project.remote, "rev-parse", f"refs/heads/{branch}")
+    assert kept == _git(other, "rev-parse", "HEAD")
+    assert not (project.gates(task_id)[-1]["payload"] or {}).get("sent_back")
+
+
 def test_send_back_names_a_revert_conflict(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -531,10 +531,20 @@ def _install_host_gh(
     *,
     base: str | None,
     state: str = "MERGED",
+    merge_commit: bool = True,
 ) -> None:
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     gh = bindir / "gh"
+    merge_line = ""
+    if merge_commit:
+        # What the host made last is the head of main.
+        merge_line = (
+            '  if [ "$a" = "mergeCommit" ]; then\n'
+            "    git ls-remote origin refs/heads/main | awk '{print $1}'\n"
+            "    exit 0\n"
+            "  fi\n"
+        )
     base_line = ""
     if base is not None:
         base_line = (
@@ -548,6 +558,7 @@ def _install_host_gh(
         'for a in "$@"; do\n'
         f'  if [ "$a" = "state" ] || [ "$a" = ".state" ]; then echo {state}; exit 0; fi\n'
         f"{base_line}"
+        f"{merge_line}"
         '  if [ "$a" = "headRefOid" ] || [ "$a" = ".headRefOid" ]; then\n'
         "    git ls-remote origin refs/heads/feat | awk '{print $1}'\n"
         "    exit 0\n"
@@ -558,6 +569,128 @@ def _install_host_gh(
     )
     gh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def _host(tmp_path: Path, project: Project) -> Path:
+    """A second checkout that does what the host does."""
+    host = tmp_path / "host"
+    _git(tmp_path, "clone", "-q", str(project.remote), str(host))
+    _git(host, "config", "user.name", "t")
+    _git(host, "config", "user.email", "t@t.local")
+    return host
+
+
+def _host_commit(host: Path, name: str) -> None:
+    (host / name).write_text(f"{name}\n", encoding="utf-8")
+    _git(host, "add", "-A")
+    _git(host, "commit", "-q", "-m", name)
+
+
+def _push_pull_head(host: Path) -> None:
+    _git(host, "push", "-q", "-f", "origin", "HEAD:refs/heads/feat", "HEAD:refs/pull/1/head")
+
+
+def _update_branch(host: Path) -> None:
+    """Main moves, then the host merges it into the pull request: the Update branch button."""
+    _host_commit(host, "other.txt")
+    _git(host, "push", "-q", "origin", "main")
+    _git(host, "checkout", "-q", "-B", "feat", "origin/feat")
+    _git(host, "merge", "-q", "--no-ff", "--no-edit", "main")
+    _push_pull_head(host)
+
+
+def _merge_on_host(host: Path, how: str, commit: str) -> None:
+    """Squash the pull request, or replay its one commit, onto main."""
+    _git(host, "checkout", "-q", "main")
+    if how == "squash":
+        _git(host, "merge", "-q", "--squash", "feat")
+        _git(host, "commit", "-q", "-m", "squash")
+    else:
+        _git(host, "cherry-pick", commit)
+    _git(host, "push", "-q", "origin", "main")
+
+
+def _not_recorded(project: Project, task_id: str) -> bool:
+    finals = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"]
+    return project.pull(task_id)["state"] != "merged" and "merged" not in finals[-1]["payload"]
+
+
+@pytest.mark.parametrize("how", ["squash", "rebase"])
+def test_update_branch_then_a_host_merge_is_recorded(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    task_id, head = project.finish()
+    host = _host(tmp_path, project)
+    _update_branch(host)
+    _merge_on_host(host, how, head)
+    _git(host, "push", "-q", "origin", ":refs/heads/feat")  # the host deletes the branch
+    _install_host_gh(tmp_path, monkeypatch, base="main")
+
+    assert project.merge.merge(task_id, "boss", folder=project.root) == "merged"
+
+    assert project.task(task_id)["state"] == "done"
+    assert project.pull(task_id)["state"] == "merged"
+    finals = [g for g in project.gates(task_id) if g["gate_type"] == "final_go_ahead"]
+    merged = finals[-1]["payload"]["merged"]
+    assert merged["commit"] == _git(host, "rev-parse", "main")
+    assert merged["head"] == head
+
+
+def test_a_file_added_after_approval_stays_refused_after_a_host_squash(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, head = project.finish()
+    host = _host(tmp_path, project)
+    _update_branch(host)
+    _host_commit(host, "extra.txt")
+    _push_pull_head(host)
+    _merge_on_host(host, "squash", head)
+    _install_host_gh(tmp_path, monkeypatch, base="main")
+
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+    assert project.task(task_id)["state"] == "in_progress"
+    assert _not_recorded(project, task_id)
+
+
+def test_a_rebase_merge_of_a_rewritten_branch_with_an_added_file_is_not_recorded(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit before the last replayed one already holds the added file."""
+    task_id, head = project.finish()
+    host = _host(tmp_path, project)
+    _git(host, "checkout", "-q", "-B", "feat", "main")
+    _host_commit(host, "extra.txt")
+    _git(host, "cherry-pick", head)
+    _push_pull_head(host)
+    _git(host, "checkout", "-q", "main")
+    _host_commit(host, "other.txt")
+    _git(host, "cherry-pick", "feat~1", "feat")
+    _git(host, "push", "-q", "origin", "main")
+    _install_host_gh(tmp_path, monkeypatch, base="main")
+
+    with pytest.raises(ValueError, match="moved"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+    assert _not_recorded(project, task_id)
+
+
+def test_a_host_merge_that_cannot_be_compared_is_refused_and_changes_nothing(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, head = project.finish()
+    host = _host(tmp_path, project)
+    _update_branch(host)
+    _merge_on_host(host, "squash", head)
+    _install_host_gh(tmp_path, monkeypatch, base="main", merge_commit=False)
+
+    with pytest.raises(ValueError, match="could not be compared"):
+        project.merge.merge(task_id, "boss", folder=project.root)
+
+    assert project.task(task_id)["state"] == "done"
+    assert _not_recorded(project, task_id)
+    assert not _ordered(project, task_id, "worker")
 
 
 def test_a_host_merge_into_another_branch_is_not_recorded(
